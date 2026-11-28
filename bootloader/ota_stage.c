@@ -130,16 +130,6 @@ static bool qspi_begin(void) {
   if (qspi_on) return true;
   qspi_power();
   qspi_wake();
-  // PSEL alone leaves the GPIO as it was (IO1 input buffer disconnected after reset): the peripheral
-  // then reads IO1 as 0 (JEDEC ID 000000 on a SenseCAP Solar P1 whose flash answers by hand). Input
-  // buffers connected, high drive, as nrfx 2.x and Zephyr do.
-  {
-    static const uint32_t pins[6] = { OTA_STAGE_QSPI_SCK, OTA_STAGE_QSPI_CSN, OTA_STAGE_QSPI_IO0,
-                                      OTA_STAGE_QSPI_IO1, OTA_STAGE_QSPI_IO2, OTA_STAGE_QSPI_IO3 };
-    for (int i = 0; i < 6; i++)
-      nrf_gpio_cfg(pins[i], NRF_GPIO_PIN_DIR_INPUT, NRF_GPIO_PIN_INPUT_CONNECT,
-                   i == 1 ? NRF_GPIO_PIN_PULLUP : NRF_GPIO_PIN_NOPULL, NRF_GPIO_PIN_H0H1, NRF_GPIO_PIN_NOSENSE);
-  }
   NRF_QSPI->PSEL.SCK = OTA_STAGE_QSPI_SCK;
   NRF_QSPI->PSEL.CSN = OTA_STAGE_QSPI_CSN;
   NRF_QSPI->PSEL.IO0 = OTA_STAGE_QSPI_IO0;
