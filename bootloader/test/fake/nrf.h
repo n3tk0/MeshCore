@@ -34,6 +34,11 @@ extern fake_wdt_t fake_wdt;
 
 // the GPIO calls qspi_wake() makes (test_ota_stage.c decodes them)
 void nrf_gpio_cfg_output(uint32_t pin);
+enum { NRF_GPIO_PIN_DIR_INPUT, NRF_GPIO_PIN_INPUT_CONNECT, NRF_GPIO_PIN_NOPULL, NRF_GPIO_PIN_PULLUP,
+       NRF_GPIO_PIN_H0H1, NRF_GPIO_PIN_NOSENSE };
+static inline void nrf_gpio_cfg(uint32_t pin, int dir, int input, int pull, int drive, int sense) {
+  (void)pin; (void)dir; (void)input; (void)pull; (void)drive; (void)sense;
+}
 void nrf_gpio_pin_set(uint32_t pin);
 void nrf_gpio_pin_clear(uint32_t pin);
 void nrf_gpio_pin_write(uint32_t pin, uint32_t value);

@@ -125,6 +125,18 @@ public:
   }
 
 private:
+  // The core's nrfx 1.x only sets PSEL: the GPIO stays as left before (by wake(), the bootloader or
+  // a reset: input buffer DISCONNECTED). The QSPI peripheral then reads IO1 as 0 and the JEDEC ID as
+  // 000000, while the same chip answers 856015 by hand (SenseCAP Solar P1, 2026-11-28). nrfx 2.x and
+  // Zephyr connect the input buffers and use high drive on all six pins; done the same here.
+  static void pinsForPeripheral() {
+    const int pins[6] = { PIN_QSPI_SCK, PIN_QSPI_CS, PIN_QSPI_IO0, PIN_QSPI_IO1, PIN_QSPI_IO2, PIN_QSPI_IO3 };
+    for (int i = 0; i < 6; i++) {
+      nrf_gpio_cfg(g_ADigitalPinMap[pins[i]], NRF_GPIO_PIN_DIR_INPUT, NRF_GPIO_PIN_INPUT_CONNECT,
+                   i == 1 ? NRF_GPIO_PIN_PULLUP : NRF_GPIO_PIN_NOPULL, NRF_GPIO_PIN_H0H1, NRF_GPIO_PIN_NOSENSE);
+    }
+  }
+
   bool waitIdle(uint32_t timeout_ms) {
     unsigned long start = millis();
     while (nrfx_qspi_mem_busy_check() == NRFX_ERROR_BUSY) {
@@ -199,6 +211,7 @@ public:
         g_ADigitalPinMap[PIN_QSPI_IO1], g_ADigitalPinMap[PIN_QSPI_IO2], g_ADigitalPinMap[PIN_QSPI_IO3]);
     cfg.phy_if.sck_freq = NRF_QSPI_FREQ_32MDIV4;
     wake();
+    pinsForPeripheral();
     nrfx_err_t e = nrfx_qspi_init(&cfg, NULL, NULL);   // NULL handler: blocking calls
     if (e != NRFX_SUCCESS) {
       _err = (int)e - (int)NRFX_ERROR_BASE_NUM;
