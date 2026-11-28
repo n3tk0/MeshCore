@@ -141,25 +141,46 @@ private:
     return cmd(0x05, NRF_QSPI_CINSTR_LEN_2B, NULL, &sr) != NRFX_SUCCESS || (sr & 1);
   }
 
-  // Sets the non-volatile Quad Enable bit (status register 2, bit 1) of a Puya flash (P25Q16H, maker
-  // 0x85): WP#/HOLD# then stop being control pins, so the peripheral's own reads and writes (which do not
-  // drive IO2/IO3 like a custom instruction) cannot put it on hold either. Once per chip; 0x35 reads it.
+  // Sets the non-volatile Quad Enable bit once, so WP#/HOLD# stop being control pins and the
+  // peripheral's own reads/writes (which do not drive IO2/IO3 like a custom instruction) cannot put the
+  // chip on hold. Factory default is QE=0 on all three makers used on our boards. Every other bit is
+  // written back as read (OTP lock / protection bits unchanged), and QE is read back.
+  //   Puya P25Q16H (85 60 15) and Zetta ZD25WQ16B (BA 60 15): QE = status register 2 bit 1 (read 35h),
+  //     WREN 06h + WRSR 01h with 2 bytes [SR1, SR2] (one byte would leave QE unchanged); tW <= 12 ms
+  //   Macronix MX25R1635F (C2 28 15): QE = status register bit 6 (read 05h), WRSR 01h with 3 bytes
+  //     [SR, CR1, CR2] (CR1/CR2 read with 15h and written back; what 1 byte does to them is not
+  //     specified); tW <= 30 ms
+  // Any other maker is left alone.
   bool quadEnable() {
-    if (_id[0] != 0x85) return true;   // other makers keep QE elsewhere: left alone
-    uint8_t sr1 = 0, sr2 = 0;
-    if (cmd(0x35, NRF_QSPI_CINSTR_LEN_2B, NULL, &sr2) != NRFX_SUCCESS) return false;
-    if (sr2 & 0x02) return true;
-    if (cmd(0x05, NRF_QSPI_CINSTR_LEN_2B, NULL, &sr1) != NRFX_SUCCESS) return false;
-    uint8_t w[2] = { sr1, (uint8_t)(sr2 | 0x02) };
+    uint8_t w[3];
+    nrf_qspi_cinstr_len_t wlen;
+    if (_id[0] == 0x85 || _id[0] == 0xBA) {
+      uint8_t sr1 = 0, sr2 = 0;
+      if (cmd(0x35, NRF_QSPI_CINSTR_LEN_2B, NULL, &sr2) != NRFX_SUCCESS) return false;
+      if (sr2 & 0x02) return true;
+      if (cmd(0x05, NRF_QSPI_CINSTR_LEN_2B, NULL, &sr1) != NRFX_SUCCESS) return false;
+      w[0] = sr1; w[1] = sr2 | 0x02;
+      wlen = NRF_QSPI_CINSTR_LEN_3B;
+    } else if (_id[0] == 0xC2) {
+      uint8_t sr = 0, cr[2] = { 0, 0 };
+      if (cmd(0x05, NRF_QSPI_CINSTR_LEN_2B, NULL, &sr) != NRFX_SUCCESS) return false;
+      if (sr & 0x40) return true;
+      if (cmd(0x15, NRF_QSPI_CINSTR_LEN_3B, NULL, cr) != NRFX_SUCCESS) return false;
+      w[0] = sr | 0x40; w[1] = cr[0]; w[2] = cr[1];
+      wlen = NRF_QSPI_CINSTR_LEN_4B;
+    } else {
+      return true;
+    }
     if (cmd(0x06, NRF_QSPI_CINSTR_LEN_1B, NULL, NULL) != NRFX_SUCCESS) return false;   // write enable
-    if (cmd(0x01, NRF_QSPI_CINSTR_LEN_3B, w, NULL) != NRFX_SUCCESS) return false;      // WRSR: SR1, SR2
+    if (cmd(0x01, wlen, w, NULL) != NRFX_SUCCESS) return false;                         // WRSR
     unsigned long start = millis();
-    while (busy()) {                                  // tW: 8 ms typical, 12 ms max
-      if (millis() - start > 50) return false;
+    while (busy()) {
+      if (millis() - start > 100) return false;
       delay(1);
     }
-    sr2 = 0;
-    return cmd(0x35, NRF_QSPI_CINSTR_LEN_2B, NULL, &sr2) == NRFX_SUCCESS && (sr2 & 0x02);
+    uint8_t r = 0;
+    if (_id[0] == 0xC2) return cmd(0x05, NRF_QSPI_CINSTR_LEN_2B, NULL, &r) == NRFX_SUCCESS && (r & 0x40);
+    return cmd(0x35, NRF_QSPI_CINSTR_LEN_2B, NULL, &r) == NRFX_SUCCESS && (r & 0x02);
   }
 
   bool waitIdle(uint32_t timeout_ms) {
