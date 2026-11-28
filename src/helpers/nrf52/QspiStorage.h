@@ -29,7 +29,7 @@
 class QspiStorage {
   bool _on, _ok, _hold;
   unsigned long _used;
-  uint8_t _stage;      // where the last probe failed: 0 none, 1 init, 2 ID read, 3 bad ID
+  uint8_t _stage;      // where the last probe failed: 0 none, 1 init, 2 ID read, 3 bad ID, 4 QE bit not set
   int _err;            // its nrfx error, counted from NRFX_ERROR_BASE_NUM (5 = timeout)
   uint8_t _id[3];      // the JEDEC ID read by the last begin() (85 60 15 = P25Q16H)
   uint32_t _buf[64];   // word aligned bounce buffer: the DMA wants RAM, words and 4 byte addresses
@@ -125,9 +125,46 @@ public:
   }
 
 private:
+  // Every custom instruction with IO2 (WP#) and IO3 (HOLD#) driven HIGH. The core's
+  // NRFX_QSPI_DEFAULT_CINSTR (and so nrfx_qspi_cinstr_quick_send / nrfx_qspi_mem_busy_check) drives them
+  // LOW: a flash whose Quad Enable bit is still 0 (the factory default: WP#/HOLD# active) is then on
+  // hold and answers nothing (JEDEC 000000, status 00 = never busy). Seen on a SenseCAP Solar P1; the
+  // Xiao's flash had QE set before (Arduino/CircuitPython use), so it worked there.
+  static nrfx_err_t cmd(uint8_t opc, nrf_qspi_cinstr_len_t len, const void* tx, void* rx) {
+    nrf_qspi_cinstr_conf_t c = NRFX_QSPI_DEFAULT_CINSTR(opc, len);
+    c.io2_level = true;
+    c.io3_level = true;
+    return nrfx_qspi_cinstr_xfer(&c, tx, rx);
+  }
+  static bool busy() {
+    uint8_t sr = 0;
+    return cmd(0x05, NRF_QSPI_CINSTR_LEN_2B, NULL, &sr) != NRFX_SUCCESS || (sr & 1);
+  }
+
+  // Sets the non-volatile Quad Enable bit (status register 2, bit 1) of a Puya flash (P25Q16H, maker
+  // 0x85): WP#/HOLD# then stop being control pins, so the peripheral's own reads and writes (which do not
+  // drive IO2/IO3 like a custom instruction) cannot put it on hold either. Once per chip; 0x35 reads it.
+  bool quadEnable() {
+    if (_id[0] != 0x85) return true;   // other makers keep QE elsewhere: left alone
+    uint8_t sr1 = 0, sr2 = 0;
+    if (cmd(0x35, NRF_QSPI_CINSTR_LEN_2B, NULL, &sr2) != NRFX_SUCCESS) return false;
+    if (sr2 & 0x02) return true;
+    if (cmd(0x05, NRF_QSPI_CINSTR_LEN_2B, NULL, &sr1) != NRFX_SUCCESS) return false;
+    uint8_t w[2] = { sr1, (uint8_t)(sr2 | 0x02) };
+    if (cmd(0x06, NRF_QSPI_CINSTR_LEN_1B, NULL, NULL) != NRFX_SUCCESS) return false;   // write enable
+    if (cmd(0x01, NRF_QSPI_CINSTR_LEN_3B, w, NULL) != NRFX_SUCCESS) return false;      // WRSR: SR1, SR2
+    unsigned long start = millis();
+    while (busy()) {                                  // tW: 8 ms typical, 12 ms max
+      if (millis() - start > 50) return false;
+      delay(1);
+    }
+    sr2 = 0;
+    return cmd(0x35, NRF_QSPI_CINSTR_LEN_2B, NULL, &sr2) == NRFX_SUCCESS && (sr2 & 0x02);
+  }
+
   bool waitIdle(uint32_t timeout_ms) {
     unsigned long start = millis();
-    while (nrfx_qspi_mem_busy_check() == NRFX_ERROR_BUSY) {
+    while (busy()) {
       if (millis() - start > timeout_ms) return false;
       yield();
     }
@@ -154,12 +191,15 @@ public:
     _stage = 1;
     if (!on()) return false;   // _err set by on()
     _stage = 2;
-    nrf_qspi_cinstr_conf_t c = NRFX_QSPI_DEFAULT_CINSTR(0x9F, NRF_QSPI_CINSTR_LEN_4B);   // JEDEC ID
-    nrfx_err_t e = nrfx_qspi_cinstr_xfer(&c, NULL, _id);
+    nrfx_err_t e = cmd(0x9F, NRF_QSPI_CINSTR_LEN_4B, NULL, _id);   // JEDEC ID
     if (e != NRFX_SUCCESS) _err = (int)e - (int)NRFX_ERROR_BASE_NUM;
     else _stage = 3;
     _ok = e == NRFX_SUCCESS && _id[0] != 0 && _id[0] != 0xFF && _id[2] >= 0x15;
-    if (_ok) _stage = 0;
+    if (_ok) {
+      _stage = 4;
+      _ok = quadEnable();   // without it the peripheral's reads/writes may still find the chip on hold
+      if (_ok) _stage = 0;
+    }
     off();
     return _ok;
   }
@@ -184,10 +224,12 @@ public:
 
   // what the last probe saw, for `selftest` and `qspi`: "ok:856015" (JEDEC ID; P25Q16H), "init:5" (nrfx error
   // of the init, 5 = timeout: the chip did not answer the status read), "xfer:N" (the ID read failed),
-  // "id:FFFFFF" / "id:000000" (no chip answers, or a chip under 2 MB)
+  // "id:FFFFFF" / "id:000000" (no chip answers, or a chip under 2 MB), "qe:856015" (the Quad Enable bit
+  // could not be set)
   void describe(char* out, size_t len) const {
     if (_stage == 1) snprintf(out, len, "init:%d", _err);
     else if (_stage == 2) snprintf(out, len, "xfer:%d", _err);
+    else if (_stage == 4) snprintf(out, len, "qe:%02X%02X%02X", _id[0], _id[1], _id[2]);
     else snprintf(out, len, "%s:%02X%02X%02X", _ok ? "ok" : "id", _id[0], _id[1], _id[2]);
   }
 
@@ -214,7 +256,7 @@ public:
     // only a chip that answered can be busy: with no chip (or IO1 stuck at 1) the status read says
     // "busy" for good and each failed probe would wait the whole second
     if (_ok) waitIdle(1000);
-    nrfx_qspi_cinstr_quick_send(0xB9, NRF_QSPI_CINSTR_LEN_1B, NULL);   // deep power down: under 1 uA instead of ~15 uA standby
+    cmd(0xB9, NRF_QSPI_CINSTR_LEN_1B, NULL, NULL);   // deep power down: under 1 uA instead of ~15 uA standby
     nrfx_qspi_uninit();
     _on = false;
   }
