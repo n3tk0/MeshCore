@@ -1,4 +1,4 @@
-# One row per repeater env: env<TAB>title<TAB>note_en<TAB>note_bg (note columns optional).
+# One row per board env (repeaters; companions only when the board has no repeater row): env<TAB>title<TAB>note_en<TAB>note_bg (note columns optional).
 # Read by tools/board-info.sh for the release page and ota-manifest.json (LoRa OTA app). Lines starting with # are skipped.
 # An env with no row still works: its title is the env name (the Build Repeater Firmwares workflow warns about it).
 Ebyte_EoRa-S3_Repeater	Ebyte EoRa-S3
@@ -100,3 +100,28 @@ Xiao_nrf52_solar_repeater	Seeed XIAO nRF52840 + Wio-SX1262, solar	One build for 
 Xiao_rp2040_repeater	Seeed XIAO RP2040 + LoRa
 Xiao_S3_repeater	Seeed XIAO ESP32-S3
 Xiao_S3_WIO_repeater	Seeed XIAO ESP32-S3 + Wio-SX1262
+
+# Companion boards with no repeater row (a companion otherwise takes the title of <board>_repeater + its link).
+DFRobot_LoRaWAN_ESP32S3_companion_radio_ble	DFRobot LoRaWAN ESP32-S3 · Bluetooth
+Faketec_v5_companion_radio_ble	Faketec v5 (Nice!Nano + HT-RA62, OLED, encoder) · Bluetooth	Our Faketec companion: Cyrillic OLED UI with encoder or three buttons, haptics, BG/EN.	Нашият Faketec companion: OLED интерфейс на кирилица с енкодер или три бутона, вибрация, BG/EN.
+Faketec_v5_companion_radio_usb	Faketec v5 (Nice!Nano + HT-RA62, OLED, encoder) · USB	Our Faketec companion: Cyrillic OLED UI with encoder or three buttons, haptics, BG/EN.	Нашият Faketec companion: OLED интерфейс на кирилица с енкодер или три бутона, вибрация, BG/EN.
+GAT562_Mesh_Watch13_companion_radio_ble	GAT562 Mesh Watch13 · Bluetooth
+heltec_rc52_companion_radio_ble	Heltec RC52 (with display) · Bluetooth
+heltec_rc52_companion_radio_usb	Heltec RC52 (with display) · USB
+heltec_rc52_without_display_companion_radio_ble	Heltec RC52 (no display) · Bluetooth
+heltec_rc52_without_display_companion_radio_usb	Heltec RC52 (no display) · USB
+ikoka_handheld_nrf_e22_30dbm_096_companion_radio_ble	Ikoka Handheld nRF + E22 30 dBm (0.96" OLED) · Bluetooth
+ikoka_handheld_nrf_e22_30dbm_096_companion_radio_usb	Ikoka Handheld nRF + E22 30 dBm (0.96" OLED) · USB
+ikoka_handheld_nrf_e22_30dbm_096_rotated_companion_radio_ble	Ikoka Handheld nRF + E22 30 dBm (0.96" OLED, rotated) · Bluetooth
+ikoka_handheld_nrf_e22_30dbm_096_rotated_companion_radio_usb	Ikoka Handheld nRF + E22 30 dBm (0.96" OLED, rotated) · USB
+LilyGo_T-Echo-Lite_non_shell_companion_radio_ble	LilyGo T-Echo Lite (no shell) · Bluetooth
+LilyGo_T-Echo-Lite_non_shell_companion_radio_usb	LilyGo T-Echo Lite (no shell) · USB
+LilyGo_T3_STM32_companion_radio_usb	LilyGo T3 STM32 · USB
+Meshtiny_companion_radio_ble	Meshtiny · Bluetooth
+Meshtiny_companion_radio_usb	Meshtiny · USB
+muzi_base_duo_superIO_companion_radio_ble	Muzi Base Duo SuperIO · Bluetooth
+muzi_base_uno_superIO_companion_radio_ble	Muzi Base Uno SuperIO · Bluetooth
+nucleo_wl55jc_companion_radio_usb	ST Nucleo WL55JC · USB
+Pico2W_companion_radio_ble	Raspberry Pi Pico 2 W · Bluetooth
+Pico2W_companion_radio_usb	Raspberry Pi Pico 2 W · USB
+WioTrackerL1Eink_companion_radio_ble	Seeed Wio Tracker L1 E-Ink · Bluetooth

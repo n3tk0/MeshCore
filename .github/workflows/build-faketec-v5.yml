@@ -21,6 +21,8 @@ on:
       - 'platformio.ini'
       - 'build.sh'
       - 'tools/ota-manifest-entry.sh'
+      - 'tools/board-info.sh'
+      - 'docs/release-notes/boards.tsv'
       - '.github/workflows/build-faketec-v5.yml'
 
 jobs:
@@ -50,7 +52,15 @@ jobs:
         run: tools/check-size.sh --max-flash-pct 95 --log /tmp/pio-size.txt ${{ matrix.target }}
 
       - name: DFU File for the LoRa OTA App
-        run: tools/ota-manifest-entry.sh ${{ matrix.target }} "${{ env.GIT_TAG_VERSION }}"
+        run: |
+          tools/ota-manifest-entry.sh ${{ matrix.target }} "${{ env.GIT_TAG_VERSION }}"
+          # title and description for the app (tools/board-info.sh, docs/release-notes/boards.tsv)
+          tools/board-info.sh ${{ matrix.target }} > /tmp/board.json
+          shopt -s nullglob
+          for f in out/*.ota.json; do
+            jq -s '.[0] + (.[1] | {title, description, description_bg})' "$f" /tmp/board.json > "$f.tmp"
+            mv "$f.tmp" "$f"
+          done
 
       - name: Upload Workflow Artifacts
         uses: actions/upload-artifact@v7
