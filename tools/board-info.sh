@@ -157,9 +157,13 @@ if companion:
     # a companion: how the phone talks to it and how it is updated (no mailbox, no LoRa OTA)
     features.append(link_en)
     en.append("companion over " + link_en); bg.append("companion през " + link_bg)
-    if platform == "nRF52":
+    if platform == "nRF52" and cm.group(2).lower() == "ble":
         en.append("update from the app over Bluetooth (DFU .zip) or by USB (.uf2)")
         bg.append("обновяване от приложението през Bluetooth (DFU .zip) или през USB (.uf2)")
+    elif platform == "nRF52":
+        # the app offers only Bluetooth companions for a flash (BoardCheck.fitsCompanion)
+        en.append("update by USB (.uf2 on the bootloader drive)")
+        bg.append("обновяване през USB (.uf2 на bootloader устройството)")
     elif platform == "ESP32":
         en.append("first install: -merged.bin at 0x0")
         bg.append("първа инсталация: -merged.bin на адрес 0x0")

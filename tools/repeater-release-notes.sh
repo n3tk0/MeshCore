@@ -60,9 +60,15 @@ for env in "${built[@]}"; do
   fi
 done > "$infos"
 
-title_of() {   # the hand-written title of an env, else the env
-  local t
+title_of() {   # the hand-written title of an env (a companion: its board's repeater title + link), else the env
+  local t base link
   t=$(awk -F'\t' -v e="$1" '$1 == e && $2 != "" { print $2; exit }' "$TSV" 2>/dev/null)
+  if [ -z "$t" ] && [[ "$1" =~ ^(.+)_companion_radio_([A-Za-z0-9]+)$ ]]; then
+    base=${BASH_REMATCH[1]}
+    case "${BASH_REMATCH[2],,}" in ble) link=Bluetooth ;; usb) link=USB ;; wifi) link=Wi-Fi ;; *) link=${BASH_REMATCH[2]} ;; esac
+    t=$(awk -F'\t' -v e="${base,,}_repeater" 'tolower($1) == e && $2 != "" { print $2; exit }' "$TSV" 2>/dev/null)
+    [ -n "$t" ] && t="$t · $link"
+  fi
   printf '%s' "${t:-$1}"
 }
 
