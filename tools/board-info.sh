@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# One repeater board's description as JSON, made from its platformio.ini config plus the hand-written
-# title / notes in docs/release-notes/boards.tsv:
+# One board's description (repeater or companion) as JSON, made from its platformio.ini config plus the
+# hand-written title / notes in docs/release-notes/boards.tsv:
 #   tools/board-info.sh <env> [--oversize]
 # {env, title, platform, radio, features: [...], description, description_bg}
 # - platform: nRF52 | ESP32 | RP2040 | STM32; radio: the LoRa chip
@@ -8,7 +8,8 @@
 # - description / description_bg: one line (English / Bulgarian) of the above, then the board's note from boards.tsv
 # - --oversize: the image is too big for the staged LoRa OTA copy (tools/check-size.sh failed): says so in the description
 # boards.tsv: env<TAB>title<TAB>note_en<TAB>note_bg (lines starting with # are comments); an env with no row
-# gets its env name as title. Run from anywhere; needs PlatformIO (BOARD_INFO_CONFIG=<file> uses a saved
+# gets its env name as title, except a companion (<board>_companion_radio_<ble|usb|wifi|...>): it takes the title of
+# <board>_repeater with the connection after it ("Heltec V3 · Bluetooth"), but not its note (that one is about the repeater). Run from anywhere; needs PlatformIO (BOARD_INFO_CONFIG=<file> uses a saved
 # `pio project config --json-output` instead, to do many boards quickly). Never fails because of a missing
 # config: the JSON then has only the title.
 ENV=$1
@@ -30,8 +31,15 @@ import json, os, re, sys
 env = os.environ["BI_ENV"]
 oversize = os.environ["BI_OVERSIZE"] == "1"
 
+# the role: a companion is <board>_companion_radio_<link>
+cm = re.match(r"^(.+?)_companion_radio_([A-Za-z0-9]+)$", env)
+companion = cm is not None
+LINKS = {"ble": ("Bluetooth", "Bluetooth"), "usb": ("USB", "USB"), "wifi": ("Wi-Fi", "Wi-Fi"),
+         "serial": ("serial", "сериен порт"), "ethernet": ("Ethernet", "Ethernet")}
+link_en, link_bg = LINKS.get(cm.group(2).lower(), (cm.group(2), cm.group(2))) if companion else ("", "")
+
 # hand-written part
-title, note_en, note_bg = env, "", ""
+rows = {}
 try:
     with open(os.environ["BI_TSV"], encoding="utf-8") as f:
         for line in f:
@@ -39,13 +47,21 @@ try:
             if not line or line.startswith("#"):
                 continue
             c = line.split("\t")
-            if c[0] == env:
-                title = c[1].strip() if len(c) > 1 and c[1].strip() else env
-                note_en = c[2].strip() if len(c) > 2 else ""
-                note_bg = c[3].strip() if len(c) > 3 else ""
-                break
+            rows.setdefault(c[0], c)
 except OSError:
     pass
+title, note_en, note_bg = env, "", ""
+if env in rows:
+    c = rows[env]
+    title = c[1].strip() if len(c) > 1 and c[1].strip() else env
+    note_en = c[2].strip() if len(c) > 2 else ""
+    note_bg = c[3].strip() if len(c) > 3 else ""
+elif companion:
+    # the repeater row of the same board names it; the link says which build this is
+    base = cm.group(1)
+    rep = next((r for k, r in rows.items() if k.lower() == (base + "_repeater").lower()), None)
+    if rep is not None and len(rep) > 1 and rep[1].strip():
+        title = rep[1].strip() + " · " + link_en
 
 opts = None
 try:
@@ -136,6 +152,23 @@ if kept:
     extra_en.append("built-in " + "/".join(kept)); extra_bg.append("вградени " + "/".join(kept))
 features += extra_en
 en += extra_en; bg += extra_bg
+
+if companion:
+    # a companion: how the phone talks to it and how it is updated (no mailbox, no LoRa OTA)
+    features.append(link_en)
+    en.append("companion over " + link_en); bg.append("companion през " + link_bg)
+    if platform == "nRF52" and cm.group(2).lower() == "ble":
+        en.append("update from the app over Bluetooth (DFU .zip) or by USB (.uf2)")
+        bg.append("обновяване от приложението през Bluetooth (DFU .zip) или през USB (.uf2)")
+    elif platform == "nRF52":
+        # the app offers only Bluetooth companions for a flash (BoardCheck.fitsCompanion)
+        en.append("update by USB (.uf2 on the bootloader drive)")
+        bg.append("обновяване през USB (.uf2 на bootloader устройството)")
+    elif platform == "ESP32":
+        en.append("first install: -merged.bin at 0x0")
+        bg.append("първа инсталация: -merged.bin на адрес 0x0")
+    finish(platform, radio, features, en, bg)
+    sys.exit(0)
 
 # mailbox, LoRa OTA and the bootloader
 if "NO_MAILBOX" not in d: features.append("mailbox")

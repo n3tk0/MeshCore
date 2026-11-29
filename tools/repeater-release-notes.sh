@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The body of the "Build Repeater Firmwares" release, on stdout:
+# The body of the "Build Repeater Firmwares" (and "Build Companion Firmwares") release, on stdout:
 #   tools/repeater-release-notes.sh <out-dir> <targets-file> <notes.md> <tag>
 # - <out-dir>: the downloaded artifacts: the firmware files <env>-<version>.* and <env>.board.json (tools/board-info.sh)
 # - <targets-file>: every env that was to be built, one per line
@@ -10,6 +10,8 @@
 # - <tag>: the release tag, for the heading
 # Then a table of every board that built (title, env, platform, radio, description) with the Bulgarian
 # descriptions folded below, and the boards that did not build (no file <env>-* in <out-dir>).
+# RELEASE_ROLE=companion (default repeater): the markers and the placeholder line are release-notes:companion and
+# <!-- README:companion --> instead.
 # GitHub's limit for a release body is 125000 characters: the result is cut to fit, with a note.
 OUT=$1
 TARGETS=$2
@@ -22,21 +24,23 @@ LIMIT=${BODY_LIMIT:-120000}
 README=${README_MD:-$ROOT/README.md}
 REPO=${GITHUB_REPOSITORY:-n3tk0/MeshCore}
 REF=${TAG:-main}
+ROLE=${RELEASE_ROLE:-repeater}
+case "$ROLE" in repeater|companion) ;; *) echo "repeater-release-notes: RELEASE_ROLE must be repeater or companion" >&2; exit 2 ;; esac
 
-# README.md's repeater part, ready for the release page
+# README.md's part for this role, ready for the release page
 readme_part() {
-  if ! grep -q '^<!-- release-notes:repeater:start' "$README" || ! grep -q '^<!-- release-notes:repeater:end' "$README"; then
-    echo "repeater-release-notes: the release-notes:repeater markers are missing in $README" >&2
+  if ! grep -q "^<!-- release-notes:$ROLE:start" "$README" || ! grep -q "^<!-- release-notes:$ROLE:end" "$README"; then
+    echo "repeater-release-notes: the release-notes:$ROLE markers are missing in $README" >&2
     return 1
   fi
   local base="https://github.com/$REPO/blob/$REF"
-  awk '/^<!-- release-notes:repeater:end/ { on = 0 } on { print } /^<!-- release-notes:repeater:start/ { on = 1 }' "$README" |
+  awk -v r="$ROLE" '$0 ~ "^<!-- release-notes:" r ":end" { on = 0 } on { print } $0 ~ "^<!-- release-notes:" r ":start" { on = 1 }' "$README" |
     sed -E -e 's/^(#{2,5}) /#\1 /' \
            -e "s|\]\(\./|](${base}/|g" \
            -e "s|\]\(#|](${base}/README.md#|g"
 }
 part=$(readme_part) || exit 1
-[ -n "$part" ] || { echo "repeater-release-notes: the repeater part of $README is empty" >&2; exit 1; }
+[ -n "$part" ] || { echo "repeater-release-notes: the $ROLE part of $README is empty" >&2; exit 1; }
 
 built=()
 failed=()
@@ -56,15 +60,21 @@ for env in "${built[@]}"; do
   fi
 done > "$infos"
 
-title_of() {   # the hand-written title of an env, else the env
-  local t
+title_of() {   # the hand-written title of an env (a companion: its board's repeater title + link), else the env
+  local t base link
   t=$(awk -F'\t' -v e="$1" '$1 == e && $2 != "" { print $2; exit }' "$TSV" 2>/dev/null)
+  if [ -z "$t" ] && [[ "$1" =~ ^(.+)_companion_radio_([A-Za-z0-9]+)$ ]]; then
+    base=${BASH_REMATCH[1]}
+    case "${BASH_REMATCH[2],,}" in ble) link=Bluetooth ;; usb) link=USB ;; wifi) link=Wi-Fi ;; *) link=${BASH_REMATCH[2]} ;; esac
+    t=$(awk -F'\t' -v e="${base,,}_repeater" 'tolower($1) == e && $2 != "" { print $2; exit }' "$TSV" 2>/dev/null)
+    [ -n "$t" ] && t="$t · $link"
+  fi
   printf '%s' "${t:-$1}"
 }
 
 body() {
   while IFS= read -r line || [ -n "$line" ]; do
-    if [ "$line" = "<!-- README:repeater -->" ]; then printf '%s\n' "$part"; else printf '%s\n' "$line"; fi
+    if [ "$line" = "<!-- README:$ROLE -->" ]; then printf '%s\n' "$part"; else printf '%s\n' "$line"; fi
   done < "$NOTES"
   echo
   echo "---"
