@@ -303,7 +303,7 @@ For the xiao-solar-lite v0.6 (CN3791) board in `Xiao_nrf52_solar_repeater` (`-D 
 - `radio=bad`: the noise floor is not between -140 and -60 dBm. `i2c=off:N` / `i2c=stuck`. `qspi` only on boards with QSPI storage. `left=chg`: charging. `ota=on,new`: new firmware not confirmed yet; `ota=on,fresh`: it was confirmed in the last hour (a login or a console command does it, so a self test over the air shows `fresh`). `ps`: the power step.
 - The LoRa OTA app reads it for its Health page and keeps every result on the phone.
 - The app also reads `battsave` and, when `day=` shows an INA219, `battery capacity` for its battery card.
-- `qspi=bad` adds `qe=` with where the boot probe failed: `init:N` (nrfx error of the init, 5 = timeout), `xfer:N` (the ID read failed), `id:XXXXXX` (wrong or no JEDEC ID).
+- `qspi=bad` adds `qe=` with where the boot probe failed: `init:N` (nrfx error of the init, 5 = timeout), `xfer:N` (the ID read failed), `id:XXXXXX` (wrong or no JEDEC ID), `qe:XXXXXX` (the chip answered with this ID but its Quad Enable bit could not be set; Puya, Zetta and Macronix get QE set once at boot so WP#/HOLD# cannot put the flash on hold).
 
 ---
 
