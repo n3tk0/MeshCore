@@ -1,4 +1,5 @@
 #include "UITask.h"
+#include <helpers/ui/SignalBars.h>
 #include <helpers/TxtDataHelpers.h>
 #include "target.h"
 #include <time.h>
@@ -175,7 +176,8 @@ class HomeScreen : public UIScreen {
   uint32_t discovery_req_time = 0;
 #endif
 
-  void renderBatteryIndicator(DisplayDriver& display, uint16_t batteryMilliVolts) {
+  // returns the left edge of what it drew (battery and the icons left of it)
+  int renderBatteryIndicator(DisplayDriver& display, uint16_t batteryMilliVolts) {
     // Convert millivolts to percentage
 #ifndef BATT_MIN_MILLIVOLTS
   #define BATT_MIN_MILLIVOLTS 3000
@@ -238,6 +240,14 @@ class HomeScreen : public UIScreen {
       display.drawXbm(x, iconY + 1, lock_icon, 8, 8);
     }
 #endif
+    int left = iconX - (charging ? 9 : 0);
+#ifdef PIN_BUZZER
+    if (_task->isBuzzerQuiet()) left -= 9;
+#endif
+#if UI_HAS_JOYSTICK
+    if (_task->isLocked()) left -= 9;
+#endif
+    return left;
   }
 
   CayenneLPP sensors_lpp;
@@ -336,7 +346,16 @@ public:
     display.print(filtered_name);
 
     // battery voltage
-    renderBatteryIndicator(display, _task->getBattMilliVolts());
+    int left = renderBatteryIndicator(display, _task->getBattMilliVolts());
+
+    // signal bars: up = how a repeater next to us heard us, down = how we heard it (a trace)
+    if (_task->getMesh()->signalShown()) {
+      int w = 2 * signalLinkWidth(10) + 4;
+      display.setColor(UIColor::title_bkg);
+      display.fillRect(left - w - 2, 0, w + 2, 12);   // over a long node name
+      display.setColor(UIColor::title_txt);
+      drawSignalBarsLeftOf(display, _task->getMesh(), left - 3, 1, 10);
+    }
 
     // curr page indicator
     if (UIColor::title_bkg == UIColor::window_bkg) {
@@ -1186,6 +1205,7 @@ void UITask::loop() {
 #if defined(BACKLIGHT_BTN)
   if (timeReached(next_backlight_btn_check)) {
     if (backlight_btn.isPressed()) {
+      noteInput();
       if (!_display->isOn()) {
         _display->turnOn(_node_prefs->ui_max_partial);
         _next_refresh = 0;
@@ -1309,7 +1329,14 @@ void UITask::loop() {
 #endif
 }
 
+// power save step 2: radio and Bluetooth are off; the screen goes off and the first press shows it again
+void UITask::onDeepSleep(bool sleeping) {
+  if (sleeping && _display != NULL && _display->isOn()) _display->turnOff();
+  _next_refresh = 0;
+}
+
 char UITask::checkDisplayOn(char c) {
+  noteInput();   // power save: in use
   if (_display != NULL) {
     if (!_display->isOn()) {
       _display->turnOn(_node_prefs->ui_max_partial);   // turn display on and consume event
@@ -1325,6 +1352,7 @@ char UITask::checkDisplayOn(char c) {
 }
 
 char UITask::handleLongPress(char c) {
+  noteInput();
   if (millis() - ui_started_at < 8000) {   // long press in first 8 seconds since startup -> CLI/rescue
     the_mesh->enterCLIRescue();
     c = 0;   // consume event

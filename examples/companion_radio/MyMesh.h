@@ -239,6 +239,24 @@ public:
   void forgetNeighbour(uint8_t hash);
   void setTxAllowed(bool on) { _tx_allowed = on; }
 
+  // ---- signal bars (every companion UI): a one-hop trace to the strongest repeater heard directly
+  // brings the SNR it heard us with (out) and the SNR we heard its answer with (in), x 4.
+  // true = a reading younger than 30 min; false = none or too old (the bars show empty)
+  bool signalReading(int8_t& out4, int8_t& in4) const override;
+  // the bars are shown: the setting is on and transmit is allowed
+  bool signalShown() const override;
+
+  // ---- power save (every companion UI). Activity = a button (the UI calls noteUserActivity()),
+  // a connected app, or external power. Step 1 (ui_ps1: 1/2/4 h/off) stops the signal trace;
+  // step 2 (ui_ps2: 6/12/24 h/off) is deep sleep: radio and Bluetooth off until a button.
+  void noteUserActivity() { _last_activity = millis(); }
+  bool powerEconomy() const;           // step 1 reached
+  bool deepSleepDue() const;           // step 2 reached and not sleeping yet
+  bool inDeepSleep() const { return _deep_sleep; }
+  void setDeepSleep(bool on);          // main.cpp turns the radio and Bluetooth off/on around it
+  bool wakeRequested() const;          // in deep sleep: a button or external power since it began
+  void pollUserActivity();             // also called from main.cpp's deep sleep loop
+
 #ifdef TELEMETRY_HISTORY
   const TelemetryHistory& getHistory() const { return _history; }
   void saveHistoryNow();
@@ -353,6 +371,16 @@ private:
   bool _tx_allowed;
   // repeaters heard directly (their zero-hop advert, or the last hop of a flood packet), for the
   // signal bars' trace: 1-byte hash, SNR x 4, millis heard (0 = empty slot)
+  // signal trace state (see signalReading())
+  int8_t _sig_out4, _sig_in4;
+  bool _sig_known, _sig_waiting;
+  unsigned long _sig_at, _sig_sent_at, _sig_deadline;
+  uint32_t _sig_tag;
+  uint8_t _sig_hash, _sig_fails;
+  void signalLoop();
+  // power save
+  unsigned long _last_activity, _sleep_since, _seen_input;
+  bool _deep_sleep;
   struct Neighbour { uint8_t hash; int8_t snr4; unsigned long heard; };
   #define NEIGHBOURS_MAX 8
   Neighbour _nbr[NEIGHBOURS_MAX];

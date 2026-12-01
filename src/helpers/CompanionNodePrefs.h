@@ -74,7 +74,9 @@ public:
   uint8_t ui_lock = 0;           // encoder UI: key lock 0=by hand (hold Back on standby), 1=when the screen goes off
   uint8_t ui_input = 0;          // encoder UI: on the encoder pins 0=not known yet, 1=encoder, 2=two buttons
   uint8_t ui_quiet = 0;          // encoder UI: quiet hours (channels neither wake nor buzz) 0=off, else ui::QUIET_FROM/TO
-  uint8_t ui_sig = 0;            // encoder UI: signal bars trace every 0=15 min, 1=5, 2=30, 3=off
+  uint8_t ui_sig = 0;            // signal bars: a trace every 0=15 min, 1=5, 2=30, 3=off
+  uint8_t ui_ps1 = 0;            // power save step 1 (no signal trace) after 0=1 h, 1=2, 2=4, 3=off unused
+  uint8_t ui_ps2 = 0;            // power save step 2 (deep sleep) after 0=6 h, 1=12, 2=24, 3=off unused
   float tz_offset = 0;
   float adc_multiplier = 0;      // battery ADC multiplier, 0 = board default
 #ifdef ENABLE_WIFI_INTERFACE
@@ -277,6 +279,8 @@ private:
       def("ui_input", _parent->ui_input);
       def("ui_quiet", _parent->ui_quiet);
       def("ui_sig", _parent->ui_sig);
+      def("ui_ps1", _parent->ui_ps1);
+      def("ui_ps2", _parent->ui_ps2);
       def("tz_offset", _parent->tz_offset);
       def("adc_mult", _parent->adc_multiplier);
     }

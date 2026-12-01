@@ -1075,6 +1075,18 @@ void MyMesh::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code,
     MESH_DEBUG_PRINTLN("onTraceRecv(), path_len is too long: %d", (uint32_t)path_len);
     return;
   }
+  // a trace to a repeater next to us (ours, the UI's or the app's): a signal reading
+  if ((path_len >> path_sz) == 1) {
+    _sig_out4 = (int8_t)path_snrs[0];
+    _sig_in4 = (int8_t)(packet->getSNR() * 4);
+    _sig_known = true;
+    _sig_at = millis() ? millis() : 1;
+    _sig_fails = 0;
+  }
+  if (_sig_waiting && tag == _sig_tag) {   // our own: not for the app
+    _sig_waiting = false;
+    return;
+  }
   int i = 0;
   out_frame[i++] = PUSH_CODE_TRACE_DATA;
   out_frame[i++] = 0; // reserved
@@ -1151,6 +1163,85 @@ bool MyMesh::bestNeighbour(uint8_t& hash, unsigned long max_age_ms) const {
   return true;
 }
 
+#define SIG_STALE_MILLIS     (30 * 60 * 1000UL)   // older: the bars show empty
+#define SIG_NEIGHBOUR_MILLIS (30 * 60 * 1000UL)   // a repeater heard directly in this time can be asked
+#define SIG_FIRST_MILLIS     60000UL              // the first trace, a minute after start-up
+#define SIG_RETRY_MILLIS     (2 * 60000UL)        // after a trace without an answer
+#define SIG_MIN_WAIT_MILLIS  4000UL
+static const uint8_t SIG_MINUTES[] = { 15, 5, 30, 0 };   // prefs ui_sig: 0 (default) = 15 min, 3 = off
+static const uint8_t PS1_HOURS[] = { 1, 2, 4, 0 };       // prefs ui_ps1: 0 (default) = 1 h, 3 = off
+static const uint8_t PS2_HOURS[] = { 6, 12, 24, 0 };     // prefs ui_ps2: 0 (default) = 6 h, 3 = off
+
+bool MyMesh::signalReading(int8_t& out4, int8_t& in4) const {
+  out4 = _sig_out4;
+  in4 = _sig_in4;
+  return _sig_known && millis() - _sig_at < SIG_STALE_MILLIS;
+}
+
+bool MyMesh::signalShown() const {
+#ifdef DISPLAY_CLASS   // only devices with a screen show (and measure) it
+  return SIG_MINUTES[_prefs.ui_sig % 4] != 0 && _tx_allowed;
+#else
+  return false;
+#endif
+}
+
+// every few minutes (ui_sig) one trace; none in power save, with transmit off, or with no repeater
+// heard directly. No answer: that repeater is forgotten and the next one is asked after 2 min; two
+// misses in a row drop the reading.
+void MyMesh::signalLoop() {
+  unsigned long every = SIG_MINUTES[_prefs.ui_sig % 4] * 60000UL;
+  if (_sig_waiting && millisHasNowPassed(_sig_deadline)) {
+    _sig_waiting = false;
+    if (++_sig_fails >= 2) _sig_known = false;
+    forgetNeighbour(_sig_hash);
+  }
+  if (_sig_waiting || !signalShown() || powerEconomy() || _deep_sleep) return;
+  unsigned long gap = _sig_sent_at == 0 ? SIG_FIRST_MILLIS : (_sig_fails == 1 ? SIG_RETRY_MILLIS : every);
+  if (millis() - _sig_sent_at < gap) return;
+  uint8_t hash;
+  if (!bestNeighbour(hash, SIG_NEIGHBOUR_MILLIS)) return;   // checked again on the next loop
+  uint32_t timeout = 0;
+  _sig_sent_at = millis() ? millis() : 1;
+  _sig_hash = hash;
+  if (!sendTrace(&hash, 1, _sig_tag, timeout)) return;
+  _sig_deadline = futureMillis((timeout < SIG_MIN_WAIT_MILLIS ? SIG_MIN_WAIT_MILLIS : timeout) + 2000);
+  _sig_waiting = true;
+}
+
+static bool idleFor(unsigned long last, uint8_t hours) {
+  return hours != 0 && millis() - last >= hours * 3600000UL;
+}
+
+bool MyMesh::powerEconomy() const {
+  return idleFor(_last_activity, PS1_HOURS[_prefs.ui_ps1 % 4]);
+}
+
+bool MyMesh::deepSleepDue() const {
+  return !_deep_sleep && idleFor(_last_activity, PS2_HOURS[_prefs.ui_ps2 % 4]);
+}
+
+void MyMesh::setDeepSleep(bool on) {
+  _deep_sleep = on;
+  _sleep_since = millis();
+  if (!on) {
+    noteUserActivity();
+    _sig_waiting = false;
+    _sig_sent_at = 0;   // a fresh reading as soon as a repeater is heard again
+  }
+}
+
+// a button (the UI's last input), a connected app or external power counts as use
+void MyMesh::pollUserActivity() {
+  unsigned long t = _listener ? _listener->lastUserInput() : 0;
+  if (t != _seen_input) { _seen_input = t; noteUserActivity(); }
+  if (!_deep_sleep && ((_serial && _serial->isConnected()) || board.isExternalPowered())) noteUserActivity();
+}
+
+bool MyMesh::wakeRequested() const {
+  return _deep_sleep && ((long)(_last_activity - _sleep_since) > 0 || board.isExternalPowered());
+}
+
 void MyMesh::forgetNeighbour(uint8_t hash) {
   for (int i = 0; i < NEIGHBOURS_MAX; i++) if (_nbr[i].hash == hash) _nbr[i].heard = 0;
 }
@@ -1210,6 +1301,13 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   memset(send_scope.key, 0, sizeof(send_scope.key));
   send_unscoped = false;
   memset(_nbr, 0, sizeof(_nbr));
+  _sig_out4 = _sig_in4 = 0;
+  _sig_known = _sig_waiting = false;
+  _sig_at = _sig_sent_at = _sig_deadline = 0;
+  _sig_tag = 0;
+  _sig_hash = _sig_fails = 0;
+  _last_activity = _sleep_since = _seen_input = 0;
+  _deep_sleep = false;
 #ifdef BACK_ADVERT
   _back_repeater_heard = _back_advert_at = _mail_window_until = 0;
   _back_boot_advert = BACK_BOOT_DELAY_MILLIS;   // millis() is about 0 here
@@ -3023,6 +3121,9 @@ void MyMesh::checkSerialInterface() {
 
 void MyMesh::loop() {
   BaseChatMesh::loop();
+
+  pollUserActivity();
+  signalLoop();
 
   if (_cli_rescue) {
     checkCLIRescueCmd();

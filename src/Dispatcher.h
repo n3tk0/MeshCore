@@ -69,6 +69,10 @@ public:
 
   virtual void resetAGC() { }
 
+  // deep sleep of the device: the radio sleeps keeping its settings, and wakes ready to receive
+  virtual void sleepRadio() { }
+  virtual void wakeRadio() { }
+
   virtual bool isInRecvMode() const = 0;
 
   /**

@@ -79,6 +79,8 @@ public:
   void triggerNoiseFloorCalibrate(int threshold) override;
   void setCADEnabled(bool enable) override { _cad_enabled = enable; }
   void resetAGC() override;
+  void sleepRadio() override;
+  void wakeRadio() override;
 
   void loop() override;
 

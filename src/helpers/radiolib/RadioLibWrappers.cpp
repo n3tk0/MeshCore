@@ -88,6 +88,20 @@ void RadioLibWrapper::resetAGC() {
   _floor_sample_sum = 0;
 }
 
+void RadioLibWrapper::sleepRadio() {
+  _radio->sleep();      // SX126x/SX127x/LR11x0: keeps the configuration
+  state = STATE_IDLE;
+}
+
+void RadioLibWrapper::wakeRadio() {
+  _radio->standby();
+  doResetAGC();         // SX126x: recalibrates and puts back what a warm sleep loses (RX gain)
+  state = STATE_IDLE;   // the next recvRaw() starts receiving
+  _noise_floor = 0;
+  _num_floor_samples = 0;
+  _floor_sample_sum = 0;
+}
+
 void RadioLibWrapper::loop() {
   if (state == STATE_RX && _num_floor_samples < NUM_NOISE_FLOOR_SAMPLES) {
     if (!isReceivingPacket()) {

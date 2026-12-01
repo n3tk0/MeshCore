@@ -22,5 +22,9 @@ public:
     virtual void onRawDataRecv(mesh::Packet *pkt) { }
     // BACK_ADVERT: direct messages a repeater's mailbox handed over after our "I'm back" advert
     virtual void onMailboxDelivered(int count) { }
+    // power save: millis of the last button press or turn (0 = none yet)
+    virtual unsigned long lastUserInput() const { return 0; }
+    // deep sleep began (radio and Bluetooth off: a UI turns its display off) or ended (a button woke it)
+    virtual void onDeepSleep(bool sleeping) { }
     virtual ~MeshEventListener() { }
 };

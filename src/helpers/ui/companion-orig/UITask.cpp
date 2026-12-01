@@ -1,4 +1,5 @@
 #include "UITask.h"
+#include <helpers/ui/SignalBars.h>
 #include <Arduino.h>
 #include <helpers/TxtDataHelpers.h>
 #include "target.h"
@@ -238,6 +239,20 @@ void UITask::renderBatteryIndicator(uint16_t batteryMilliVolts) {
   // fill the battery based on the percentage
   int fillWidth = (batteryPercentage * (iconWidth - 4)) / 100;
   _display->fillRect(iconX + 2, iconY + 2, fillWidth, iconHeight - 4);
+
+  // signal bars left of the battery: up = how a repeater next to us heard us, down = how we heard it
+  if (the_mesh != NULL && the_mesh->signalShown()) {
+    int w = 2 * signalLinkWidth(12) + 4;
+    _display->setColor(UIColor::window_bkg);
+    _display->fillRect(iconX - w - 4, 0, w + 3, iconHeight);   // over a long node name
+    _display->setColor(UIColor::primary_txt);
+    drawSignalBarsLeftOf(*_display, the_mesh, iconX - 4, 0, 12);
+  }
+}
+
+// power save step 2: radio and Bluetooth are off; the screen goes off and the first press shows it again
+void UITask::onDeepSleep(bool sleeping) {
+  if (sleeping && _display != NULL && _display->isOn()) _display->turnOff();
 }
 
 void UITask::renderCurrScreen() {
@@ -525,6 +540,7 @@ void UITask::loop() {
 
 void UITask::handleButtonAnyPress() {
   MESH_DEBUG_PRINTLN("UITask: any press triggered");
+  noteInput();   // power save: in use
   // called on any button press before other events, to wake up the display quickly
   // do not refresh the display here, as it may block the button handler
   if (_display != NULL) {

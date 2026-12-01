@@ -367,10 +367,52 @@ static void loopDuringDisplayRefresh() {
 }
 #endif
 
+#ifdef DISPLAY_CLASS
+// power save step 2 (Settings or prefs ui_ps2): radio and Bluetooth off, the display off; the UI still
+// reads its buttons, and a press (or external power) wakes everything again
+static bool sleep_ble_was_on = false;
+
+static void enterDeepSleep() {
+  the_mesh.setDeepSleep(true);
+  radio_driver.sleepRadio();
+  sleep_ble_was_on = interface_manager.isBluetoothEnabled();
+  if (sleep_ble_was_on) interface_manager.disableBluetooth();
+  ui_task.onDeepSleep(true);
+}
+
+static void leaveDeepSleep() {
+  radio_driver.wakeRadio();
+  if (sleep_ble_was_on) interface_manager.enableBluetooth();
+  the_mesh.setDeepSleep(false);
+  ui_task.onDeepSleep(false);
+}
+
+static void deepSleepLoop() {
+  ui_task.loop();
+  the_mesh.pollUserActivity();
+  rtc_clock.tick();
+  board.loop();
+#ifdef HAS_EXTERNAL_WATCHDOG
+  external_watchdog.loop();
+#endif
+  if (the_mesh.wakeRequested()) { leaveDeepSleep(); return; }
+#if defined(ESP32) && !defined(ENABLE_WIFI_INTERFACE)
+  esp_sleep_enable_timer_wakeup(50 * 1000);   // light sleep between button reads
+  if (esp_light_sleep_start() != ESP_OK) delay(50);   // refused (e.g. Bluetooth controller still on)
+#else
+  delay(50);   // nRF52: the idle task sleeps (tickless) until the next read
+#endif
+}
+#endif
+
 void loop() {
+#ifdef DISPLAY_CLASS
+  if (the_mesh.inDeepSleep()) { deepSleepLoop(); return; }
+#endif
   loopCore();
 #ifdef DISPLAY_CLASS
   ui_task.loop();
+  if (the_mesh.deepSleepDue()) enterDeepSleep();
 #endif
   rtc_clock.tick();
   board.loop();

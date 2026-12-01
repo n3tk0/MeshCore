@@ -140,6 +140,7 @@ public:
   void onQueueSizeChanged(int offline_queue_size) override;
   void onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path_len, const uint8_t* path) override;
   void onControlDataRecv(const mesh::Packet* pkt) override;
+  void onDeepSleep(bool sleeping) override;
 
   // from AbstractUITask
   void notify(UIEventType t = UIEventType::none) override;

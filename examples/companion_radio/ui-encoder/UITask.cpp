@@ -182,6 +182,8 @@ enum StrId {
   S_TX_FIX_FMT, S_RADIO_ERR_FMT,
   // signal bars
   S_SET_SIG, S_MIN_FMT,
+  // power save
+  S_SET_PS1, S_SET_PS2, S_HOURS_FMT,
   S_COUNT
 };
 
@@ -457,6 +459,9 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Грешки %03X", "Errors %03X" },
   { "Сигнал", "Signal" },
   { "%d мин", "%d min" },
+  { "Икономия", "Economy" },
+  { "Дълбок сън", "Deep sleep" },
+  { "след %d ч", "after %d h" },
 };
 
 // built-in quick replies, used until the user edits one in Settings
@@ -2861,7 +2866,7 @@ enum SettingId : uint8_t {
   ST_TX, ST_TXPOW, ST_ANT, ST_PRESET,
   ST_NAME, ST_LANG, ST_TZ, ST_DST, ST_BATT, ST_ABOUT, ST_RESCUE, ST_DFU_USB, ST_DFU_BLE,
   ST_WORDS, ST_HW, ST_REPEAT, ST_TEST_INPUT, ST_TEST_VIBE, ST_TEST_SCREEN,
-  ST_QUIET, ST_BLOCKED, ST_SIG,
+  ST_QUIET, ST_BLOCKED, ST_SIG, ST_PS1, ST_PS2,
 };
 
 // the EU/UK radio presets of the MeshCore app (api.meshcore.nz/api/v1/config, 2026-10-12):
@@ -2899,7 +2904,7 @@ static StrId settingName(uint8_t id) {
     S_TX_FMT, S_SET_TXPOW, S_SET_ANT, S_SET_PRESET,
     S_SET_NAME, S_SET_LANG, S_SET_TZ, S_SET_DST, S_SET_BATT, S_ABOUT, S_RESCUE, S_SET_DFU_USB, S_SET_DFU_BLE,
     S_WORDS, S_HARDWARE, S_SET_REPEAT, S_TEST_INPUT, S_TEST_VIBE, S_TEST_SCREEN,
-    S_SET_QUIET, S_BLOCKED, S_SET_SIG,
+    S_SET_QUIET, S_BLOCKED, S_SET_SIG, S_SET_PS1, S_SET_PS2,
   };
   return N[id];
 }
@@ -2912,7 +2917,7 @@ static int optCount(uint8_t id) {
     case ST_DOTS: case ST_NOTIFY: case ST_ANT: case ST_WAKE: return 3;
     case ST_PRESET: return NUM_PRESETS + 1;
     case ST_BATT: return BATT_CAL_STEPS;
-    case ST_MENU_SZ: case ST_TEXT_SZ: case ST_SIG: return 4;
+    case ST_MENU_SZ: case ST_TEXT_SZ: case ST_SIG: case ST_PS1: case ST_PS2: return 4;
     case ST_VIBE: case ST_ENC: case ST_STEPS: case ST_SKIP: case ST_DELCONF: case ST_CSORT: case ST_LOCK:
     case ST_TX: case ST_LANG: case ST_DST: case ST_REPEAT: return 2;
     case ST_TXPOW: return MAX_LORA_TX_POWER - TXPOW_MIN + 1;
@@ -2954,6 +2959,8 @@ static int getOpt(UITask* task, uint8_t id) {
     case ST_REPEAT: return p->isRepeatEn() ? 1 : 0;
     case ST_QUIET: return p->ui_quiet < QUIET_PRESETS ? p->ui_quiet : 0;
     case ST_SIG: { static const uint8_t V[] = { 1, 0, 2, 3 }; return V[p->ui_sig % 4]; }
+    case ST_PS1: return p->ui_ps1 % 4;   // 1 / 2 / 4 h / off
+    case ST_PS2: return p->ui_ps2 % 4;   // 6 / 12 / 24 h / off
     default: return 0;
   }
 }
@@ -2987,6 +2994,11 @@ static void optText(uint8_t id, int v, char* buf, size_t n) {
     case ST_SIG: {   // 5 / 15 / 30 min / off
       static const uint8_t M[] = { 5, 15, 30 };
       if (v < 3) snprintf(buf, n, T(S_MIN_FMT), M[v]); else snprintf(buf, n, "%s", T(S_OFF));
+      break;
+    }
+    case ST_PS1: case ST_PS2: {   // hours unused
+      static const uint8_t H1[] = { 1, 2, 4 }, H2[] = { 6, 12, 24 };
+      if (v < 3) snprintf(buf, n, T(S_HOURS_FMT), id == ST_PS1 ? H1[v] : H2[v]); else snprintf(buf, n, "%s", T(S_OFF));
       break;
     }
     default: snprintf(buf, n, "%s", T(v ? S_ON : S_OFF)); break;
@@ -3028,6 +3040,8 @@ static void setOpt(UITask* task, uint8_t id, int v) {
     case ST_DST: p->ui_dst = v; break;
     case ST_QUIET: p->ui_quiet = v; break;
     case ST_SIG: { static const uint8_t V[] = { 1, 0, 2, 3 }; p->ui_sig = V[v % 4]; break; }
+    case ST_PS1: p->ui_ps1 = v; break;
+    case ST_PS2: p->ui_ps2 = v; break;
   }
 }
 
@@ -3371,7 +3385,7 @@ static const uint8_t GROUP_MSGS[]    = { ST_NOTIFY, ST_WAKE, ST_QUIET, ST_DELCON
 #endif
 };
 static const uint8_t GROUP_RADIO[]   = { ST_TX, ST_TXPOW, ST_ANT, ST_SIG, ST_PRESET, ST_REPEAT };
-static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG, ST_TZ, ST_DST, ST_BATT, ST_ABOUT, ST_RESCUE, ST_DFU_USB, ST_DFU_BLE };
+static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG, ST_TZ, ST_DST, ST_BATT, ST_PS1, ST_PS2, ST_ABOUT, ST_RESCUE, ST_DFU_USB, ST_DFU_BLE };
 
 class SettingsScreen : public ListScreen {
 protected:
@@ -3509,36 +3523,6 @@ static void trackReception() {
   }
 }
 
-// signal bars: a trace to the strongest repeater heard directly brings both directions, the SNR it
-// heard us with (up) and the SNR we heard its answer with (down), like the app's link check
-#define SIG_STALE_MILLIS     (30 * 60 * 1000UL)   // older: the bars show empty
-#define SIG_NEIGHBOUR_MILLIS (30 * 60 * 1000UL)   // a repeater heard directly in this time can be asked
-#define SIG_FIRST_MILLIS     60000UL              // the first trace, a minute after start-up
-#define SIG_RETRY_MILLIS     (2 * 60000UL)        // after a trace without an answer
-static const uint8_t SIG_MINUTES[] = { 15, 5, 30, 0 };   // prefs ui_sig: 0 (default) = 15 min, 3 = off
-static struct {
-  int8_t out4, in4;        // SNR x 4: the repeater heard us / we heard it
-  bool known;
-  unsigned long at;        // millis of the reading
-  uint32_t tag;
-  bool waiting;
-  unsigned long deadline, sent_at;
-  uint8_t fails;           // traces in a row without an answer; 2 = the reading is dropped
-  uint8_t hash;            // the repeater asked
-} sig;
-
-static unsigned long sigIntervalMillis(const NodePrefs* p) {
-  return SIG_MINUTES[p->ui_sig < sizeof(SIG_MINUTES) ? p->ui_sig : 0] * 60000UL;
-}
-
-static void sigReading(int8_t out4, int8_t in4) {
-  sig.out4 = out4;
-  sig.in4 = in4;
-  sig.known = true;
-  sig.at = millis();
-  sig.fails = 0;
-}
-
 static bool isCharging() { return board.isExternalPowered(); }
 
 static bool rangeRunning();   // the range test (Network) is on: an icon in the status row
@@ -3565,10 +3549,11 @@ class StandbyScreen : public UIScreen {
     drawBattery(d, x, 2, battPercent(_task->battMilliVolts()));
     if (isCharging()) { x -= 16; drawIcon2(d, x, 0, icon_bolt); }
     if (_task->isBluetoothEnabled()) { x -= 16; drawIcon2(d, x, 0, icon_bt); }
-    if (sigIntervalMillis(_prefs) > 0 && the_mesh.isTxAllowed()) {   // off, or TX off: no trace, no bars
-      bool known = sig.known && millis() - sig.at < SIG_STALE_MILLIS;
-      x -= 21; drawLink(d, x, 0, false, known, sig.in4);
-      x -= 21; drawLink(d, x, 0, true, known, sig.out4);
+    if (the_mesh.signalShown()) {   // off, or TX off: no trace, no bars
+      int8_t out4, in4;
+      bool known = the_mesh.signalReading(out4, in4);
+      x -= 21; drawLink(d, x, 0, false, known, in4);
+      x -= 21; drawLink(d, x, 0, true, known, out4);
     }
     if (rangeRunning()) { x -= 16; drawIcon2(d, x, 0, icon_range); }
     if (_prefs->isRepeatEn()) { x -= 16; drawIcon2(d, x, 0, icon_tower); }   // repeat on (emergencies)
@@ -4021,43 +4006,10 @@ static void nearbySortWhenDone() {   // strongest first, once no more answers co
   nearby.sorted = true;
 }
 
-// the signal bars' trace, every few minutes (Settings > Radio > Signal); waits while another trace
-// or the range test is out, and sends nothing while transmit is off or no repeater was heard directly
-static void sigPoll(UITask* task) {
-  unsigned long every = sigIntervalMillis(task->prefs());
-  if (sig.waiting && timeReached(sig.deadline)) {
-    sig.waiting = false;
-    if (++sig.fails >= 2) sig.known = false;
-    the_mesh.forgetNeighbour(sig.hash);   // the retry asks the next best one
-    task->refresh();
-  }
-  if (sig.waiting || every == 0 || !the_mesh.isTxAllowed()) return;
-  unsigned long gap = sig.sent_at == 0 ? SIG_FIRST_MILLIS : (sig.fails == 1 ? SIG_RETRY_MILLIS : every);
-  if (millis() - sig.sent_at < gap) return;
-  if (trace_run.waiting || range_test.running) return;
-  uint8_t hash;
-  if (!the_mesh.bestNeighbour(hash, SIG_NEIGHBOUR_MILLIS)) return;   // checked again on the next loop
-  uint32_t timeout = 0;
-  sig.sent_at = millis() ? millis() : 1;
-  sig.hash = hash;
-  if (!the_mesh.sendTrace(&hash, 1, sig.tag, timeout)) return;
-  sig.deadline = millis() + (timeout < TRACE_MIN_WAIT_MILLIS ? TRACE_MIN_WAIT_MILLIS : timeout) + 2000;
-  sig.waiting = true;
-}
-
 void UITask::onTraceRecv(mesh::Packet *pkt, uint32_t tag, uint32_t auth_code, uint8_t flags,
                          const uint8_t *path_snrs, const uint8_t *path_hashes, uint8_t path_len) {
   int hops = path_len >> (flags & 3);
-  if (sig.waiting && tag == sig.tag) {
-    sig.waiting = false;
-    if (hops == 1) sigReading((int8_t)path_snrs[0], pkt->_snr);
-    _next_refresh = 0;
-    return;
-  }
-  // a Trace or range test to a repeater next to us is a reading too
-  if (hops == 1 && ((trace_run.waiting && tag == trace_run.tag) || (range_test.running && range_test.waiting && tag == range_test.tag))) {
-    sigReading((int8_t)path_snrs[0], pkt->_snr);
-  }
+  _next_refresh = 0;   // a one-hop answer is also a signal reading (MyMesh)
   if (trace_run.waiting && tag == trace_run.tag) {
     trace_run.waiting = false;
     trace_run.done = trace_run.ok = true;
@@ -5199,6 +5151,16 @@ bool UITask::isQuietNow() const {
 }
 
 // a repeater's mailbox handed over messages kept while we were away (after our "I'm back" advert)
+// power save step 2: radio and Bluetooth are off; back to standby with the screen off. The first
+// press shows the screen as usual (and wakes the radio); the key lock stays as it was
+void UITask::onDeepSleep(bool sleeping) {
+  if (sleeping) {
+    home();
+    if (_display != NULL && _display->isOn()) { _display->turnOff(); _off_at = millis(); }
+  }
+  _next_refresh = 0;
+}
+
 void UITask::onMailboxDelivered(int count) {
   if (_display == NULL || !_display->isOn()) return;   // the messages themselves woke it, or not
   char alert[40];
@@ -5398,6 +5360,7 @@ void UITask::wakeDisplay() {
 }
 
 char UITask::checkDisplayOn(char c) {
+  noteInput();   // power save: in use
   if (_display != NULL) {
     if (!_display->isOn()) {
       wakeDisplay();   // wake only, consume the key
@@ -5549,6 +5512,7 @@ void UITask::loop() {
       showAlert(T(S_UNLOCKED), 800);
       if (_display != NULL) _auto_off = millis() + autoOffMillis();
     } else if (e1 != BUTTON_EVENT_NONE || e2 != BUTTON_EVENT_NONE) {
+      noteInput();
       if (_display != NULL) {
         if (!_display->isOn()) wakeDisplay();
         _auto_off = millis() + autoOffMillis();
@@ -5640,7 +5604,6 @@ void UITask::loop() {
   checkAckTimeouts();
   rangePoll(this);
   tracePoll(this);
-  sigPoll(this);
   if (_air_next == 0 || timeReached(_air_next)) {   // the airtime of the last hour, a sample a minute
     _air_next = millis() + 60000UL;
     sampleAirtime();
