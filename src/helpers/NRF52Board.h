@@ -48,6 +48,7 @@ protected:
 
 public:
   NRF52Board(char *otaname) : ota_name(otaname) {}
+  const char* otaName() const { return ota_name; }   // the Bluetooth name after `start ota`
   virtual void begin();
   virtual uint8_t getStartupReason() const override { return startup_reason; }
   virtual float getMCUTemperature() override;

@@ -874,6 +874,30 @@ private fun ReloginBanner(vm: AppViewModel) {
     }
 }
 
+/** Bluetooth or LoRa to this repeater (see AppViewModel.tryBle), and a button to try Bluetooth again. */
+@Composable
+private fun BleRouteRow(vm: AppViewModel) {
+    if (!vm.bleActive && !vm.direct && vm.bleNote == null) return   // far away: nothing to say
+    Card(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(if (vm.bleActive) R.string.ble_via_bt else R.string.ble_via_lora),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (vm.bleActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                )
+                val note = if (vm.bleActive) stringResource(R.string.ble_via_bt_detail) else vm.bleNote
+                if (note != null) {
+                    Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (!vm.bleActive) {
+                TextButton(onClick = { vm.connectBle() }, enabled = !vm.busy) { Text(stringResource(R.string.ble_connect)) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun RepeaterHome(vm: AppViewModel) {
     if (vm.needsRelogin) {
@@ -883,6 +907,7 @@ private fun RepeaterHome(vm: AppViewModel) {
         RepeaterTab.OVERVIEW -> {
             StatusCard(vm)
             LinkCard(vm)
+            BleRouteRow(vm)
             if (vm.pausedUpdate) PausedUpdateNote(vm)
             RunningNow(vm)
             QuickActionsCard(vm)
@@ -1224,6 +1249,44 @@ private fun LoraTab(vm: AppViewModel) {
 
 // ---- flash over Bluetooth / Wi-Fi ----
 
+/**
+ * A device left in Bluetooth DFU mode by a broken flash: 'Try again' to the same one, or 'Find devices in DFU'
+ * (a repeater in its bootloader does not answer over LoRa, so the usual `start ota` cannot reach it).
+ */
+@Composable
+private fun DfuRecovery(vm: AppViewModel) {
+    val retry = vm.flashRetry
+    if (retry != null && !vm.busy) {
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.flash_retry_title), style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(stringResource(R.string.flash_retry_text, retry.device), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer)
+                Button(onClick = { vm.flashRetryNow() }) { Text(stringResource(R.string.flash_retry)) }
+            }
+        }
+    }
+    TextButton(onClick = { vm.scanDfu() }, enabled = !vm.busy) { Text(stringResource(R.string.dfu_scan)) }
+    if (vm.dfuScanned && !vm.busy) {
+        if (vm.dfuDevices.isEmpty()) {
+            Text(stringResource(R.string.dfu_none), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        for (d in vm.dfuDevices) {
+            Card(Modifier.fillMaxWidth().clickable { vm.flashToDfuDevice(d) }) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(d.name, style = MaterialTheme.typography.titleSmall)
+                        Text("${d.address} · ${d.rssi} dBm", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text(stringResource(R.string.dfu_flash_here), color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun FlashContent(vm: AppViewModel) {
     var filterQuery by rememberSaveable { mutableStateOf("") }
@@ -1244,6 +1307,7 @@ private fun FlashContent(vm: AppViewModel) {
         return
     }
     if (vm.flashLog.isNotEmpty() && !vm.busy) FlashLogCard(vm.flashLog)
+    DfuRecovery(vm)
     SourceRow(vm.flashSource, !vm.busy) { vm.flashSource = it }
     when (vm.flashSource) {
         Source.RELEASES -> {

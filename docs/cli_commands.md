@@ -88,6 +88,20 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 **Usage:**
 - `start ota`
 
+On an nRF52 repeater of this fork: also opens the Bluetooth link for the app (as `start ble`) and adds the Bluetooth DFU service; the reply is `OK - mac: <address> code: <one-time code> ble: 10 min`.
+
+---
+
+### Bluetooth link for the app (nRF52 repeaters of this fork)
+**Usage:**
+- `start ble`
+- `stop ble`
+
+**Notes:**
+- `start ble` advertises for 10 minutes after the last frame and replies `OK - mac: <address> code: <16 hex> ble: 10 min`. The app sends the code first; then the console, the admin requests (status, telemetry, history) and the LoRa OTA packets go over Bluetooth. A new code every time; 5 wrong codes close the window.
+- `stop ble` closes it at once.
+- Build without it: `-D NO_REPEATER_BLE`.
+
 ---
 
 ### LoRa OTA: status, switch, running image (repeaters with LoRa OTA)

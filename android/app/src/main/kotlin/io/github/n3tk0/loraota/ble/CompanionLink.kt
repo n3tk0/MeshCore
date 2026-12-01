@@ -23,10 +23,16 @@ import java.util.UUID
 
 /**
  * The companion's Bluetooth link (Nordic UART service): one write = one command frame,
- * one notification = one reply or push frame.
+ * one notification = one reply or push frame. Also the link to a repeater over Bluetooth (its own
+ * service, see RepeaterBleLink).
  */
 @SuppressLint("MissingPermission")
-class CompanionLink(private val context: Context) {
+class CompanionLink(
+    private val context: Context,
+    private val serviceUuid: UUID = SERVICE,
+    private val rxUuid: UUID = RX,
+    private val txUuid: UUID = TX,
+) {
     companion object {
         val SERVICE: UUID = UUID.fromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
         val RX: UUID = UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E")   // we write
@@ -38,6 +44,7 @@ class CompanionLink(private val context: Context) {
 
     val frames = Channel<ByteArray>(Channel.UNLIMITED)
     @Volatile var onDisconnect: (() -> Unit)? = null
+    val isConnected: Boolean get() = established && gatt != null
     /** Human-readable reason for the last failed [connect] attempt, empty on success. */
     @Volatile var lastError: String = ""
         private set
@@ -53,6 +60,9 @@ class CompanionLink(private val context: Context) {
     @Volatile private var connected: CompletableDeferred<Boolean>? = null
     @Volatile private var written: CompletableDeferred<Boolean>? = null
     @Volatile private var servicesDiscovered = false
+    /** The ATT MTU of the link (23 until the exchange): a write carries at most mtu - 3 bytes. */
+    @Volatile var mtu: Int = 23
+        private set
     /** True only after CCCD enable succeeded; prevents firing onDisconnect on failed initial connects. */
     @Volatile private var established = false
     private val writeLock = Mutex()
@@ -130,6 +140,7 @@ class CompanionLink(private val context: Context) {
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
             if (synchronized(gattLock) { g != gatt }) return
+            if (status == BluetoothGatt.GATT_SUCCESS) this@CompanionLink.mtu = mtu
             startDiscovery(g)
         }
 
@@ -139,9 +150,9 @@ class CompanionLink(private val context: Context) {
                 failConnect("services GATT $status", status)
                 return
             }
-            val service = g.getService(SERVICE)
-            val tx = service?.getCharacteristic(TX)
-            val rxChar = service?.getCharacteristic(RX)
+            val service = g.getService(serviceUuid)
+            val tx = service?.getCharacteristic(txUuid)
+            val rxChar = service?.getCharacteristic(rxUuid)
             rx = rxChar
             if (tx == null || rxChar == null) {
                 failConnect("no UART service")
@@ -187,7 +198,7 @@ class CompanionLink(private val context: Context) {
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
             if (synchronized(gattLock) { g != gatt }) return
             @Suppress("DEPRECATION")
-            if (c.uuid == TX) {
+            if (c.uuid == txUuid) {
                 val v = c.value ?: return
                 frames.trySend(v.copyOf())
             }
@@ -195,7 +206,7 @@ class CompanionLink(private val context: Context) {
 
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
             if (synchronized(gattLock) { g != gatt }) return
-            if (c.uuid == TX) frames.trySend(value.copyOf())
+            if (c.uuid == txUuid) frames.trySend(value.copyOf())
         }
     }
 
@@ -217,6 +228,7 @@ class CompanionLink(private val context: Context) {
         lastStatus = 0
         val done = CompletableDeferred<Boolean>()
         connected = done
+        mtu = 23
         synchronized(gattLock) {
             servicesDiscovered = false
             established = false
@@ -245,17 +257,19 @@ class CompanionLink(private val context: Context) {
         }
     }
 
-    suspend fun send(frame: ByteArray) = writeLock.withLock {
+    /** [noResponse]: a write without response (the OTA data pieces, many in a row). */
+    suspend fun send(frame: ByteArray, noResponse: Boolean = false) = writeLock.withLock {
         val g = gatt ?: throw IllegalStateException("not connected")
         val c = rx ?: throw IllegalStateException("not connected")
         val done = CompletableDeferred<Boolean>()
         written = done
+        val type = if (noResponse) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         val ok = if (Build.VERSION.SDK_INT >= 33) {
-            g.writeCharacteristic(c, frame, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
+            g.writeCharacteristic(c, frame, type) == BluetoothStatusCodes.SUCCESS
         } else {
             @Suppress("DEPRECATION")
             c.value = frame
-            c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            c.writeType = type
             @Suppress("DEPRECATION")
             g.writeCharacteristic(c)
         }

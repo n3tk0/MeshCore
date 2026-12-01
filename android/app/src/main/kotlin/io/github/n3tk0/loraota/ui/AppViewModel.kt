@@ -110,6 +110,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class Step { COMPANION, REPEATER, UPDATE, FLASH, BACKUP, HEALTH, QUEUE, SETTINGS, CLI, SWEEP, NEARBY, OFFLINE }
 
@@ -149,7 +150,8 @@ class FlashImage(val name: String, val data: ByteArray, val env: String?, val ve
 
 /** The 'are you sure' before a flash: where it goes and what did not check out. */
 class FlashPlan(val image: FlashImage, val device: String, val address: String?, val warnings: List<String>,
-                val name: String = device)   // the plain Bluetooth name, for the DFU library
+                val name: String = device,   // the plain Bluetooth name, for the DFU library
+                val fromLora: Boolean = true)   // put into DFU mode by `start ota` (a Cancel restarts it); false: found waiting
 
 /** Where the firmware to write comes from: a release (or a build made before), a new build, a file. */
 enum class Source { RELEASES, BUILD, FILE }
@@ -203,6 +205,79 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var sensorBattery by mutableStateOf<io.github.n3tk0.loraota.ota.RepeaterTelemetry.Battery?>(null)
     var routeHops by mutableStateOf<Int?>(null)   // hops on the route the login learned; null: none learned
     val direct get() = routeHops == 0   // only then the update can go
+
+    // ---- the repeater over Bluetooth, when the phone is next to it (`start ble`, our firmware) ----
+
+    /** The repeater's requests, console and update go over Bluetooth now. */
+    var bleActive by mutableStateOf(false)
+    /** Why the last try did not give a link (shown small under the link card); null: none tried / it worked. */
+    var bleNote by mutableStateOf<String?>(null)
+
+    private fun closeBle(sayStop: Boolean) {
+        val b = companion.bleRoute ?: return
+        companion.bleRoute = null
+        bleActive = false
+        if (sayStop && b.alive) {
+            // the window would close by itself in 10 min; this saves the repeater's battery now
+            viewModelScope.launch { runCatching { withTimeoutOrNull(2_000) { b.cli("stop ble") } }; b.close() }
+        } else b.close()
+    }
+
+    /**
+     * Opens the repeater's Bluetooth with `start ble` over LoRa and connects when the phone is near (our firmware,
+     * no hop, a companion that hands over console replies); otherwise everything stays on LoRa. Silent: a stock
+     * repeater just answers that it does not know the command.
+     */
+    private suspend fun tryBle(r: Contact, manual: Boolean = false) {
+        closeBle(sayStop = false)
+        bleNote = null
+        if (routeHops != 0 && !manual) return
+        if (canReadRepeater == null) canReadRepeater = probeCanReadRepeater()
+        if (canReadRepeater != true) {
+            if (manual) bleNote = str(R.string.ble_note_stock_companion)
+            return
+        }
+        val adapter = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as android.bluetooth.BluetoothManager).adapter
+        if (adapter == null || !adapter.isEnabled) return
+        working = str(R.string.working_ble)
+        val reply = try {
+            RepeaterBackup.ask(companion, r, "start ble")
+        } finally {
+            withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
+        }
+        val opened = reply?.let { io.github.n3tk0.loraota.ble.RepeaterBleFrames.parseOpened(it) }
+        if (opened == null) {
+            if (manual) bleNote = str(if (reply == null) R.string.health_no_answer else R.string.ble_note_not_ours)
+            return
+        }
+        val b = io.github.n3tk0.loraota.ble.RepeaterBleLink(ctx, opened.address, r.publicKey)
+        try {
+            b.connect(opened.code, scanMs = if (manual) 8_000 else 5_000)
+        } catch (e: io.github.n3tk0.loraota.ble.RepeaterBleFailed) {
+            b.close()
+            bleNote = str(R.string.ble_note_far, e.message ?: "")
+            // nobody near: close the window again over LoRa, no Bluetooth left open for 10 min
+            runCatching { companion.sendRemoteCli(r, "stop ble") }
+            return
+        }
+        b.onLost = {
+            viewModelScope.launch {
+                if (companion.bleRoute === b) {
+                    companion.bleRoute = null
+                    bleActive = false
+                    bleNote = str(R.string.ble_note_lost)
+                }
+            }
+        }
+        companion.bleRoute = b
+        bleActive = true
+    }
+
+    /** 'Connect over Bluetooth' on the overview. */
+    fun connectBle() = work {
+        val r = repeater ?: return@work
+        tryBle(r, manual = true)
+    }
     var otaChecked by mutableStateOf(false)   // the OTA check got to its end (an answer or none)
     var otaTried by mutableStateOf(false)     // it was started once for this login (a failed one is not repeated by itself)
     /** The firmware label of this repeater's last backup: the Overview shows it until the OTA check says it live. */
@@ -297,6 +372,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var flashDone by mutableStateOf(false)
     /** The DFU library's steps of the last Bluetooth flash, seconds from its start first: kept after a failure. */
     var flashLog by mutableStateOf<List<String>>(emptyList())
+    /** The Bluetooth flash that broke off: its device may wait in DFU mode (OTAFIX bootloader), 'Try again' goes there. */
+    var flashRetry by mutableStateOf<FlashPlan?>(null)
+    /** Devices found waiting in Bluetooth DFU mode ('Find devices in DFU'), the strongest first. */
+    val dfuDevices = mutableStateListOf<io.github.n3tk0.loraota.flash.DfuDevice>()
+    var dfuScanned by mutableStateOf(false)
     var loginSheet by mutableStateOf<Contact?>(null)   // the repeater whose login sheet is open
     // zero-hop nearby repeater discovery (CMD_SEND_CONTROL_DATA / DISCOVER_REQ)
     val nearbyRepeaters = mutableStateListOf<NodeDiscover.DiscoveredRepeater>()
@@ -458,6 +538,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         companionStockSide = false
         radioRestored = false
         canReadRepeater = null
+        closeBle(sayStop = false)
+        bleNote = null
         repeater = null
         info = null
         status = null
@@ -948,6 +1030,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         savePassword(contact, password)
         // the route just learned is the one to keep afterwards, not the older (longer) one
+        closeBle(sayStop = true)
+        bleNote = null
         repeater = learned ?: contact
         loadBatteryChem(repeater)
         info = null
@@ -1033,8 +1117,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         } else {
             // not read back: the pre-login route (reset for the login) says nothing about now
-            inspect(learned ?: contact, learned?.hops, withOta = tab == RepeaterTab.FIRMWARE)
+            inspect(learned ?: contact, learned?.hops, withOta = false)
         }
+        // next to it? then the rest goes over Bluetooth (also the OTA check of the Firmware tab)
+        runCatching { tryBle(learned ?: contact) }.onFailure { if (it is CancellationException) throw it }
+        if (initialTab != RepeaterTab.HEALTH && tab == RepeaterTab.FIRMWARE) runOtaCheck(learned ?: contact)
     }
 
     /** Again the status, the link and the OTA check, e.g. when an answer got lost. */
@@ -1410,11 +1497,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun session(contact: Contact) = OtaSession(companion, contact, sideRadio(), sideSwitch(), budget.also { it.duty = duty() },
-        { log.add(it) }, { p, until -> phase = p; waitUntil = until; notifyProgress() }) { s, t ->
+        { log.add(it) }, { p, until -> phase = p; waitUntil = until; notifyProgress() }, { s, t ->
         sent = s
         total = t
         notifyProgress()
-    }
+    }, companion.bleLink(contact))
 
     private fun notifyTitle() = str(R.string.notif_title, repeater?.name ?: "")
 
@@ -1439,6 +1526,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun backToRepeaters() {
         val oldRepeater = repeater
+        closeBle(sayStop = true)
+        bleNote = null
         stopFollow()
         resetLink()
         patchJob?.cancel()
@@ -1711,6 +1800,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun estimateMinutes(): Double? {
         val p = patch ?: return null
+        // over Bluetooth: the transfer, then the restart and the bootloader's copy (~40 s)
+        if (bleActive) return (p.size.toDouble() / OtaSession.BLE_BYTES_PER_SEC + 40) / 60.0
         budget.duty = duty()
         return estimateMinutes(sideRadio(), budget, p.size)
     }
@@ -1718,6 +1809,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun remainingMinutes(): Int {
         val p = patch ?: return 0
         budget.duty = duty()
+        if (bleActive) {
+            val leftBle = ((total - sent).coerceAtLeast(0) * io.github.n3tk0.loraota.ble.RepeaterBleLink.OTA_CHUNK).coerceAtMost(p.size)
+            return kotlin.math.ceil((leftBle.toDouble() / OtaSession.BLE_BYTES_PER_SEC + 40) / 60.0).toInt()
+        }
         val left = ((total - sent).coerceAtLeast(0) * OtaSession.CHUNK).coerceAtMost(p.size)
         return kotlin.math.ceil(estimateMinutes(sideRadio(), budget, left)).toInt()
     }
@@ -2021,11 +2116,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name)
     }
 
+    /** 'Try again' after a broken Bluetooth flash: to the same device (or its bootloader on address + 1), no LoRa. */
+    fun flashRetryNow() {
+        val p = flashRetry ?: return
+        flashPlan = p
+        flashStart()
+    }
+
+    /** 'Find devices in DFU': a repeater left in its bootloader by a broken update does not answer over LoRa. */
+    fun scanDfu() = work {
+        working = str(R.string.working_scan)
+        dfuDevices.clear()
+        dfuDevices.addAll(BleDfu.scan(ctx, 10_000))
+        dfuScanned = true
+    }
+
+    /** A device from that list: the 'are you sure' for the picked firmware, nothing sent over LoRa. */
+    fun flashToDfuDevice(d: io.github.n3tk0.loraota.flash.DfuDevice) = work {
+        val img = flashImage ?: throw Exception(str(R.string.dfu_pick_first))
+        if (!img.isZip) throw Exception(str(R.string.err_flash_need_zip))
+        val warnings = ArrayList<String>()
+        val env = img.env
+        if (env == null) warnings.add(str(R.string.warn_board_unknown))
+        else if (BoardCheck.matches(env, d.name) == false) warnings.add(str(R.string.warn_board, d.name, env))
+        if (d.name == "AdaDFU") warnings.add(str(R.string.warn_dfu_waiting))
+        flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name, fromLora = false)
+    }
+
     /** 'Cancel' on the dialog: an nRF52 repeater already advertises its DFU mode, a restart ends that. */
     fun flashCancel() {
         val p = flashPlan ?: return
         flashPlan = null
-        if (flashTarget == FlashTarget.REPEATER && p.address != null) leaveDfuMode()
+        if (flashTarget == FlashTarget.REPEATER && p.address != null && p.fromLora) leaveDfuMode()
     }
 
     private fun leaveDfuMode() {
@@ -2041,7 +2163,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             flashPercent = 0
             try {
                 if (p.address != null) flashBle(p) else flashWifi(p.image)
+                flashRetry = null
             } catch (e: FlashFailed) {
+                // its bootloader may now wait in DFU mode (an OTAFIX one does, also after a restart): straight there next time
+                if (p.address != null) flashRetry = FlashPlan(p.image, p.device, p.address, emptyList(), p.name, fromLora = false)
                 throw Exception(str(R.string.err_flash, e.message ?: ""))
             } finally {
                 flashPercent = -1

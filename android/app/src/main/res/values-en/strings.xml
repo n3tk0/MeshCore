@@ -1162,4 +1162,21 @@
     <string name="mailbox_badge_self">✉ %1$d · you too</string>
     <string name="mailbox_badge_off">✉ off</string>
     <string name="mailbox_key_owner">This key already gets mail here.</string>
+    <string name="working_ble">Opening the repeater\'s Bluetooth…</string>
+    <string name="ble_via_bt">Connected over Bluetooth</string>
+    <string name="ble_via_bt_detail">Settings, backup, Health and updates go over Bluetooth: seconds instead of minutes.</string>
+    <string name="ble_via_lora">Connected over LoRa</string>
+    <string name="ble_connect">Connect over Bluetooth</string>
+    <string name="ble_note_stock_companion">The companion runs stock firmware and does not pass on the repeater\'s code, so Bluetooth is not possible.</string>
+    <string name="ble_note_not_ours">This repeater has no Bluetooth link (stock firmware or ESP32).</string>
+    <string name="ble_note_far">The repeater is not seen over Bluetooth (%1$s). Everything goes over LoRa.</string>
+    <string name="ble_note_lost">The Bluetooth link dropped. Going on over LoRa.</string>
+    <string name="flash_retry_title">The write stopped half way</string>
+    <string name="flash_retry_text">%1$s probably waits in Bluetooth DFU (with the OTAFIX bootloader, also after a restart). Try again looks for it directly, no LoRa.</string>
+    <string name="flash_retry">Try again</string>
+    <string name="dfu_scan">Find devices in DFU</string>
+    <string name="dfu_none">No devices in Bluetooth DFU nearby. A repeater with a stock bootloader waits only on USB after a broken write.</string>
+    <string name="dfu_flash_here">Write</string>
+    <string name="dfu_pick_first">Pick a firmware (.zip) first, then a device from the list.</string>
+    <string name="warn_dfu_waiting">"AdaDFU" is a bootloader with no valid firmware. Make sure the firmware you picked is for this board.</string>
 </resources>

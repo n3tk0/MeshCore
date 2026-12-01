@@ -77,7 +77,7 @@ extern "C" {
 #define OTA_PLATFORM_ESP32     2
 
 #define OTA_MIN_CHUNK          16
-#define OTA_MAX_CHUNK          160
+#define OTA_MAX_CHUNK          240   // LoRa: the app sends 128; Bluetooth: up to 239 in a 244-byte piece
 #define OTA_DEFAULT_TIMEOUT    60    // seconds with nothing from the admin before the session is dropped
 #define OTA_MAX_TIMEOUT        600
 #define OTA_PAUSE_KEEP_MS      (30 * 60 * 1000UL)   // a paused update can go on for this long
