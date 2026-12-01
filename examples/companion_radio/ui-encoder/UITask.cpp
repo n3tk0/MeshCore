@@ -179,6 +179,8 @@ enum StrId {
   // block list
   S_BLOCK, S_BLOCK_Q_FMT, S_BLOCKED, S_BLOCKED_DONE, S_MUTE_SENDER, S_MUTE_SENDER_Q_FMT, S_MUTE_CHANNEL, S_MUTE_CHANNEL_Q_FMT,
   S_REMOVE_Q, S_REMOVED, S_LIST_FULL, S_TEST_MODE,
+  // radio health (Airtime screen)
+  S_TX_FIX_FMT, S_RADIO_ERR_FMT,
   S_COUNT
 };
 
@@ -450,6 +452,8 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Махнато", "Removed" },
   { "Списъкът е пълен", "List is full" },
   { "Тест режим: само брои", "Dry-run: only counts" },
+  { "TX попр. %lu", "TX fixed %lu" },
+  { "Грешки %03X", "Errors %03X" },
 };
 
 // built-in quick replies, used until the user edits one in Settings
@@ -4302,7 +4306,7 @@ bool NearbyScreen::onEnter(int i) {
 // ---- airtime and radio counters, live
 
 class AirtimeScreen : public ListScreen {
-  char _lines[9][40];
+  char _lines[11][40];
   int _n = 0;
   void build() {
     _n = 0;
@@ -4317,6 +4321,9 @@ class AirtimeScreen : public ListScreen {
     snprintf(_lines[_n++], 40, T(S_RX_FMT), (unsigned long)radio_driver.getPacketsRecv());
     snprintf(_lines[_n++], 40, T(S_ERR_FMT), (unsigned long)radio_driver.getPacketsRecvErrors());
     snprintf(_lines[_n++], 40, T(S_NOISE_FMT), radio_driver.getNoiseFloor());
+    // shown only when it happened: transmits whose PA settings had to be put back, radio errors
+    if (radio_driver.getTxRepairs() > 0) snprintf(_lines[_n++], 40, T(S_TX_FIX_FMT), (unsigned long)radio_driver.getTxRepairs());
+    if (radio_driver.getLastDeviceErrors()) snprintf(_lines[_n++], 40, T(S_RADIO_ERR_FMT), (unsigned)radio_driver.getLastDeviceErrors());
     if (rx_any) {
       snprintf(_lines[_n++], 40, T(S_SNR_FMT), rx_snr);
       snprintf(_lines[_n++], 40, T(S_RSSI_FMT), (int)radio_driver.getLastRSSI());

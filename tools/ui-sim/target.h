@@ -70,6 +70,8 @@ public:
   float getLastRSSI() const { return -92; }
   uint32_t getPacketsSent() const { return 37; }
   uint32_t getPacketsRecvErrors() const { return 4; }
+  uint32_t getTxRepairs() const { return 0; }
+  uint16_t getLastDeviceErrors() const { return 0; }
   int getNoiseFloor() const { return -112; }
 };
 
