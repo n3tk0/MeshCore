@@ -469,6 +469,9 @@ void MyMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32
     }
   }
 #endif
+  if (packet->getPathHashCount() == 0 && app_data_len > 0 && (app_data[0] & 0x0F) == ADV_TYPE_REPEATER) {
+    noteNeighbour(id.pub_key[0], packet->_snr);
+  }
 #ifdef BACK_ADVERT
   // a repeater next to us again after a while (or the first since start-up): we are back in its range,
   // and its mailbox learns it from our advert (zero hop) and hands over what it kept for us
@@ -488,9 +491,6 @@ void MyMesh::noteRepeaterHeard() {
   _back_repeater_heard = millis() ? millis() : 1;
 }
 
-void MyMesh::logRx(mesh::Packet* packet, int len, float score) {
-  if (packet->isRouteFlood() && packet->getPathHashCount() > 0) noteRepeaterHeard();
-}
 
 bool MyMesh::sendBackAdvert() {
   if (_back_advert_at && millis() - _back_advert_at < BACK_ADVERT_AWAY_MILLIS) return false;   // at most every 10 min
@@ -1119,6 +1119,42 @@ bool MyMesh::setChannelAndSave(int idx, const ChannelDetails& ch) {
   return true;
 }
 
+void MyMesh::logRx(mesh::Packet* packet, int len, float score) {
+  if (packet->isRouteFlood() && packet->getPathHashCount() > 0) {
+    // the last hop of a flood packet is the repeater that passed it on to us
+    noteNeighbour(packet->path[(packet->getPathHashCount() - 1) * packet->getPathHashSize()], packet->_snr);
+#ifdef BACK_ADVERT
+    noteRepeaterHeard();
+#endif
+  }
+}
+
+void MyMesh::noteNeighbour(uint8_t hash, int8_t snr4) {
+  int slot = 0;
+  for (int i = 0; i < NEIGHBOURS_MAX; i++) {
+    if (_nbr[i].heard && _nbr[i].hash == hash) { slot = i; break; }
+    if (_nbr[slot].heard && (!_nbr[i].heard || _nbr[i].heard < _nbr[slot].heard)) slot = i;   // empty, else oldest
+  }
+  _nbr[slot].hash = hash;
+  _nbr[slot].snr4 = snr4;
+  _nbr[slot].heard = millis() ? millis() : 1;
+}
+
+bool MyMesh::bestNeighbour(uint8_t& hash, unsigned long max_age_ms) const {
+  int best = -1;
+  for (int i = 0; i < NEIGHBOURS_MAX; i++) {
+    if (!_nbr[i].heard || millis() - _nbr[i].heard > max_age_ms) continue;
+    if (best < 0 || _nbr[i].snr4 > _nbr[best].snr4) best = i;
+  }
+  if (best < 0) return false;
+  hash = _nbr[best].hash;
+  return true;
+}
+
+void MyMesh::forgetNeighbour(uint8_t hash) {
+  for (int i = 0; i < NEIGHBOURS_MAX; i++) if (_nbr[i].hash == hash) _nbr[i].heard = 0;
+}
+
 bool MyMesh::sendTrace(const uint8_t* hashes, uint8_t n, uint32_t& tag, uint32_t& est_timeout) {
   if (!_tx_allowed || n == 0 || n > MAX_PATH_SIZE) return false;
   getRNG()->random((uint8_t*)&tag, sizeof(tag));
@@ -1173,6 +1209,7 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   memset(advert_paths, 0, sizeof(advert_paths));
   memset(send_scope.key, 0, sizeof(send_scope.key));
   send_unscoped = false;
+  memset(_nbr, 0, sizeof(_nbr));
 #ifdef BACK_ADVERT
   _back_repeater_heard = _back_advert_at = _mail_window_until = 0;
   _back_boot_advert = BACK_BOOT_DELAY_MILLIS;   // millis() is about 0 here

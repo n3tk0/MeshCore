@@ -233,6 +233,10 @@ public:
   void expectAck(uint32_t ack, ContactInfo* contact);
   bool isClockApprox() const { return _clock_approx; }   // time taken from an advert, not the phone
   bool isTxAllowed() const { return _tx_allowed; }
+  // the strongest repeater heard directly in the last max_age_ms (its 1-byte hash); false = none
+  bool bestNeighbour(uint8_t& hash, unsigned long max_age_ms) const;
+  // a trace to it got no answer (not a repeater, or gone): the next best is asked, until it is heard again
+  void forgetNeighbour(uint8_t hash);
   void setTxAllowed(bool on) { _tx_allowed = on; }
 
 #ifdef TELEMETRY_HISTORY
@@ -347,6 +351,13 @@ private:
   void logOfflineTake();
   bool flushOfflineTakes();
   bool _tx_allowed;
+  // repeaters heard directly (their zero-hop advert, or the last hop of a flood packet), for the
+  // signal bars' trace: 1-byte hash, SNR x 4, millis heard (0 = empty slot)
+  struct Neighbour { uint8_t hash; int8_t snr4; unsigned long heard; };
+  #define NEIGHBOURS_MAX 8
+  Neighbour _nbr[NEIGHBOURS_MAX];
+  void noteNeighbour(uint8_t hash, int8_t snr4);
+  void logRx(mesh::Packet* packet, int len, float score) override;
 #ifdef BACK_ADVERT
   unsigned long _back_repeater_heard;   // millis a repeater next to us was last heard (advert or traffic), 0 = not yet
   unsigned long _back_advert_at;        // millis of the last "I'm back" advert, 0 = none yet
@@ -354,7 +365,6 @@ private:
   unsigned long _mail_window_until;     // millis: direct messages with no hop now come from a mailbox
   int _mail_count;
   void noteRepeaterHeard();
-  void logRx(mesh::Packet* packet, int len, float score) override;
   bool sendBackAdvert();
   void backAdvertLoop();
 #endif

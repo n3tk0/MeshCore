@@ -498,6 +498,7 @@ static void scenario(uint8_t lang) {
   shot("compose_menu", bg ? "Задържане: меню на клавиатурата" : "Hold: keyboard menu");
   back();
   holdBack();
+  shot("standby_signal", bg ? "Статус бар: ↑ как ни чува repeater-ът, ↓ как го чуваме (от trace)" : "Status bar: up = how the repeater hears us, down = how we hear it (from a trace)");
 
   // menus
   press();

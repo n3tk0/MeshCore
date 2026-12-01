@@ -151,6 +151,11 @@ public:
     timeout = 3000;
     return true;
   }
+  // a repeater heard directly, for the signal bars' trace (the scenario sets it)
+  bool nbr_known = false;
+  uint8_t nbr_hash = 0;
+  bool bestNeighbour(uint8_t& hash, unsigned long) const { hash = nbr_hash; return nbr_known; }
+  void forgetNeighbour(uint8_t) { nbr_known = false; }
   bool sendNodeDiscover(uint32_t& tag) {
     if (!tx_allowed) return false;
     tag = last_tag = next_tag++;
