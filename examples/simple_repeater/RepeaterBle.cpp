@@ -83,9 +83,10 @@ bool RepeaterBle::open(const char* name, const uint8_t* code, bool dfu, char* re
   }
   // the DFU service takes no code: only after `start ota`, then until the restart (a service cannot go)
   if (dfu && !_dfu) {
-    if (isConnected()) Bluefruit.disconnect(_conn);   // its services change
     rble_dfu.begin();
     _dfu = true;
+    // its services change: whoever is connected goes, after this reply has reached them
+    if (isConnected()) _kick_at = millis() + 500;
   }
   hexOut(_code, code, RBLE_CODE_LEN / 2);
   _tries = 0;
@@ -94,6 +95,7 @@ bool RepeaterBle::open(const char* name, const uint8_t* code, bool dfu, char* re
   _last = millis();
   _open = true;
   if (!isConnected()) advertise();
+  else Bluefruit.Advertising.restartOnDisconnect(true);   // after a close(): advertise again once they go
 
   uint8_t mac[6];
   memset(mac, 0, sizeof(mac));
@@ -108,6 +110,7 @@ void RepeaterBle::close() {
   if (!_started) return;
   _open = false;
   _authed = false;
+  _last = millis();   // the 60 s grace for a client still connected runs from now
   memset(_code, 0, sizeof(_code));
   Bluefruit.Advertising.restartOnDisconnect(false);
   Bluefruit.Advertising.stop();
@@ -122,7 +125,6 @@ void RepeaterBle::onConnect(uint16_t conn) {
   _gen++;
   _part_len = 0;
   _part_bad = false;
-  _activity = true;
   // the most the phone takes, for 244-byte pieces
   BLEConnection* c = Bluefruit.Connection(conn);
   if (c) c->requestMtuExchange(247);
@@ -138,7 +140,6 @@ void RepeaterBle::onDisconnect(uint16_t conn) {
 void RepeaterBle::onWrite(uint16_t conn, const uint8_t* data, uint16_t len) {
   (void)conn;
   if (len == 0) return;
-  _activity = true;
   bool more = (data[0] & RBLE_MORE) != 0;
   // the first byte of each piece repeats the frame type; only the first piece's is kept
   const uint8_t* body = _part_len == 0 ? data : &data[1];
@@ -158,6 +159,7 @@ void RepeaterBle::onWrite(uint16_t conn, const uint8_t* data, uint16_t len) {
       f.data[0] &= ~RBLE_MORE;
       f.len = _part_len;
       f.gen = _gen;
+      __DMB();   // the frame is written before the main loop can see it
       _head = next;
     }
   }
@@ -181,7 +183,7 @@ void RepeaterBle::send(uint8_t type, uint8_t status, const uint8_t* data, size_t
     if (first) buf[at++] = status;
     size_t take = len - sent;
     if (take > piece - at) take = piece - at;
-    memcpy(&buf[at], &data[sent], take);
+    if (take > 0) memcpy(&buf[at], &data[sent], take);
     sent += take;
     buf[0] = type | (sent < len ? RBLE_MORE : 0);
     if (!rble_tx.notify(c, buf, at + take)) return;   // gone, or notifications not on
@@ -189,7 +191,7 @@ void RepeaterBle::send(uint8_t type, uint8_t status, const uint8_t* data, size_t
   } while (sent < len);
 }
 
-void RepeaterBle::run(RepeaterBleHandler& handler, const uint8_t* frame, size_t len) {
+void RepeaterBle::run(RepeaterBleHandler& handler, const uint8_t* frame, size_t len, uint8_t gen) {
   uint8_t type = frame[0];
   const uint8_t* body = &frame[1];
   size_t n = len - 1;
@@ -197,7 +199,8 @@ void RepeaterBle::run(RepeaterBleHandler& handler, const uint8_t* frame, size_t 
   if (type == RBLE_FRAME_AUTH) {
     if (n == RBLE_CODE_LEN && _code[0] && memcmp(body, _code, RBLE_CODE_LEN) == 0) {
       _authed = true;
-      _auth_gen = _gen;
+      _auth_gen = gen;   // the link the frame came on, not one that may have replaced it since
+      _last = millis();
       _tries = 0;
       send(RBLE_FRAME_AUTH, RBLE_OK, handler.blePublicKey(), 32);
     } else {
@@ -206,10 +209,11 @@ void RepeaterBle::run(RepeaterBleHandler& handler, const uint8_t* frame, size_t 
     }
     return;
   }
-  if (!_authed || _auth_gen != _gen) {
+  if (!_authed || _auth_gen != gen) {
     send(type, RBLE_DENIED, NULL, 0);
     return;
   }
+  _last = millis();   // only an admin's frames keep the window open
   if (type == RBLE_FRAME_CLI) {
     char command[RBLE_MAX_FRAME];
     if (n >= sizeof(command)) n = sizeof(command) - 1;
@@ -237,18 +241,23 @@ void RepeaterBle::run(RepeaterBleHandler& handler, const uint8_t* frame, size_t 
 
 void RepeaterBle::loop(RepeaterBleHandler& handler) {
   if (!_started) return;
-  if (_activity) {
-    _activity = false;
-    _last = millis();
-  }
   while (_tail != _head) {
+    __DMB();
     Frame& f = _queue[_tail];
-    if (f.gen == _gen && _open && f.len > 0) run(handler, f.data, f.len);
+    if (f.gen == _gen && _open && f.len > 0) run(handler, f.data, f.len, f.gen);
+    __DMB();   // done with the slot before the Bluetooth task may reuse it
     _tail = (_tail + 1) % RBLE_QUEUE;
+  }
+  if (_kick_at && (long)(millis() - _kick_at) >= 0) {
+    _kick_at = 0;
+    if (isConnected()) Bluefruit.disconnect(_conn);
   }
   if (_open && (unsigned long)(millis() - _last) >= RBLE_WINDOW_MS) close();   // nothing for 10 min
   if (!_open && isConnected()) {   // e.g. a DFU client still connected after close(): not for long
-    if ((unsigned long)(millis() - _last) >= 60000UL) Bluefruit.disconnect(_conn);
+    if ((unsigned long)(millis() - _last) >= 60000UL) {
+      Bluefruit.disconnect(_conn);
+      _last = millis();   // once a minute, not on every loop until it is gone
+    }
   }
 }
 

@@ -181,7 +181,8 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   void otaLoop();
 #endif
 #ifdef WITH_REPEATER_BLE
-  ClientInfo ble_client;                // the app over Bluetooth: an admin with no LoRa identity
+  ClientInfo ble_client;                // the app over Bluetooth: as the admin who sent `start ble`
+  const ClientInfo* cli_sender = NULL;  // the admin whose console command runs now (NULL: serial / Bluetooth)
 #endif
 #ifdef WITH_PACKET_FILTER
   PacketFilter filter;

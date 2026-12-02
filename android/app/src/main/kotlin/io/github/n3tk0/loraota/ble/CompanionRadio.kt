@@ -123,7 +123,7 @@ class CompanionRadio(private val link: CompanionLink) {
         bleRoute?.takeIf { it.alive && it.publicKey.contentEquals(contact.publicKey) }
 
     // replies that came over Bluetooth, under the tag [sendRequest] made up for them (null: none came)
-    private val bleReplies = java.util.concurrent.ConcurrentHashMap<Int, java.util.Optional<ByteArray>>()
+    private val bleReplies = java.util.Collections.synchronizedMap(LinkedHashMap<Int, java.util.Optional<ByteArray>>())
     private val bleTag = java.util.concurrent.atomic.AtomicInteger(0)
 
     // frames that came while waiting for something else (a late response, a push)
@@ -274,8 +274,12 @@ class CompanionRadio(private val link: CompanionLink) {
                 return tag
             }
             val r = if (isOta) b.ota(data) else b.request(data)
-            bleReplies[tag] = java.util.Optional.ofNullable(r)
-            while (bleReplies.size > 16) bleReplies.keys.firstOrNull()?.let { bleReplies.remove(it) }
+            synchronized(bleReplies) {
+                bleReplies[tag] = java.util.Optional.ofNullable(r)
+                // the oldest first: replies nobody waited for
+                val it = bleReplies.keys.iterator()
+                while (bleReplies.size > 16 && it.hasNext()) { it.next(); it.remove() }
+            }
             return tag
         }
         val f = command(byteArrayOf(CMD_SEND_BINARY_REQ.toByte()) + contact.publicKey + data, 5000, RESP_SENT)

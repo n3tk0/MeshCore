@@ -34,7 +34,7 @@
 #define RBLE_CODE_LEN     16                      // hex chars
 #define RBLE_MAX_FRAME    300                     // one whole frame, reassembled
 #define RBLE_QUEUE        12                      // whole frames waiting for the main loop (an OTA window is 8)
-#define RBLE_WINDOW_MS    (10 * 60 * 1000UL)      // closes this long after the last frame / the opening
+#define RBLE_WINDOW_MS    (10 * 60 * 1000UL)      // closes this long after the last admin frame / the opening
 #define RBLE_MAX_TRIES    5                       // wrong codes before the window closes
 
 // The 128-bit service and characteristics (the app has the same)
@@ -83,7 +83,7 @@ private:
   bool _part_bad = false;
   volatile uint8_t _gen = 0;               // +1 on each connect / disconnect: frames of an old link are dropped
   volatile uint16_t _conn = 0xFFFF;
-  volatile bool _activity = false;
+  unsigned long _kick_at = 0;              // disconnect then (the DFU service was just added)
 
   bool _started = false;
   bool _dfu = false;
@@ -98,7 +98,7 @@ private:
   bool start(const char* name);
   void advertise();
   void send(uint8_t type, uint8_t status, const uint8_t* data, size_t len);
-  void run(RepeaterBleHandler& handler, const uint8_t* frame, size_t len);
+  void run(RepeaterBleHandler& handler, const uint8_t* frame, size_t len, uint8_t gen);
 };
 
 extern RepeaterBle repeater_ble;

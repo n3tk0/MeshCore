@@ -97,8 +97,16 @@ class OtaSession(
     private suspend fun start(begin: ByteArray): OtaProtocol.Status {
         phase(Phase.START, 0)
         log("BEGIN")
-        val r = request(begin, 20_000, 2)
+        var r = request(begin, 20_000, 2)
         if (r != null && r.status != 0) throw OtaFailed(OtaProtocol.statusRes(r.status))
+        // a paused update that went over Bluetooth has pieces too big for LoRa: drop it, start this one anew
+        val c = r?.let { OtaProtocol.beginChunk(it) }
+        if (c != null && c != CHUNK) {
+            log("the paused update has $c B pieces (Bluetooth): starting again")
+            request(OtaProtocol.abort(), 20_000, 2)
+            r = request(begin, 20_000, 2)
+            if (r != null && r.status != 0) throw OtaFailed(OtaProtocol.statusRes(r.status))
+        }
         begun = true
         // no reply may only mean the reply was lost, or the repeater is still on the side channel
         phase(Phase.SWITCH, 0)
@@ -292,10 +300,9 @@ private suspend fun OtaSession.runBleImpl(
     log: (String) -> Unit, phase: (Phase, Long) -> Unit, progress: (Int, Int) -> Unit,
     setBegun: (Boolean) -> Unit, infoAfter: suspend () -> OtaProtocol.Info,
 ): OtaProtocol.Info {
-    val chunk = io.github.n3tk0.loraota.ble.RepeaterBleLink.OTA_CHUNK
+    val asked = io.github.n3tk0.loraota.ble.RepeaterBleLink.OTA_CHUNK
     val oldSha = io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(old)
     val newSha = io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(new)
-    val total = (patch.size + chunk - 1) / chunk
     suspend fun req(d: ByteArray, timeoutMs: Long = 8_000): OtaProtocol.Reply? =
         b.ota(d, timeoutMs)?.let { OtaProtocol.parse(it) }?.takeIf { it.op == (d[1].toInt() and 0xff) }
     suspend fun status(): OtaProtocol.Status? {
@@ -309,11 +316,15 @@ private suspend fun OtaSession.runBleImpl(
     }
 
     phase(Phase.START, 0)
-    log("BEGIN over Bluetooth, ${patch.size} B in $total pieces")
+    log("BEGIN over Bluetooth, ${patch.size} B")
     // the repeater hashes its image first: seconds
-    val r = req(OtaProtocol.begin(patch.size, new.size, newSha, oldSha, chunk, null, 60, inPlace), 30_000)
+    val r = req(OtaProtocol.begin(patch.size, new.size, newSha, oldSha, asked, null, 60, inPlace), 30_000)
         ?: throw OtaFailed(R.string.err_no_answer)
     if (r.status != 0) throw OtaFailed(OtaProtocol.statusRes(r.status))
+    // an update paused over LoRa goes on with its own (smaller) pieces: the repeater says which
+    val chunk = OtaProtocol.beginChunk(r)?.takeIf { it in 16..asked } ?: asked
+    val total = (patch.size + chunk - 1) / chunk
+    if (chunk != asked) log("going on with $chunk B pieces")
     setBegun(true)
     var st = status() ?: throw OtaFailed(R.string.err_lost, resumable = true)
     if (st.state != OtaProtocol.STATE_RECEIVING) throw OtaFailed(R.string.err_not_started)
@@ -359,7 +370,9 @@ private suspend fun OtaSession.runBleImpl(
     b.close()
     kotlinx.coroutines.delay(30_000)
     val i = infoAfter()
-    if (i.state == OtaProtocol.STATE_PAUSED) throw OtaFailed(R.string.err_end_lost, resumable = true)
+    // the END never got there: paused, or still waiting for it (its 60 s timeout not over yet)
+    if (i.state == OtaProtocol.STATE_PAUSED || i.state == OtaProtocol.STATE_RECEIVING)
+        throw OtaFailed(R.string.err_end_lost, resumable = true)
     val padded = i.imageSize in 1 until new.size && new.size - i.imageSize < 256 &&
         io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(new.copyOf(i.imageSize)).contentEquals(i.imageSha)
     if (!i.imageSha.contentEquals(newSha) && !padded) throw OtaFailed(R.string.err_old_still_runs, listOf(i.ident))

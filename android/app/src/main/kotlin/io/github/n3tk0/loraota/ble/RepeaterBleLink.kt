@@ -125,14 +125,15 @@ class RepeaterBleLink(private val context: Context, val address: String, val pub
             ?: throw RepeaterBleFailed("Bluetooth")
         link.onDisconnect = null
         if (!link.connect(adapter.getRemoteDevice(address))) throw RepeaterBleFailed(link.lastError.ifEmpty { "connect" })
-        val r = exchange(RepeaterBleFrames.AUTH, code.toByteArray(), 5_000)
-        if (r == null || r.status != RepeaterBleFrames.OK) {
+        // connected but not in yet: any way out of here (refused, wrong repeater, a Stop) closes the link, or the
+        // repeater stays connected to us and does not advertise for a retry
+        try {
+            val r = exchange(RepeaterBleFrames.AUTH, code.toByteArray(), 5_000)
+            if (r == null || r.status != RepeaterBleFrames.OK) throw RepeaterBleFailed(if (r == null) "no answer" else "code refused")
+            if (r.data.size < 32 || !r.data.copyOf(32).contentEquals(publicKey)) throw RepeaterBleFailed("another repeater")
+        } catch (e: Throwable) {
             close()
-            throw RepeaterBleFailed(if (r == null) "no answer" else "code refused")
-        }
-        if (r.data.size < 32 || !r.data.copyOf(32).contentEquals(publicKey)) {
-            close()
-            throw RepeaterBleFailed("another repeater")
+            throw e
         }
         authed = true
         link.onDisconnect = {
@@ -200,9 +201,12 @@ class RepeaterBleLink(private val context: Context, val address: String, val pub
         }
     }
 
+    /** Closes the link; an open one counts as lost (onLost), so whoever routes requests here stops doing so. */
     fun close() {
+        val was = authed
         authed = false
         link.onDisconnect = null
         link.close()
+        if (was) onLost?.invoke()
     }
 }

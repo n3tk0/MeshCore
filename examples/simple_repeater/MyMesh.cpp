@@ -1183,7 +1183,13 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
       if (is_retry) {
         *reply = 0;
       } else {
+#ifdef WITH_REPEATER_BLE
+        cli_sender = client;   // `start ble` hands this admin's key to the Bluetooth link (OTA owner)
+#endif
         handleCommand(sender_timestamp, command, reply);
+#ifdef WITH_REPEATER_BLE
+        cli_sender = NULL;
+#endif
       }
       int text_len = strlen(reply);
       if (text_len > 0) {
@@ -1908,6 +1914,10 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     // a new one-time code each time, in the reply only (encrypted to the admin over LoRa)
     uint8_t code[RBLE_CODE_LEN / 2];
     getRNG()->random(code, sizeof(code));
+    // the update over Bluetooth belongs to the admin who opened it, so one paused over LoRa goes on
+    // over Bluetooth and back (the serial console has no key: a tag of its own)
+    if (cli_sender) memcpy(ble_client.id.pub_key, cli_sender->id.pub_key, PUB_KEY_SIZE);
+    else memset(ble_client.id.pub_key, 0xB1, PUB_KEY_SIZE);
     repeater_ble.open(board.otaName(), code, command[6] == 'o', reply);
     memset(code, 0, sizeof(code));
   } else if (strcmp(command, "stop ble") == 0) {
@@ -1924,7 +1934,9 @@ void MyMesh::bleCli(char* command, char* reply) {
 #ifdef WITH_LORA_OTA
   confirmOta();   // an admin reaches the console: the new firmware works
 #endif
+  cli_sender = &ble_client;   // a `start ble` from here keeps the owner key it has
   handleCommand(0, command, reply);   // no sender time, as on the serial console
+  cli_sender = NULL;
 }
 
 int MyMesh::bleRequest(const uint8_t* req, size_t len, uint8_t* out, size_t max) {
@@ -2748,6 +2760,9 @@ void MyMesh::applyPowerStage(uint8_t old_stage) {
 #endif
 #if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
     qspi.off();
+#endif
+#ifdef WITH_REPEATER_BLE
+    repeater_ble.close();   // its loop stops running in this step: no Bluetooth left on
 #endif
     radio_driver.powerOff();
     psave_radio_off = true;

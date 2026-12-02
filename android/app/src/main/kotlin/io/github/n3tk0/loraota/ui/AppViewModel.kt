@@ -2095,6 +2095,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         // nRF52: `start ota` over LoRa, then the repeater shows up over Bluetooth as <BOARD>_OTA
         var devices = emptyList<io.github.n3tk0.loraota.flash.DfuDevice>()
+        // the repeater takes one Bluetooth connection: ours would keep the DFU client out
+        closeBle(sayStop = false)
         try {
             for (attempt in 1..2) {
                 working = str(R.string.working_start_ota)
@@ -2181,7 +2183,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val address = p.address ?: return
         val zip = java.io.File(ctx.cacheDir, "flash.zip")
         withContext(Dispatchers.IO) { zip.writeBytes(p.image.data) }
-        val isConnectedCompanion = flashTarget == FlashTarget.COMPANION && flashCompanionDevice != null
+        // the connected companion itself (bond kept), not a device picked from 'Find devices in DFU'
+        val isConnectedCompanion = flashTarget == FlashTarget.COMPANION && flashCompanionDevice != null &&
+            address.equals(flashCompanionDevice?.address, ignoreCase = true)
         if (isConnectedCompanion) {
             // the DFU library needs the device to itself
             flashingCompanion = true
@@ -4903,6 +4907,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        closeBle(sayStop = false)
         scanJob?.cancel()
         reconnectJob?.cancel()
         updateCheckJob?.cancel()
