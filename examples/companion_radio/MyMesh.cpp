@@ -1231,7 +1231,11 @@ bool MyMesh::powerEconomy() const {
 }
 
 bool MyMesh::deepSleepDue() const {
+#ifdef UI_DEEP_SLEEP_MENU
   return !_deep_sleep && idleFor(_last_activity, PS2_HOURS[_prefs.ui_ps2 % 4]);
+#else
+  return false;   // no menu to turn it off (companion-new/orig/tiny): never deep sleep on its own
+#endif
 }
 
 void MyMesh::setDeepSleep(bool on) {
