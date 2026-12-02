@@ -4110,7 +4110,8 @@ bool StandbyScreen::handleInput(char c) {
     return true;
   }
   if (c == KEY_CONTEXT_MENU) { quick_menu->reset(); _task->push(quick_menu); return true; }
-  // joystick shortcuts: up = the newest message, down = contacts, left = Network, right = quick menu
+  // joystick shortcuts: up = the newest message, down = contacts (the quick menu is hold on the joystick press, as with the
+  // other inputs; the Network menu is in the main menu)
   // (Back walks up through the main menu, as after Enter)
   if (c == KEY_UP) {
     UIMsgEntry* m = _task->historyAt(0);
@@ -4130,14 +4131,8 @@ bool StandbyScreen::handleInput(char c) {
     _task->push(contacts_screen);
     return true;
   }
-  if (c == KEY_LEFT) {
-    main_menu->reset();
-    _task->push(main_menu);
-    network_menu->reset();
-    _task->push(network_menu);
-    return true;
-  }
-  if (c == KEY_RIGHT) { quick_menu->reset(); _task->push(quick_menu); return true; }
+  // left / right browse the status cards, as turning does
+  if (c == KEY_LEFT || c == KEY_RIGHT) return handleInput(c == KEY_RIGHT ? KEY_NEXT : KEY_PREV);
   return false;   // Back: UITask turns the screen off
 }
 
@@ -5895,7 +5890,7 @@ void UITask::loop() {
       if (ev_main == BUTTON_EVENT_CLICK) k = KEY_ENTER;
       else if (ev_main == BUTTON_EVENT_LONG_PRESS) k = KEY_CONTEXT_MENU;
 #ifdef UI_JOY4
-      // four ways: the screens take KEY_UP/DOWN/LEFT/RIGHT (standby shortcuts, values in Settings lists, the
+      // four ways: the screens take KEY_UP/DOWN/LEFT/RIGHT (standby: up newest message, down contacts, left/right cards, values in Settings lists, the
       // keyboard grid, pages of a long message); what a screen does not use falls back to Prev / Next / Back / Enter
       else if (ev_u == BUTTON_EVENT_CLICK) k = KEY_UP;
       else if (ev_d == BUTTON_EVENT_CLICK) k = KEY_DOWN;
