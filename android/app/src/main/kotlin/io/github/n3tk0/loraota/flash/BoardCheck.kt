@@ -46,7 +46,10 @@ object BoardCheck {
     fun matches(env: String, device: String): Boolean? {
         val d = words(device)
         if (d.isEmpty() || env.isEmpty()) return null
-        val e = env.lowercase().replace(Regex("[^a-z0-9]"), "")
+        // a "1W" the device does not name is left out here (checked below): glued on, "L1-1W" would read "l11w"
+        // and hide the device's model number L1
+        val dropped = if (variantOf(device) == null) setOf("1w") else emptySet()
+        val e = env.lowercase().split(Regex("[^a-z0-9]+")).filter { it !in dropped }.joinToString("")
         // a model number must be there (M1 is not M6), and at least half the words ("RAK WisMesh Tag" is not RAK_4631)
         if (d.any { w -> w.any(Char::isDigit) && !has(e, w) }) return false
         if (d.count { has(e, it) } * 2 < d.size) return false
