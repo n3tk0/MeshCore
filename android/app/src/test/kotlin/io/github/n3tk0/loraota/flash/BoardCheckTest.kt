@@ -33,6 +33,9 @@ class BoardCheckTest {
         assertNull(BoardCheck.fitsDfuName("Xiao_nrf52_repeater", "ABCD_DFU"))
         // the app's own DFU name: as before
         assertEquals(true, BoardCheck.fitsDfuName("Xiao_nrf52_repeater", "XIAO_NRF52_OTA"))
+        assertEquals(true, BoardCheck.fitsDfuName("ikoka_stick_nrf_repeater", "XIAO_NRF52_OTA"))
+        // L1 variants from the firmware's own name: not ruled out, only not confirmed
+        assertNull(BoardCheck.fitsDfuName("WioTrackerL1-1W_repeater", "WioTrackerL1_OTA"))
     }
 
     @Test

@@ -98,6 +98,8 @@ object BoardCheck {
             val e = env.lowercase()
             return prefixes.any { e.startsWith(it) }
         }
+        // the Ikoka boards (a XIAO inside) advertise the XIAO's name from their firmware too
+        if (name.uppercase().startsWith("XIAO_NRF52") && env.lowercase().startsWith("ikoka_")) return true
         return matches(env, name)
     }
 

@@ -2089,16 +2089,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * For a device picked on the Bluetooth DFU screen: DFU .zip files of the chosen role, for its board when its
-     * name tells it (the newest first, as listed), else every board of that role.
+     * For a device picked on the Bluetooth DFU screen: DFU .zip files of the chosen role, sorted, none hidden (a
+     * name may not tell every board it can be: L1 1W / E-Ink, Ikoka with the XIAO's name). First the build last
+     * written there, then its board, then the ones its name cannot tell, then the rest; newest first in each.
      */
     private fun dfuCandidates(d: io.github.n3tk0.loraota.flash.DfuDevice): List<FirmwareFile> {
-        val all = (if (flashUpstream) upstream else allFirmware).filter {
+        val remembered = flashedEnv(d.address)
+        return (if (flashUpstream) upstream else allFirmware).filter {
             it.hasDfu && it.dfuIsZip && BoardCheck.role(it.env) == dfuRole &&
                 (dfuRole != Role.COMPANION || BoardCheck.fitsCompanion(it.env))
+        }.sortedBy {
+            when {
+                it.env == remembered -> 0
+                else -> when (BoardCheck.fitsDfuName(it.env, d.name)) { true -> 1; null -> 2; false -> 3 }
+            }
         }
-        val fit = all.filter { BoardCheck.fitsDfuName(it.env, d.name) == true }
-        return fit.ifEmpty { all.filter { BoardCheck.fitsDfuName(it.env, d.name) != false } }
     }
 
     /** The Bluetooth DFU screen (⋮ menu): devices waiting in DFU mode near by, the strongest first. */
