@@ -138,7 +138,8 @@ object BleDfu {
     /**
      * Flashes the DFU .zip: the device's application jumps to its bootloader (legacy buttonless DFU, the
      * Adafruit BLEDfu service), then the image goes over. [progress] gets 0..100, [log] the library's steps.
-     * [bonded]: a companion (PIN bond kept); a repeater is never bonded.
+     * [bonded]: a companion (PIN bond kept); a repeater is never bonded. After a GATT error the one retry is always
+     * the repeater way (no receipts; the bond, if any, is kept), so a companion works whichever way its bootloader comes back.
      */
     suspend fun flash(ctx: Context, address: String, name: String, zip: File, bonded: Boolean, log: (String) -> Unit,
               progress: (Int) -> Unit) {
@@ -150,20 +151,23 @@ object BleDfu {
             // the cache is cleared by now. Retry on the address the library last used: the bootloader may
             // have come up on the address + 1
             val again = e.address.ifEmpty { address }
-            log("[app] ${e.message}: retrying once with fresh services on $again")
+            // a bonded companion (stock firmware: WisMesh Tag, Wio Tracker L1 left half-written) goes again the
+            // way repeaters do: no receipts, its bootloader looked for on the address + 1 as well; the bond is kept
+            log("[app] ${e.message}: retrying once with fresh services on $again" +
+                if (bonded) ", the repeater way (no receipts, bootloader also on + 1)" else "")
             progress(0)
             delay(2000)
             // scan around the original address (the device itself or its bootloader on + 1), not around
             // [again]: when that is already + 1 its own + 1 would be a different device
             val target = awaitAdvertising(ctx, address, 4_000, log, fallback = again)
-            flashOnce(ctx, target, name, zip, bonded, log, progress)
+            flashOnce(ctx, target, name, zip, bonded, log, progress, retry = true)
         }
     }
 
     private class GattFailed(msg: String, val address: String) : FlashFailed(msg)
 
     private suspend fun flashOnce(ctx: Context, address: String, name: String, zip: File, bonded: Boolean,
-                                  log: (String) -> Unit, progress: (Int) -> Unit) {
+                                  log: (String) -> Unit, progress: (Int) -> Unit, retry: Boolean = false) {
         // the forced scan for the bootloader's address + 1 needs Location on Android 7-11 as well
         if (scanNeedsLocationPermission(ctx)) throw FlashFailed(Lang.wrap(ctx).getString(R.string.msg_no_location_permission))
         if (scanNeedsLocation(ctx)) throw FlashFailed(Lang.wrap(ctx).getString(R.string.msg_location_off))
@@ -194,9 +198,9 @@ object BleDfu {
                 // app's peer data. Scan for both, then the same address as before
                 .setForceScanningForNewAddressInLegacyDfu(true)
                 .setScanTimeout(10_000)   // the bootloader starts its SoftDevice first
-            if (bonded) {
-                starter.setKeepBond(true)   // the companion's PIN bond stays
-                    .setPacketsReceiptNotificationsEnabled(true)
+            if (bonded) starter.setKeepBond(true)   // the companion's PIN bond stays, also on the retry
+            if (bonded && !retry) {
+                starter.setPacketsReceiptNotificationsEnabled(true)
                     .setPacketsReceiptNotificationsValue(8)
             }
             // a repeater (never bonded): no receipts, no kept bond, as the nRF Device Firmware Update app
