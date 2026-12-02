@@ -2111,9 +2111,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (dev != null) {
                 if (!img.isZip) throw Exception(str(R.string.err_flash_need_zip))
                 if (env != null && !BoardCheck.fitsCompanion(env)) warnings.add(str(R.string.warn_not_companion, env))
-                if (env != null && BoardCheck.matches(env, companionModel) == false) {
-                    warnings.add(str(R.string.warn_board, companionModel, env))
-                }
+                boardWarning(env, companionModel)?.let { warnings.add(it) }
                 autoBackup(DeviceKind.COMPANION)?.let { warnings.add(it) }
                 working = str(R.string.working_bootloader)
                 val stock = isStockBootloader { companion.cli(it) }
@@ -2134,7 +2132,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val devices = BleDfu.scan(ctx, 12_000)
             val d = devices.firstOrNull() ?: throw Exception(str(R.string.err_no_dfu))
             if (devices.size > 1) warnings.add(str(R.string.warn_many_dfu, devices.size, d.name))
-            if (env != null && BoardCheck.matches(env, d.name) == false) warnings.add(str(R.string.warn_board, d.name, env))
+            boardWarning(env, d.name)?.let { warnings.add(it) }
             flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name)
             return@work
         }
@@ -2186,7 +2184,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             throw Exception(str(R.string.err_no_dfu))
         }
         if (devices.size > 1) warnings.add(str(R.string.warn_many_dfu, devices.size, d.name))
-        if (env != null && BoardCheck.matches(env, d.name) == false) warnings.add(str(R.string.warn_board, d.name, env))
+        boardWarning(env, d.name, variantKnown = env == running)?.let { warnings.add(it) }
         flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name, stockBootloader = stock)
     }
 
@@ -2233,9 +2231,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val warnings = ArrayList<String>()
         val env = img.env
         if (env == null) warnings.add(str(R.string.warn_board_unknown))
-        else if (BoardCheck.matches(env, d.name) == false) warnings.add(str(R.string.warn_board, d.name, env))
+        else boardWarning(env, d.name)?.let { warnings.add(it) }
         if (d.name == "AdaDFU") warnings.add(str(R.string.warn_dfu_waiting))
         flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name, fromLora = false)
+    }
+
+    /**
+     * A clear mismatch, or a variant build (E-Ink, 1W) that the device's name cannot confirm.
+     * [variantKnown]: the board already runs this very env, so its variant is not in doubt.
+     */
+    private fun boardWarning(env: String?, device: String, variantKnown: Boolean = false): String? {
+        if (env == null || device.isBlank()) return null
+        return when (BoardCheck.matches(env, device)) {
+            false -> str(R.string.warn_board, device, env)
+            null -> if (!variantKnown && BoardCheck.variantOf(env) != null) str(R.string.warn_board_variant, device, env) else null
+            true -> null
+        }
     }
 
     /** 'Cancel' on the dialog: an nRF52 repeater already advertises its DFU mode, a restart ends that. */

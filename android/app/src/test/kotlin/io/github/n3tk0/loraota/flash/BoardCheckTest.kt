@@ -44,4 +44,21 @@ class BoardCheckTest {
         assertFalse(BoardCheck.fitsCompanion("Heltec_v3_companion_radio_wifi"))
         assertFalse(BoardCheck.fitsCompanion("Xiao_nrf52_repeater"))
     }
+
+    @Test
+    fun aVariantTheDeviceDoesNotNameIsOnlyAMaybe() {
+        // L1, L1 1W and L1 E-Ink companions all say "Seeed Wio Tracker L1"
+        assertNull(BoardCheck.matches("WioTrackerL1Eink_companion_radio_ble", "Seeed Wio Tracker L1"))
+        assertNull(BoardCheck.matches("WioTrackerL1-1W_companion_radio_ble", "Seeed Wio Tracker L1"))
+        assertEquals(true, BoardCheck.matches("WioTrackerL1_companion_radio_ble", "Seeed Wio Tracker L1"))
+        assertEquals(true, BoardCheck.matches("LilyGo_TBeam_1W_companion_radio_ble", "LilyGo T-Beam 1W"))
+        // the exact build when the device does name its variant, and the L1's Bluetooth DFU name
+        assertEquals(true, BoardCheck.matches("WioTrackerL1-1W_companion_radio_ble", "Seeed Wio Tracker L1 1W"))
+        assertEquals(true, BoardCheck.matches("WioTrackerL1_companion_radio_ble", "WioTrackerL1_OTA"))
+        assertNull(BoardCheck.matches("WioTrackerL1Eink_companion_radio_ble", "WioTrackerL1_OTA"))
+        assertNull(BoardCheck.matches("WioTrackerL1-1W_companion_radio_ble", "WioTrackerL1_OTA"))
+        assertEquals(false, BoardCheck.matches("WioTrackerL1_companion_radio_ble", "RAK WisMesh Tag"))
+        assertEquals("eink", BoardCheck.variantOf("WioTrackerL1Eink_companion_radio_ble"))
+        assertNull(BoardCheck.variantOf("RAK_4631_repeater"))
+    }
 }
