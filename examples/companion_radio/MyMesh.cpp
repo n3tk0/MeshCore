@@ -1189,7 +1189,7 @@ bool MyMesh::signalReading(int8_t& out4, int8_t& in4) const {
 
 bool MyMesh::signalShown() const {
 #ifdef DISPLAY_CLASS   // only devices with a screen show (and measure) it
-  return SIG_MINUTES[_prefs.ui_sig % 4] != 0 && _tx_allowed;
+  return _has_screen && SIG_MINUTES[_prefs.ui_sig % 4] != 0 && _tx_allowed;
 #else
   return false;
 #endif

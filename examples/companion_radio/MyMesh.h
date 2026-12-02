@@ -243,8 +243,10 @@ public:
   // brings the SNR it heard us with (out) and the SNR we heard its answer with (in), x 4.
   // true = a reading younger than 30 min; false = none or too old (the bars show empty)
   bool signalReading(int8_t& out4, int8_t& in4) const override;
-  // the bars are shown: the setting is on and transmit is allowed
+  // the bars are shown: a screen is present, the setting is on and transmit is allowed
   bool signalShown() const override;
+  // set from main.cpp with the result of display.begin(): false for headless builds and when the screen is not found
+  void setHasScreen(bool on) { _has_screen = on; }
 
   // ---- power save (every companion UI). Activity = a button (the UI calls noteUserActivity()),
   // a connected app, or external power. Step 1 (ui_ps1: 1/2/4 h/off) stops the signal trace;
@@ -373,6 +375,7 @@ private:
   // signal bars' trace: 1-byte hash, SNR x 4, millis heard (0 = empty slot)
   // signal trace state (see signalReading())
   int8_t _sig_out4, _sig_in4;
+  bool _has_screen = false;
   bool _sig_known, _sig_waiting;
   unsigned long _sig_at, _sig_sent_at, _sig_deadline;
   uint32_t _sig_tag;

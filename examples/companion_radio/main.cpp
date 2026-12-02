@@ -170,6 +170,7 @@ void setup() {
     disp->drawTextCentered(disp->width() / 2, 28, "Loading...");
     disp->endFrame();
   }
+  the_mesh.setHasScreen(disp != NULL);   // headless builds and an undetected screen: no signal bars, no traces
 #endif
 
   if (!radio_init()) { halt("Radio init failed"); }
