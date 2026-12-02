@@ -112,7 +112,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-enum class Step { COMPANION, REPEATER, UPDATE, FLASH, BACKUP, HEALTH, QUEUE, SETTINGS, CLI, SWEEP, NEARBY, OFFLINE }
+enum class Step { COMPANION, REPEATER, UPDATE, FLASH, BACKUP, HEALTH, QUEUE, SETTINGS, CLI, SWEEP, NEARBY, OFFLINE, DFU }
 
 /** Bottom navigation tabs inside a logged-in repeater (Step.UPDATE). */
 enum class RepeaterTab { OVERVIEW, HEALTH, FIRMWARE, TOOLS }
@@ -381,6 +381,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     private val retryPrefs get() = ctx.getSharedPreferences("flash_retry", Context.MODE_PRIVATE)
+    /** Bluetooth address -> the build env last written there: picks it again on the DFU screen. */
+    private val flashedPrefs get() = ctx.getSharedPreferences("flashed_envs", Context.MODE_PRIVATE)
+
+    private fun rememberFlashed(address: String, env: String) {
+        runCatching { flashedPrefs.edit().putString(address.uppercase(), env).apply() }
+    }
+
+    /** What was written to [address], or to the app / bootloader address next to it (the bootloader is on + 1). */
+    private fun flashedEnv(address: String): String? {
+        val a = address.uppercase()
+        if (a.length != 17) return null
+        val last = a.substring(15).toIntOrNull(16) ?: return null
+        val prefs = runCatching { flashedPrefs }.getOrNull() ?: return null
+        for (d in listOf(0, -1, 1)) {
+            val key = a.substring(0, 15) + "%02X".format(java.util.Locale.US, (last + d) and 0xFF)
+            prefs.getString(key, null)?.let { return it }
+        }
+        return null
+    }
     private val retryFile get() = java.io.File(ctx.filesDir, "flash_retry.img")
 
     private fun keepRetry(p: FlashPlan?) {
@@ -423,6 +442,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The card on the start screen: opens the flash screen with that image, its 'Try again' goes to the device. */
     fun openRetryFlash() {
         val p = flashRetry ?: return
+        dfuTarget = null
         flashReturn = step
         flashStandalone = true
         flashTarget = FlashTarget.COMPANION
@@ -436,6 +456,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Devices found waiting in Bluetooth DFU mode ('Find devices in DFU'), the strongest first. */
     val dfuDevices = mutableStateListOf<io.github.n3tk0.loraota.flash.DfuDevice>()
     var dfuScanned by mutableStateOf(false)
+    /** The device picked on the Bluetooth DFU screen (⋮ menu): the flash screen then writes there, no LoRa, no scan. */
+    var dfuTarget by mutableStateOf<io.github.n3tk0.loraota.flash.DfuDevice?>(null)
+    /** What the firmware list offers for [dfuTarget]: its name says the board, not whether it is a repeater. */
+    var dfuRole by mutableStateOf(Role.REPEATER)
+        private set
+    private var dfuReturn = Step.COMPANION
     var loginSheet by mutableStateOf<Contact?>(null)   // the repeater whose login sheet is open
     // zero-hop nearby repeater discovery (CMD_SEND_CONTROL_DATA / DISCOVER_REQ)
     val nearbyRepeaters = mutableStateListOf<NodeDiscover.DiscoveredRepeater>()
@@ -461,7 +487,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val isStandaloneFlash: Boolean get() = flashStandalone
     /** What the flash screen calls the device: the companion, or (another device) the plan's name / the board. */
     val flashDeviceName: String
-        get() = if (flashStandalone) flashPlan?.name?.takeIf { it.isNotEmpty() } ?: flashImage?.env?.replace('_', ' ') ?: ""
+        get() = if (flashStandalone) flashPlan?.name?.takeIf { it.isNotEmpty() } ?: dfuTarget?.name
+            ?: flashImage?.env?.replace('_', ' ') ?: ""
         else companionName.ifEmpty { flashImage?.env?.replace('_', ' ') ?: "" }
     private val flashCompanionDevice: BluetoothDevice? get() = if (flashStandalone) null else companionDevice
     private var flashingCompanion = false   // its link drops on purpose
@@ -641,6 +668,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (step) {
             Step.SETTINGS -> settingsReturn = Step.COMPANION
             Step.OFFLINE -> offlineReturn = Step.COMPANION
+            Step.DFU -> dfuReturn = Step.COMPANION   // the DFU screen needs no companion
+            // writing to a device picked on the DFU screen needs no companion either
+            Step.FLASH -> if (dfuTarget != null) dfuReturn = Step.COMPANION else step = Step.COMPANION
             else -> step = Step.COMPANION
         }
     }
@@ -1025,6 +1055,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Step.SWEEP -> closeSweep()
             Step.NEARBY -> closeNearby()
             Step.FLASH -> closeFlash()
+            Step.DFU -> closeDfu()
             Step.BACKUP -> closeBackup()
             Step.HEALTH -> closeHealth()
             Step.QUEUE -> closeQueue()
@@ -1936,6 +1967,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The companion's own flash screen, or (repeater) the Bluetooth / Wi-Fi tab of the repeater's screen. */
     fun openFlash(target: FlashTarget) {
         flashStandalone = false
+        dfuTarget = null
         if (target == FlashTarget.COMPANION) flashReturn = step
         flashTarget = target
         flashImage = null
@@ -1970,7 +2002,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // its link is gone after the flash: no stale connected-companion state behind Back
                 if (!flashStandalone) clearDeviceSession()
                 devices.clear()
-                step = if (flashReturn == Step.OFFLINE) Step.OFFLINE else Step.COMPANION
+                step = if (flashReturn == Step.OFFLINE || flashReturn == Step.DFU) flashReturn else Step.COMPANION
             } else {
                 // back where it was opened: the repeater's screen keeps its login and route
                 flashTarget = FlashTarget.REPEATER
@@ -1978,6 +2010,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 step = flashReturn
             }
             if (step == Step.OFFLINE) loadOfflineData()
+            if (step == Step.DFU) {
+                // back to the list: what waits in DFU now (the written one has restarted into its app)
+                dfuTarget = null
+                dfuScanned = false
+                dfuDevices.clear()
+            }
         } else if (flashDone) {
             backToRepeaters()   // it restarted with other firmware: log in again
         }
@@ -2000,6 +2038,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             throw Exception(str(R.string.err_flash_need_dfu))
         }
         val name = (if (f.hasDfu) f.dfu else f.file).ifEmpty { "${f.env}.bin" }
+        dfuTarget = null
         flashReturn = step
         flashStandalone = standalone
         flashTarget = FlashTarget.COMPANION
@@ -2020,6 +2059,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Releases that fit: the right role, and for a repeater whose chip is known the right file type. */
     fun flashCandidates(): List<FirmwareFile> {
+        dfuTarget?.let { return dfuCandidates(it) }
         val platform = info?.platform
         val running = oldImage?.env
         val offlineFlash = flashTarget == FlashTarget.COMPANION && flashCompanionDevice == null
@@ -2046,6 +2086,96 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (same) 0 else 1
         }
+    }
+
+    /**
+     * For a device picked on the Bluetooth DFU screen: DFU .zip files of the chosen role, sorted, none hidden (a
+     * name may not tell every board it can be: L1 1W / E-Ink, Ikoka with the XIAO's name). First the build last
+     * written there, then its board, then the ones its name cannot tell, then the rest; newest first in each.
+     */
+    private fun dfuCandidates(d: io.github.n3tk0.loraota.flash.DfuDevice): List<FirmwareFile> {
+        val remembered = flashedEnv(d.address)
+        return (if (flashUpstream) upstream else allFirmware).filter {
+            it.hasDfu && it.dfuIsZip && BoardCheck.role(it.env) == dfuRole &&
+                (dfuRole != Role.COMPANION || BoardCheck.fitsCompanion(it.env))
+        }.sortedBy {
+            when {
+                it.env == remembered -> 0
+                else -> when (BoardCheck.fitsDfuName(it.env, d.name)) { true -> 1; null -> 2; false -> 3 }
+            }
+        }
+    }
+
+    /** The Bluetooth DFU screen (⋮ menu): devices waiting in DFU mode near by, the strongest first. */
+    fun openDfu() {
+        // from the flash screen of a DFU device: back where the DFU screen was opened from; from another flash screen: there
+        if (step != Step.DFU && !(step == Step.FLASH && dfuTarget != null)) dfuReturn = if (step == Step.FLASH) flashReturn else step
+        dfuTarget = null
+        dfuScanned = false
+        dfuDevices.clear()
+        message = ""
+        step = Step.DFU
+        refreshOursIfStale()
+        scanDfu()
+    }
+
+    fun closeDfu() {
+        dfuTarget = null
+        step = dfuReturn
+        if (step == Step.OFFLINE) loadOfflineData()
+    }
+
+    /** A device on the Bluetooth DFU screen: the flash screen for it, with the newest firmware for its board picked. */
+    fun pickDfuDevice(d: io.github.n3tk0.loraota.flash.DfuDevice) {
+        if (busy) return
+        dfuTarget = d
+        // a write that broke off on this device: the same image again, and its role
+        val retry = flashRetry?.takeIf { sameOrPlusOne(it.address, d.address) }
+        // its role: what broke off there, else what was written there last
+        val known = retry?.image?.env ?: flashedEnv(d.address)
+        dfuRole = known?.let { BoardCheck.role(it) }?.takeIf { it != Role.OTHER } ?: dfuRole
+        flashReturn = Step.DFU
+        flashStandalone = true
+        flashTarget = FlashTarget.COMPANION
+        flashSource = Source.RELEASES
+        flashUpstream = false
+        flashPlan = null
+        flashPercent = -1
+        flashDone = false
+        flashImage = retry?.image
+        message = ""
+        step = Step.FLASH
+        if (flashImage == null) autoPickDfu()
+    }
+
+    /** Repeater / Companion / Room server above the list for a DFU device: the newest for its board is picked again. */
+    fun chooseDfuRole(r: Role) {
+        if (dfuRole == r) return
+        dfuRole = r
+        flashImage = null
+        autoPickDfu()
+    }
+
+    // the newest release of the build last written to this device, once the list is there; nothing remembered:
+    // nothing picked (one bootloader name can be several boards: Xiao / Ikoka, ProMicro / Faketec, L1 / L1 1W / E-Ink)
+    private fun autoPickDfu() {
+        val d = dfuTarget ?: return
+        val env = flashedEnv(d.address) ?: return
+        viewModelScope.launch {
+            if (!flashUpstream && (releases.isEmpty() || Releases.isStale(releasesLoadedAt))) loadReleases().join()
+            if (dfuTarget !== d || flashImage != null || busy) return@launch
+            val f = dfuCandidates(d).firstOrNull { it.env == env } ?: return@launch
+            pickFlashRelease(f)
+        }
+    }
+
+    private fun sameOrPlusOne(a: String?, b: String): Boolean {
+        if (a == null || a.length != 17 || b.length != 17) return false
+        if (a.equals(b, ignoreCase = true)) return true
+        if (!a.substring(0, 15).equals(b.substring(0, 15), ignoreCase = true)) return false
+        val x = a.substring(15).toIntOrNull(16) ?: return false
+        val y = b.substring(15).toIntOrNull(16) ?: return false
+        return (x + 1) and 0xFF == y || (y + 1) and 0xFF == x
     }
 
     /** 'Ours' / 'Upstream' above the releases of the flash screen. */
@@ -2123,6 +2253,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Standalone offline flash (no companion connected):
             // - ESP32 .bin -> connects directly to the device's "MeshCore-OTA" Wi-Fi access point
             // - nRF52 .zip -> scans directly over BLE for a device advertising in DFU mode (*_OTA / DfuTarg)
+            dfuTarget?.let { d ->
+                // picked on the Bluetooth DFU screen: it already waits there, nothing to wake and no scan
+                if (!img.isZip) throw Exception(str(R.string.err_flash_need_zip))
+                boardWarning(env, d.name)?.let { warnings.add(it) }
+                if (BoardCheck.isBootloaderName(d.name)) warnings.add(str(R.string.warn_dfu_waiting, d.name))
+                flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name, fromLora = false)
+                return@work
+            }
             if (!img.isZip) {
                 warnings.add(str(R.string.warn_wifi))
                 flashPlan = FlashPlan(img, WifiOta.SSID, null, warnings)
@@ -2232,7 +2370,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val env = img.env
         if (env == null) warnings.add(str(R.string.warn_board_unknown))
         else boardWarning(env, d.name)?.let { warnings.add(it) }
-        if (d.name == "AdaDFU") warnings.add(str(R.string.warn_dfu_waiting))
+        if (BoardCheck.isBootloaderName(d.name)) warnings.add(str(R.string.warn_dfu_waiting, d.name))
         flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name, fromLora = false)
     }
 
@@ -2242,10 +2380,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun boardWarning(env: String?, device: String, variantKnown: Boolean = false): String? {
         if (env == null || device.isBlank()) return null
-        return when (BoardCheck.matches(env, device)) {
+        val variant = if (!variantKnown && BoardCheck.variantOf(env) != null) str(R.string.warn_board_variant, device, env) else null
+        // a bootloader's "<BOARD>_DFU" name by its own table (one name for several boards: the variant is not known)
+        return when (BoardCheck.fitsDfuName(env, device)) {
             false -> str(R.string.warn_board, device, env)
-            null -> if (!variantKnown && BoardCheck.variantOf(env) != null) str(R.string.warn_board_variant, device, env) else null
-            true -> null
+            null -> variant
+            true -> if (BoardCheck.isBootloaderName(device)) variant else null
         }
     }
 
@@ -2270,6 +2410,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 if (p.address != null) flashBle(p) else flashWifi(p.image)
                 if (flashRetry != null) keepRetry(null)
+                p.address?.let { a -> p.image.env?.let { rememberFlashed(a, it) } }
             } catch (e: StagedFailed) {
                 throw Exception(str(R.string.err_flash_staged, e.message ?: ""))
             } catch (e: FlashFailed) {
@@ -3152,6 +3293,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The workflow input the board is picked in: Offline lets the user pick any role (repeater/companion/room_server). */
     val buildRole get() = when {
         step == Step.OFFLINE -> fleetState.offlineBuildRole
+        // a device picked on the Bluetooth DFU screen: the role chosen above its list
+        step == Step.FLASH && dfuTarget != null -> when (dfuRole) {
+            Role.COMPANION -> "companion"
+            Role.ROOM_SERVER -> "room_server"
+            else -> "repeater"
+        }
         step == Step.FLASH && flashTarget == FlashTarget.COMPANION -> "companion"
         else -> "repeater"
     }
@@ -3218,6 +3365,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The device the form is for: another repeater (or the companion) gets its own board. */
     private fun buildDevice() = when {
         step == Step.OFFLINE -> "offline:${fleetState.offlineBuildRole}"
+        step == Step.FLASH && dfuTarget != null -> "dfu:${dfuTarget?.address}:$buildRole"
         buildRole == "companion" -> companionDevice?.address ?: ""
         else -> repeater?.let { hex(it.publicKey) } ?: ""
     }
@@ -3274,6 +3422,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The board the device is: the one its firmware was built for, or the companion's model. */
     private fun autoBoard(choices: List<String>): String {
+        // a DFU device: only the build last written there (its name may be several boards)
+        dfuTarget?.takeIf { step == Step.FLASH }?.let { d -> return flashedEnv(d.address)?.takeIf { it in choices } ?: "" }
         if (buildRole == "room_server") return ""
         if (buildRole == "companion") {
             if (companionModel.isEmpty()) return ""

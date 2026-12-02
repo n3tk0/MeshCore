@@ -61,7 +61,8 @@ object BleDfu {
                     null
                 }
                 val name = r.scanRecord?.deviceName ?: devName ?: return
-                if (name.endsWith("_OTA", ignoreCase = true) || name == "AdaDFU") {
+                // the app's DFU name, or a bootloader waiting by itself (OTAFIX "<BOARD>_DFU", AdaDFU)
+                if (name.endsWith("_OTA", ignoreCase = true) || BoardCheck.isBootloaderName(name)) {
                     synchronized(found) { found[r.device.address] = DfuDevice(r.device.address, name, r.rssi) }
                 }
             }
@@ -178,14 +179,15 @@ object BleDfu {
     private const val ABORTED = "aborted"
 
     /**
-     * A bootloader waiting after a broken write: on [address] or its + 1 (any name), else the only `AdaDFU` near by
+     * A bootloader waiting after a broken write: on [address] or its + 1 (any name), else the only one near by
+     * (`<BOARD>_DFU`, `AdaDFU`)
      * (with several, none: which one is ours is not known). Null when there is none.
      */
     private suspend fun findBootloader(ctx: Context, address: String, log: (String) -> Unit): DfuDevice? {
         val plusOne = incremented(address.uppercase())
         val found = runCatching { scan(ctx, 8_000) }.getOrDefault(emptyList())
         val mine = found.firstOrNull { it.address.equals(address, true) || it.address.equals(plusOne, true) }
-            ?: found.filter { it.name == "AdaDFU" }.singleOrNull()
+            ?: found.filter { BoardCheck.isBootloaderName(it.name) }.singleOrNull()
         log("[app] " + if (mine != null) "bootloader ${mine.name} on ${mine.address}" else "no bootloader found (${found.size} in DFU)")
         return mine
     }

@@ -16,11 +16,12 @@
 #define PAGE            4096u
 #define SETTINGS_WORD0  (*(volatile uint32_t*) OTA_STAGE_PAGE)   // u16 bank_0, u16 bank_0_crc
 
-// read by the app: this bootloader does staged installs (and from the QSPI flash, with rollback)
+// read by the app: this bootloader does staged installs (and from the QSPI flash, with rollback),
+// and a double reset with no USB host falls back to BLE DFU (main.c, otafix.patch)
 #ifdef OTA_STAGE_QSPI_SCK
-  #define FEATURES 3u
+  #define FEATURES 7u
 #else
-  #define FEATURES 1u
+  #define FEATURES 5u
 #endif
 __attribute__((section(".otaStageInfo"), used))
 const uint32_t ota_stage_info[2] = { OTA_STAGE_BL_INFO_MAGIC, FEATURES };

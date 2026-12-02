@@ -168,6 +168,7 @@ fun AppScreen(
                         Step.SWEEP -> stringResource(R.string.sweep_title)
                         Step.NEARBY -> stringResource(R.string.nearby_title)
                         Step.OFFLINE -> stringResource(R.string.offline_title)
+                        Step.DFU -> stringResource(R.string.dfu_title)
                     }
                     if (showRepeaterNav && vm.repeaterTab != RepeaterTab.OVERVIEW) {
                         // the link next to the name instead of a row of its own; the name gives way first, then the numbers
@@ -198,6 +199,9 @@ fun AppScreen(
                     }
                     if (vm.step == Step.HEALTH || isRepeaterHealthTab) IconButton(onClick = { vm.refreshHealth() }, enabled = !vm.busy) {
                         Icon(Icons.Default.Refresh, stringResource(R.string.health_refresh))
+                    }
+                    if (vm.step == Step.DFU) IconButton(onClick = { vm.scanDfu() }, enabled = !vm.busy) {
+                        Icon(Icons.Default.Refresh, stringResource(R.string.dfu_scan))
                     }
                     if (vm.step == Step.OFFLINE) IconButton(onClick = { vm.loadOfflineData() }, enabled = !vm.busy && !vm.offlineLoading) {
                         Icon(Icons.Default.Refresh, stringResource(R.string.refresh))
@@ -251,6 +255,7 @@ fun AppScreen(
                         Step.SWEEP -> SweepScreen(vm)
                         Step.NEARBY -> NearbyScreen(vm)
                         Step.OFFLINE -> OfflineScreen(vm)
+                        Step.DFU -> DfuScreen(vm)
                     }
                     Spacer(Modifier.height(24.dp))
                 }
@@ -380,6 +385,13 @@ private fun AppMenu(vm: AppViewModel, enabled: Boolean) {
                 text = { Text(stringResource(R.string.offline_title)) },
                 leadingIcon = { Icon(AppIcons.CloudOff, null) },
                 onClick = { open = false; vm.openOffline() },
+            )
+        }
+        if (vm.step != Step.DFU) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.dfu_title)) },
+                leadingIcon = { Icon(AppIcons.SystemUpdate, null) },
+                onClick = { open = false; vm.openDfu() },
             )
         }
         DropdownMenuItem(
@@ -1315,11 +1327,16 @@ private fun FlashContent(vm: AppViewModel) {
         if (uri != null) vm.pickFlashFile(uri)
     }
     val toCompanion = vm.flashTarget == FlashTarget.COMPANION
+    val dfuTarget = vm.dfuTarget
+    if (dfuTarget != null) {
+        if (!vm.flashDone) DfuTargetCard(vm, dfuTarget)
+    } else {
     if (toCompanion && vm.hasCompanionConnection && !vm.isStandaloneFlash) CompanionCard(vm, withFlashButton = false)
     Hint(
         stringResource(if (toCompanion) R.string.flash_hint_companion_short else R.string.flash_hint_repeater_short),
         stringResource(if (toCompanion) R.string.flash_hint_companion else R.string.flash_hint_repeater),
     )
+    }
     if (vm.flashDone) {
         Button(onClick = { vm.closeFlash() }) {
             Text(stringResource(if (toCompanion && vm.hasCompanionConnection && !vm.isStandaloneFlash) R.string.reconnect else R.string.back))
@@ -1327,7 +1344,7 @@ private fun FlashContent(vm: AppViewModel) {
         return
     }
     if (vm.flashLog.isNotEmpty() && !vm.busy) FlashLogCard(vm.flashLog)
-    DfuRecovery(vm)
+    if (dfuTarget == null) DfuRecovery(vm)
     SourceRow(vm.flashSource, !vm.busy) { vm.flashSource = it }
     when (vm.flashSource) {
         Source.RELEASES -> {
@@ -1501,7 +1518,7 @@ internal fun BuildPanel(vm: AppViewModel) {
     }
 
     job?.let { BuildCard(vm) }
-    LaunchedEffect(vm.buildRole, vm.repeater, vm.oldImage, vm.companionModel) { vm.loadBuildForm() }
+    LaunchedEffect(vm.buildRole, vm.repeater, vm.oldImage, vm.companionModel, vm.dfuTarget) { vm.loadBuildForm() }
     if (vm.buildInputs.isEmpty()) {
         if (!vm.busy) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

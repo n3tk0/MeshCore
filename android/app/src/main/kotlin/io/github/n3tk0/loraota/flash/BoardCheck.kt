@@ -59,6 +59,50 @@ object BoardCheck {
         return true
     }
 
+    /**
+     * The name an OTAFIX-based bootloader advertises in Bluetooth DFU mode ("XIAO_DFU", "WTL1_DFU", the stock
+     * Adafruit "AdaDFU", Nordic's "DfuTarg"): the device waits in its bootloader, not in the app.
+     */
+    fun isBootloaderName(name: String) = name.endsWith("_DFU", ignoreCase = true) || name == "AdaDFU" || name == "DfuTarg"
+
+    // the board part of OTAFIX's DEVICE_NAME (src/boards/*/board.mk) -> how our build envs start
+    private val bootloaderBoards = mapOf(
+        "XIAO" to listOf("xiao_nrf52", "ikoka_"),
+        "T096" to listOf("heltec_t096"),
+        "T1" to listOf("heltec_t1_"),
+        "T114" to listOf("heltec_t114"),
+        "LGTE" to listOf("lilygo_t-echo_"),
+        "MX25" to listOf("minewsemi_"),
+        "PROM" to listOf("promicro_", "faketec_"),
+        "SCAP" to listOf("sensecap_solar"),
+        "T1KE" to listOf("t1000e_"),
+        "TNM1" to listOf("thinknode_m1_"),
+        "TNM3" to listOf("thinknode_m3_"),
+        "TNM6" to listOf("thinknode_m6_"),
+        "WTL1" to listOf("wiotrackerl1"),
+        "3401" to listOf("rak_3401"),
+        "4631" to listOf("rak_4631"),
+        "RTAG" to listOf("rak_wismesh_tag"),
+    )
+
+    /** Is a bootloader's "<BOARD>_DFU" name one OTAFIX gives a board (then [fitsDfuName] can tell its envs). */
+    fun knowsBootloaderBoard(name: String) = bootloaderBoards.containsKey(name.uppercase().removeSuffix("_DFU"))
+
+    /**
+     * Does the build env fit a device seen in Bluetooth DFU mode: the bootloader's "<BOARD>_DFU" name, or the
+     * app's "<BOARD>_OTA" one (then as [matches])? null: the name says nothing (AdaDFU, an unknown board).
+     */
+    fun fitsDfuName(env: String, name: String): Boolean? {
+        if (isBootloaderName(name)) {
+            val prefixes = bootloaderBoards[name.uppercase().removeSuffix("_DFU")] ?: return null
+            val e = env.lowercase()
+            return prefixes.any { e.startsWith(it) }
+        }
+        // the Ikoka boards (a XIAO inside) advertise the XIAO's name from their firmware too
+        if (name.uppercase().startsWith("XIAO_NRF52") && env.lowercase().startsWith("ikoka_")) return true
+        return matches(env, name)
+    }
+
     // hardware variants spelled in build envs that a device name may leave out
     private val variants = listOf("eink", "epaper", "1w")
 

@@ -17,6 +17,28 @@ class BoardCheckTest {
     }
 
     @Test
+    fun bootloaderNamesMatchTheirBuilds() {
+        assertTrue(BoardCheck.isBootloaderName("XIAO_DFU"))
+        assertTrue(BoardCheck.isBootloaderName("AdaDFU"))
+        assertFalse(BoardCheck.isBootloaderName("XIAO_NRF52_OTA"))
+        assertEquals(true, BoardCheck.fitsDfuName("Xiao_nrf52_solar_lite_repeater", "XIAO_DFU"))
+        assertEquals(true, BoardCheck.fitsDfuName("ikoka_stick_nrf_repeater", "XIAO_DFU"))
+        assertEquals(false, BoardCheck.fitsDfuName("RAK_4631_repeater", "XIAO_DFU"))
+        assertEquals(true, BoardCheck.fitsDfuName("Faketec_v5_companion_radio_ble", "PROM_DFU"))
+        assertEquals(true, BoardCheck.fitsDfuName("Heltec_t1_repeater", "T1_DFU"))
+        assertEquals(false, BoardCheck.fitsDfuName("Heltec_t114_repeater", "T1_DFU"))
+        assertEquals(true, BoardCheck.fitsDfuName("WioTrackerL1-1W_repeater", "WTL1_DFU"))
+        assertEquals(false, BoardCheck.fitsDfuName("ThinkNode_M6_repeater", "TNM1_DFU"))
+        assertNull(BoardCheck.fitsDfuName("Xiao_nrf52_repeater", "AdaDFU"))
+        assertNull(BoardCheck.fitsDfuName("Xiao_nrf52_repeater", "ABCD_DFU"))
+        // the app's own DFU name: as before
+        assertEquals(true, BoardCheck.fitsDfuName("Xiao_nrf52_repeater", "XIAO_NRF52_OTA"))
+        assertEquals(true, BoardCheck.fitsDfuName("ikoka_stick_nrf_repeater", "XIAO_NRF52_OTA"))
+        // L1 variants from the firmware's own name: not ruled out, only not confirmed
+        assertNull(BoardCheck.fitsDfuName("WioTrackerL1-1W_repeater", "WioTrackerL1_OTA"))
+    }
+
+    @Test
     fun manufacturerNamesMatchTheirBuilds() {
         assertEquals(true, BoardCheck.matches("Faketec_v5_companion_radio_ble", "Faketec DIY"))
         assertEquals(true, BoardCheck.matches("RAK_WisMesh_Tag_companion_radio_ble", "RAK WisMesh Tag"))

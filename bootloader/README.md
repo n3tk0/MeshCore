@@ -27,6 +27,16 @@ LoRa OTA app asks for INFO, or after 10 minutes. If it restarts 3 times without 
 with the 60 s watchdog), the bootloader copies the old image back. `ota rollback` on the repeater does
 the same by hand.
 
+### Bluetooth DFU after a double reset with no USB (mcota2)
+
+Stock OTAFIX goes to the USB/UF2 drive on a double reset, and stays there with no timeout. On a node
+with no USB host (battery, solar, a phone charger) that is a dead end when its firmware hangs. Ours waits
+10 s for a USB host: if one enumerates it, it stays the UF2 drive as before; if not, it restarts into
+**Bluetooth DFU** (`<BOARD>_DFU`, e.g. `XIAO_DFU`) for 5 minutes, then goes back to the app. A connected
+DFU client keeps the window open; a cut link gets a new one. Bit 2 of the features word (`feat=...,dblble`
+in the `bootloader` command) says a board has it. The LoRa OTA app's ⋮ > Bluetooth DFU update lists such
+devices. A firmware that is not valid (a broken write) still waits in Bluetooth DFU with no timeout, as before.
+
 Firmware with an old bootloader still updates the old way (and now also stores the image's CRC16, which
 the stock bootloader checks at every start).
 
@@ -62,7 +72,7 @@ needs a visit with USB or Bluetooth DFU).
 
 ### Every repeater board
 
-"Ours" means `update-<file>_bootloader-0.9.2-OTAFIX2.3-BP1.4-mcota1_nosd.uf2` from a `bootloader-v*`
+"Ours" means `update-<file>_bootloader-0.9.2-OTAFIX2.3-BP1.4-mcota2_nosd.uf2` from a `bootloader-v*`
 release (or the Build Bootloader artifacts). Use it only when `INFO_UF2.TXT` on the board's drive names
 the same board; if it names another, keep the stock one.
 
@@ -146,7 +156,7 @@ Needs `arm-none-eabi-gcc` and `pip install intelhex`. Output: `bootloader/_out/<
 
 ## Install
 
-Double-tap RST, copy `update-<board>_bootloader-…-mcota1_nosd.uf2` to the drive. Use the file for your
+Double-tap RST, copy `update-<board>_bootloader-…-mcota2_nosd.uf2` to the drive. Use the file for your
 board (`INFO_UF2.TXT` on the drive names the board the bootloader was built for; on a Xiao use Sense
 only if it says `SeeedXiaoSense`).
 
@@ -157,7 +167,7 @@ free on a repeater; on a companion with ExtraFS do the erase that the OTAFIX REA
 
 | where | what |
 | --- | --- |
-| `0xFD7F8` | `"MOT1"` + features (1 staged install, 2 QSPI + rollback): the firmware reads it |
+| `0xFD7F8` | `"MOT1"` + features (1 staged install, 2 QSPI + rollback, 4 double reset without USB -> Bluetooth DFU): the firmware reads it |
 | `0xFF000` | bootloader settings (28 bytes), then from `0x400` 24 record slots of 128 bytes |
 | QSPI `0x000000` | the new image (repeaters with `QSPI_STORAGE`) |
 | QSPI `0x0D0000` | the repeater's mailbox (24 slots of 16 KB) |

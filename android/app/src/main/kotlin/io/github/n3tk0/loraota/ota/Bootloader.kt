@@ -14,6 +14,8 @@ class BootloaderInfo(val kind: Kind, val values: Map<String, String>) {
     val softDevice: String? get() = values["sd"]?.replace('/', ' ')
     val staged: Boolean get() = values["feat"]?.split(',')?.contains("staged") == true
     val rollback: Boolean get() = values["feat"]?.split(',')?.contains("rollback") == true
+    /** mcota2: a double reset with no USB host (battery, solar) opens Bluetooth DFU for 5 minutes. */
+    val doubleResetBle: Boolean get() = values["feat"]?.split(',')?.contains("dblble") == true
 
     companion object {
         const val COMMAND = "bootloader"
