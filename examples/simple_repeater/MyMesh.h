@@ -62,6 +62,14 @@
   #include <helpers/LoraOta.h>
 #endif
 
+#if !defined(NO_REPEATER_BLE) && defined(NRF52_PLATFORM)
+  #define WITH_REPEATER_BLE      // `start ble`: console, requests and OTA over Bluetooth for the app nearby
+  #include <helpers/nrf52/RepeaterBle.h>
+  #define MYMESH_BLE_BASE , public RepeaterBleHandler
+#else
+  #define MYMESH_BLE_BASE
+#endif
+
 #ifdef WITH_BRIDGE
 extern AbstractBridge* bridge;
 #endif
@@ -109,7 +117,7 @@ struct NeighbourInfo {
 
 #define PACKET_LOG_FILE  "/packet_log"
 
-class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
+class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   FILESYSTEM* _fs;
   uint32_t last_millis;
   uint64_t uptime_millis;
@@ -171,6 +179,10 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   bool ota_verdict_done;                // ... and was kept or rolled back
   void applyOtaAction();
   void otaLoop();
+#endif
+#ifdef WITH_REPEATER_BLE
+  ClientInfo ble_client;                // the app over Bluetooth: as the admin who sent `start ble`
+  const ClientInfo* cli_sender = NULL;  // the admin whose console command runs now (NULL: serial / Bluetooth)
 #endif
 #ifdef WITH_PACKET_FILTER
   PacketFilter filter;
@@ -351,6 +363,12 @@ public:
   void clearStats() override;
 
   void handleCommand(uint32_t sender_timestamp, char* command, char* reply);
+#ifdef WITH_REPEATER_BLE
+  void bleCli(char* command, char* reply) override;
+  int bleRequest(const uint8_t* req, size_t len, uint8_t* out, size_t max) override;
+  int bleOta(const uint8_t* req, size_t len, uint8_t* out, size_t max) override;
+  const uint8_t* blePublicKey() override { return self_id.pub_key; }
+#endif
   bool isPowerOff() const { return psave.stage() == PSAVE_OFF; }   // battery empty: the radio is off, the node only sleeps
   void powerOffLoop();
   static void powerOffAtBoot(bool sensors_ready);   // ESP32: still empty after the 'off' step's sleep -> sleep again

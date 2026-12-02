@@ -70,6 +70,7 @@ class CompanionRadio(private val link: CompanionLink) {
         const val CMD_SET_PATH_HASH_MODE = 61
         const val CMD_CAPTURE_CLI_REPLIES = 120   // our companion firmware only
         const val CMD_GET_TELEMETRY_HISTORY = 121 // our companion firmware only
+        const val CMD_OTA_REQUEST = 122           // our companion firmware: a LoRa OTA request to the companion itself
 
         const val TXT_TYPE_CLI_DATA = 1
 
@@ -95,6 +96,7 @@ class CompanionRadio(private val link: CompanionLink) {
         const val PUSH_CONTROL_DATA = NodeDiscover.PUSH_CONTROL_DATA
         const val PUSH_CLI_REPLY_CAPTURED = 0xC0   // [code][sender prefix 6][timestamp 4][text]
         const val RESP_TELEMETRY_HISTORY = 0xC1    // [code] + a history piece (see HistorySeries)
+        const val RESP_OTA_REPLY = 0xC2            // [code] + a LoRa OTA reply
     }
 
     var nodeName: String = ""
@@ -111,6 +113,20 @@ class CompanionRadio(private val link: CompanionLink) {
     /** The most channels it has (from the device query). */
     var maxChannels: Int = 0
         private set
+
+    /**
+     * A repeater next to the phone, reached over Bluetooth (`start ble`): its requests and console commands go
+     * there instead of over LoRa, with the same calls ([sendRequest] / [awaitResponse], [sendRemoteCli]).
+     */
+    @Volatile var bleRoute: RepeaterBleLink? = null
+
+    /** The Bluetooth link to [contact] when there is one that works. */
+    fun bleLink(contact: Contact): RepeaterBleLink? =
+        bleRoute?.takeIf { it.alive && it.publicKey.contentEquals(contact.publicKey) }
+
+    // replies that came over Bluetooth, under the tag [sendRequest] made up for them (null: none came)
+    private val bleReplies = java.util.Collections.synchronizedMap(LinkedHashMap<Int, java.util.Optional<ByteArray>>())
+    private val bleTag = java.util.concurrent.atomic.AtomicInteger(0)
 
     // frames that came while waiting for something else (a late response, a push)
     private val pending = ArrayDeque<ByteArray>()
@@ -251,6 +267,23 @@ class CompanionRadio(private val link: CompanionLink) {
 
     /** Sends a request; returns its tag (to match the response with). */
     suspend fun sendRequest(contact: Contact, data: ByteArray): Int {
+        bleLink(contact)?.let { b ->
+            // the companion's tags are its clock or random: these count down from the bottom, apart from them
+            val tag = Int.MIN_VALUE + (bleTag.incrementAndGet() and 0xffffff)
+            val isOta = data.size >= 2 && (data[0].toInt() and 0xff) == io.github.n3tk0.loraota.ota.OtaProtocol.REQ_TYPE
+            if (isOta && (data[1].toInt() and 0xff) == io.github.n3tk0.loraota.ota.OtaProtocol.OP_DATA) {
+                b.otaData(data)
+                return tag
+            }
+            val r = if (isOta) b.ota(data) else b.request(data)
+            synchronized(bleReplies) {
+                bleReplies[tag] = java.util.Optional.ofNullable(r)
+                // the oldest first: replies nobody waited for
+                val it = bleReplies.keys.iterator()
+                while (bleReplies.size > 16 && it.hasNext()) { it.next(); it.remove() }
+            }
+            return tag
+        }
         val f = command(byteArrayOf(CMD_SEND_BINARY_REQ.toByte()) + contact.publicKey + data, 5000, RESP_SENT)
         if (f.size < 6) throw CompanionError("short reply")
         return ByteBuffer.wrap(f, 2, 4).order(ByteOrder.LITTLE_ENDIAN).int
@@ -269,6 +302,7 @@ class CompanionRadio(private val link: CompanionLink) {
 
     /** The response to a request: the data after its tag, or null if none came in time. */
     suspend fun awaitResponse(tag: Int, timeoutMs: Long): ByteArray? {
+        bleReplies.remove(tag)?.let { return it.orElse(null) }
         val f = lock.withLock {
             await(timeoutMs) {
                 code(it) == PUSH_BINARY_RESPONSE && it.size >= 6 &&
@@ -365,6 +399,10 @@ class CompanionRadio(private val link: CompanionLink) {
      * queue like any console reply, so the caller checks the result another way.
      */
     suspend fun sendRemoteCli(contact: Contact, text: String) {
+        bleLink(contact)?.let { b ->
+            b.cli(text)   // the reply is not waited for over LoRa either
+            return
+        }
         // the companion puts its own time on console commands
         val f = byteArrayOf(CMD_SEND_TXT_MSG.toByte(), TXT_TYPE_CLI_DATA.toByte(), 0, 0, 0, 0, 0) +
             contact.publicKey.copyOfRange(0, 6) + text.toByteArray()
@@ -428,6 +466,22 @@ class CompanionRadio(private val link: CompanionLink) {
         if (code(f) == RESP_TELEMETRY_HISTORY) f.copyOfRange(1, f.size) else null
     } catch (e: CompanionError) {
         null
+    }
+
+    /** The link's ATT MTU (a frame is one write of at most mtu - 3 bytes). */
+    val mtu: Int get() = link.mtu
+
+    /** A LoRa OTA request to the companion itself (staged update over this link); null when its firmware has none. */
+    suspend fun ownOta(req: ByteArray, timeoutMs: Long = 8_000): ByteArray? = try {
+        val f = command(byteArrayOf(CMD_OTA_REQUEST.toByte()) + req, timeoutMs, RESP_OTA_REPLY, RESP_DISABLED)
+        if (code(f) == RESP_OTA_REPLY) f.copyOfRange(1, f.size) else null
+    } catch (e: CompanionError) {
+        null
+    }
+
+    /** A LoRa OTA DATA to the companion itself: no reply, a write without response (STATUS says what got there). */
+    suspend fun ownOtaData(req: ByteArray) = lock.withLock {
+        link.send(byteArrayOf(CMD_OTA_REQUEST.toByte()) + req, noResponse = true)
     }
 
     // ---- the companion's own settings: backup and restore ----

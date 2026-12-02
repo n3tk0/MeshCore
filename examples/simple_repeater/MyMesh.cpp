@@ -1183,7 +1183,13 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
       if (is_retry) {
         *reply = 0;
       } else {
+#ifdef WITH_REPEATER_BLE
+        cli_sender = client;   // `start ble` hands this admin's key to the Bluetooth link (OTA owner)
+#endif
         handleCommand(sender_timestamp, command, reply);
+#ifdef WITH_REPEATER_BLE
+        cli_sender = NULL;
+#endif
       }
       int text_len = strlen(reply);
       if (text_len > 0) {
@@ -1422,6 +1428,11 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
 }
 
 void MyMesh::begin(FILESYSTEM *fs) {
+#ifdef WITH_REPEATER_BLE
+  memset(&ble_client, 0, sizeof(ble_client));
+  ble_client.permissions = PERM_ACL_ADMIN;
+  memset(ble_client.id.pub_key, 0xB1, PUB_KEY_SIZE);   // no real key: only an owner tag for the OTA
+#endif
   mesh::Mesh::begin();
   _fs = fs;
   // load persisted prefs
@@ -1898,10 +1909,64 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       sendNodeDiscoverReq();
       strcpy(reply, "OK - Discover sent");
     }
+#ifdef WITH_REPEATER_BLE
+  } else if (strcmp(command, "start ble") == 0 || strcmp(command, "start ota") == 0) {
+    // a new one-time code each time, in the reply only (encrypted to the admin over LoRa)
+    uint8_t code[RBLE_CODE_LEN / 2];
+    getRNG()->random(code, sizeof(code));
+    // the update over Bluetooth belongs to the admin who opened it, so one paused over LoRa goes on
+    // over Bluetooth and back (the serial console has no key: a tag of its own)
+    if (cli_sender == &ble_client) { /* from the link itself: the key it has stays */ }
+    else if (cli_sender) memcpy(ble_client.id.pub_key, cli_sender->id.pub_key, PUB_KEY_SIZE);
+    else memset(ble_client.id.pub_key, 0xB1, PUB_KEY_SIZE);
+    repeater_ble.open(board.otaName(), code, command[6] == 'o', reply);
+    memset(code, 0, sizeof(code));
+  } else if (strcmp(command, "stop ble") == 0) {
+    repeater_ble.close();
+    strcpy(reply, "OK");
+#endif
   } else{
     _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
   }
 }
+
+#ifdef WITH_REPEATER_BLE
+void MyMesh::bleCli(char* command, char* reply) {
+#ifdef WITH_LORA_OTA
+  confirmOta();   // an admin reaches the console: the new firmware works
+#endif
+  cli_sender = &ble_client;   // a `start ble` from here keeps the owner key it has
+  handleCommand(0, command, reply);   // no sender time, as on the serial console
+  cli_sender = NULL;
+}
+
+int MyMesh::bleRequest(const uint8_t* req, size_t len, uint8_t* out, size_t max) {
+  if (len == 0 || len > sizeof(reply_data) - 4) return 0;
+  uint8_t payload[MAX_PACKET_PAYLOAD];
+  memcpy(payload, req, len);
+  uint32_t ts = getRTCClock()->getCurrentTime();
+  int n = handleRequest(&ble_client, ts, payload, len);   // reply_data: [timestamp][reply]
+  if (n <= 4) return 0;
+  n -= 4;
+  if ((size_t)n > max) n = max;
+  memcpy(out, &reply_data[4], n);
+  return n;
+}
+
+int MyMesh::bleOta(const uint8_t* req, size_t len, uint8_t* out, size_t max) {
+#ifdef WITH_LORA_OTA
+  if (max < 128) return 0;
+  // next to us by definition; the BLE key owns the update (a LoRa admin cannot take it over)
+  int n = lora_ota.handleRequest(ble_client.id.pub_key, true, req, len, out, millis());
+  confirmOta();
+  applyOtaAction();
+  return n;
+#else
+  (void)req; (void)len; (void)out; (void)max;
+  return 0;
+#endif
+}
+#endif
 
 void MyMesh::loop() {
 #ifdef WITH_BRIDGE
@@ -2696,6 +2761,9 @@ void MyMesh::applyPowerStage(uint8_t old_stage) {
 #endif
 #if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
     qspi.off();
+#endif
+#ifdef WITH_REPEATER_BLE
+    repeater_ble.close();   // its loop stops running in this step: no Bluetooth left on
 #endif
     radio_driver.powerOff();
     psave_radio_off = true;

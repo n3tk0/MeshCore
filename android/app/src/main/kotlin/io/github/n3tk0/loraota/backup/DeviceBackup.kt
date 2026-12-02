@@ -149,6 +149,8 @@ object RepeaterBackup {
      * the repeater sends back, so a late reply to an earlier command cannot pass for this one.
      */
     internal suspend fun ask(c: CompanionRadio, r: Contact, command: String): String? {
+        // next to the phone over Bluetooth: the reply comes straight back, no tag, no capture
+        c.bleLink(r)?.let { return it.cli(command) }
         c.captureCli(60)   // kept on while the commands go, off again at the end
         c.dropCliReplies(r)
         val n = tags++ % (26 * 26)

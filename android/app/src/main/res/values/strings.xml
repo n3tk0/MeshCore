@@ -1163,4 +1163,27 @@
     <string name="mailbox_badge_self">✉ %1$d · и ти</string>
     <string name="mailbox_badge_off">✉ изкл.</string>
     <string name="mailbox_key_owner">Този ключ вече получава поща тук.</string>
+    <string name="working_ble">Отварям Bluetooth на repeater-а…</string>
+    <string name="ble_via_bt">Връзка по Bluetooth</string>
+    <string name="ble_via_bt_detail">Настройки, backup, Health и ъпдейт минават по Bluetooth: секунди вместо минути.</string>
+    <string name="ble_via_lora">Връзка по LoRa</string>
+    <string name="ble_connect">Свържи по Bluetooth</string>
+    <string name="ble_note_stock_companion">Companion-ът е със stock firmware и не връща кода от repeater-а, затова Bluetooth не става.</string>
+    <string name="ble_note_not_ours">Този repeater няма Bluetooth връзка (stock firmware или ESP32).</string>
+    <string name="ble_note_far">Repeater-ът не се вижда по Bluetooth (%1$s). Всичко минава по LoRa.</string>
+    <string name="ble_note_lost">Bluetooth връзката прекъсна. Продължавам по LoRa.</string>
+    <string name="flash_retry_title">Записът спря по средата</string>
+    <string name="flash_retry_text">%1$s вероятно чака в Bluetooth DFU (с OTAFIX bootloader и след рестарт). „Опитай пак“ го търси директно, без LoRa.</string>
+    <string name="flash_retry">Опитай пак</string>
+    <string name="dfu_scan">Търси устройства в DFU</string>
+    <string name="dfu_none">Няма устройства в Bluetooth DFU наблизо. Repeater със stock bootloader след прекъснат запис чака само на USB.</string>
+    <string name="dfu_flash_here">Запиши</string>
+    <string name="dfu_pick_first">Първо избери firmware (.zip), после устройство от списъка.</string>
+    <string name="warn_dfu_waiting">„AdaDFU“ е bootloader без валиден firmware. Провери, че избраният firmware е за този борд.</string>
+    <string name="flash_unfinished">Има недовършен запис на %1$s</string>
+    <string name="flash_forget">Забрави</string>
+    <string name="warn_stock_bootloader">Stock bootloader: ако записът се прекъсне, устройството ще чака само на USB (компютър). С нашия bootloader (веднъж с UF2 през USB) може да се довърши по Bluetooth.</string>
+    <string name="bl_update_link">Как се слага нашият bootloader</string>
+    <string name="err_flash_staged">Поетапният update на companion-а спря: %1$s Старият firmware още работи, опитай пак.</string>
+    <string name="working_restart_companion">Companion-ът се рестартира с новия firmware…</string>
 </resources>

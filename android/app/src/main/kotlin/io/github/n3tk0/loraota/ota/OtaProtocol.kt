@@ -125,6 +125,10 @@ object OtaProtocol {
         return Reply(b.get().toInt() and 0xff, b.get().toInt() and 0xff, b)
     }
 
+    /** The piece size a BEGIN reply says (a paused update keeps the one it started with); null if none. */
+    fun beginChunk(r: Reply): Int? =
+        if (r.op == OP_BEGIN && r.status == 0 && r.data.remaining() >= 1) r.data.get(r.data.position()).toInt() and 0xff else null
+
     fun parseInfo(r: Reply): Info {
         val b = r.data
         if (b.remaining() < 47) throw OtaFailed(statusRes(r.status))
