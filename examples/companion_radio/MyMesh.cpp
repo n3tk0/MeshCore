@@ -1075,8 +1075,12 @@ void MyMesh::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code,
     MESH_DEBUG_PRINTLN("onTraceRecv(), path_len is too long: %d", (uint32_t)path_len);
     return;
   }
-  // a trace to a repeater next to us (ours, the UI's or the app's): a signal reading
-  if ((path_len >> path_sz) == 1) {
+  // a trace to a repeater next to us (ours, the UI's or the app's): a signal reading. A longer one that
+  // comes back the way it went (the app's out + repeater + reversed path) measures the first hop too:
+  // that node heard us at the first SNR, and we heard it at the final one.
+  int hops = path_len >> path_sz, hsz = 1 << path_sz;
+  bool via_first = hops >= 3 && (hops & 1) && memcmp(path_hashes, &path_hashes[(hops - 1) * hsz], hsz) == 0;
+  if (hops == 1 || via_first) {
     _sig_out4 = (int8_t)path_snrs[0];
     _sig_in4 = (int8_t)(packet->getSNR() * 4);
     _sig_known = true;
