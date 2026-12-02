@@ -423,6 +423,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The card on the start screen: opens the flash screen with that image, its 'Try again' goes to the device. */
     fun openRetryFlash() {
         val p = flashRetry ?: return
+        dfuTarget = null
         flashReturn = step
         flashStandalone = true
         flashTarget = FlashTarget.COMPANION
@@ -649,6 +650,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Step.SETTINGS -> settingsReturn = Step.COMPANION
             Step.OFFLINE -> offlineReturn = Step.COMPANION
             Step.DFU -> dfuReturn = Step.COMPANION   // the DFU screen needs no companion
+            // writing to a device picked on the DFU screen needs no companion either
+            Step.FLASH -> if (dfuTarget != null) dfuReturn = Step.COMPANION else step = Step.COMPANION
             else -> step = Step.COMPANION
         }
     }
@@ -1945,6 +1948,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The companion's own flash screen, or (repeater) the Bluetooth / Wi-Fi tab of the repeater's screen. */
     fun openFlash(target: FlashTarget) {
         flashStandalone = false
+        dfuTarget = null
         if (target == FlashTarget.COMPANION) flashReturn = step
         flashTarget = target
         flashImage = null
@@ -2015,6 +2019,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             throw Exception(str(R.string.err_flash_need_dfu))
         }
         val name = (if (f.hasDfu) f.dfu else f.file).ifEmpty { "${f.env}.bin" }
+        dfuTarget = null
         flashReturn = step
         flashStandalone = standalone
         flashTarget = FlashTarget.COMPANION
@@ -2079,7 +2084,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The Bluetooth DFU screen (⋮ menu): devices waiting in DFU mode near by, the strongest first. */
     fun openDfu() {
-        if (step != Step.DFU && step != Step.FLASH) dfuReturn = step
+        // from the flash screen of a DFU device: back where the DFU screen was opened from; from another flash screen: there
+        if (step != Step.DFU && !(step == Step.FLASH && dfuTarget != null)) dfuReturn = if (step == Step.FLASH) flashReturn else step
         dfuTarget = null
         dfuScanned = false
         dfuDevices.clear()
@@ -2222,13 +2228,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             dfuTarget?.let { d ->
                 // picked on the Bluetooth DFU screen: it already waits there, nothing to wake and no scan
                 if (!img.isZip) throw Exception(str(R.string.err_flash_need_zip))
-                if (env != null) {
-                    when (BoardCheck.fitsDfuName(env, d.name)) {
-                        false -> warnings.add(str(R.string.warn_board, d.name, env))
-                        null -> if (!BoardCheck.knowsBootloaderBoard(d.name)) boardWarning(env, d.name)?.let { warnings.add(it) }
-                        true -> {}
-                    }
-                }
+                boardWarning(env, d.name)?.let { warnings.add(it) }
                 if (BoardCheck.isBootloaderName(d.name)) warnings.add(str(R.string.warn_dfu_waiting, d.name))
                 flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name, fromLora = false)
                 return@work
@@ -2352,10 +2352,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun boardWarning(env: String?, device: String, variantKnown: Boolean = false): String? {
         if (env == null || device.isBlank()) return null
-        return when (BoardCheck.matches(env, device)) {
+        val variant = if (!variantKnown && BoardCheck.variantOf(env) != null) str(R.string.warn_board_variant, device, env) else null
+        // a bootloader's "<BOARD>_DFU" name by its own table (one name for several boards: the variant is not known)
+        return when (BoardCheck.fitsDfuName(env, device)) {
             false -> str(R.string.warn_board, device, env)
-            null -> if (!variantKnown && BoardCheck.variantOf(env) != null) str(R.string.warn_board_variant, device, env) else null
-            true -> null
+            null -> variant
+            true -> if (BoardCheck.isBootloaderName(device)) variant else null
         }
     }
 

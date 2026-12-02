@@ -183,7 +183,7 @@ index e512c1b..20cb7b1 100644
  /* BUTTON
   *------------------------------------------------------------------*/
 diff --git a/src/main.c b/src/main.c
-index bd99713..640290c 100644
+index bd99713..8059c8c 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -48,6 +48,7 @@
@@ -206,13 +206,14 @@ index bd99713..640290c 100644
  
  #define DFU_DBL_RESET_MAGIC             0x5A1AD5      // SALADS
  #define DFU_DBL_RESET_APP               0x4ee5677e
-@@ -142,6 +148,16 @@ bool _ota_dfu = false;
+@@ -142,6 +148,17 @@ bool _ota_dfu = false;
  bool _ota_connected = false;
  bool _sd_inited = false;
  
 +APP_TIMER_DEF(_ble_window_timer);
++static bool _ble_window = false;   // the timed BLE OTA window runs (DFU_MAGIC_OTA_TIMED)
 +
-+// the timed BLE OTA window: ends unless a DFU controller is connected (a cut link then gets a new window)
++// the timed BLE OTA window: stopped while a DFU controller is connected, a new one after it leaves
 +static void ble_window_timer_handler(void* p_context) {
 +  (void) p_context;
 +  if (_ota_connected) return;
@@ -223,7 +224,7 @@ index bd99713..640290c 100644
  bool is_ota(void) {
    return _ota_dfu;
  }
-@@ -160,6 +176,8 @@ static void mbr_init_sd(void) {
+@@ -160,6 +177,8 @@ static void mbr_init_sd(void) {
  //--------------------------------------------------------------------+
  //
  //--------------------------------------------------------------------+
@@ -232,7 +233,7 @@ index bd99713..640290c 100644
  int main(void) {
    // Populate Boot Address and MBR Param into MBR if not already
    // MBR_BOOTLOADER_ADDR/MBR_PARAM_PAGE_ADDR are used if available, else UICR registers are used
-@@ -185,6 +203,16 @@ int main(void) {
+@@ -185,6 +204,16 @@ int main(void) {
      led_state(STATE_WRITING_FINISHED);
    }
  
@@ -249,7 +250,7 @@ index bd99713..640290c 100644
    // Check all inputs and enter DFU if needed
    // Return when DFU process is complete (or not entered at all)
    check_dfu_mode();
-@@ -227,7 +255,8 @@ static void check_dfu_mode(void) {
+@@ -227,7 +256,8 @@ static void check_dfu_mode(void) {
    _sd_inited = (gpregret == DFU_MAGIC_OTA_APPJUM);
  
    // Start Bootloader in BLE OTA mode
@@ -259,7 +260,7 @@ index bd99713..640290c 100644
  
    // Serial only mode
    bool const serial_only_dfu = (gpregret == DFU_MAGIC_SERIAL_ONLY_RESET);
-@@ -307,9 +336,26 @@ static void check_dfu_mode(void) {
+@@ -307,9 +337,28 @@ static void check_dfu_mode(void) {
      }
  
      // Initiate an update of the firmware.
@@ -279,10 +280,29 @@ index bd99713..640290c 100644
 +        NVIC_SystemReset();
 +      }
 +    } else if (ota_timed) {
-+      app_timer_create(&_ble_window_timer, APP_TIMER_MODE_REPEATED, ble_window_timer_handler);
++      app_timer_create(&_ble_window_timer, APP_TIMER_MODE_SINGLE_SHOT, ble_window_timer_handler);
 +      app_timer_start(_ble_window_timer, APP_TIMER_TICKS(DFU_DBL_BLE_WINDOW_MS), NULL);
++      _ble_window = true;
 +      bootloader_dfu_start(_ota_dfu, 0, false);
++      _ble_window = false;
 +      app_timer_stop(_ble_window_timer);
      } else {
        // No timeout if bootloader requires user action (double-reset).
        bootloader_dfu_start(_ota_dfu, 0, false);
+@@ -420,11 +469,16 @@ uint32_t proc_ble(void) {
+     switch (evt->header.evt_id) {
+       case BLE_GAP_EVT_CONNECTED:
+         _ota_connected = true;
++        if (_ble_window) app_timer_stop(_ble_window_timer);
+         led_state(STATE_BLE_CONNECTED);
+         break;
+ 
+       case BLE_GAP_EVT_DISCONNECTED:
+         _ota_connected = false;
++        if (_ble_window) {   // a cut link: a whole new window to come back
++          app_timer_stop(_ble_window_timer);
++          app_timer_start(_ble_window_timer, APP_TIMER_TICKS(DFU_DBL_BLE_WINDOW_MS), NULL);
++        }
+         led_state(STATE_BLE_DISCONNECTED);
+         break;
+ 
