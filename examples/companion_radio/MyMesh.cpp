@@ -1080,7 +1080,9 @@ void MyMesh::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code,
   // that node heard us at the first SNR, and we heard it at the final one.
   int hops = path_len >> path_sz, hsz = 1 << path_sz;
   bool via_first = hops >= 3 && (hops & 1) && memcmp(path_hashes, &path_hashes[(hops - 1) * hsz], hsz) == 0;
-  if (hops == 1 || via_first) {
+  // only an answer to a trace this node sent: another companion's trace to the same repeater ends
+  // with an empty path too, and every node in range hears it (its first SNR is how THEY were heard)
+  if ((hops == 1 || via_first) && isOwnTrace(tag)) {
     _sig_out4 = (int8_t)path_snrs[0];
     _sig_in4 = (int8_t)(packet->getSNR() * 4);
     _sig_known = true;
@@ -1091,6 +1093,7 @@ void MyMesh::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code,
   }
   if (_sig_waiting && tag == _sig_tag) {   // our own: not for the app
     _sig_waiting = false;
+    if (_listener) _listener->onTraceRecv(packet, tag, auth_code, flags, path_snrs, path_hashes, path_len);  // redraw the bars
     return;
   }
   int i = 0;
@@ -1233,7 +1236,7 @@ bool MyMesh::deepSleepDue() const {
 
 void MyMesh::setDeepSleep(bool on) {
   _deep_sleep = on;
-  _sleep_since = millis();
+  _wake_requested = false;
   if (!on) {
     noteUserActivity();
     _sig_waiting = false;
@@ -1249,7 +1252,13 @@ void MyMesh::pollUserActivity() {
 }
 
 bool MyMesh::wakeRequested() const {
-  return _deep_sleep && ((long)(_last_activity - _sleep_since) > 0 || board.isExternalPowered());
+  return _deep_sleep && (_wake_requested || board.isExternalPowered());
+}
+
+bool MyMesh::isOwnTrace(uint32_t tag) const {
+  if (tag == 0) return false;   // empty slots
+  for (int i = 0; i < 4; i++) if (_own_tags[i] == tag) return true;
+  return false;
 }
 
 void MyMesh::forgetNeighbour(uint8_t hash) {
@@ -1261,6 +1270,7 @@ bool MyMesh::sendTrace(const uint8_t* hashes, uint8_t n, uint32_t& tag, uint32_t
   getRNG()->random((uint8_t*)&tag, sizeof(tag));
   auto pkt = createTrace(tag, 0, 0);   // flags 0: 1-byte path hashes
   if (pkt == NULL) return false;
+  noteOwnTrace(tag);
   sendDirect(pkt, hashes, n);
   uint32_t t = _radio->getEstAirtimeFor(pkt->payload_len + 2);
   est_timeout = calcDirectTimeoutMillisFor(t, n);
@@ -1315,9 +1325,11 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   _sig_known = _sig_waiting = false;
   _sig_at = _sig_sent_at = _sig_deadline = 0;
   _sig_tag = 0;
+  memset(_own_tags, 0, sizeof(_own_tags));
+  _own_tag_i = 0;
   _sig_hash = _sig_fails = 0;
-  _last_activity = _sleep_since = _seen_input = 0;
-  _deep_sleep = false;
+  _last_activity = _seen_input = 0;
+  _deep_sleep = _wake_requested = false;
 #ifdef BACK_ADVERT
   _back_repeater_heard = _back_advert_at = _mail_window_until = 0;
   _back_boot_advert = BACK_BOOT_DELAY_MILLIS;   // millis() is about 0 here
@@ -2304,6 +2316,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       memcpy(&auth, &cmd_frame[5], 4);
       auto pkt = createTrace(tag, auth, flags);
       if (pkt) {
+        noteOwnTrace(tag);
         sendDirect(pkt, &cmd_frame[10], path_len);
 
         uint32_t t = _radio->getEstAirtimeFor(pkt->payload_len + pkt->path_len + 2);

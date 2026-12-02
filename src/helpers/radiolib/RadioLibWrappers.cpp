@@ -89,13 +89,17 @@ void RadioLibWrapper::resetAGC() {
 }
 
 void RadioLibWrapper::sleepRadio() {
+  // SX126x: REG_RX_GAIN (0x08AC) is not kept in a warm sleep (boosted 0x96 -> 0x94), so doResetAGC()
+  // would read "not boosted" afterwards: remember it here and put it back in wakeRadio()
+  _sleep_rx_boost = supportsRxBoostedGain() && getRxBoostedGainMode();
   _radio->sleep();      // SX126x/SX127x/LR11x0: keeps the configuration
   state = STATE_IDLE;
 }
 
 void RadioLibWrapper::wakeRadio() {
   _radio->standby();
-  doResetAGC();         // SX126x: recalibrates and puts back what a warm sleep loses (RX gain)
+  if (_sleep_rx_boost) setRxBoostedGainMode(true);
+  doResetAGC();         // SX126x: recalibrates (keeps the RX gain just put back)
   state = STATE_IDLE;   // the next recvRaw() starts receiving
   _noise_floor = 0;
   _num_floor_samples = 0;

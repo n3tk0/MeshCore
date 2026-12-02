@@ -32,6 +32,7 @@ protected:
   virtual void prepareTransmit() { }
   int8_t _tx_dbm = INT8_MAX;        // last setTxPower() (INT8_MAX = not set yet), re-applied before a transmit
   uint32_t n_tx_repairs = 0;        // transmits where a PA register had lost its value
+  bool _sleep_rx_boost = false;     // RX boosted gain before sleepRadio(): a warm sleep resets that register
   uint16_t _last_dev_errors = 0;    // last non-zero device error flags seen before a transmit
 
 public:

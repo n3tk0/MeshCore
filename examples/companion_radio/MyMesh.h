@@ -249,7 +249,7 @@ public:
   // ---- power save (every companion UI). Activity = a button (the UI calls noteUserActivity()),
   // a connected app, or external power. Step 1 (ui_ps1: 1/2/4 h/off) stops the signal trace;
   // step 2 (ui_ps2: 6/12/24 h/off) is deep sleep: radio and Bluetooth off until a button.
-  void noteUserActivity() { _last_activity = millis(); }
+  void noteUserActivity() { _last_activity = millis(); _wake_requested = true; }
   bool powerEconomy() const;           // step 1 reached
   bool deepSleepDue() const;           // step 2 reached and not sleeping yet
   bool inDeepSleep() const { return _deep_sleep; }
@@ -376,11 +376,15 @@ private:
   bool _sig_known, _sig_waiting;
   unsigned long _sig_at, _sig_sent_at, _sig_deadline;
   uint32_t _sig_tag;
+  uint32_t _own_tags[4];   // tags of the last traces this node sent (UI, signal bars, app)
+  uint8_t _own_tag_i;
+  void noteOwnTrace(uint32_t tag) { _own_tags[_own_tag_i++ & 3] = tag; }
+  bool isOwnTrace(uint32_t tag) const;
   uint8_t _sig_hash, _sig_fails;
   void signalLoop();
   // power save
-  unsigned long _last_activity, _sleep_since, _seen_input;
-  bool _deep_sleep;
+  unsigned long _last_activity, _seen_input;
+  bool _deep_sleep, _wake_requested;
   struct Neighbour { uint8_t hash; int8_t snr4; unsigned long heard; };
   #define NEIGHBOURS_MAX 8
   Neighbour _nbr[NEIGHBOURS_MAX];
