@@ -485,6 +485,29 @@ static void scenario(uint8_t lang) {
   back();
   press();               // contacts: press = write
   press();               // Write...
+#ifdef UI_FOUR_WAY
+  // four ways (joystick): the double strip; the keys are sent to the screen as the joystick would
+  auto key = [&](char k, int n = 1) { for (int i = 0; i < n; i++) { ui_task->current()->handleInput(k); ui->refresh(); run(50); } };
+  shot("kb2_open", bg ? "Двойна лента: получателят за 2 s" : "Double strip: the recipient for 2 s");
+  run(2200);
+  shot("kb2_start", bg ? "Двойна лента: лента А (а-п, ⇧, интервал) и лента Б (р-я, . , ? !, 123, EN, изпрати)" : "Double strip: A (a-m, shift, space) and B (n-z, . , ? ! ' -, 123, language, send)");
+  key(KEY_RIGHT, bg ? 7 : 6);
+  shot("kb2_right", bg ? "Надясно по лентата: двата реда се местят заедно" : "Right along the strip: both rows scroll together");
+  key(KEY_DOWN);
+  shot("kb2_down", bg ? "Долу: клавишът под избрания (по позиция)" : "Down: the key below the selected one (by position)");
+  key(KEY_UP);
+  key(KEY_ENTER);
+  shot("kb2_typed", bg ? "Буква, предложената дума е подчертана" : "A letter; the suggested word is underlined");
+  key(KEY_UP);
+  shot("kb2_suggest", bg ? "Горе от лента А: курсорът на предложената дума" : "Up from strip A: the cursor on the suggested word");
+  key(KEY_ENTER);
+  shot("kb2_accepted", bg ? "Натискане: думата е приета" : "Press: the word is taken");
+  key(KEY_DOWN); key(KEY_LEFT, 2);
+  shot("kb2_lang", bg ? "Лента Б: края е 123, EN, изпрати (кръг)" : "Strip B: its end is 123, language, send (a ring)");
+  key(KEY_ENTER);
+  shot("kb2_other_lang", bg ? "Езикът сменен: латиница, половината на лента А" : "Language switched: Latin, half on strip A");
+  return;
+#endif
   shot("keyboard", bg ? "Клавиатура" : "Keyboard");
   turn(7); press();      // "з" / "h"
   shot("keyboard_suggest", bg ? "Предложена дума: курсорът е на нея, натискане я приема" : "Suggested word: the cursor is on it, a press takes it");
