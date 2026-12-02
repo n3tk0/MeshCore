@@ -22,8 +22,25 @@
   #define UI_FILTER
 #endif
 
-#if !defined(UI_HAS_ROTARY_INPUT) || !defined(PIN_ENCODER_BTN) || !defined(PIN_USER_BTN)
-  #error "ui-encoder needs UI_HAS_ROTARY_INPUT, PIN_ENCODER_BTN (Enter) and PIN_USER_BTN (Back)"
+// Input: UI_INPUT_ENCODER (the Faketec: rotary encoder or two buttons on its pins, push = Enter, Back button)
+// or UI_INPUT_BUTTONS (UI_ONE_BUTTON, any other board: the buttons the board already has, see the table in
+// UITask::loop). Only the Faketec has an encoder.
+#if defined(UI_HAS_ROTARY_INPUT) && defined(PIN_ENCODER_BTN) && defined(PIN_USER_BTN)
+  #define UI_INPUT_ENCODER
+#elif defined(UI_ONE_BUTTON) && (defined(PIN_USER_BTN) || defined(PIN_USER_BTN_ANA))
+  #define UI_INPUT_BUTTONS
+  #include <helpers/ui/RotaryInput.h>
+  // no encoder: the same interface, never turns; the keys come from the buttons in UITask::loop
+  class NoRotaryInput : public RotaryInput {
+  public:
+    bool begin() override { return true; }
+    RotaryInputEvent poll() override { return RotaryInputEvent::None; }
+    bool isReady() const override { return true; }
+    RotaryInputMode mode() const override { return RotaryInputMode::Buttons; }
+  };
+  static NoRotaryInput rotary_input;
+#else
+  #error "ui-encoder needs an encoder (UI_HAS_ROTARY_INPUT, PIN_ENCODER_BTN, PIN_USER_BTN) or UI_ONE_BUTTON with PIN_USER_BTN"
 #endif
 
 #ifndef ENCODER_STEPS_PER_DETENT
@@ -129,6 +146,9 @@ static const BrightStep BRIGHT_TABLE[] = {
 // boards that cannot tell report 0, so they are asked every time.
 #ifdef UI_SIM
   static bool coldBoot() { return true; }
+#elif defined(ESP32_PLATFORM)
+  #include <esp_system.h>
+  static bool coldBoot() { return esp_reset_reason() == ESP_RST_POWERON; }
 #else
   static bool coldBoot() { return board.getResetReason() == 0; }
 #endif
@@ -3021,7 +3041,11 @@ static void setOpt(UITask* task, uint8_t id, int v) {
     case ST_DOTS: p->ui_dots = v; break;
     case ST_MENU_SZ: p->ui_menu_sz = v; break;
     case ST_TEXT_SZ: p->ui_text_sz = v; break;
-    case ST_VIBE: p->vibe_quiet = v ? 0 : 1; break;
+    case ST_VIBE: p->vibe_quiet = v ? 0 : 1;
+#ifdef PIN_BUZZER
+      p->buzzer_quiet = p->vibe_quiet;
+#endif
+      break;
     case ST_ENC: p->ui_enc_rev = v; task->applyEncoderPrefs(); break;
     case ST_STEPS: p->ui_enc_steps = v ? 4 : 2; task->applyEncoderPrefs(); break;
     case ST_SKIP: p->ui_skip = v ? 0 : 1; break;
@@ -3385,14 +3409,36 @@ static SettingsGroupScreen* settings_group;
 
 static const uint8_t GROUP_DISPLAY[] = { ST_MENU_SZ, ST_TEXT_SZ, ST_OFF, ST_BRIGHT, ST_DOTS };
 // controls and hardware in one place: the input settings, the tests, then the readings
-static const uint8_t GROUP_INPUT[]   = { ST_ENC, ST_STEPS, ST_VIBE, ST_SKIP, ST_LOCK, ST_TEST_INPUT, ST_TEST_VIBE, ST_TEST_SCREEN, ST_HW };
+static const uint8_t GROUP_INPUT[]   = {
+#ifdef UI_INPUT_ENCODER
+  ST_ENC, ST_STEPS,
+#endif
+#if defined(PIN_VIBRATION) || defined(PIN_BUZZER)
+  ST_VIBE,   // vibration, and the buzzer where there is one
+#endif
+  ST_SKIP, ST_LOCK,
+#ifdef UI_INPUT_ENCODER
+  ST_TEST_INPUT,
+#endif
+#ifdef PIN_VIBRATION
+  ST_TEST_VIBE,
+#endif
+  ST_TEST_SCREEN, ST_HW };
 static const uint8_t GROUP_MSGS[]    = { ST_NOTIFY, ST_WAKE, ST_QUIET, ST_DELCONF, ST_CSORT, ST_QUICK, ST_WORDS
 #ifdef UI_FILTER
   , ST_BLOCKED
 #endif
 };
 static const uint8_t GROUP_RADIO[]   = { ST_TX, ST_TXPOW, ST_ANT, ST_SIG, ST_PRESET, ST_REPEAT };
-static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG, ST_TZ, ST_DST, ST_BATT, ST_PS1, ST_PS2, ST_ABOUT, ST_RESCUE, ST_DFU_USB, ST_DFU_BLE };
+static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG, ST_TZ, ST_DST,
+#if defined(FAKETEC_V5) || defined(UI_SIM)
+  ST_BATT,   // calibration of the Faketec's battery divider
+#endif
+  ST_PS1, ST_PS2, ST_ABOUT, ST_RESCUE,
+#if defined(NRF52_PLATFORM) || defined(UI_SIM)
+  ST_DFU_USB, ST_DFU_BLE   // the nRF52 bootloaders
+#endif
+};
 
 class SettingsScreen : public ListScreen {
 protected:
@@ -4594,13 +4640,29 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   rx_count_seen = 0;
   rx_any = false;
 
+#ifdef PIN_USER_BTN
   user_btn.begin();
   // the loop sleeps until an interrupt: a pin change wakes it, and the first edge counts
   user_btn.setDebounce(15, true);
   user_btn.wakeOnChange();
+#endif
+#ifdef UI_INPUT_ENCODER
   encoder_btn.begin();
   encoder_btn.setDebounce(15, true);
   encoder_btn.wakeOnChange();
+#else
+  #if !UI_HAS_JOYSTICK && defined(PIN_USER_BTN)
+  user_btn.setMultiClick(true);   // one button: double = Back, triple = menu
+  #endif
+  #if UI_HAS_JOYSTICK
+  joystick_left.begin();
+  joystick_right.begin();
+  back_btn.begin();
+  #endif
+  #ifdef PIN_USER_BTN_ANA
+  analog_btn.begin();
+  #endif
+#endif
   rotary_input.begin();
   applyEncoderPrefs();
   applyInputMode(_node_prefs);
@@ -4922,7 +4984,7 @@ void UITask::hapticPattern(const uint16_t* pattern, int n) {
 
 void UITask::notify(UIEventType t) {
 #if defined(PIN_BUZZER)
-  switch (t) {
+  if (!_node_prefs->buzzer_quiet) switch (t) {
     case UIEventType::contactMessage: buzzer.play("MsgRcv3:d=4,o=6,b=200:32e,32g,32b,16c7"); break;
     case UIEventType::channelMessage: buzzer.play("kerplop:d=16,o=6,b=120:32g#,32c#"); break;
     case UIEventType::ack: buzzer.play("ack:d=32,o=8,b=120:c"); break;
@@ -5525,6 +5587,73 @@ void UITask::loop() {
   char c = 0;
   int repeat = 1;
 
+#ifdef UI_INPUT_BUTTONS
+  // The board's own buttons, the way companion-new reads them; only Next/Prev differ from an encoder:
+  //   one button (user_btn / analog_btn):  click = Next (down), double click = Back, hold = Enter,
+  //                                        triple click = menu (what holding the encoder push does)
+  //   joystick (UI_HAS_JOYSTICK):          right = Next, left = Prev, centre press (user_btn) = Enter,
+  //                                        hold = menu, back_btn: click = Back, hold = standby / rescue
+  //   an analog button next to user_btn (PIN_USER_BTN_ANA) does what user_btn does
+  // Locked: any button shows how to unlock, hold Enter (joystick: hold Back) unlocks.
+  {
+    int ev_main = BUTTON_EVENT_NONE, ev_ana = BUTTON_EVENT_NONE, ev_back = BUTTON_EVENT_NONE;
+    int ev_l = BUTTON_EVENT_NONE, ev_r = BUTTON_EVENT_NONE;
+#ifdef PIN_USER_BTN
+    ev_main = user_btn.check();
+#endif
+#if UI_HAS_JOYSTICK
+    ev_l = joystick_left.check();
+    ev_r = joystick_right.check();
+    ev_back = back_btn.check();
+#endif
+#ifdef PIN_USER_BTN_ANA
+    static unsigned long ana_read = 0;
+    if (millis() - ana_read > 10) { ev_ana = analog_btn.check(); ana_read = millis(); }
+#endif
+    bool any = ev_main || ev_ana || ev_back || ev_l || ev_r;
+    if (any && current() == _splash && (ev_main == BUTTON_EVENT_LONG_PRESS || ev_back == BUTTON_EVENT_LONG_PRESS)) {
+      enterRescue();   // held while the splash shows
+      any = false;
+    }
+    if (any && _locked && !in_rescue) {
+#if UI_HAS_JOYSTICK
+      bool unlock = ev_back == BUTTON_EVENT_LONG_PRESS;
+#else
+      bool unlock = ev_main == BUTTON_EVENT_LONG_PRESS || ev_ana == BUTTON_EVENT_LONG_PRESS;
+#endif
+      noteInput();
+      if (_display != NULL && !_display->isOn()) wakeDisplay();
+      if (unlock) {
+        _locked = false;
+        haptic(UI_HAPTIC_CLICK_MS);
+        showAlert(T(S_UNLOCKED), 800);
+      } else {
+        showAlert(T(S_LOCKED), 1500);
+      }
+      if (_display != NULL) _auto_off = millis() + autoOffMillis();
+    } else if (any) {
+      char k = 0;
+#if UI_HAS_JOYSTICK
+      if (ev_main == BUTTON_EVENT_CLICK) k = KEY_ENTER;
+      else if (ev_main == BUTTON_EVENT_LONG_PRESS) k = KEY_CONTEXT_MENU;
+      else if (ev_r == BUTTON_EVENT_CLICK) k = KEY_NEXT;
+      else if (ev_l == BUTTON_EVENT_CLICK) k = KEY_PREV;
+      else if (ev_back == BUTTON_EVENT_CLICK) k = KEY_CANCEL;
+      else if (ev_back == BUTTON_EVENT_LONG_PRESS) k = KEY_HOME;
+#else
+      int ev = ev_main ? ev_main : ev_ana;
+      if (ev == BUTTON_EVENT_CLICK) k = KEY_NEXT;
+      else if (ev == BUTTON_EVENT_DOUBLE_CLICK) k = KEY_CANCEL;
+      else if (ev == BUTTON_EVENT_LONG_PRESS) k = KEY_ENTER;
+      else if (ev == BUTTON_EVENT_TRIPLE_CLICK) k = KEY_CONTEXT_MENU;
+#endif
+      // the first press only wakes the screen (checkDisplayOn consumes it)
+      if (k != 0) c = checkDisplayOn(k);
+      else if (_display != NULL && !_display->isOn()) checkDisplayOn(0);
+      if (c != 0) haptic(UI_HAPTIC_CLICK_MS);
+    }
+  }
+#else
   // key lock: turning does nothing (not even waking the screen), a press only shows how to unlock,
   // hold Back unlocks
   if (_locked && !in_rescue) {
@@ -5593,6 +5722,7 @@ void UITask::loop() {
   } else {
     haptic(UI_HAPTIC_CLICK_MS);
   }
+#endif
 
   if (c != 0) {
     if (c == KEY_HOME) {
