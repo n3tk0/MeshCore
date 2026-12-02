@@ -1179,4 +1179,10 @@
     <string name="dfu_flash_here">Запиши</string>
     <string name="dfu_pick_first">Първо избери firmware (.zip), после устройство от списъка.</string>
     <string name="warn_dfu_waiting">„AdaDFU“ е bootloader без валиден firmware. Провери, че избраният firmware е за този борд.</string>
+    <string name="flash_unfinished">Има недовършен запис на %1$s</string>
+    <string name="flash_forget">Забрави</string>
+    <string name="warn_stock_bootloader">Stock bootloader: ако записът се прекъсне, устройството ще чака само на USB (компютър). С нашия bootloader (веднъж с UF2 през USB) може да се довърши по Bluetooth.</string>
+    <string name="bl_update_link">Как се слага нашият bootloader</string>
+    <string name="err_flash_staged">Поетапният update на companion-а спря: %1$s Старият firmware още работи, опитай пак.</string>
+    <string name="working_restart_companion">Companion-ът се рестартира с новия firmware…</string>
 </resources>

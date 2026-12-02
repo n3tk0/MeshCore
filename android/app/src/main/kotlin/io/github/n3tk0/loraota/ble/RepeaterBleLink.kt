@@ -72,14 +72,14 @@ object RepeaterBleFrames {
     }
 }
 
-class RepeaterBleFailed(msg: String) : Exception(msg)
+class RepeaterBleFailed(msg: String) : io.github.n3tk0.loraota.ota.OtaLinkLost(msg)
 
 /**
  * The app's link to a repeater of our firmware over Bluetooth, opened with `start ble` over LoRa: its console,
  * the requests an admin sends over LoRa and the LoRa OTA packets, without the LoRa round trips.
  */
 @SuppressLint("MissingPermission")
-class RepeaterBleLink(private val context: Context, val address: String, val publicKey: ByteArray) {
+class RepeaterBleLink(private val context: Context, val address: String, val publicKey: ByteArray) : io.github.n3tk0.loraota.ota.OtaLink {
     companion object {
         val SERVICE: UUID = UUID.fromString("6d630001-b5a3-f393-e0a9-e50e24dcca9e")
         val RX: UUID = UUID.fromString("6d630002-b5a3-f393-e0a9-e50e24dcca9e")
@@ -87,6 +87,7 @@ class RepeaterBleLink(private val context: Context, val address: String, val pub
         const val OTA_CHUNK = 224   // a DATA in one 244-byte piece: [type][0x40][op][seq u16][chunk]
     }
 
+    override val otaChunk = OTA_CHUNK
     private val link = CompanionLink(context, SERVICE, RX, TX)
     private val lock = Mutex()
     private var joiner = RepeaterBleFrames.Joiner()
@@ -187,13 +188,13 @@ class RepeaterBleLink(private val context: Context, val address: String, val pub
     }
 
     /** A LoRa OTA request (not DATA) and its reply. */
-    suspend fun ota(req: ByteArray, timeoutMs: Long = 8_000): ByteArray? {
+    override suspend fun ota(req: ByteArray, timeoutMs: Long): ByteArray? {
         val r = exchange(RepeaterBleFrames.OTA, req, timeoutMs) ?: return null
         return if (r.status == RepeaterBleFrames.OK) r.data else null
     }
 
     /** A LoRa OTA DATA (no reply): a write without response, the STATUS after a window says what got there. */
-    suspend fun otaData(req: ByteArray) = lock.withLock {
+    override suspend fun otaData(req: ByteArray): Unit = lock.withLock {
         try {
             write(RepeaterBleFrames.OTA, req, noResponse = true)
         } catch (e: IllegalStateException) {
@@ -202,7 +203,7 @@ class RepeaterBleLink(private val context: Context, val address: String, val pub
     }
 
     /** Closes the link; an open one counts as lost (onLost), so whoever routes requests here stops doing so. */
-    fun close() {
+    override fun close() {
         val was = authed
         authed = false
         link.onDisconnect = null

@@ -9,6 +9,21 @@
 #include <helpers/nrf52/BootloaderInfo.h>
 #endif
 
+#ifdef WITH_COMPANION_OTA
+  #include <helpers/OtaIdent.h>
+  #include <helpers/nrf52/NRF52OtaTarget.h>
+  static NRF52OtaTarget ota_target;
+  #ifdef QSPI_STORAGE
+    static QspiStorage ota_qspi;
+  #endif
+  static LoraOta lora_ota(&ota_target);
+  // the app on this link owns the update; nothing comes in over the radio
+  static const uint8_t OTA_APP_KEY[PUB_KEY_SIZE] = {0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0};
+  #define OTA_COMMIT_DELAY     1500                  // the END reply reaches the app first
+  #define OTA_CONFIRM_MILLIS   (15 * 60 * 1000UL)    // a new image that ran this long is kept (or the app connected)
+  #define OTA_MIN_BATT_MV      3600
+#endif
+
 #define CMD_APP_START                 1
 #define CMD_SEND_TXT_MSG              2
 #define CMD_SEND_CHANNEL_TXT_MSG      3
@@ -72,6 +87,7 @@
 // our fork only (far from upstream's numbers): console replies straight to the app, see onCommandDataRecv
 #define CMD_CAPTURE_CLI_REPLIES       120
 #define CMD_GET_TELEMETRY_HISTORY     121   // our fork: [ring][field][start 2][max] -> RESP_CODE_TELEMETRY_HISTORY
+#define CMD_OTA_REQUEST               122   // our fork: [LoRa OTA request from OTA_REQ_TYPE on] -> RESP_CODE_OTA_REPLY (DATA: none)
 
 // Stats sub-types for CMD_GET_STATS
 #define STATS_TYPE_CORE               0
@@ -109,6 +125,7 @@
 #define RESP_CODE_DEFAULT_FLOOD_SCOPE 28
 #define RESP_CODE_CLI_REPLY           29  // v14+, a reply to CMD_RUN_CLI_COMMAND
 #define RESP_CODE_TELEMETRY_HISTORY   0xC1  // our fork: the reply of TelemetryHistory::formatReply()
+#define RESP_CODE_OTA_REPLY           0xC2  // our fork: [LoRa OTA reply], to CMD_OTA_REQUEST
 
 #define MAX_CHANNEL_DATA_LENGTH       (MAX_FRAME_SIZE - 9)
 
@@ -1170,6 +1187,11 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   sign_data = NULL;
   dirty_contacts_expiry = 0;
   temp_radio_until = 0;
+#ifdef WITH_COMPANION_OTA
+  ota_commit_at = 0;
+  ota_verdict_done = false;
+  ota_ident[0] = 0;
+#endif
   memset(advert_paths, 0, sizeof(advert_paths));
   memset(send_scope.key, 0, sizeof(send_scope.key));
   send_unscoped = false;
@@ -1248,6 +1270,9 @@ void MyMesh::begin() {
 
   // load persisted prefs
   _store->loadPrefs(_prefs);
+#ifdef WITH_COMPANION_OTA
+  otaInit();
+#endif
   sensors.node_lat = _prefs.node_lat;
   sensors.node_lon = _prefs.node_lon;
 
@@ -1395,6 +1420,9 @@ void MyMesh::handleCmdFrame(size_t len) {
 
     _iter_started = false; // stop any left-over ContactsIterator
     cli_capture_until = 0;  // another app (or the same one again): console replies to the queue
+#ifdef WITH_COMPANION_OTA
+    ota_target.confirm();   // an app got in over the link: a new firmware works
+#endif
     int i = 0;
     out_frame[i++] = RESP_CODE_SELF_INFO;
     out_frame[i++] = ADV_TYPE_CHAT; // what this node Advert identifies as (maybe node's pronouns too?? :-)
@@ -1435,6 +1463,15 @@ void MyMesh::handleCmdFrame(size_t len) {
     int n = _history.formatReply(&cmd_frame[1], len - 1, &out_frame[1], MAX_FRAME_SIZE - 1);
     if (n > 0) _serial->writeFrame(out_frame, 1 + n);
     else writeErrFrame(ERR_CODE_ILLEGAL_ARG);
+#else
+    writeDisabledFrame();
+#endif
+  } else if (cmd_frame[0] == CMD_OTA_REQUEST && len >= 3) {
+#ifdef WITH_COMPANION_OTA
+    out_frame[0] = RESP_CODE_OTA_REPLY;
+    int n = lora_ota.handleRequest(OTA_APP_KEY, true, &cmd_frame[1], len - 1, &out_frame[1], millis());
+    if (n > 0) _serial->writeFrame(out_frame, 1 + n);
+    otaAction();
 #else
     writeDisabledFrame();
 #endif
@@ -3018,7 +3055,64 @@ void MyMesh::loop() {
     temp_radio_until = 0;
     radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
   }
+#ifdef WITH_COMPANION_OTA
+  otaLoop();
+#endif
 }
+
+#ifdef WITH_COMPANION_OTA
+void MyMesh::otaInit() {
+#ifdef FIRMWARE_ENV
+  formatOtaIdent(ota_ident, sizeof(ota_ident), FIRMWARE_VERSION, FIRMWARE_BUILD_DATE, FIRMWARE_COMMIT, FIRMWARE_ENV,
+                 board.getManufacturerName());
+#else
+  formatOtaIdent(ota_ident, sizeof(ota_ident), FIRMWARE_VERSION, FIRMWARE_BUILD_DATE, FIRMWARE_COMMIT, NULL,
+                 board.getManufacturerName());
+#endif
+#ifdef QSPI_STORAGE
+  if (ota_qspi.begin()) ota_target.setQspi(&ota_qspi);
+#endif
+  lora_ota.setIdent(ota_ident);
+  lora_ota.setEnabled(true);   // only the app on this link can reach it (the phone is paired, or on USB)
+  // no side radio: nothing goes over LoRa
+  lora_ota.setRadioCheck([](void*, const OtaRadioParams& p) { (void)p; return false; }, NULL);
+  lora_ota.setPowerCheck([](void*) {
+    uint16_t mv = board.getBattMilliVolts();   // 0 or very low: the board cannot measure it
+    return mv < 1000 || mv >= OTA_MIN_BATT_MV;
+  }, NULL);
+}
+
+void MyMesh::otaAction() {
+  switch (lora_ota.takeAction()) {
+  case LoraOta::ACT_COMMIT:
+    ota_commit_at = futureMillis(OTA_COMMIT_DELAY);
+    break;
+  case LoraOta::ACT_RESTORE_RADIO:
+    ota_commit_at = 0;   // an ABORT after END: no reboot
+    break;
+  default:
+    break;
+  }
+}
+
+void MyMesh::otaLoop() {
+  if (!ota_verdict_done && millis() > OTA_CONFIRM_MILLIS) {   // ran this long without a crash: kept
+    ota_verdict_done = true;
+    ota_target.confirm();
+  }
+  if (lora_ota.checkTimeout(millis())) otaAction();
+  if (ota_commit_at && millisHasNowPassed(ota_commit_at)) {
+    ota_commit_at = 0;
+    flushPendingWrites();
+#ifdef OFFLINE_QUEUE_PERSIST
+    if (_offline_flush_at) flushOfflineTakes();
+#endif
+    lora_ota.commit();   // does not return when it works
+    MESH_DEBUG_PRINTLN("Companion OTA: could not boot the new image");
+    otaAction();
+  }
+}
+#endif
 
 #define OFFLINE_QUEUE_FILE  "/offline_q"
 
@@ -3280,6 +3374,9 @@ bool MyMesh::advert(bool flood) {
 // To check if there is pending work
 bool MyMesh::hasPendingWork() const {
   // a contacts write that is not due yet must not keep the CPU from sleeping until then
+#ifdef WITH_COMPANION_OTA
+  if (lora_ota.isActive() || ota_commit_at) return true;
+#endif
   return _mgr->getOutboundTotal() > 0 || (dirty_contacts_expiry != 0 && millisHasNowPassed(dirty_contacts_expiry));
 }
 

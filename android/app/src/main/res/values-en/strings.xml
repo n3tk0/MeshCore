@@ -1179,4 +1179,10 @@
     <string name="dfu_flash_here">Write</string>
     <string name="dfu_pick_first">Pick a firmware (.zip) first, then a device from the list.</string>
     <string name="warn_dfu_waiting">"AdaDFU" is a bootloader with no valid firmware. Make sure the firmware you picked is for this board.</string>
+    <string name="flash_unfinished">There is an unfinished write to %1$s</string>
+    <string name="flash_forget">Forget</string>
+    <string name="warn_stock_bootloader">Stock bootloader: if the write breaks, the device will wait on USB only (a computer). With our bootloader (once, UF2 over USB) it can be finished over Bluetooth.</string>
+    <string name="bl_update_link">How to put our bootloader on</string>
+    <string name="err_flash_staged">The companion\'s staged update stopped: %1$s The old firmware still runs, try again.</string>
+    <string name="working_restart_companion">The companion restarts with the new firmware…</string>
 </resources>

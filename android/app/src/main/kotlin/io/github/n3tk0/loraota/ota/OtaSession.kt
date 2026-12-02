@@ -254,7 +254,8 @@ class OtaSession(
     private suspend fun runBle(b: io.github.n3tk0.loraota.ble.RepeaterBleLink, old: ByteArray, new: ByteArray,
                                patch: ByteArray, inPlace: Boolean): OtaProtocol.Info {
         try {
-            return runBleImpl(b, old, new, patch, inPlace, log, phase, progress, { begun = it }) {
+            val oldSha = io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(old)
+            return runLinkUpdate(b, oldSha, new, patch, inPlace, "repeater", log, phase, progress, { begun = it }) {
                 runCatching { info(30_000) }.getOrNull() ?: runCatching { info(30_000) }.getOrNull()
                     ?: throw OtaFailed(R.string.err_after_restart)
             }
@@ -295,13 +296,12 @@ class OtaSession(
  * chunks, no side channel and no waits for time on air. The repeater stages and checks the image as over LoRa: its
  * old firmware runs until the new one is whole and checked, a cut link only pauses the update.
  */
-private suspend fun OtaSession.runBleImpl(
-    b: io.github.n3tk0.loraota.ble.RepeaterBleLink, old: ByteArray, new: ByteArray, patch: ByteArray, inPlace: Boolean,
+suspend fun runLinkUpdate(
+    b: OtaLink, oldSha: ByteArray, new: ByteArray, patch: ByteArray, inPlace: Boolean, what: String,
     log: (String) -> Unit, phase: (Phase, Long) -> Unit, progress: (Int, Int) -> Unit,
     setBegun: (Boolean) -> Unit, infoAfter: suspend () -> OtaProtocol.Info,
 ): OtaProtocol.Info {
-    val asked = io.github.n3tk0.loraota.ble.RepeaterBleLink.OTA_CHUNK
-    val oldSha = io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(old)
+    val asked = b.otaChunk
     val newSha = io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(new)
     suspend fun req(d: ByteArray, timeoutMs: Long = 8_000): OtaProtocol.Reply? =
         b.ota(d, timeoutMs)?.let { OtaProtocol.parse(it) }?.takeIf { it.op == (d[1].toInt() and 0xff) }
@@ -316,7 +316,7 @@ private suspend fun OtaSession.runBleImpl(
     }
 
     phase(Phase.START, 0)
-    log("BEGIN over Bluetooth, ${patch.size} B")
+    log("BEGIN over Bluetooth to the $what, ${patch.size} B")
     // the repeater hashes its image first: seconds
     val r = req(OtaProtocol.begin(patch.size, new.size, newSha, oldSha, asked, null, 60, inPlace), 30_000)
         ?: throw OtaFailed(R.string.err_no_answer)
@@ -338,7 +338,7 @@ private suspend fun OtaSession.runBleImpl(
             for (seq in next until end) {
                 b.otaData(OtaProtocol.data(seq, patch.copyOfRange(seq * chunk, minOf(patch.size, (seq + 1) * chunk))))
             }
-        } catch (e: io.github.n3tk0.loraota.ble.RepeaterBleFailed) {
+        } catch (e: OtaLinkLost) {
             throw OtaFailed(R.string.err_lost, resumable = true)
         }
         st = status() ?: throw OtaFailed(R.string.err_lost, resumable = true)
@@ -366,7 +366,7 @@ private suspend fun OtaSession.runBleImpl(
     if (e != null && e.status != 0) throw OtaFailed(OtaProtocol.statusRes(e.status))
     setBegun(false)   // the repeater has the new image: a Stop now must not drop it
     phase(Phase.RESTART, System.currentTimeMillis() + 30_000)
-    // it restarts 10 s after END (the Bluetooth link goes with it) and the bootloader copies; then ask over LoRa
+    // it restarts after END (the Bluetooth link goes with it) and the bootloader copies; then ask again
     b.close()
     kotlinx.coroutines.delay(30_000)
     val i = infoAfter()
@@ -376,7 +376,7 @@ private suspend fun OtaSession.runBleImpl(
     val padded = i.imageSize in 1 until new.size && new.size - i.imageSize < 256 &&
         io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(new.copyOf(i.imageSize)).contentEquals(i.imageSha)
     if (!i.imageSha.contentEquals(newSha) && !padded) throw OtaFailed(R.string.err_old_still_runs, listOf(i.ident))
-    log("the repeater runs the new firmware")
+    log("the $what runs the new firmware")
     return i
 }
 

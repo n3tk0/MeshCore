@@ -138,30 +138,55 @@ object BleDfu {
     /**
      * Flashes the DFU .zip: the device's application jumps to its bootloader (legacy buttonless DFU, the
      * Adafruit BLEDfu service), then the image goes over. [progress] gets 0..100, [log] the library's steps.
-     * [bonded]: a companion (PIN bond kept); a repeater is never bonded. After a GATT error the one retry is always
-     * the repeater way (no receipts; the bond, if any, is kept), so a companion works whichever way its bootloader comes back.
+     * [bonded]: a companion (PIN bond kept, also on the tries after); a repeater is never bonded.
      */
     suspend fun flash(ctx: Context, address: String, name: String, zip: File, bonded: Boolean, log: (String) -> Unit,
               progress: (Int) -> Unit) {
-        try {
-            val target = awaitAdvertising(ctx, address, 3_000, log)
-            flashOnce(ctx, target, name, zip, bonded, log, progress)
-        } catch (e: GattFailed) {
-            // a GATT error (e.g. INVALID HANDLE from stale cached services, or 0x85 GATT_ERROR on connect):
-            // the cache is cleared by now. Retry on the address the library last used: the bootloader may
-            // have come up on the address + 1
-            val again = e.address.ifEmpty { address }
-            // a bonded companion (stock firmware: WisMesh Tag, Wio Tracker L1 left half-written) goes again the
-            // way repeaters do: no receipts, its bootloader looked for on the address + 1 as well; the bond is kept
-            log("[app] ${e.message}: retrying once with fresh services on $again" +
-                if (bonded) ", the repeater way (no receipts, bootloader also on + 1)" else "")
-            progress(0)
-            delay(2000)
-            // scan around the original address (the device itself or its bootloader on + 1), not around
-            // [again]: when that is already + 1 its own + 1 would be a different device
-            val target = awaitAdvertising(ctx, address, 4_000, log, fallback = again)
-            flashOnce(ctx, target, name, zip, bonded, log, progress, retry = true)
+        // up to 3 tries by themselves: as asked; the repeater way (no receipts, fresh services, the bootloader
+        // also on the address + 1); then whatever bootloader waits near by (AdaDFU after a broken write)
+        var lastAddress = address
+        var last: FlashFailed? = null
+        for (attempt in 1..3) {
+            try {
+                when (attempt) {
+                    1 -> flashOnce(ctx, awaitAdvertising(ctx, address, 3_000, log), name, zip, bonded, log, progress)
+                    // scan around the original address (the device itself or its bootloader on + 1), not around
+                    // the last one: when that is already + 1 its own + 1 would be a different device
+                    2 -> flashOnce(ctx, awaitAdvertising(ctx, address, 4_000, log, fallback = lastAddress), name, zip,
+                        bonded, log, progress, retry = true)
+                    else -> {
+                        val boot = findBootloader(ctx, address, log) ?: throw last!!
+                        flashOnce(ctx, boot.address, boot.name, zip, bonded, log, progress, retry = true)
+                    }
+                }
+                return
+            } catch (e: FlashFailed) {
+                if (e.message == ABORTED || attempt == 3) throw e
+                last = e
+                if (e is GattFailed) lastAddress = e.address.ifEmpty { lastAddress }
+                log("[app] ${e.message}: try ${attempt + 1} of 3" + when (attempt) {
+                    1 -> if (bonded) ", the repeater way (no receipts, bootloader also on + 1)" else ", with fresh services"
+                    else -> ", looking for a bootloader waiting near by"
+                })
+                progress(0)
+                delay(2000)
+            }
         }
+    }
+
+    private const val ABORTED = "aborted"
+
+    /**
+     * A bootloader waiting after a broken write: on [address] or its + 1 (any name), else the only `AdaDFU` near by
+     * (with several, none: which one is ours is not known). Null when there is none.
+     */
+    private suspend fun findBootloader(ctx: Context, address: String, log: (String) -> Unit): DfuDevice? {
+        val plusOne = incremented(address.uppercase())
+        val found = runCatching { scan(ctx, 8_000) }.getOrDefault(emptyList())
+        val mine = found.firstOrNull { it.address.equals(address, true) || it.address.equals(plusOne, true) }
+            ?: found.filter { it.name == "AdaDFU" }.singleOrNull()
+        log("[app] " + if (mine != null) "bootloader ${mine.name} on ${mine.address}" else "no bootloader found (${found.size} in DFU)")
+        return mine
     }
 
     private class GattFailed(msg: String, val address: String) : FlashFailed(msg)
@@ -176,7 +201,7 @@ object BleDfu {
             override fun onProgressChanged(deviceAddress: String, percent: Int, speed: Float, avgSpeed: Float,
                                            currentPart: Int, partsTotal: Int) = progress(percent)
             override fun onDfuCompleted(deviceAddress: String) { done.complete(Unit) }
-            override fun onDfuAborted(deviceAddress: String) { done.completeExceptionally(FlashFailed("aborted")) }
+            override fun onDfuAborted(deviceAddress: String) { done.completeExceptionally(FlashFailed(ABORTED)) }
             override fun onError(deviceAddress: String, error: Int, errorType: Int, message: String?) {
                 val msg = message ?: "DFU error $error"
                 val commError = errorType == DfuBaseService.ERROR_TYPE_COMMUNICATION ||

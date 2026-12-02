@@ -151,7 +151,8 @@ class FlashImage(val name: String, val data: ByteArray, val env: String?, val ve
 /** The 'are you sure' before a flash: where it goes and what did not check out. */
 class FlashPlan(val image: FlashImage, val device: String, val address: String?, val warnings: List<String>,
                 val name: String = device,   // the plain Bluetooth name, for the DFU library
-                val fromLora: Boolean = true)   // put into DFU mode by `start ota` (a Cancel restarts it); false: found waiting
+                val fromLora: Boolean = true,   // put into DFU mode by `start ota` (a Cancel restarts it); false: found waiting
+                val stockBootloader: Boolean = false)   // a broken write leaves it for USB only: link to our bootloader
 
 /** Where the firmware to write comes from: a release (or a build made before), a new build, a file. */
 enum class Source { RELEASES, BUILD, FILE }
@@ -372,8 +373,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var flashDone by mutableStateOf(false)
     /** The DFU library's steps of the last Bluetooth flash, seconds from its start first: kept after a failure. */
     var flashLog by mutableStateOf<List<String>>(emptyList())
-    /** The Bluetooth flash that broke off: its device may wait in DFU mode (OTAFIX bootloader), 'Try again' goes there. */
+    /**
+     * The Bluetooth flash that broke off: its device may wait in DFU mode (OTAFIX bootloader), 'Try again' goes there.
+     * Kept on the phone (the image too), so it is still offered after the app was closed.
+     */
     var flashRetry by mutableStateOf<FlashPlan?>(null)
+        private set
+
+    private val retryPrefs get() = ctx.getSharedPreferences("flash_retry", Context.MODE_PRIVATE)
+    private val retryFile get() = java.io.File(ctx.filesDir, "flash_retry.img")
+
+    private fun keepRetry(p: FlashPlan?) {
+        flashRetry = p
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                if (p == null) {
+                    retryFile.delete()
+                    retryPrefs.edit().clear().apply()
+                } else {
+                    retryFile.writeBytes(p.image.data)
+                    retryPrefs.edit().putString("device", p.device).putString("address", p.address).putString("name", p.name)
+                        .putString("image", p.image.name).putString("env", p.image.env).putString("version", p.image.version)
+                        .putLong("at", System.currentTimeMillis()).apply()
+                }
+            }
+        }
+    }
+
+    /** The broken flash kept from an earlier run of the app; dropped after 30 days. */
+    private fun loadRetry() = viewModelScope.launch(Dispatchers.IO) {
+        runCatching {
+            val pr = retryPrefs
+            val address = pr.getString("address", null) ?: return@runCatching
+            if (System.currentTimeMillis() - pr.getLong("at", 0) > 30L * 24 * 3600 * 1000 || !retryFile.exists()) {
+                keepRetry(null)
+                return@runCatching
+            }
+            val img = FlashImage(pr.getString("image", "flash.zip") ?: "flash.zip", retryFile.readBytes(), pr.getString("env", null),
+                pr.getString("version", "") ?: "")
+            val device = pr.getString("device", address) ?: address
+            val plan = FlashPlan(img, device, address, emptyList(), pr.getString("name", device) ?: device, fromLora = false)
+            withContext(Dispatchers.Main) { if (flashRetry == null) flashRetry = plan }
+        }
+    }
+
+    /** 'Forget' on the card of a broken flash. */
+    fun forgetRetry() = keepRetry(null)
+
+    /** The card on the start screen: opens the flash screen with that image, its 'Try again' goes to the device. */
+    fun openRetryFlash() {
+        val p = flashRetry ?: return
+        flashReturn = step
+        flashStandalone = true
+        flashTarget = FlashTarget.COMPANION
+        flashSource = Source.FILE
+        flashPlan = null
+        flashPercent = -1
+        flashDone = false
+        flashImage = p.image
+        step = Step.FLASH
+    }
     /** Devices found waiting in Bluetooth DFU mode ('Find devices in DFU'), the strongest first. */
     val dfuDevices = mutableStateListOf<io.github.n3tk0.loraota.flash.DfuDevice>()
     var dfuScanned by mutableStateOf(false)
@@ -593,6 +652,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        loadRetry()
         BuildWatcher.resume(app)
         viewModelScope.launch {
             AppUpdater.installResults.collect { r ->
@@ -2055,7 +2115,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     warnings.add(str(R.string.warn_board, companionModel, env))
                 }
                 autoBackup(DeviceKind.COMPANION)?.let { warnings.add(it) }
-                flashPlan = FlashPlan(img, "$companionName (${dev.address})", dev.address, warnings, companionName)
+                working = str(R.string.working_bootloader)
+                val stock = isStockBootloader { companion.cli(it) }
+                if (stock) warnings.add(str(R.string.warn_stock_bootloader))
+                flashPlan = FlashPlan(img, "$companionName (${dev.address})", dev.address, warnings, companionName,
+                    stockBootloader = stock)
                 return@work
             }
             // Standalone offline flash (no companion connected):
@@ -2093,6 +2157,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             flashPlan = FlashPlan(img, WifiOta.SSID, null, warnings)
             return@work
         }
+        // nRF52: a stock bootloader cannot take a broken write again over Bluetooth (USB only): say so first
+        working = str(R.string.working_bootloader)
+        val stock = try {
+            isStockBootloader { RepeaterBackup.ask(companion, r, it) }
+        } finally {
+            withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
+        }
+        if (stock) warnings.add(str(R.string.warn_stock_bootloader))
         // nRF52: `start ota` over LoRa, then the repeater shows up over Bluetooth as <BOARD>_OTA
         var devices = emptyList<io.github.n3tk0.loraota.flash.DfuDevice>()
         // the repeater takes one Bluetooth connection: ours would keep the DFU client out
@@ -2115,7 +2187,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (devices.size > 1) warnings.add(str(R.string.warn_many_dfu, devices.size, d.name))
         if (env != null && BoardCheck.matches(env, d.name) == false) warnings.add(str(R.string.warn_board, d.name, env))
-        flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name)
+        flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name, stockBootloader = stock)
+    }
+
+    /**
+     * True when the device's bootloader is a stock Adafruit one (or another not OTAFIX-based): after a broken Bluetooth
+     * write it waits on USB only, OTAFIX and ours wait in Bluetooth DFU. `bootloader` first (our firmware), else
+     * `get bootloader.ver` (upstream); false when neither tells.
+     */
+    private suspend fun isStockBootloader(ask: suspend (String) -> String?): Boolean {
+        suspend fun line(cmd: String): String? = try {
+            ask(cmd)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        line(BootloaderInfo.COMMAND)?.let { BootloaderInfo.parse(it) }?.let {
+            return it.kind == BootloaderInfo.Kind.ADAFRUIT || it.kind == BootloaderInfo.Kind.OTHER
+        }
+        val ver = line("get bootloader.ver")?.trim()?.removePrefix(">")?.trim() ?: return false
+        if (ver.isEmpty() || ver.equals("unknown", true) || ver.contains("unknown", true) || ver.startsWith("Err", true)) return false
+        return !ver.contains("OTAFIX", ignoreCase = true)
     }
 
     /** 'Try again' after a broken Bluetooth flash: to the same device (or its bootloader on address + 1), no LoRa. */
@@ -2165,10 +2258,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             flashPercent = 0
             try {
                 if (p.address != null) flashBle(p) else flashWifi(p.image)
-                flashRetry = null
+                if (flashRetry != null) keepRetry(null)
+            } catch (e: StagedFailed) {
+                throw Exception(str(R.string.err_flash_staged, e.message ?: ""))
             } catch (e: FlashFailed) {
                 // its bootloader may now wait in DFU mode (an OTAFIX one does, also after a restart): straight there next time
-                if (p.address != null) flashRetry = FlashPlan(p.image, p.device, p.address, emptyList(), p.name, fromLora = false)
+                if (p.address != null) keepRetry(FlashPlan(p.image, p.device, p.address, emptyList(), p.name, fromLora = false))
                 throw Exception(str(R.string.err_flash, e.message ?: ""))
             } finally {
                 flashPercent = -1
@@ -2186,12 +2281,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // the connected companion itself (bond kept), not a device picked from 'Find devices in DFU'
         val isConnectedCompanion = flashTarget == FlashTarget.COMPANION && flashCompanionDevice != null &&
             address.equals(flashCompanionDevice?.address, ignoreCase = true)
-        if (isConnectedCompanion) {
-            // the DFU library needs the device to itself
-            flashingCompanion = true
-            link.closeAndRefresh()
-            delay(1500)
-        }
         working = str(R.string.working_flash)
         val t0 = System.currentTimeMillis()
         flashLog = emptyList()
@@ -2201,7 +2290,97 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Unit
         }
         log("${p.name} $address, ${p.image.data.size} B")
+        if (isConnectedCompanion) {
+            // our firmware with room: staged over its own link, the old firmware runs until the new one is checked
+            if (stagedCompanion(p, log)) return
+            // the DFU library needs the device to itself
+            flashingCompanion = true
+            link.closeAndRefresh()
+            delay(1500)
+        }
         BleDfu.flash(ctx, address, p.name, zip, isConnectedCompanion, log) { flashPercent = it }
+    }
+
+    /** A staged update that broke after the companion took it: its old firmware still runs, no DFU retry card. */
+    private class StagedFailed(msg: String) : Exception(msg)
+
+    /**
+     * Our companion with room for the new image next to the running one: the image goes over its own link as LoRa
+     * OTA packets, staged and checked, the old firmware runs until then (a cut link changes nothing). False when it
+     * has no such command or no room: the caller goes on with the Bluetooth DFU.
+     */
+    private suspend fun stagedCompanion(p: FlashPlan, log: (String) -> Unit): Boolean {
+        val dev = flashCompanionDevice ?: return false
+        val ota = io.github.n3tk0.loraota.ota.CompanionOtaLink(companion)
+        val new = try {
+            io.github.n3tk0.loraota.flash.PickedImage.app(p.image.data)
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        val i = ota.ota(OtaProtocol.info(), 15_000)?.let { OtaProtocol.parse(it) }
+            ?.takeIf { it.op == OtaProtocol.OP_INFO && it.status == 0 }?.let { OtaProtocol.parseInfo(it) }
+        if (i == null || i.platform != OtaProtocol.PLATFORM_NRF52) {
+            log("no staged update in this companion firmware: Bluetooth DFU")
+            return false
+        }
+        // the patch is made from nothing (the whole image, compressed): no copy of the running firmware needed
+        val patch = try {
+            withContext(Dispatchers.Default) { DeltaGenerator.create(ByteArray(0), new) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return false
+        }
+        val inPlace = i.inPlace(new.size)
+        if (!i.fits(new.size)) {
+            log("no room for a staged update (${new.size} B, room ${i.maxNew} B): Bluetooth DFU")
+            return false
+        }
+        log("staged update over the companion's link: ${patch.size} B")
+        var begun = false
+        try {
+            io.github.n3tk0.loraota.ota.runLinkUpdate(ota, i.imageSha, new, patch, inPlace, "companion", log,
+                { ph, _ -> if (ph == Phase.RESTART) { flashingCompanion = true; working = str(R.string.working_restart_companion) } },
+                { sent, total -> flashPercent = if (total > 0) sent * 100 / total else 0 },
+                { begun = it }) {
+                // it restarts and the bootloader copies: connect again and ask what runs
+                var after: OtaProtocol.Info? = null
+                for (attempt in 1..4) {
+                    val ok = try {
+                        link.connect(dev) && run { companion.start(); true }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (ok) {
+                        after = ota.ota(OtaProtocol.info(), 15_000)?.let { OtaProtocol.parse(it) }
+                            ?.takeIf { it.op == OtaProtocol.OP_INFO && it.status == 0 }?.let { OtaProtocol.parseInfo(it) }
+                        if (after != null) break
+                    }
+                    delay(10_000)
+                }
+                after ?: throw io.github.n3tk0.loraota.ota.OtaFailed(R.string.err_after_restart)
+            }
+        } catch (e: io.github.n3tk0.loraota.ota.OtaFailed) {
+            if (!begun) {   // it did not take the BEGIN (no room in the end, battery...): the DFU way
+                log("staged update refused: Bluetooth DFU")
+                return false
+            }
+            // the texts are a repeater's: the same holds for the companion
+            val why = str(e.res, *e.args.toTypedArray()).replace("Repeater-ът", "Companion-ът").replace("repeater-а", "companion-а")
+                .replace("The repeater", "The companion").replace("the repeater", "the companion")
+            flashingCompanion = true
+            withContext(NonCancellable) { runCatching { link.closeAndRefresh() } }
+            throw StagedFailed(why)
+        } catch (e: Throwable) {
+            flashingCompanion = true   // broken after the BEGIN: the screen forgets this link (connect again)
+            withContext(NonCancellable) { runCatching { link.closeAndRefresh() } }
+            throw e
+        }
+        flashingCompanion = true   // done: back to the start, connect again
+        withContext(NonCancellable) { runCatching { link.closeAndRefresh() } }
+        return true
     }
 
     private suspend fun flashWifi(img: FlashImage) {

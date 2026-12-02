@@ -76,6 +76,15 @@
   #include <helpers/TelemetryHistory.h>
 #endif
 #include <helpers/MeshEventListener.h>
+#if !defined(NO_COMPANION_OTA) && defined(NRF52_PLATFORM)
+  // CMD_OTA_REQUEST: the app's LoRa OTA packets (delta or whole image) over this Bluetooth / USB link, staged
+  // and checked as on a repeater: a broken write leaves the running firmware as it was
+  #define WITH_COMPANION_OTA
+  #include <helpers/LoraOta.h>
+  #ifndef FIRMWARE_COMMIT
+    #define FIRMWARE_COMMIT   "local"
+  #endif
+#endif
 
 /* -------------------------------------------------------------------------------------- */
 
@@ -375,6 +384,14 @@ private:
   uint32_t sign_data_len;
   unsigned long dirty_contacts_expiry;
   unsigned long temp_radio_until;   // millis, 0 = normal radio settings (see 'tempradio')
+#ifdef WITH_COMPANION_OTA
+  unsigned long ota_commit_at;      // millis, 0 = none: boot the new image then (after the END reply went out)
+  bool ota_verdict_done;
+  char ota_ident[61];
+  void otaInit();
+  void otaLoop();
+  void otaAction();
+#endif
 
   TransportKey send_scope;
 

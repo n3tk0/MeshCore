@@ -299,6 +299,12 @@ fun AppScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.flash_confirm_text, p.image.label, p.device))
                     for (w in p.warnings) Text(w, color = MaterialTheme.colorScheme.error)
+                    if (p.stockBootloader) {
+                        val uri = LocalUriHandler.current
+                        TextButton(onClick = { runCatching { uri.openUri(BOOTLOADER_URL) } }) {
+                            Text(stringResource(R.string.bl_update_link))
+                        }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { vm.flashStart() }) { Text(stringResource(R.string.flash_start)) } },
@@ -468,6 +474,20 @@ private fun CompanionStep(vm: AppViewModel) {
     LaunchedEffect(Unit) {
         if (vm.devices.isEmpty() && !vm.scanning && !vm.busy) vm.scan()
         vm.loadKnownRepeaters()
+    }
+    // a Bluetooth flash that broke off, also in an earlier run of the app: the device may still wait in DFU
+    vm.flashRetry?.let { retry ->
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.flash_unfinished, retry.device), style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(retry.image.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.openRetryFlash() }, enabled = !vm.busy) { Text(stringResource(R.string.flash_retry)) }
+                    TextButton(onClick = { vm.forgetRetry() }) { Text(stringResource(R.string.flash_forget)) }
+                }
+            }
+        }
     }
     Text(stringResource(R.string.companion_hint))
     val lastAddr = vm.lastCompanionAddress
@@ -2052,3 +2072,6 @@ private fun NumberField(value: String, onChange: (String) -> Unit, label: String
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = modifier.width(80.dp)
     )
 }
+
+/** How to put our bootloader on (UF2 over USB, once): it keeps a broken update over Bluetooth fixable without a computer. */
+const val BOOTLOADER_URL = "https://github.com/n3tk0/MeshCore/tree/main/bootloader#readme"
