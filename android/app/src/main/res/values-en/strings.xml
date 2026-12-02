@@ -1187,7 +1187,7 @@
     <string name="err_flash_staged">The companion\'s staged update stopped: %1$s The old firmware still runs, try again.</string>
     <string name="working_restart_companion">The companion restarts with the new firmware…</string>
     <string name="dfu_title">Bluetooth DFU update</string>
-    <string name="dfu_intro">Whole firmware over Bluetooth to a device near by: pick the device, then the firmware (the newest for its board is picked for you) and confirm.</string>
+    <string name="dfu_intro">Whole firmware over Bluetooth to a device near by: pick the device, then the firmware (the ones for its board come first; if the app wrote to it before, the newest version of that one is picked) and confirm.</string>
     <string name="dfu_companion_connected">Connected companion</string>
     <string name="dfu_devices">Devices in Bluetooth DFU</string>
     <string name="dfu_none_here">No device in DFU near by. See below how to put one there.</string>

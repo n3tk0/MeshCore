@@ -1518,7 +1518,7 @@ internal fun BuildPanel(vm: AppViewModel) {
     }
 
     job?.let { BuildCard(vm) }
-    LaunchedEffect(vm.buildRole, vm.repeater, vm.oldImage, vm.companionModel) { vm.loadBuildForm() }
+    LaunchedEffect(vm.buildRole, vm.repeater, vm.oldImage, vm.companionModel, vm.dfuTarget) { vm.loadBuildForm() }
     if (vm.buildInputs.isEmpty()) {
         if (!vm.busy) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

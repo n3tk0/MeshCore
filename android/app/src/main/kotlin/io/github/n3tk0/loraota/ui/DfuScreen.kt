@@ -37,8 +37,8 @@ import io.github.n3tk0.loraota.flash.DfuDevice
 import io.github.n3tk0.loraota.flash.Role
 
 /**
- * Bluetooth DFU (⋮ menu): 1. a device waiting in DFU mode near by, 2. the firmware (the newest for its board
- * is picked), 3. the 'are you sure'. A device that still runs its firmware is put there first (help below).
+ * Bluetooth DFU (⋮ menu): 1. a device waiting in DFU mode near by, 2. the firmware (the build last written
+ * there is picked again, newest version), 3. the 'are you sure'. A device that still runs its firmware is put there first (help below).
  */
 @Composable
 internal fun DfuScreen(vm: AppViewModel) {

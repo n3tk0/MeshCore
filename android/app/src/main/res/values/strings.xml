@@ -1187,7 +1187,7 @@
     <string name="err_flash_staged">Поетапният update на companion-а спря: %1$s Старият firmware още работи, опитай пак.</string>
     <string name="working_restart_companion">Companion-ът се рестартира с новия firmware…</string>
     <string name="dfu_title">Bluetooth DFU ъпдейт</string>
-    <string name="dfu_intro">Цял firmware по Bluetooth към устройство наблизо: избери устройството, после firmware (най-новият за борда се избира сам) и потвърди.</string>
+    <string name="dfu_intro">Цял firmware по Bluetooth към устройство наблизо: избери устройството, после firmware (firmware-ите за борда му са най-горе; ако приложението вече е записвало на него, същият е избран в най-новата версия) и потвърди.</string>
     <string name="dfu_companion_connected">Свързан companion</string>
     <string name="dfu_devices">Устройства в Bluetooth DFU</string>
     <string name="dfu_none_here">Няма устройство в DFU наблизо. Виж по-долу как да вкараш едно.</string>

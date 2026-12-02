@@ -381,6 +381,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     private val retryPrefs get() = ctx.getSharedPreferences("flash_retry", Context.MODE_PRIVATE)
+    /** Bluetooth address -> the build env last written there: picks it again on the DFU screen. */
+    private val flashedPrefs get() = ctx.getSharedPreferences("flashed_envs", Context.MODE_PRIVATE)
+
+    private fun rememberFlashed(address: String, env: String) {
+        runCatching { flashedPrefs.edit().putString(address.uppercase(), env).apply() }
+    }
+
+    /** What was written to [address], or to the app / bootloader address next to it (the bootloader is on + 1). */
+    private fun flashedEnv(address: String): String? {
+        val a = address.uppercase()
+        if (a.length != 17) return null
+        val last = a.substring(15).toIntOrNull(16) ?: return null
+        val prefs = runCatching { flashedPrefs }.getOrNull() ?: return null
+        for (d in listOf(0, -1, 1)) {
+            val key = a.substring(0, 15) + "%02X".format(java.util.Locale.US, (last + d) and 0xFF)
+            prefs.getString(key, null)?.let { return it }
+        }
+        return null
+    }
     private val retryFile get() = java.io.File(ctx.filesDir, "flash_retry.img")
 
     private fun keepRetry(p: FlashPlan?) {
@@ -2107,7 +2126,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         dfuTarget = d
         // a write that broke off on this device: the same image again, and its role
         val retry = flashRetry?.takeIf { sameOrPlusOne(it.address, d.address) }
-        dfuRole = retry?.image?.env?.let { BoardCheck.role(it) }?.takeIf { it != Role.OTHER } ?: dfuRole
+        // its role: what broke off there, else what was written there last
+        val known = retry?.image?.env ?: flashedEnv(d.address)
+        dfuRole = known?.let { BoardCheck.role(it) }?.takeIf { it != Role.OTHER } ?: dfuRole
         flashReturn = Step.DFU
         flashStandalone = true
         flashTarget = FlashTarget.COMPANION
@@ -2130,13 +2151,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         autoPickDfu()
     }
 
-    // the newest fitting release, once the list is there; only when the board is known (else the user picks)
+    // the newest release of the build last written to this device, once the list is there; nothing remembered:
+    // nothing picked (one bootloader name can be several boards: Xiao / Ikoka, ProMicro / Faketec, L1 / L1 1W / E-Ink)
     private fun autoPickDfu() {
         val d = dfuTarget ?: return
+        val env = flashedEnv(d.address) ?: return
         viewModelScope.launch {
             if (!flashUpstream && (releases.isEmpty() || Releases.isStale(releasesLoadedAt))) loadReleases().join()
             if (dfuTarget !== d || flashImage != null || busy) return@launch
-            val f = dfuCandidates(d).firstOrNull { BoardCheck.fitsDfuName(it.env, d.name) == true } ?: return@launch
+            val f = dfuCandidates(d).firstOrNull { it.env == env } ?: return@launch
             pickFlashRelease(f)
         }
     }
@@ -2382,6 +2405,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 if (p.address != null) flashBle(p) else flashWifi(p.image)
                 if (flashRetry != null) keepRetry(null)
+                p.address?.let { a -> p.image.env?.let { rememberFlashed(a, it) } }
             } catch (e: StagedFailed) {
                 throw Exception(str(R.string.err_flash_staged, e.message ?: ""))
             } catch (e: FlashFailed) {
@@ -3264,6 +3288,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The workflow input the board is picked in: Offline lets the user pick any role (repeater/companion/room_server). */
     val buildRole get() = when {
         step == Step.OFFLINE -> fleetState.offlineBuildRole
+        // a device picked on the Bluetooth DFU screen: the role chosen above its list
+        step == Step.FLASH && dfuTarget != null -> when (dfuRole) {
+            Role.COMPANION -> "companion"
+            Role.ROOM_SERVER -> "room_server"
+            else -> "repeater"
+        }
         step == Step.FLASH && flashTarget == FlashTarget.COMPANION -> "companion"
         else -> "repeater"
     }
@@ -3330,6 +3360,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The device the form is for: another repeater (or the companion) gets its own board. */
     private fun buildDevice() = when {
         step == Step.OFFLINE -> "offline:${fleetState.offlineBuildRole}"
+        step == Step.FLASH && dfuTarget != null -> "dfu:${dfuTarget?.address}:$buildRole"
         buildRole == "companion" -> companionDevice?.address ?: ""
         else -> repeater?.let { hex(it.publicKey) } ?: ""
     }
@@ -3386,6 +3417,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The board the device is: the one its firmware was built for, or the companion's model. */
     private fun autoBoard(choices: List<String>): String {
+        // a DFU device: only the build last written there (its name may be several boards)
+        dfuTarget?.takeIf { step == Step.FLASH }?.let { d -> return flashedEnv(d.address)?.takeIf { it in choices } ?: "" }
         if (buildRole == "room_server") return ""
         if (buildRole == "companion") {
             if (companionModel.isEmpty()) return ""
