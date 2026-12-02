@@ -31,6 +31,11 @@ TEST(BootloaderInfo, OursFromXiao) {
   formatBootloaderInfo(bi, out, 155);
   EXPECT_STREQ("ours ver=0.9.2-OTAFIX2.3-BP1.4-mcota1 board=nRF52840-SeeedXiaoSense-v1 date=2026-10-22 "
                "sd=S140/6.1.1 feat=staged,rollback", out);
+
+  bi.features = 7;   // mcota2: a double reset with no USB host falls back to BLE DFU
+  formatBootloaderInfo(bi, out, 155);
+  EXPECT_STREQ("ours ver=0.9.2-OTAFIX2.3-BP1.4-mcota1 board=nRF52840-SeeedXiaoSense-v1 date=2026-10-22 "
+               "sd=S140/6.1.1 feat=staged,rollback,dblble", out);
 }
 
 TEST(BootloaderInfo, StockAdafruitSpaceInBoardAndShortDay) {

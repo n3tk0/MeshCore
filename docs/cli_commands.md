@@ -1533,7 +1533,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 **Usage:** `bootloader`
 
 What `INFO_UF2.TXT` says (version, board, date), read from the bootloader's flash, so no double reset is needed. Works on repeaters, room servers, sensors and companions (their console). The first word is the kind:
-- `ours`: our OTAFIX with the staged LoRa OTA install (`bootloader/` in this repo, MOT1 marker); `feat=staged,rollback` when it can also roll back from the QSPI flash
+- `ours`: our OTAFIX with the staged LoRa OTA install (`bootloader/` in this repo, MOT1 marker); `feat=staged,rollback` when it can also roll back from the QSPI flash; `,dblble` (mcota2) when a double reset with no USB host opens Bluetooth DFU for 5 minutes
 - `otafix`: stock OTAFIX (LoRa OTA works, but no power-cut protection or rollback)
 - `adafruit`: Adafruit UF2 bootloader without OTAFIX
 - `other`: a bootloader without the UF2 info text (`at=` its start address); `none`: no bootloader

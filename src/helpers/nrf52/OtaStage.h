@@ -70,7 +70,8 @@ _Static_assert(OTA_STAGE_TRIAL_BOOTS >= 1 && OTA_STAGE_TRIAL_BOOTS <= 14, "OTA_S
 // OTA_STAGE_BL_INFO_ADDR, inside the bootloader's flash and read only. Old bootloaders never have it there.
 #define OTA_STAGE_BL_INFO_MAGIC 0x31544F4Du   // "MOT1"
 #define OTA_STAGE_BL_INFO_ADDR  0xFD7F8u      // last 8 bytes before the bootloader config (0xFD800)
-// word at +4: features, bit 0 = staged install, bit 1 = QSPI source and rollback
+// word at +4: features, bit 0 = staged install, bit 1 = QSPI source and rollback,
+// bit 2 = a double reset with no USB host falls back to BLE DFU for 5 minutes (mcota2)
 
 static inline uint32_t ota_stage_crc32(uint32_t crc, const uint8_t* p, uint32_t len) {
   crc = ~crc;
