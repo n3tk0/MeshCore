@@ -485,7 +485,8 @@ static void scenario(uint8_t lang) {
   back();
   press();               // contacts: press = write
   press();               // Write...
-#ifdef UI_FOUR_WAY
+#ifdef SIM_FOUR
+  sim_rotary.setMode(RotaryInputMode::FiveWay);   // four ways: the keys below are what the 5-way or a joystick sends
   // four ways (joystick): the double strip; the keys are sent to the screen as the joystick would
   auto key = [&](char k, int n = 1) { for (int i = 0; i < n; i++) { ui_task->current()->handleInput(k); ui->refresh(); run(50); } };
   shot("kb2_open", bg ? "Двойна лента: получателят за 2 s" : "Double strip: the recipient for 2 s");
@@ -631,11 +632,19 @@ static void scenario(uint8_t lang) {
       back(); turn(1); press();
       shot("hardware", bg ? "Показания: батерия, ADC, USB, рестарт, шум" : "Readings: battery, ADC, USB, reset, noise");
       back();
-      sim_rotary.setMode(RotaryInputMode::Buttons);   // two buttons on the encoder pins instead
+      sim_rotary.setMode(RotaryInputMode::FiveWay);   // the 5-way on the encoder pins instead
       ui->refresh(); run(50);
-      shot("hardware_buttons", bg ? "Хардуер с два бутона: без „Стъпки“" : "Hardware with two buttons: no steps row");
-      turn(-1); press();
-      shot("display_test_buttons", bg ? "Тест на екрана с бутони: Натисни" : "Screen test with buttons: Press");
+      turn(-9);
+      shot("hardware_5way", bg ? "Хардуер с 5 посоки: без „Стъпки“, с настройки за осите" : "Hardware with the 5-way: no steps row, axis settings first");
+      press();
+      shot("edit_flip_ud", bg ? "Обърни Г/Д: включено или изключено" : "Flip U/D: on or off");
+      back();
+      turn(5); press();
+      sim_rotary.dirs = DIR_UP | DIR_RIGHT; run(300);
+      shot("input_test_5way", bg ? "Тест вход с 5 посоки: държани посоки" : "Input test with the 5-way: directions held");
+      sim_rotary.dirs = 0;
+      back(); turn(1); press();
+      shot("display_test_5way", bg ? "Тест на екрана с 5 посоки: Натисни" : "Screen test with the 5-way: Press");
       back();
       sim_rotary.setMode(RotaryInputMode::Encoder);
     }

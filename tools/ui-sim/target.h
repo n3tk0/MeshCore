@@ -35,7 +35,9 @@ class SimRotary : public RotaryInput {
   int _pending = 0;   // + next, - prev
   RotaryInputMode _mode = RotaryInputMode::Encoder;
 public:
-  bool buttons = false;   // what the sim pretends is fitted, found out like on the device
+  bool buttons = false;   // what the sim pretends is fitted (5-way instead of the encoder), found out like on the device
+  uint8_t dirs = 0;       // directions held, as the 5-way would report them
+  uint8_t directions() override { return _mode == RotaryInputMode::FiveWay ? dirs : 0; }
   bool begin() override { return true; }
   bool isReady() const override { return true; }
   void setMode(RotaryInputMode mode) override { _mode = mode; }
@@ -43,7 +45,7 @@ public:
   void turn(int n) { _pending += n; }
   RotaryInputEvent poll() override {
     if (_pending == 0) return RotaryInputEvent::None;
-    if (_mode == RotaryInputMode::Detect) _mode = buttons ? RotaryInputMode::Buttons : RotaryInputMode::Encoder;
+    if (_mode == RotaryInputMode::Detect) _mode = buttons ? RotaryInputMode::FiveWay : RotaryInputMode::Encoder;
     if (_pending > 0) { _pending--; return RotaryInputEvent::Next; }
     _pending++;
     return RotaryInputEvent::Prev;

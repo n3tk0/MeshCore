@@ -36,7 +36,7 @@
     bool begin() override { return true; }
     RotaryInputEvent poll() override { return RotaryInputEvent::None; }
     bool isReady() const override { return true; }
-    RotaryInputMode mode() const override { return RotaryInputMode::Buttons; }
+    RotaryInputMode mode() const override { return RotaryInputMode::Encoder; }
   };
   static NoRotaryInput rotary_input;
   // A 5-way joystick (Wio Tracker L1, GAT562, Muzi Base) also has up and down, which the stock UI never reads:
@@ -45,28 +45,6 @@
     #define UI_JOY4
     static MomentaryButton joy_up(JOYSTICK_UP, 1000, true, false, false);
     static MomentaryButton joy_down(JOYSTICK_DOWN, 1000, true, false, false);
-    // a held direction repeats like the Faketec buttons mode does: after 400 ms, every 150 ms, every 70 ms after 8 steps
-    struct JoyRepeat {
-      bool held = false;
-      uint8_t n = 0;
-      unsigned long next = 0, off_at = 0;
-      bool step(bool pressed) {
-        unsigned long now = millis();
-        if (!pressed) { if (held) { held = false; off_at = now; } return false; }
-        if (!held) {
-          if (now - off_at < 30) return false;   // contact bounce
-          held = true; n = 0; next = now + 400;
-          return true;
-        }
-        if ((long)(now - next) >= 0) {
-          if (n < 255) n++;
-          next = now + (n >= 8 ? 70 : 150);
-          return true;
-        }
-        return false;
-      }
-    };
-    static JoyRepeat joy_up_rep, joy_down_rep;
   #endif
   // The screens ask only for this: an input that delivers KEY_UP / KEY_DOWN / KEY_LEFT / KEY_RIGHT (with hold repeat for
   // up / down). The joystick above is one source; another (e.g. a Faketec 5-way) defines UI_FOUR_WAY and sends the same keys.
@@ -75,6 +53,43 @@
   #endif
 #else
   #error "ui-encoder needs an encoder (UI_HAS_ROTARY_INPUT, PIN_ENCODER_BTN, PIN_USER_BTN) or UI_ONE_BUTTON with PIN_USER_BTN"
+#endif
+
+  // a held direction repeats like the Faketec 5-way does: after 400 ms, every 150 ms, every 70 ms after 8 steps
+  struct JoyRepeat {
+    bool held = false;
+    uint8_t n = 0;
+    unsigned long next = 0, off_at = 0;
+    bool step(bool pressed) {
+      unsigned long now = millis();
+      if (!pressed) { if (held) { held = false; off_at = now; } return false; }
+      if (!held) {
+        if (now - off_at < 30) return false;   // contact bounce
+        held = true; n = 0; next = now + 400;
+        return true;
+      }
+      if ((long)(now - next) >= 0) {
+        if (n < 255) n++;
+        next = now + (n >= 8 ? 70 : 150);
+        return true;
+      }
+      return false;
+    }
+  };
+
+#ifdef UI_JOY4
+static JoyRepeat joy_up_rep, joy_down_rep;
+#endif
+
+// The screens ask only this: does the input deliver KEY_UP / KEY_DOWN / KEY_LEFT / KEY_RIGHT? A joystick board always
+// does; the Faketec only in "5-way" input mode (the encoder pins read as two three-state axes), found out at run time.
+#ifdef UI_INPUT_ENCODER
+  #define UI_FOUR_WAY
+static bool fourWay() { return rotary_input.mode() == RotaryInputMode::FiveWay; }
+#elif defined(UI_JOY4)
+static bool fourWay() { return true; }
+#else
+static bool fourWay() { return false; }
 #endif
 
 #ifndef ENCODER_STEPS_PER_DETENT
@@ -238,6 +253,8 @@ enum StrId {
   S_SET_SIG, S_MIN_FMT,
   // power save
   S_SET_PS1, S_SET_PS2, S_HOURS_FMT,
+  // 5-way input (Faketec)
+  S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_DIR_UP, S_DIR_DOWN, S_DIR_LEFT, S_DIR_RIGHT, S_DIR_BACK,
   S_COUNT
 };
 
@@ -485,7 +502,7 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Чакам %luс", "Waiting %lus" },
   { "Пусни за", "Let go to" },
   { "отказ", "cancel" },
-  { "Бутони", "Buttons" },
+  { "5 посоки", "5-way" },
   { "Натисни", "Press" },
   { "Избери", "Choose" },
   { "Репийтър", "Repeater" },
@@ -520,6 +537,15 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Икономия", "Economy" },
   { "Дълбок сън", "Deep sleep" },
   { "след %d ч", "after %d h" },
+  // 5-way input: setting names are at most 10 characters
+  { "Обърни Г/Д", "Flip U/D" },
+  { "Обърни Л/Д", "Flip L/R" },
+  { "Смени оси", "Swap axes" },
+  { "Горе", "Up" },
+  { "Долу", "Down" },
+  { "Ляво", "Left" },
+  { "Дясно", "Right" },
+  { "Назад", "Back" },
 };
 
 // built-in quick replies, used until the user edits one in Settings
@@ -1269,13 +1295,7 @@ private:
     for (int i = numChars(); i < numKeys(); i++) if (specialAt(i - numChars()) == special) return i;
     return 0;
   }
-  bool two() const {
-#ifdef UI_FOUR_WAY
-    return true;
-#else
-    return false;
-#endif
-  }
+  bool two() const { return fourWay(); }
   int halfLetters() const { return _set == SET_EN ? 13 : 16; }   // letters on strip A (BG: а-п, EN: a-m)
   // the keys of strip s (0 = A, 1 = B) as indices of the flat key list
   int strip(int s, uint8_t* out) const {
@@ -1380,11 +1400,8 @@ private:
         _has_rest = _predict.suggestNext(_prev_word, _rest, sizeof(_rest)) && _len + (int)strlen(_rest) + 1 <= _max_len;
       }
     }
-#ifdef UI_FOUR_WAY
-    _on_word = false;   // four ways: Up from strip A steps onto the suggestion
-#else
-    _on_word = _has_rest;
-#endif
+    _on_word = fourWay() ? false   // four ways: Up from strip A steps onto the suggestion
+                         : _has_rest;
   }
 
   void autoShift() {   // capital letter at the start and after . ! ?
@@ -1778,7 +1795,7 @@ static void doLeaveKeyboard(UITask* task) { if (task->current() == compose_scree
 // four ways: holding Back on the keyboard leaves it (asks first when there is text; the draft is kept)
 static bool keyboardLeave(UITask* task) {
 #ifdef UI_FOUR_WAY
-  if (task->current() != compose_screen) return false;
+  if (!fourWay() || task->current() != compose_screen) return false;
   if (compose_screen->hasText()) {
     char q[40];
     snprintf(q, sizeof(q), "%s?", T(S_DISCARD));
@@ -3058,7 +3075,7 @@ static uint8_t encoderSteps(const NodePrefs* p) {
   return (p->ui_enc_steps == 2 || p->ui_enc_steps == 4) ? p->ui_enc_steps : ENCODER_STEPS_PER_DETENT;
 }
 
-static bool buttonsFitted() { return rotary_input.mode() == RotaryInputMode::Buttons; }
+static bool fiveWay() { return rotary_input.mode() == RotaryInputMode::FiveWay; }
 
 // encoder or two buttons on the encoder pins: found out on the first turn or press after a
 // battery was put in (remembered in ui_input until then), and switched over whenever the other
@@ -3067,7 +3084,7 @@ static void applyInputMode(const NodePrefs* p) {
   if (coldBoot() || (p->ui_input != 1 && p->ui_input != 2)) {
     rotary_input.setMode(RotaryInputMode::Detect);
   } else {
-    rotary_input.setMode(p->ui_input == 2 ? RotaryInputMode::Buttons : RotaryInputMode::Encoder);
+    rotary_input.setMode(p->ui_input == 2 ? RotaryInputMode::FiveWay : RotaryInputMode::Encoder);
   }
 }
 
@@ -3085,6 +3102,7 @@ enum SettingId : uint8_t {
   ST_NAME, ST_LANG, ST_TZ, ST_DST, ST_BATT, ST_ABOUT, ST_RESCUE, ST_DFU_USB, ST_DFU_BLE,
   ST_WORDS, ST_HW, ST_REPEAT, ST_TEST_INPUT, ST_TEST_VIBE, ST_TEST_SCREEN,
   ST_QUIET, ST_BLOCKED, ST_SIG, ST_PS1, ST_PS2,
+  ST_UD, ST_LR, ST_SWAP,   // 5-way: flip up/down, flip left/right, swap the axes
 };
 
 // the EU/UK radio presets of the MeshCore app (api.meshcore.nz/api/v1/config, 2026-10-12):
@@ -3123,6 +3141,7 @@ static StrId settingName(uint8_t id) {
     S_SET_NAME, S_SET_LANG, S_SET_TZ, S_SET_DST, S_SET_BATT, S_ABOUT, S_RESCUE, S_SET_DFU_USB, S_SET_DFU_BLE,
     S_WORDS, S_HARDWARE, S_SET_REPEAT, S_TEST_INPUT, S_TEST_VIBE, S_TEST_SCREEN,
     S_SET_QUIET, S_BLOCKED, S_SET_SIG, S_SET_PS1, S_SET_PS2,
+    S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP,
   };
   return N[id];
 }
@@ -3137,7 +3156,7 @@ static int optCount(uint8_t id) {
     case ST_BATT: return BATT_CAL_STEPS;
     case ST_MENU_SZ: case ST_TEXT_SZ: case ST_SIG: case ST_PS1: case ST_PS2: return 4;
     case ST_VIBE: case ST_ENC: case ST_STEPS: case ST_SKIP: case ST_DELCONF: case ST_CSORT: case ST_LOCK:
-    case ST_TX: case ST_LANG: case ST_DST: case ST_REPEAT: return 2;
+    case ST_TX: case ST_LANG: case ST_DST: case ST_REPEAT: case ST_UD: case ST_LR: case ST_SWAP: return 2;
     case ST_TXPOW: return MAX_LORA_TX_POWER - TXPOW_MIN + 1;
     case ST_TZ: return TZ_MAX - TZ_MIN + 1;
     case ST_QUIET: return QUIET_PRESETS;
@@ -3156,6 +3175,7 @@ static int getOpt(UITask* task, uint8_t id) {
     case ST_VIBE: return p->vibe_quiet ? 0 : 1;
     case ST_ENC: return p->ui_enc_rev ? 1 : 0;
     case ST_STEPS: return encoderSteps(p) == 2 ? 0 : 1;
+    case ST_UD: case ST_LR: case ST_SWAP: return (p->ui_axes >> (id - ST_UD)) & 1;
     case ST_SKIP: return p->ui_skip ? 0 : 1;
     case ST_NOTIFY: return p->ui_notify % 3;
     case ST_WAKE: return p->ui_wake % 3;
@@ -3239,6 +3259,10 @@ static void setOpt(UITask* task, uint8_t id, int v) {
       break;
     case ST_ENC: p->ui_enc_rev = v; task->applyEncoderPrefs(); break;
     case ST_STEPS: p->ui_enc_steps = v ? 4 : 2; task->applyEncoderPrefs(); break;
+    case ST_UD: case ST_LR: case ST_SWAP:
+      p->ui_axes = (p->ui_axes & ~(1 << (id - ST_UD))) | ((v ? 1 : 0) << (id - ST_UD));
+      task->applyEncoderPrefs();
+      break;
     case ST_SKIP: p->ui_skip = v ? 0 : 1; break;
     case ST_NOTIFY: p->ui_notify = v; break;
     case ST_WAKE: p->ui_wake = v; break;
@@ -3513,9 +3537,13 @@ class SettingsGroupScreen : public ListScreen {
   const uint8_t* _items = NULL;
   int _n = 0;
   StrId _title = S_SETTINGS;
-  // steps per detent mean nothing with two buttons: not listed then
-  bool _steps_hidden = false;   // as last listed
-  static bool hidden(uint8_t id, bool steps_hidden) { return id == ST_STEPS && steps_hidden; }
+  // in 5-way input the encoder settings mean nothing, and the three axis settings only mean something there
+  bool _steps_hidden = false;   // 5-way, as last listed
+  static bool hidden(uint8_t id, bool five) {
+    if (id == ST_ENC || id == ST_STEPS) return five;
+    if (id == ST_UD || id == ST_LR || id == ST_SWAP) return !five;
+    return false;
+  }
   uint8_t item(int i, bool steps_hidden) const {
     for (int k = 0; k < _n; k++) {
       if (hidden(_items[k], steps_hidden)) continue;
@@ -3523,10 +3551,10 @@ class SettingsGroupScreen : public ListScreen {
     }
     return _items[_n - 1];
   }
-  uint8_t item(int i) const { return item(i, buttonsFitted()); }
-  // the input switched over by itself (Steps came or went): keep the same setting selected
+  uint8_t item(int i) const { return item(i, fiveWay()); }
+  // the input switched over by itself (the encoder or the axis settings came or went): keep the same setting selected
   void followInput() {
-    bool h = buttonsFitted();
+    bool h = fiveWay();
     if (h == _steps_hidden) return;
     uint8_t id = item(_sel, _steps_hidden);
     _steps_hidden = h;
@@ -3537,7 +3565,7 @@ protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(_title)); }
   int count() override {
     int c = 0;
-    bool h = buttonsFitted();
+    bool h = fiveWay();
     for (int k = 0; k < _n; k++) if (!hidden(_items[k], h)) c++;
     return c;
   }
@@ -3591,7 +3619,7 @@ protected:
   }
 public:
   SettingsGroupScreen(UITask* task) : ListScreen(task) { }
-  void open(StrId title, const uint8_t* items, int n) { _title = title; _items = items; _n = n; _steps_hidden = buttonsFitted(); reset(); }
+  void open(StrId title, const uint8_t* items, int n) { _title = title; _items = items; _n = n; _steps_hidden = fiveWay(); reset(); }
   int render(DisplayDriver& d) override { followInput(); return ListScreen::render(d); }
   bool handleInput(char c) override {
     followInput();
@@ -3620,7 +3648,7 @@ static const uint8_t GROUP_DISPLAY[] = { ST_MENU_SZ, ST_TEXT_SZ, ST_OFF, ST_BRIG
 // controls and hardware in one place: the input settings, the tests, then the readings
 static const uint8_t GROUP_INPUT[]   = {
 #ifdef UI_INPUT_ENCODER
-  ST_ENC, ST_STEPS,
+  ST_ENC, ST_STEPS, ST_UD, ST_LR, ST_SWAP,
 #endif
 #if defined(PIN_VIBRATION) || defined(PIN_BUZZER)
   ST_VIBE,   // vibration, and the buzzer where there is one
@@ -4741,7 +4769,7 @@ uint32_t UITask::airtimeWindowSecs() {
 
 // ---------------------------------------------------------------- hardware check (Settings > System)
 
-static StrId inputLabel() { return buttonsFitted() ? S_BUTTONS : S_ENCODER; }
+static StrId inputLabel() { return fiveWay() ? S_BUTTONS : S_ENCODER; }
 
 class EncoderTestScreen : public UIScreen {
   UITask* _task;
@@ -4756,7 +4784,17 @@ public:
     d.drawTextCentered(d.width() / 2, TEXT_DY, T(inputLabel()));
     d.setColor(UIColor::primary_txt);
     char buf[32];
-    snprintf(buf, sizeof(buf), T(S_TURNS_FMT), (int)(_task->rawDetents() - _base));
+    if (fourWay()) {   // 5-way: what is held right now (the five switches), Back leaves
+      uint8_t dm = rotary_input.directions();
+      buf[0] = 0;
+      static const uint8_t BITS[4] = { DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT };
+      static const StrId NAMES[4] = { S_DIR_UP, S_DIR_DOWN, S_DIR_LEFT, S_DIR_RIGHT };
+      for (int i = 0; i < 4; i++) if (dm & BITS[i]) { if (buf[0]) strncat(buf, " ", sizeof(buf) - strlen(buf) - 1); strncat(buf, T(NAMES[i]), sizeof(buf) - strlen(buf) - 1); }
+      if (user_btn.isPressed()) { if (buf[0]) strncat(buf, " ", sizeof(buf) - strlen(buf) - 1); strncat(buf, T(S_DIR_BACK), sizeof(buf) - strlen(buf) - 1); }
+      if (!buf[0]) strcpy(buf, "-");
+    } else {
+      snprintf(buf, sizeof(buf), T(S_TURNS_FMT), (int)(_task->rawDetents() - _base));
+    }
     d.setCursor(0, LH + TEXT_DY); d.print(buf);
     snprintf(buf, sizeof(buf), T(S_PRESSES_FMT), _presses);
     d.setCursor(0, 2 * LH + TEXT_DY); d.print(buf);
@@ -4767,6 +4805,7 @@ public:
   bool handleInput(char c) override {
     if (c == KEY_ENTER) _presses++;
     else if (c == KEY_CONTEXT_MENU) _holds++;
+    else if (c >= KEY_LEFT && c <= KEY_RIGHT) return true;   // 5-way: shown live above, not acted on
     else if (c == KEY_CANCEL) return false;   // leave
     return true;   // turns are counted raw, without the acceleration
   }
@@ -4786,7 +4825,7 @@ public:
       if (_hint_until && !timeReached(_hint_until)) {
         big(d);
         d.setColor(COLOR_BLACK);
-        d.drawTextCentered(w / 2, (h - LH) / 2 + TEXT_DY, T(buttonsFitted() ? S_PRESS_HINT : S_TURN_HINT));
+        d.drawTextCentered(w / 2, (h - LH) / 2 + TEXT_DY, T(fourWay() ? S_PRESS_HINT : S_TURN_HINT));
         d.setColor(UIColor::primary_txt);
         return 300;
       }
@@ -4800,6 +4839,7 @@ public:
     return 5000;
   }
   bool handleInput(char c) override {
+    if (c == KEY_UP) c = KEY_PREV; else if (c == KEY_DOWN || c == KEY_RIGHT) c = KEY_NEXT; else if (c == KEY_LEFT) c = KEY_CANCEL;
     if (c == KEY_NEXT || c == KEY_PREV) _hint_until = 0;
     if (c == KEY_NEXT) _pattern = (_pattern + 1) % 3;
     else if (c == KEY_PREV) _pattern = (_pattern + 2) % 3;
@@ -5107,6 +5147,7 @@ bool UITask::setChannelMuted(int idx, bool muted) {
 void UITask::applyEncoderPrefs() {
   rotary_input.setReverse((bool)ENCODER_REVERSE != (_node_prefs->ui_enc_rev != 0));
   rotary_input.setStepsPerDetent(encoderSteps(_node_prefs));
+  rotary_input.setAxes(_node_prefs->ui_axes & 1, _node_prefs->ui_axes & 2, _node_prefs->ui_axes & 4);
 }
 
 void UITask::applyContrast() {
@@ -5964,7 +6005,7 @@ void UITask::loop() {
     _raw_detents += net;
     if (net != 0) {   // after a battery change the first turn or press shows what is fitted: keep it
       RotaryInputMode m = rotary_input.mode();
-      uint8_t v = m == RotaryInputMode::Buttons ? 2 : m == RotaryInputMode::Encoder ? 1 : 0;
+      uint8_t v = m == RotaryInputMode::Encoder ? 1 : 0;
       if (v != 0 && _node_prefs->ui_input != v) {
         _node_prefs->ui_input = v;
         the_mesh.savePrefs();
@@ -5973,8 +6014,7 @@ void UITask::loop() {
       int n = net > 0 ? net : -net;
       unsigned long now = millis();
       unsigned long per_detent = (now - _last_turn) / n;
-      // buttons repeat at their own pace while held; only a turning encoder speeds up
-      int steps = buttonsFitted() ? 1 : ui::accelSteps(per_detent, dir == _last_dir);
+      int steps = ui::accelSteps(per_detent, dir == _last_dir);
       _last_turn = now;
       _last_dir = dir;
       c = checkDisplayOn(dir > 0 ? KEY_NEXT : KEY_PREV);
@@ -5983,6 +6023,34 @@ void UITask::loop() {
     }
   } else {
     haptic(UI_HAPTIC_CLICK_MS);
+  }
+
+  // 5-way input (the encoder pins as two three-state axes): remembered as soon as it is found, then the four
+  // directions as KEY_UP/DOWN/LEFT/RIGHT with hold repeat, like the joystick boards
+  if (fiveWay()) {
+    if (_node_prefs->ui_input != 2) {
+      _node_prefs->ui_input = 2;
+      the_mesh.savePrefs();
+    }
+    uint8_t dm = _locked ? 0 : rotary_input.directions();
+    static JoyRepeat fw_rep[4];
+    static const uint8_t BITS[4] = { DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT };
+    static const char KEYS[4] = { KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT };
+    char k = 0;
+    for (int i = 0; i < 4; i++) if (fw_rep[i].step(dm & BITS[i]) && k == 0) k = KEYS[i];
+    if (_locked && rotary_input.directions() != 0) {   // locked: only shows how to unlock
+      static unsigned long lock_hint = 0;
+      if (millis() - lock_hint > 1500) {
+        lock_hint = millis();
+        noteInput();
+        if (_display != NULL) { if (!_display->isOn()) wakeDisplay(); _auto_off = millis() + autoOffMillis(); }
+        showAlert(T(S_LOCKED), 1500);
+      }
+    }
+    if (c == 0 && k != 0) {
+      c = checkDisplayOn(k);
+      if (c != 0) haptic(UI_HAPTIC_TICK_MS);
+    }
   }
 #endif
 
