@@ -32,6 +32,10 @@ MomentaryButton::MomentaryButton(int8_t pin, int long_press_millis, int analog_t
   _pending_click = false;
 }
 
+void MomentaryButton::setMultiClick(bool on) {
+  _multi_click_window = on ? MULTI_CLICK_WINDOW_MS : 0;
+}
+
 #ifdef NRF52_PLATFORM
 static void buttonWakeIsr() { }   // only wakes the CPU; check() reads the pin
 #endif
