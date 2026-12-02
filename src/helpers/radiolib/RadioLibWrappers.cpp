@@ -182,8 +182,8 @@ uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
 }
 
 bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
+  prepareTransmit();   // SPI work in standby, before an external PA/FEM is switched to TX
   _board->onBeforeTransmit();
-  prepareTransmit();
   int err = _radio->startTransmit((uint8_t *) bytes, len);
   if (err == RADIOLIB_ERR_NONE) {
     state = STATE_TX_WAIT;

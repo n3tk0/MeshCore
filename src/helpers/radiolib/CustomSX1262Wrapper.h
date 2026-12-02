@@ -60,9 +60,9 @@ public:
 
   void prepareTransmit() override {
     uint16_t errs = 0;
-    if (((CustomSX1262 *)_radio)->reapplyTxConfig(_tx_dbm, &errs)) {
+    if (sx126xReapplyTx((SX126x *)_radio, _tx_dbm, &errs)) {
       n_tx_repairs++;
-      MESH_DEBUG_PRINTLN("SX1262: PA registers had changed, re-applied (#%u)", (unsigned)n_tx_repairs);
+      MESH_DEBUG_PRINTLN("SX126x: PA registers had changed, re-applied (#%u)", (unsigned)n_tx_repairs);
     }
     // XOSC_START_ERR (bit 5) is normal with a TCXO; anything else is worth showing
     if (errs & ~0x0020) _last_dev_errors = errs;

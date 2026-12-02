@@ -627,22 +627,29 @@ static int linkBars(int8_t snr4) {
   return snr >= 10 ? 5 : snr >= 5 ? 4 : snr >= 0 ? 3 : snr >= -7.5f ? 2 : 1;
 }
 
-// an arrow (up = how a repeater hears us, down = how we hear it) and 5 bars, 20 px wide;
-// not known (or too old): the arrow with the bars' empty bases
+// a 3 px wide arrow from y + 2 to y + 14: up = how a repeater hears us, down = how we hear it
+static void drawArrow(DisplayDriver& d, int x, int y, bool up) {
+  d.fillRect(x + 1, up ? y + 2 : y + 14, 1, 1);
+  d.fillRect(x, up ? y + 3 : y + 13, 3, 1);
+  d.fillRect(x + 1, up ? y + 4 : y + 2, 1, 11);
+}
+
+// the arrow and 5 bars, 18 px wide; not known (or too old): the arrow with the bars' empty bases
+#define LINK_W 18
 static void drawLink(DisplayDriver& d, int x, int y, bool up, bool known, int8_t snr4) {
-  // arrow, 5 px wide: head of 3 rows, shaft down to the bars' base
-  for (int r = 0; r < 3; r++) {
-    int ry = up ? y + 3 + r : y + 14 - r;
-    d.fillRect(x + 2 - r, ry, 2 * r + 1, 1);
-  }
-  if (up) d.fillRect(x + 2, y + 6, 1, 9);
-  else d.fillRect(x + 2, y + 3, 1, 9);
+  drawArrow(d, x, y, up);
   int bars = known ? linkBars(snr4) : 0;
   for (int i = 0; i < 5; i++) {
-    int h = 4 + i * 2, bx = x + 6 + i * 3;
+    int h = 4 + i * 2, bx = x + 4 + i * 3;
     if (i < bars) d.fillRect(bx, y + 15 - h, 2, h);
     else d.fillRect(bx, y + 13, 2, 2);
   }
+}
+
+// "+6.5", or "-13" from 10 dB on: 4 characters at most, so both directions fit one row
+static void fmtSnr(char* buf, size_t n, int8_t snr4) {
+  float v = snr4 / 4.0f;
+  snprintf(buf, n, (v >= 10 || v <= -10) ? "%+.0f" : "%+.1f", v);
 }
 
 static int battPercent(uint16_t mv) { return ui::lipoPercent(mv); }
@@ -3545,31 +3552,37 @@ class StandbyScreen : public UIScreen {
   // status row: card icon or unread count on the left; signal, Bluetooth, charging, battery on the right
   void renderHeader(DisplayDriver& d) {
     d.setColor(UIColor::title_txt);
+    int unread = _task->unreadCount();
+    // the left icon (and the unread count on the summary card) stays clear: an icon that does not
+    // fit is left out, the less important ones (range test, repeat, signal bars) first
+    int min_x = 18;
+    char cnt[8] = "";
+    if (_card == SUMMARY && unread > 0) {
+      snprintf(cnt, sizeof(cnt), unread > 99 ? "99+" : "%d", unread);
+      min_x += d.getTextWidth(cnt) + 2;
+    }
     int x = d.width() - 24;
     drawBattery(d, x, 2, battPercent(_task->battMilliVolts()));
     if (isCharging()) { x -= 16; drawIcon2(d, x, 0, icon_bolt); }
     if (_task->isBluetoothEnabled()) { x -= 16; drawIcon2(d, x, 0, icon_bt); }
-    if (the_mesh.signalShown()) {   // off, or TX off: no trace, no bars
-      int8_t out4, in4;
-      bool known = the_mesh.signalReading(out4, in4);
-      x -= 21; drawLink(d, x, 0, false, known, in4);
-      x -= 21; drawLink(d, x, 0, true, known, out4);
-    }
-    if (rangeRunning()) { x -= 16; drawIcon2(d, x, 0, icon_range); }
-    if (_prefs->isRepeatEn()) { x -= 16; drawIcon2(d, x, 0, icon_tower); }   // repeat on (emergencies)
     if (!the_mesh.isTxAllowed()) {   // crossed-out "TX": receive only
       x -= 2 * CW + 4;
       d.setCursor(x, TEXT_DY);
       d.print("TX");
       d.fillRect(x - 1, 7, 2 * CW + 1, 2);
     }
-    int unread = _task->unreadCount();
+    if (the_mesh.signalShown() && x - 2 * (LINK_W + 2) >= min_x) {   // off, or TX off: no trace, no bars
+      int8_t out4, in4;
+      bool known = the_mesh.signalReading(out4, in4);
+      x -= LINK_W + 2; drawLink(d, x, 0, false, known, in4);
+      x -= LINK_W + 2; drawLink(d, x, 0, true, known, out4);
+    }
+    if (rangeRunning() && x - 16 >= min_x) { x -= 16; drawIcon2(d, x, 0, icon_range); }
+    if (_prefs->isRepeatEn() && x - 16 >= min_x) { x -= 16; drawIcon2(d, x, 0, icon_tower); }   // repeat on (emergencies)
     if (_card == SUMMARY) {
       if (unread > 0) {
-        char buf[8];
-        snprintf(buf, sizeof(buf), unread > 99 ? "99+" : "%d", unread);
         drawIcon2(d, 0, 0, icon_mail);
-        if (18 + d.getTextWidth(buf) <= x - 2) { d.setCursor(18, TEXT_DY); d.print(buf); }
+        if (18 + d.getTextWidth(cnt) <= x - 2) { d.setCursor(18, TEXT_DY); d.print(cnt); }
       }
     } else {
       static const uint8_t* const ICONS[] = { NULL, icon_person, icon_radio, icon_batt,
@@ -3684,6 +3697,18 @@ class StandbyScreen : public UIScreen {
     d.setCursor(0, rowY(0) + TEXT_DY); d.print(buf);
     snprintf(buf, sizeof(buf), "SF%d BW%d", _prefs->sf, (int)(_prefs->bw + 0.5f));
     d.setCursor(0, rowY(1) + TEXT_DY); d.print(buf);
+    int8_t out4, in4;
+    if (the_mesh.signalReading(out4, in4)) {   // the trace to a repeater next to us, as in the app
+      int x = 0, y = rowY(2);
+      drawArrow(d, x, y, true);
+      fmtSnr(buf, sizeof(buf), out4);
+      d.setCursor(x + 5, y + TEXT_DY); d.print(buf);
+      x = 5 + 4 * CW + 6;
+      drawArrow(d, x, y, false);
+      fmtSnr(buf, sizeof(buf), in4);
+      d.setCursor(x + 5, y + TEXT_DY); d.print(buf);
+      return;
+    }
     if (rx_any) snprintf(buf, sizeof(buf), "SNR %.1f", rx_snr);
     else snprintf(buf, sizeof(buf), "TX %ddBm", _prefs->tx_power_dbm);
     d.setCursor(0, rowY(2) + TEXT_DY); d.print(buf);

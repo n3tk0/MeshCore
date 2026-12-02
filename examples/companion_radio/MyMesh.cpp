@@ -1081,7 +1081,9 @@ void MyMesh::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code,
     _sig_in4 = (int8_t)(packet->getSNR() * 4);
     _sig_known = true;
     _sig_at = millis() ? millis() : 1;
+    _sig_sent_at = _sig_at;   // a reading just came: the next own trace waits a full interval
     _sig_fails = 0;
+    noteNeighbour(path_hashes[0], _sig_in4);   // e.g. a repeater the app logged in to, heard only direct
   }
   if (_sig_waiting && tag == _sig_tag) {   // our own: not for the app
     _sig_waiting = false;
@@ -1145,7 +1147,7 @@ void MyMesh::noteNeighbour(uint8_t hash, int8_t snr4) {
   int slot = 0;
   for (int i = 0; i < NEIGHBOURS_MAX; i++) {
     if (_nbr[i].heard && _nbr[i].hash == hash) { slot = i; break; }
-    if (_nbr[slot].heard && (!_nbr[i].heard || _nbr[i].heard < _nbr[slot].heard)) slot = i;   // empty, else oldest
+    if (_nbr[slot].heard && (!_nbr[i].heard || millis() - _nbr[i].heard > millis() - _nbr[slot].heard)) slot = i;   // empty, else oldest
   }
   _nbr[slot].hash = hash;
   _nbr[slot].snr4 = snr4;
@@ -1202,9 +1204,13 @@ void MyMesh::signalLoop() {
   uint8_t hash;
   if (!bestNeighbour(hash, SIG_NEIGHBOUR_MILLIS)) return;   // checked again on the next loop
   uint32_t timeout = 0;
-  _sig_sent_at = millis() ? millis() : 1;
   _sig_hash = hash;
-  if (!sendTrace(&hash, 1, _sig_tag, timeout)) return;
+  if (!sendTrace(&hash, 1, _sig_tag, timeout)) {   // no packet free now: again in a minute, not a full interval
+    _sig_sent_at = millis() - (gap > SIG_FIRST_MILLIS ? gap - SIG_FIRST_MILLIS : 0);
+    if (_sig_sent_at == 0) _sig_sent_at = 1;
+    return;
+  }
+  _sig_sent_at = millis() ? millis() : 1;
   _sig_deadline = futureMillis((timeout < SIG_MIN_WAIT_MILLIS ? SIG_MIN_WAIT_MILLIS : timeout) + 2000);
   _sig_waiting = true;
 }

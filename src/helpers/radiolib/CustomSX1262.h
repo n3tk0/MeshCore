@@ -157,34 +157,6 @@ class CustomSX1262 : public SX1262 {
       MESH_DEBUG_PRINTLN("Set _maxPayloadMillis=%u", _maxPayloadMillis);
     }
 
-    // Puts back everything the PA needs for full output: PA config + power, over-current limit,
-    // PA clamping fix (datasheet 15.2) and DIO2 RF switch. A restart fixed a device that sent with
-    // low power after long uptime, so one of these must get lost; they are re-applied before each
-    // transmit (well under 1 ms). Returns true when the OCP or clamp register had changed.
-    bool reapplyTxConfig(int8_t dbm, uint16_t* dev_errors) {
-      standby();   // PA commands are only accepted in standby
-      uint8_t ocp = 0, clamp = 0;
-      readRegister(RADIOLIB_SX126X_REG_OCP_CONFIGURATION, &ocp, 1);
-      readRegister(RADIOLIB_SX126X_REG_TX_CLAMP_CONFIG, &clamp, 1);
-      bool changed = (clamp & 0x1E) != 0x1E;
-  #ifdef SX126X_CURRENT_LIMIT
-      changed |= ocp != (uint8_t)(SX126X_CURRENT_LIMIT / 2.5f);
-  #endif   // without it RadioLib's begin() value stays, whatever it is: setOutputPower() keeps the OCP
-      uint16_t errs = getDeviceErrors();
-      if (errs) clearDeviceErrors();
-      if (dev_errors) *dev_errors = errs;
-
-      if (dbm != INT8_MAX) setOutputPower(dbm);   // keeps whatever OCP is in the register
-  #ifdef SX126X_CURRENT_LIMIT
-      setCurrentLimit(SX126X_CURRENT_LIMIT);
-  #endif
-      if ((clamp & 0x1E) != 0x1E) fixPaClamping(true);
-  #ifdef SX126X_DIO2_AS_RF_SWITCH
-      setDio2AsRfSwitch(SX126X_DIO2_AS_RF_SWITCH);
-  #endif
-      return changed;
-    }
-
     bool getRxBoostedGainMode() {
       uint8_t rxGain = 0;
       readRegister(RADIOLIB_SX126X_REG_RX_GAIN, &rxGain, 1);
