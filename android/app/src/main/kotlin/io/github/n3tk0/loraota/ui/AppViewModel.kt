@@ -1973,7 +1973,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val devices = BleDfu.scan(ctx, 12_000)
             val d = devices.firstOrNull() ?: throw Exception(str(R.string.err_no_dfu))
             if (devices.size > 1) warnings.add(str(R.string.warn_many_dfu, devices.size, d.name))
-            boardWarning(env, d.name)?.let { warnings.add(it) }
+            boardWarning(env, d.name, variantKnown = env == running)?.let { warnings.add(it) }
             flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name)
             return@work
         }
@@ -2019,13 +2019,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name)
     }
 
-    /** A clear mismatch, or a variant build (E-Ink, 1W) that the device's name cannot confirm. */
-    private fun boardWarning(env: String?, device: String): String? = when {
-        env == null -> null
-        BoardCheck.matches(env, device) == false -> str(R.string.warn_board, device, env)
-        BoardCheck.matches(env, device) == null && BoardCheck.variantOf(env) != null ->
-            str(R.string.warn_board_variant, device, env)
-        else -> null
+    /**
+     * A clear mismatch, or a variant build (E-Ink, 1W) that the device's name cannot confirm.
+     * [variantKnown]: the board already runs this very env, so its variant is not in doubt.
+     */
+    private fun boardWarning(env: String?, device: String, variantKnown: Boolean = false): String? {
+        if (env == null || device.isBlank()) return null
+        return when (BoardCheck.matches(env, device)) {
+            false -> str(R.string.warn_board, device, env)
+            null -> if (!variantKnown && BoardCheck.variantOf(env) != null) str(R.string.warn_board_variant, device, env) else null
+            true -> null
+        }
     }
 
     /** 'Cancel' on the dialog: an nRF52 repeater already advertises its DFU mode, a restart ends that. */

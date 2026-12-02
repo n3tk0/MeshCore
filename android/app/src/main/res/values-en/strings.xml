@@ -147,7 +147,7 @@
     <string name="working_flash">Writing the firmware…</string>
     <string name="warn_board_unknown">The board this file is for cannot be checked. Make sure it is for this device.</string>
     <string name="warn_board">The board does not match: the device is "%1$s", the firmware is for %2$s.</string>
-    <string name="warn_board_variant">Check the variant: the device only says “%1$s”, the firmware is for %2$s (e.g. E-Ink or 1W). The wrong variant may not start.</string>
+    <string name="warn_board_variant">Check the variant: the device only says "%1$s", the firmware is for %2$s (e.g. E-Ink or 1W). The wrong variant may not start.</string>
     <string name="warn_not_repeater">This firmware is not for a repeater (%1$s).</string>
     <string name="warn_not_companion">This firmware is not a Bluetooth companion (%1$s). After it the phone may not connect to the device.</string>
     <string name="warn_not_running">The repeater now runs firmware for %1$s; this one is for %2$s.</string>
