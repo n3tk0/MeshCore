@@ -96,6 +96,15 @@ class RepeaterBleLink(private val context: Context, val address: String, val pub
     /** Connected and the code taken: requests may go this way. */
     val alive: Boolean get() = authed && link.isConnected
 
+    /** Closed by [closeAfterUpdate]: the repeater restarts with the new firmware, nothing was lost. */
+    @Volatile var updated = false
+        private set
+
+    override fun closeAfterUpdate() {
+        updated = true
+        close()
+    }
+
     /** Called once when an open link drops (out of range, the window closed, a restart). */
     var onLost: (() -> Unit)? = null
 

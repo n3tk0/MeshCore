@@ -305,6 +305,25 @@ TEST_F(LoraOtaTest, PausedUpdateGoesOn) {
   EXPECT_EQ(0, memcmp(fixture_new, target.next.data(), sizeof(fixture_new)));
 }
 
+TEST_F(LoraOtaTest, SmallerPiecesStartAgain) {
+  // paused with big pieces (Bluetooth), asked again with smaller ones (LoRa): they would not fit, start over
+  std::vector<uint8_t> big = beginArgs();
+  big[73] = CHUNK * 2;
+  send(ADMIN, big);
+  ota.takeAction();
+  send(ADMIN, { OTA_OP_PAUSE });
+  ota.takeAction();
+  send(ADMIN, beginArgs());
+  EXPECT_EQ(OTA_OK, out[1]);
+  EXPECT_EQ(CHUNK, out[2]);   // a fresh start with the asked pieces, not a resume with the old ones
+  // the other way round goes on: smaller pieces kept, the app follows the reply
+  send(ADMIN, { OTA_OP_PAUSE });
+  ota.takeAction();
+  send(ADMIN, big);
+  EXPECT_EQ(OTA_OK, out[1]);
+  EXPECT_EQ(CHUNK, out[2]);
+}
+
 TEST_F(LoraOtaTest, AdminPausesAndKeepsItAlive) {
   send(ADMIN, beginArgs());
   ota.takeAction();

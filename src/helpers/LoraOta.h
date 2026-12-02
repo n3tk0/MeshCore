@@ -338,8 +338,9 @@ private:
     if (_state == OTA_STATE_PAUSED) {
       bool own = memcmp(_owner, sender_key, sizeof(_owner)) == 0;
       if (!own) return reply(out, OTA_OP_BEGIN, OTA_ERR_BUSY);
+      // pieces bigger than asked (paused over Bluetooth, resumed over LoRa) would not fit: start again
       resume = _patch_size == patch_size && _new_size == new_size && memcmp(_new_sha, new_sha, 32) == 0
-               && memcmp(old_sha, _img_sha, 32) == 0;
+               && memcmp(old_sha, _img_sha, 32) == 0 && _chunk <= chunk;
       if (!resume) {   // the owner starts another update: the paused one is dropped
         _target->abortNew();
         _state = OTA_STATE_IDLE;

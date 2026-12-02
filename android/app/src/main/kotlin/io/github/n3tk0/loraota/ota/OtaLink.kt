@@ -21,6 +21,9 @@ interface OtaLink {
 
     /** After END: the device restarts, the link goes with it. */
     fun close()
+
+    /** close() after a finished update: not a lost link. */
+    fun closeAfterUpdate() = close()
 }
 
 /**
@@ -32,7 +35,8 @@ class CompanionOtaLink(private val c: CompanionRadio) : OtaLink {
         const val CHUNK = 160   // a DATA in one frame: [cmd][0x40][op][seq u16][chunk], the companion takes 172
     }
 
-    override val otaChunk = CHUNK
+    // the frame is one write (not cut into pieces): a phone with a small ATT MTU gets smaller pieces
+    override val otaChunk: Int get() = minOf(CHUNK, (c.mtu - 8).coerceAtLeast(16))
     override suspend fun ota(req: ByteArray, timeoutMs: Long): ByteArray? = c.ownOta(req, timeoutMs)
     override suspend fun otaData(req: ByteArray) {
         try {

@@ -367,7 +367,7 @@ suspend fun runLinkUpdate(
     setBegun(false)   // the repeater has the new image: a Stop now must not drop it
     phase(Phase.RESTART, System.currentTimeMillis() + 30_000)
     // it restarts after END (the Bluetooth link goes with it) and the bootloader copies; then ask again
-    b.close()
+    b.closeAfterUpdate()
     kotlinx.coroutines.delay(30_000)
     val i = infoAfter()
     // the END never got there: paused, or still waiting for it (its 60 s timeout not over yet)

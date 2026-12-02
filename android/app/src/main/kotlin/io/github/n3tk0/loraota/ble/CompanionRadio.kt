@@ -468,6 +468,9 @@ class CompanionRadio(private val link: CompanionLink) {
         null
     }
 
+    /** The link's ATT MTU (a frame is one write of at most mtu - 3 bytes). */
+    val mtu: Int get() = link.mtu
+
     /** A LoRa OTA request to the companion itself (staged update over this link); null when its firmware has none. */
     suspend fun ownOta(req: ByteArray, timeoutMs: Long = 8_000): ByteArray? = try {
         val f = command(byteArrayOf(CMD_OTA_REQUEST.toByte()) + req, timeoutMs, RESP_OTA_REPLY, RESP_DISABLED)

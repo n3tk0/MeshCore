@@ -1916,7 +1916,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     getRNG()->random(code, sizeof(code));
     // the update over Bluetooth belongs to the admin who opened it, so one paused over LoRa goes on
     // over Bluetooth and back (the serial console has no key: a tag of its own)
-    if (cli_sender) memcpy(ble_client.id.pub_key, cli_sender->id.pub_key, PUB_KEY_SIZE);
+    if (cli_sender == &ble_client) { /* from the link itself: the key it has stays */ }
+    else if (cli_sender) memcpy(ble_client.id.pub_key, cli_sender->id.pub_key, PUB_KEY_SIZE);
     else memset(ble_client.id.pub_key, 0xB1, PUB_KEY_SIZE);
     repeater_ble.open(board.otaName(), code, command[6] == 'o', reply);
     memset(code, 0, sizeof(code));

@@ -266,7 +266,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (companion.bleRoute === b) {
                     companion.bleRoute = null
                     bleActive = false
-                    bleNote = str(R.string.ble_note_lost)
+                    bleNote = if (b.updated) "" else str(R.string.ble_note_lost)
                 }
             }
         }

@@ -161,7 +161,8 @@ object BleDfu {
                 }
                 return
             } catch (e: FlashFailed) {
-                if (e.message == ABORTED || attempt == 3) throw e
+                // a Stop, or Location permission / Location off: another try would only wait for the same
+                if (e.message == ABORTED || attempt == 3 || scanNeedsLocationPermission(ctx) || scanNeedsLocation(ctx)) throw e
                 last = e
                 if (e is GattFailed) lastAddress = e.address.ifEmpty { lastAddress }
                 log("[app] ${e.message}: try ${attempt + 1} of 3" + when (attempt) {
