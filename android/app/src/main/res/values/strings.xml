@@ -147,6 +147,7 @@
     <string name="working_flash">Записвам firmware-а…</string>
     <string name="warn_board_unknown">Не мога да проверя за коя платка е този файл. Увери се, че е за това устройство.</string>
     <string name="warn_board">Платката не съвпада: устройството е „%1$s“, а firmware-ът е за %2$s.</string>
+    <string name="warn_board_variant">Провери варианта: устройството казва само „%1$s“, а firmware-ът е за %2$s (напр. E-Ink или 1W). Грешен вариант може да не тръгне.</string>
     <string name="warn_not_repeater">Този firmware не е за repeater (%1$s).</string>
     <string name="warn_not_companion">Този firmware не е за companion по Bluetooth (%1$s). След него телефонът може да не се свърже с устройството.</string>
     <string name="warn_not_running">Repeater-ът сега работи с firmware за %1$s, а този е за %2$s.</string>

@@ -46,9 +46,28 @@ object BoardCheck {
     fun matches(env: String, device: String): Boolean? {
         val d = words(device)
         if (d.isEmpty() || env.isEmpty()) return null
-        val e = env.lowercase().replace(Regex("[^a-z0-9]"), "")
+        // separators go, except between two digits: glued, "L1-1W" would read "l11w" and hide the model number L1
+        val e = env.lowercase()
+            .replace(Regex("(?<=\\d)[^a-z0-9]+(?=\\d)"), " ")
+            .replace(Regex("[^a-z0-9 ]"), "")
         // a model number must be there (M1 is not M6), and at least half the words ("RAK WisMesh Tag" is not RAK_4631)
         if (d.any { w -> w.any(Char::isDigit) && !has(e, w) }) return false
-        return d.count { has(e, it) } * 2 >= d.size
+        if (d.count { has(e, it) } * 2 < d.size) return false
+        // a variant the device's name does not say: the Wio Tracker L1, L1 1W and L1 E-Ink all call
+        // themselves "Seeed Wio Tracker L1", so a WioTrackerL1Eink build is not a match, only maybe
+        if (variantOf(env) != null && variantOf(device) == null) return null
+        return true
+    }
+
+    // hardware variants spelled in build envs that a device name may leave out
+    private val variants = listOf("eink", "epaper", "1w")
+
+    /** The variant word in [s] (eInk, 1W...), or null. */
+    fun variantOf(s: String): String? {
+        val l = s.lowercase()
+        val t = l.replace(Regex("[^a-z0-9]"), "")
+        val tokens = l.split(Regex("[^a-z0-9]+"))
+        // 1W only as a word of its own (L1-1W, T-Beam 1W), eInk / ePaper anywhere (WioTrackerL1Eink)
+        return variants.firstOrNull { v -> if (v == "1w") v in tokens else v in t }
     }
 }
