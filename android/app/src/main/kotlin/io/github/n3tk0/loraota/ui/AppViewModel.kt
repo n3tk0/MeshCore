@@ -1958,6 +1958,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (env != null && !BoardCheck.fitsCompanion(env)) warnings.add(str(R.string.warn_not_companion, env))
                 if (env != null && BoardCheck.matches(env, companionModel) == false) {
                     warnings.add(str(R.string.warn_board, companionModel, env))
+                } else if (env != null && BoardCheck.matches(env, companionModel) == null) {
+                    BoardCheck.variantOf(env)?.let { warnings.add(str(R.string.warn_board_variant, companionModel, env)) }
                 }
                 autoBackup(DeviceKind.COMPANION)?.let { warnings.add(it) }
                 flashPlan = FlashPlan(img, "$companionName (${dev.address})", dev.address, warnings, companionName)
