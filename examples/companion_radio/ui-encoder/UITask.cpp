@@ -299,7 +299,11 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "+ Back", "+ Back" },
   { "GPS: вкл", "GPS: on" },
   { "GPS: изкл", "GPS: off" },
+#ifdef UI_INPUT_ENCODER
   { "Заключено. Задръж Back", "Locked. Hold Back" },
+#else
+  { "Заключено. Задръж бутона", "Locked. Hold the button" },
+#endif
   { "Отключено", "Unlocked" },
   { "Записано. BT име след рестарт", "Saved. BT name after restart" },
   { "Прати advert с новото име?", "Send an advert with the new name?" },
@@ -3493,6 +3497,9 @@ class QuickMenuScreen : public ListScreen {
 #if ENV_INCLUDE_GPS == 1
     GPS,
 #endif
+#ifndef UI_INPUT_ENCODER
+    LOCK,   // the Faketec locks with hold Back on the standby screen; the other boards have no such gesture
+#endif
     HIBERNATE, COUNT };
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_QUICK)); }
@@ -3512,6 +3519,9 @@ protected:
         break;
 #if ENV_INCLUDE_GPS == 1
       case GPS: snprintf(buf, n, "GPS: %s", _task->getGPSState() ? T(S_ON) : T(S_OFF)); break;
+#endif
+#ifndef UI_INPUT_ENCODER
+      case LOCK: snprintf(buf, n, "%s", T(S_SET_LOCK)); break;
 #endif
       default: snprintf(buf, n, "%s", T(S_HIBERNATE)); break;
     }
@@ -3543,6 +3553,11 @@ protected:
 #if ENV_INCLUDE_GPS == 1
       case GPS:
         _task->toggleGPS();
+        break;
+#endif
+#ifndef UI_INPUT_ENCODER
+      case LOCK:
+        _task->lock();
         break;
 #endif
       default:

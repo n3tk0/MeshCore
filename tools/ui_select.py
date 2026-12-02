@@ -74,5 +74,11 @@ if want:
         extra = ["-D UI_ONE_BUTTON", "-D UI_ASK_ANTENNA"]
         if "-UDISPLAY_CYRILLIC" not in text:
             extra.append("-D DISPLAY_CYRILLIC")
+        try:
+            mcu = env.BoardConfig().get("build.mcu", "")
+        except Exception:
+            mcu = ""
+        if mcu == "esp32" and "UI_MSG_HISTORY" not in text:
+            extra.append("-D UI_MSG_HISTORY=12")   # classic ESP32: static RAM (dram0) is short with the full 24
         env.Append(BUILD_FLAGS=extra)
         print("ui_select: %s: our UI (ui-encoder), %s" % (name, " ".join(extra)))
