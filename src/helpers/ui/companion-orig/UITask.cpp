@@ -1,5 +1,6 @@
 #include "UITask.h"
 #include <helpers/ui/SignalBars.h>
+#include <helpers/ui/CompanionPowerPages.h>
 #include <Arduino.h>
 #include <helpers/TxtDataHelpers.h>
 #include "target.h"
@@ -19,6 +20,8 @@
 #define LOW_BATT_MILLIVOLTS 3500
 #endif
 #endif
+
+#define POWER_SCREEN_MILLIS 10000   // the settings screen closes after this long without a press
 
 #ifndef USER_BTN_PRESSED
 #define USER_BTN_PRESSED LOW
@@ -268,6 +271,12 @@ void UITask::renderCurrScreen() {
     _alert[0] = 0;
     _need_refresh = true;
     return;
+#ifdef COMPANION_ORIG_POWER_SCREEN
+  } else if (_power_item >= 0) {
+    drawPowerPage(*_display, _node_prefs, _power_item, 8, 44, "press: change");
+    _need_refresh = true;
+    return;
+#endif
   } else if (_origin[0] && _msg[0]) { // message preview
     // render message preview
     _display->setCursor(0, 0);
@@ -504,6 +513,12 @@ void UITask::loop() {
     }
   #endif
   userLedHandler();
+#ifdef COMPANION_ORIG_POWER_SCREEN
+  if (_power_item >= 0) {
+    if (millis() > _power_until) { _power_item = -1; _need_refresh = true; }
+    else _auto_off = millis() + AUTO_OFF_MILLIS;   // the screen stays on while it is in use
+  }
+#endif
 
 #ifdef PIN_BUZZER
   if (buzzer.isQuiet() != (bool)_node_prefs->buzzer_quiet) buzzer.quiet(_node_prefs->buzzer_quiet);
@@ -554,6 +569,15 @@ void UITask::handleButtonAnyPress() {
 
 void UITask::handleButtonShortPress() {
   MESH_DEBUG_PRINTLN("UITask: short press triggered");
+#ifdef COMPANION_ORIG_POWER_SCREEN
+  if (_power_item >= 0) {   // the settings screen: a short press steps the value
+    powerPageStep(_node_prefs, _power_item);
+    the_mesh->savePrefs();
+    _power_until = millis() + POWER_SCREEN_MILLIS;
+    _need_refresh = true;
+    return;
+  }
+#endif
   if (_display != NULL) {
     // Only clear message preview if display was already on before button press
     if (_displayWasOn) {
@@ -630,13 +654,18 @@ void UITask::handleButtonTriplePress() {
 #endif
 }
 
+// Quadruple press: GPS on/off where the board has a GPS. Without one (the boards with a screen and no
+// GPS, COMPANION_ORIG_POWER_SCREEN) it opens the Signal / Economy / Deep sleep screen and moves to the next
+// item; while it is open a short press steps the value, and it closes after the last item or POWER_SCREEN_MILLIS.
 void UITask::handleButtonQuadruplePress() {
   MESH_DEBUG_PRINTLN("UITask: quad press triggered");
+  bool has_gps = false;
   if (_sensors != NULL) {
-    // toggle GPS onn/off
     int num = _sensors->getNumSettings();
     for (int i = 0; i < num; i++) {
       if (strcmp(_sensors->getSettingName(i), "gps") == 0) {
+        has_gps = true;
+        // toggle GPS onn/off
         if (strcmp(_sensors->getSettingValue(i), "1") == 0) {
           _node_prefs->getGpsPrefs()->setGpsEnabled(*_sensors, false);
           notify(UIEventType::ack);
@@ -651,6 +680,13 @@ void UITask::handleButtonQuadruplePress() {
       }
     }
   }
+#ifdef COMPANION_ORIG_POWER_SCREEN
+  if (!has_gps && _display != NULL) {
+    _power_item = (_power_item + 1) % 4 == 3 ? -1 : _power_item + 1;   // 0, 1, 2, then closed
+    _power_until = millis() + POWER_SCREEN_MILLIS;
+    if (_power_item < 0) clearMsgPreview();
+  }
+#endif
   _need_refresh = true;
 }
 

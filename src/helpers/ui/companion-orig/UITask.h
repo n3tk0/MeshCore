@@ -41,6 +41,11 @@ class UITask : public AbstractUITask {
   bool _displayWasOn = false;  // Track display state before button press
   unsigned long ui_started_at;
 
+#ifdef COMPANION_ORIG_POWER_SCREEN
+  int8_t _power_item = -1;          // Signal / Economy / Deep sleep screen (CompanionPowerPages.h): -1 = not shown
+  unsigned long _power_until = 0;   // leaves by itself when nothing is pressed for a while
+#endif
+
   // Button handlers
 #ifdef PIN_USER_BTN
   Button* _userButton = nullptr;
