@@ -31,7 +31,7 @@ the same by hand.
 
 Stock OTAFIX goes to the USB/UF2 drive on a double reset, and stays there with no timeout. On a node
 with no USB host (battery, solar, a phone charger) that is a dead end when its firmware hangs. Ours waits
-5 s for a USB host: if one enumerates it, it stays the UF2 drive as before; if not, it restarts into
+10 s for a USB host: if one enumerates it, it stays the UF2 drive as before; if not, it restarts into
 **Bluetooth DFU** (`<BOARD>_DFU`, e.g. `XIAO_DFU`) for 5 minutes, then goes back to the app. A connected
 DFU client keeps the window open; a cut link gets a new one. Bit 2 of the features word (`feat=...,dblble`
 in the `bootloader` command) says a board has it. The LoRa OTA app's ⋮ > Bluetooth DFU update lists such

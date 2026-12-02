@@ -1198,7 +1198,7 @@
     <string name="dfu_help_repeater">A repeater that runs: log in to it and open Firmware → Over Bluetooth / Wi-Fi (the app sends `start ota` over LoRa), or type `start ota` in its console. It then shows up here.</string>
     <string name="dfu_help_companion">A companion: connect it and tap \"Flash firmware…\" (above or on its card). That goes over its own link and keeps the pairing.</string>
     <string name="dfu_help_broken">Firmware that does not start after a broken write: the bootloader (XIAO_DFU, WTL1_DFU, AdaDFU…) waits here by itself, also after RST.</string>
-    <string name="dfu_help_hangs">Firmware that hangs: press RST twice quickly, with no USB cable. With our bootloader (mcota2) it enters Bluetooth DFU after 5 s for 5 minutes; with USB to a computer it becomes the UF2 drive. An older bootloader enters USB only.</string>
+    <string name="dfu_help_hangs">Firmware that hangs: press RST twice quickly, with no USB cable. With our bootloader (mcota2) it enters Bluetooth DFU after 10 s for 5 minutes; with USB to a computer it becomes the UF2 drive. An older bootloader enters USB only.</string>
     <string name="dfu_target">To device</string>
     <string name="dfu_change">Change</string>
     <string name="dfu_role_question">What firmware should it run?</string>

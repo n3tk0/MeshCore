@@ -1198,7 +1198,7 @@
     <string name="dfu_help_repeater">Repeater, който работи: влез в него и отвори Firmware → По Bluetooth / Wi-Fi (приложението праща `start ota` по LoRa), или напиши `start ota` в конзолата му. След това той се появява тук.</string>
     <string name="dfu_help_companion">Companion: свържи го и натисни „Запиши firmware…“ (горе или в картата му). Така минава по своята връзка и пази сдвояването.</string>
     <string name="dfu_help_broken">Firmware, който не тръгва след прекъснат запис: bootloader-ът (XIAO_DFU, WTL1_DFU, AdaDFU…) сам чака тук, и след RST.</string>
-    <string name="dfu_help_hangs">Firmware, който забива: натисни RST два пъти бързо, без USB кабел. С нашия bootloader (mcota2) след 5 s влиза в Bluetooth DFU за 5 минути; с USB към компютър става UF2 диск. По-стар bootloader влиза само в USB.</string>
+    <string name="dfu_help_hangs">Firmware, който забива: натисни RST два пъти бързо, без USB кабел. С нашия bootloader (mcota2) след 10 s влиза в Bluetooth DFU за 5 минути; с USB към компютър става UF2 диск. По-стар bootloader влиза само в USB.</string>
     <string name="dfu_target">Към устройство</string>
     <string name="dfu_change">Смени</string>
     <string name="dfu_role_question">Какъв firmware да е?</string>

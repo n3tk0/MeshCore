@@ -201,7 +201,7 @@ index bd99713..8059c8c 100644
 +#define DFU_MAGIC_OTA_TIMED             0xA9  // MeshCore: BLE OTA for DFU_DBL_BLE_WINDOW_MS, then back to the app
 +
 +// MeshCore: a double reset with no USB host (battery, solar, charger) falls back to BLE OTA
-+#define DFU_DBL_USB_WAIT_MS             5000
++#define DFU_DBL_USB_WAIT_MS             10000
 +#define DFU_DBL_BLE_WINDOW_MS           (5u * 60u * 1000u)
  
  #define DFU_DBL_RESET_MAGIC             0x5A1AD5      // SALADS
