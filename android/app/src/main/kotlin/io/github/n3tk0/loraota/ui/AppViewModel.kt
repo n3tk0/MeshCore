@@ -1973,7 +1973,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val devices = BleDfu.scan(ctx, 12_000)
             val d = devices.firstOrNull() ?: throw Exception(str(R.string.err_no_dfu))
             if (devices.size > 1) warnings.add(str(R.string.warn_many_dfu, devices.size, d.name))
-            boardWarning(env, d.name, variantKnown = env == running)?.let { warnings.add(it) }
+            boardWarning(env, d.name)?.let { warnings.add(it) }
             flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name)
             return@work
         }
@@ -2015,7 +2015,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             throw Exception(str(R.string.err_no_dfu))
         }
         if (devices.size > 1) warnings.add(str(R.string.warn_many_dfu, devices.size, d.name))
-        boardWarning(env, d.name)?.let { warnings.add(it) }
+        boardWarning(env, d.name, variantKnown = env == running)?.let { warnings.add(it) }
         flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name)
     }
 
