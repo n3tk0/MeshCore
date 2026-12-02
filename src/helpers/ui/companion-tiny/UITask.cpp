@@ -1,5 +1,6 @@
 #include "UITask.h"
 #include <helpers/ui/SignalBars.h>
+#include <helpers/ui/CompanionPowerPages.h>
 #include <helpers/TxtDataHelpers.h>
 #include "target.h"
 #include "u8g2_icons.h"
@@ -110,6 +111,9 @@ class HomeScreen : public UIScreen {
 #if UI_SENSORS_PAGE == 1
     SENSORS,
 #endif
+    SIGNAL_SET,   // CompanionPowerPages.h, in PowerPage order
+    ECONOMY_SET,
+    SLEEP_SET,
     SHUTDOWN,
     Count    // keep as last
   };
@@ -391,6 +395,8 @@ public:
       if (sensors_scroll) sensors_scroll_offset = (sensors_scroll_offset+1)%sensors_nb;
       else sensors_scroll_offset = 0;
 #endif
+    } else if (_page >= HomePage::SIGNAL_SET && _page <= HomePage::SLEEP_SET) {
+      drawPowerPage(display, _node_prefs, _page - HomePage::SIGNAL_SET, 8, 0, NULL);
     } else if (_page == HomePage::SHUTDOWN) {
       display.setColor(UIColor::secondary_txt);
       display.setTextSize(1);
@@ -453,6 +459,11 @@ public:
       return true;
     }
 #endif
+    if (c == KEY_ENTER && _page >= HomePage::SIGNAL_SET && _page <= HomePage::SLEEP_SET) {
+      powerPageStep(_node_prefs, _page - HomePage::SIGNAL_SET);
+      _task->getMesh()->savePrefs();
+      return true;
+    }
     if (c == KEY_ENTER && _page == HomePage::SHUTDOWN) {
       _shutdown_init = true;  // need to wait for button to be released
       return true;

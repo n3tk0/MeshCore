@@ -1,5 +1,6 @@
 #include "UITask.h"
 #include <helpers/ui/SignalBars.h>
+#include <helpers/ui/CompanionPowerPages.h>
 #include <helpers/TxtDataHelpers.h>
 #include "target.h"
 #include <time.h>
@@ -155,6 +156,9 @@ class HomeScreen : public UIScreen {
 #if UI_DISCOVER_SCREEN
     DISCOVERY,
 #endif
+    SIGNAL_SET,   // CompanionPowerPages.h, in PowerPage order
+    ECONOMY_SET,
+    SLEEP_SET,
 #ifndef UI_NO_HIBERNATE
     SHUTDOWN,
 #endif
@@ -649,6 +653,8 @@ public:
         display.drawTextCentered(display.width() / 2, y, "discover: " PRESS_LABEL);
       }
 #endif
+    } else if (_page >= HomePage::SIGNAL_SET && _page <= HomePage::SLEEP_SET) {
+      drawPowerPage(display, _node_prefs, _page - HomePage::SIGNAL_SET, 20, 64 - 11, "change: " PRESS_LABEL);
 #ifndef UI_NO_HIBERNATE
     } else if (_page == HomePage::SHUTDOWN) {
       display.setColor(UIColor::corp_blue);
@@ -739,6 +745,11 @@ public:
       return true;
     }
 #endif
+    if (c == KEY_ENTER && _page >= HomePage::SIGNAL_SET && _page <= HomePage::SLEEP_SET) {
+      powerPageStep(_node_prefs, _page - HomePage::SIGNAL_SET);
+      _task->getMesh()->savePrefs();
+      return true;
+    }
 #ifndef UI_NO_HIBERNATE
     if (c == KEY_ENTER && _page == HomePage::SHUTDOWN) {
       _shutdown_init = true;  // need to wait for button to be released

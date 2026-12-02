@@ -1179,7 +1179,7 @@ bool MyMesh::bestNeighbour(uint8_t& hash, unsigned long max_age_ms) const {
 #define SIG_MIN_WAIT_MILLIS  4000UL
 static const uint8_t SIG_MINUTES[] = { 15, 5, 30, 0 };   // prefs ui_sig: 0 (default) = 15 min, 3 = off
 static const uint8_t PS1_HOURS[] = { 1, 2, 4, 0 };       // prefs ui_ps1: 0 (default) = 1 h, 3 = off
-static const uint8_t PS2_HOURS[] = { 6, 12, 24, 0 };     // prefs ui_ps2: 0 (default) = 6 h, 3 = off
+static const uint8_t PS2_HOURS[] = { 6, 12, 24, 0 };     // prefs ui_ps2: 0 = 6 h, 3 = off (default)
 
 bool MyMesh::signalReading(int8_t& out4, int8_t& in4) const {
   out4 = _sig_out4;
@@ -1231,11 +1231,7 @@ bool MyMesh::powerEconomy() const {
 }
 
 bool MyMesh::deepSleepDue() const {
-#ifdef UI_DEEP_SLEEP_MENU
   return !_deep_sleep && idleFor(_last_activity, PS2_HOURS[_prefs.ui_ps2 % 4]);
-#else
-  return false;   // no menu to turn it off (companion-new/orig/tiny): never deep sleep on its own
-#endif
 }
 
 void MyMesh::setDeepSleep(bool on) {

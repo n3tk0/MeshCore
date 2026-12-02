@@ -76,7 +76,7 @@ public:
   uint8_t ui_quiet = 0;          // encoder UI: quiet hours (channels neither wake nor buzz) 0=off, else ui::QUIET_FROM/TO
   uint8_t ui_sig = 0;            // signal bars: a trace every 0=15 min, 1=5, 2=30, 3=off
   uint8_t ui_ps1 = 0;            // power save step 1 (no signal trace) after 0=1 h, 1=2, 2=4, 3=off unused
-  uint8_t ui_ps2 = 0;            // power save step 2 (deep sleep) after 0=6 h, 1=12, 2=24, 3=off unused
+  uint8_t ui_ps2 = 3;            // power save step 2 (deep sleep) after 0=6 h, 1=12, 2=24, 3=off (default) unused
   float tz_offset = 0;
   float adc_multiplier = 0;      // battery ADC multiplier, 0 = board default
 #ifdef ENABLE_WIFI_INTERFACE
