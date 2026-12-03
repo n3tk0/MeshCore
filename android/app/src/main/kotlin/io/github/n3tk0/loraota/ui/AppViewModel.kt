@@ -1663,6 +1663,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun releasesWhy(e: Throwable?): String =
         if ((e as? io.github.n3tk0.loraota.ota.HttpError)?.rateLimited == true) str(R.string.msg_releases_rate_limit, e.code)
+        // no network (DNS, no route, timeout): a plain sentence, not the system's exception text
+        else if (e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.SocketTimeoutException ||
+            e is java.net.NoRouteToHostException) str(R.string.msg_no_internet)
         else e?.message ?: ""
 
     private var releasesLoadedAt = 0L
@@ -1690,20 +1693,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         list.getOrNull()?.let { l -> if (l.manifestFailed > 0) releasesWarning = l.manifestFailed to l.lastError }
         releases = list.getOrNull()?.files ?: withContext(Dispatchers.IO) { Releases.cached(repo, ctx.filesDir) }
         if (list.isSuccess) releasesLoadedAt = System.currentTimeMillis()
-        if (list.isFailure) {
-            val why = releasesWhy(list.exceptionOrNull())
-            releasesError = why
-            if (releases.isNotEmpty()) {
-                // no internet on site: the list kept last time (an error on screen stays)
-                if (!messageIsError || message.isEmpty()) {
-                    message = str(R.string.msg_releases_offline, why)
-                    messageIsError = false
-                }
-            } else {
-                message = str(R.string.msg_releases_failed, why)
-                messageIsError = true
-            }
-        }
+        // why it failed is shown once, in the card above the list (ReleasesErrorCard), not again in the bottom bar
+        if (list.isFailure) releasesError = releasesWhy(list.exceptionOrNull())
         // the firmware the repeater runs, if a release has it
         val i = info ?: return@launch
         searchRunning(hex(i.imageSha), Releases.MAX_PAGES, list.isSuccess, list.getOrNull()?.releaseCount ?: -1)
@@ -2221,12 +2212,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val list = runCatching { withContext(Dispatchers.IO) { Releases.list(Releases.UPSTREAM_REPO, ctx.filesDir) } }
         upstream = list.getOrNull() ?: withContext(Dispatchers.IO) { Releases.cached(Releases.UPSTREAM_REPO, ctx.filesDir) }
         if (list.isSuccess) upstreamLoadedAt = System.currentTimeMillis()
-        if (list.isFailure) {
-            val why = releasesWhy(list.exceptionOrNull())
-            upstreamError = why
-            message = str(if (upstream.isEmpty()) R.string.msg_releases_failed else R.string.msg_releases_offline, why)
-            messageIsError = upstream.isEmpty()
-        }
+        if (list.isFailure) upstreamError = releasesWhy(list.exceptionOrNull())   // shown in ReleasesErrorCard
     }
 
     fun pickFlashRelease(f: FirmwareFile) = work {

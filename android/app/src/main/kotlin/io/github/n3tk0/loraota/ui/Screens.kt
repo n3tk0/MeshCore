@@ -1455,8 +1455,11 @@ internal fun ReleasesErrorCard(vm: AppViewModel, upstream: Boolean = false) {
     val warn = if (upstream) null else vm.releasesWarning
     if (warn != null) WarningCard(stringResource(R.string.releases_manifest_failed, warn.first, warn.second))
     val why = (if (upstream) vm.upstreamError else vm.releasesError) ?: return
+    // a list kept on the phone is still usable: a warning; nothing to choose from: an error
+    val kept = (if (upstream) vm.upstream else vm.releases).isNotEmpty()
     MessageCard(
-        MessageLevel.DANGER, stringResource(R.string.releases_stale, why),
+        if (kept) MessageLevel.WARNING else MessageLevel.DANGER,
+        stringResource(if (kept) R.string.releases_stale else R.string.msg_releases_failed, why),
         action = stringResource(R.string.releases_retry), actionEnabled = !vm.busy,
     ) { if (upstream) vm.loadUpstream() else vm.loadReleases() }
 }
