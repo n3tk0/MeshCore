@@ -33,7 +33,8 @@ class Contact(val frame: ByteArray) {
         }
 }
 
-class CompanionError(msg: String) : Exception(msg)
+/** [errCode]: the ERR byte of a RESP_ERR frame (the firmware said no); null for everything else (no reply, a short frame...). */
+class CompanionError(msg: String, val errCode: Int? = null) : Exception(msg)
 
 /** Companion radio commands the OTA needs (see examples/companion_radio/MyMesh.cpp). */
 class CompanionRadio(private val link: CompanionLink) {
@@ -167,7 +168,7 @@ class CompanionRadio(private val link: CompanionLink) {
     private suspend fun command(frame: ByteArray, timeoutMs: Long = 5000, vararg codes: Int): ByteArray = lock.withLock {
         link.send(frame)
         val f = await(timeoutMs) { code(it) in codes || code(it) == RESP_ERR } ?: throw CompanionError("no reply from the companion")
-        if (code(f) == RESP_ERR) throw CompanionError("companion error ${if (f.size > 1) f[1].toInt() else 0}")
+        if (code(f) == RESP_ERR) throw CompanionError("companion error ${if (f.size > 1) f[1].toInt() else 0}", if (f.size > 1) f[1].toInt() and 0xFF else 0)
         f
     }
 
@@ -251,7 +252,7 @@ class CompanionRadio(private val link: CompanionLink) {
                 (code(it) == RESP_CONTACT && it.size >= 148 && Contact(it).publicKey.contentEquals(publicKey)) ||
                     code(it) == RESP_ERR
             } ?: throw CompanionError("no reply from the companion")
-            if (code(f) == RESP_ERR) throw CompanionError("companion error ${if (f.size > 1) f[1].toInt() else 0}")
+            if (code(f) == RESP_ERR) throw CompanionError("companion error ${if (f.size > 1) f[1].toInt() else 0}", if (f.size > 1) f[1].toInt() and 0xFF else 0)
             Contact(f)
         }
     } catch (e: CompanionError) {
@@ -372,7 +373,7 @@ class CompanionRadio(private val link: CompanionLink) {
                 }
             } ?: throw CompanionError("no reply from the companion")
             if (code(ack) == RESP_ERR) {
-                throw CompanionError("companion error ${if (ack.size > 1) ack[1].toInt() else 0}")
+                throw CompanionError("companion error ${if (ack.size > 1) ack[1].toInt() else 0}", if (ack.size > 1) ack[1].toInt() and 0xFF else 0)
             }
             for (f in early) {
                 val r = NodeDiscover.parsePush(f)
@@ -476,7 +477,7 @@ class CompanionRadio(private val link: CompanionLink) {
         val f = command(byteArrayOf(CMD_GET_TELEMETRY_HISTORY.toByte(), 0, 0, 0, 0, 0), 5000, RESP_TELEMETRY_HISTORY, RESP_DISABLED)
         code(f) == RESP_TELEMETRY_HISTORY
     } catch (e: CompanionError) {
-        if (e.message?.startsWith("companion error") == true) false else null
+        if (e.errCode != null) false else null
     }
 
     /** The link's ATT MTU (a frame is one write of at most mtu - 3 bytes). */

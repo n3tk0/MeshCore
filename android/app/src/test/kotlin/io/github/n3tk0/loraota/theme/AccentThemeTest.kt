@@ -73,6 +73,10 @@ class AccentThemeTest {
         assertEquals(0xFF1E6FD9.toInt(), AccentTheme.parseHex(" 1E6FD9 "))
         assertEquals(null, AccentTheme.parseHex("#12345"))
         assertEquals(null, AccentTheme.parseHex("#GGGGGG"))
+        assertEquals(null, AccentTheme.parseHex("-12345"))
+        assertEquals(null, AccentTheme.parseHex("+12345"))
+        assertEquals(null, AccentTheme.parseHex("#+1E6FD"))
+        assertEquals(null, AccentTheme.parseHex("#1E6FD9F"))
         assertEquals("#1E6FD9", AccentTheme.hex(0xFF1E6FD9.toInt()))
     }
 }

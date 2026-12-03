@@ -88,7 +88,7 @@ object AccentTheme {
             surfaceContainer = p.neutral.c(12), surfaceContainerHigh = p.neutral.c(17),
             surfaceContainerHighest = p.neutral.c(22),
         )
-        return if (black) toAmoled(base, seed) else base
+        return if (black) base.amoled(p) else base
     }
 
     /** Pure black background and surface; the cards (containers) one step lighter so they stay visible. */
@@ -108,8 +108,7 @@ object AccentTheme {
     /** Parses "#RRGGBB" / "RRGGBB" (any case) to an opaque ARGB int, or null. */
     fun parseHex(text: String): Int? {
         val t = text.trim().removePrefix("#")
-        if (t.length != 6) return null
-        val v = t.toLongOrNull(16) ?: return null
-        return (0xFF000000L or v).toInt()
+        if (t.length != 6 || !t.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+        return (0xFF000000L or t.toLong(16)).toInt()
     }
 }

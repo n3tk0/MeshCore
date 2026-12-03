@@ -148,25 +148,28 @@ fun AppScreen(
 ) {
     var askStop by remember { mutableStateOf(false) }      // Back during an update
     var flashNoStop by remember { mutableStateOf(false) }  // Back during a flash
-    fun backNow() = when {
-        vm.step == Step.SETTINGS && !vm.busy -> vm.closeSettings()
-        vm.step == Step.OFFLINE && !vm.busy -> vm.closeOffline()
-        vm.running && vm.flashPercent >= 0 -> flashNoStop = true
-        vm.running -> askStop = true
-        // an Add from the nearby screen finishes on its own: Back goes to the list, which it then refreshes
-        vm.step == Step.NEARBY && vm.nearbyAddingKey != null -> vm.back()
-        vm.canStop -> vm.stop()   // a login, a CLI command, a scan...: just stop waiting
-        vm.busy -> {}             // a disconnect's clean-up: it ends on its own
-        else -> vm.back()
+    /** Does what Back means here; false when the press was a no-op (a disconnect's clean-up is running). */
+    fun backNow(): Boolean {
+        when {
+            vm.step == Step.SETTINGS && !vm.busy -> vm.closeSettings()
+            vm.step == Step.OFFLINE && !vm.busy -> vm.closeOffline()
+            vm.running && vm.flashPercent >= 0 -> flashNoStop = true
+            vm.running -> askStop = true
+            // an Add from the nearby screen finishes on its own: Back goes to the list, which it then refreshes
+            vm.step == Step.NEARBY && vm.nearbyAddingKey != null -> vm.back()
+            vm.canStop -> vm.stop()   // a login, a CLI command, a scan...: just stop waiting
+            vm.busy -> return false   // a disconnect's clean-up: it ends on its own
+            else -> vm.back()
+        }
+        return true
     }
     // A second Back within 0.5 s is dropped: on a slow phone (or a debug build) the first one's new screen can take a
     // moment to draw, and a double press then went two screens back.
     var lastBackAt by remember { mutableLongStateOf(0L) }
     fun back() {
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastBackAt < 500) return
-        lastBackAt = now
-        backNow()
+        if (lastBackAt != 0L && now - lastBackAt < 500) return   // 0 = no earlier press: the first one is never dropped
+        if (backNow()) lastBackAt = now   // a press that did nothing does not start the window
     }
 
     BackHandler(enabled = vm.step != Step.COMPANION || vm.canStop) { back() }
@@ -211,10 +214,7 @@ fun AppScreen(
                     if (vm.step == Step.REPEATER) IconButton(onClick = { vm.refreshRepeaters() }, enabled = !vm.busy) {
                         Icon(Icons.Default.Refresh, stringResource(R.string.refresh))
                     }
-                    if (vm.step == Step.HEALTH || isRepeaterHealthTab) IconButton(onClick = { vm.refreshHealth() }, enabled = !vm.busy) {
-                        Icon(Icons.Default.Refresh, stringResource(R.string.health_refresh))
-                    }
-                    if (vm.step == Step.DFU) IconButton(onClick = { vm.scanDfu() }, enabled = !vm.busy) {
+                                    if (vm.step == Step.DFU) IconButton(onClick = { vm.scanDfu() }, enabled = !vm.busy) {
                         Icon(Icons.Default.Refresh, stringResource(R.string.dfu_scan))
                     }
                     if (vm.step == Step.OFFLINE) IconButton(onClick = { vm.loadOfflineData() }, enabled = !vm.busy && !vm.offlineLoading) {
@@ -1339,7 +1339,7 @@ internal fun FlashModeSwitch(vm: AppViewModel, dfuMode: Boolean) {
                 onClick = { if (dfu != dfuMode) { if (dfu) vm.openDfu() else vm.showConnectedFlash() } },
                 enabled = !vm.busy && (dfu || !dfuMode || vm.canShowConnectedFlash),
                 shape = SegmentedButtonDefaults.itemShape(i, labels.size),
-            ) { Text(stringResource(res), maxLines = 1) }
+            ) { Text(stringResource(res), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }
@@ -1908,7 +1908,7 @@ private fun StatusCard(vm: AppViewModel) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("%.2f V".format(volts), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 if (percent != null) {
-                    Text("$percent%", style = MaterialTheme.typography.titleMedium, color = successColors().accent,
+                    Text("$percent%", style = MaterialTheme.typography.titleMedium, color = batteryAccent(percent),
                         modifier = Modifier.padding(bottom = 2.dp))
                 }
             }
@@ -1916,7 +1916,7 @@ private fun StatusCard(vm: AppViewModel) {
                 LinearProgressIndicator(
                     progress = { battPct },
                     modifier = Modifier.fillMaxWidth().height(6.dp),
-                    color = if (volts < chem.lowV) MaterialTheme.colorScheme.error else successColors().accent,
+                    color = if (percent != null) batteryAccent(percent) else if (volts < chem.lowV) MaterialTheme.colorScheme.error else successColors().accent,
                 )
             }
             if (sb != null) {

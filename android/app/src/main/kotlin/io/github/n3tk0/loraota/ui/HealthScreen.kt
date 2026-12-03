@@ -101,7 +101,7 @@ fun HealthScreen(vm: AppViewModel) {
         Spacer(Modifier.width(8.dp))
         Text(stringResource(if (repeater) R.string.health_check_now else R.string.health_refresh_companion), style = MaterialTheme.typography.titleMedium)
     }
-    if (vm.selfTest != null || problems.isNotEmpty()) SummaryCard(vm.selfTest, problems, vm.healthRecords.lastOrNull()?.time)
+    if (vm.selfTest != null || problems.isNotEmpty()) SummaryCard(vm.selfTest, problems, vm.healthRecords.lastOrNull()?.time, vm.batteryChem)
     else if (repeater && !vm.busy) LastResultRow(
         Icons.Default.Info, MaterialTheme.colorScheme.onSurfaceVariant, stringResource(R.string.health_not_checked), null, null, null,
     )
@@ -291,7 +291,7 @@ private fun LastResultRow(icon: ImageVector, tint: Color, title: String, whenTex
 }
 
 @Composable
-private fun SummaryCard(t: SelfTest?, problems: List<HealthProblem>, checkedMs: Long?) {
+private fun SummaryCard(t: SelfTest?, problems: List<HealthProblem>, checkedMs: Long?, chem: BatteryChem) {
     val danger = problems.filter { it.severity == HealthSeverity.DANGER }
     val warn = problems.filter { it.severity == HealthSeverity.WARN }
     val worst = if (danger.isNotEmpty()) danger else warn
@@ -301,14 +301,16 @@ private fun SummaryCard(t: SelfTest?, problems: List<HealthProblem>, checkedMs: 
         warn.isNotEmpty() -> stringResource(R.string.health_attention, names) to warnColor()
         else -> stringResource(R.string.health_ok) to successColors().accent
     }
+    // the repeater's own percent, else from its volts by its chemistry (as the fleet sweep does)
+    val batteryPct = t?.let { st -> st.batteryPercent ?: st.batteryMv?.let { StatusFormat.percent(it / 1000.0, chem) } }
     val battery = t?.let { st ->
         val v = st.batteryMv?.let { String.format(Locale.ROOT, "%.2f V", it / 1000.0) }
-        val p = st.batteryPercent?.let { "$it%" }
+        val p = batteryPct?.let { "$it%" }
         listOfNotNull(v, p).joinToString(" · ").ifEmpty { null }
     }
     LastResultRow(
         if (worst.isEmpty()) Icons.Default.CheckCircle else Icons.Default.Warning, color, title,
-        checkedMs?.let { checkedText(it) }, battery, t?.batteryPercent,
+        checkedMs?.let { checkedText(it) }, battery, batteryPct,
     )
     if (problems.isEmpty() && t == null) return
     Card(Modifier.fillMaxWidth()) {

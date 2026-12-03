@@ -1109,7 +1109,7 @@
     <string name="link_bars_desc">%1$d от %2$d черти</string>
     <string name="link_strip_desc">Връзка: към рипитъра %1$s, към теб %2$s</string>
     <string name="running_from_backup">по последен backup</string>
-    <string name="paused_update_note">Има спряно обновяване → Firmware</string>
+    <string name="paused_update_note">Има спряно обновяване</string>
     <string name="cached_settings">Настройки от преди %1$d мин</string>
     <string name="cached_settings_reread">Прочети наново</string>
 
