@@ -6,8 +6,9 @@ name: Build Firmware for Boards
 #   the group, the picked boards are always built)
 # - light by default: each part is left out unless its box is ticked (mailbox and LoRa OTA stay unless
 #   unticked); files then get "-lite" after the board name and the run summary lists what was left out
-# - `ui`: our UI (the Faketec menu, examples/companion_radio/ui-encoder) in place of companion-new, on companion boards with a
-#   128x64 OLED (tools/ui_select.py; the screen stays in); the files get "-ui" after the board name; other boards build as usual
+# - `ui` (on by default): our UI (the Faketec menu, examples/companion_radio/ui-encoder) in place of companion-new, on
+#   companion boards with a 128x64 OLED (tools/ui_select.py; a companion keeps its screen then); unticked: the
+#   board's own UI (companion-new, as upstream); other boards build as usual
 # - the files are attached to the run (Actions > run > Artifacts); with `release` also a GitHub pre-release.
 #   A run that builds a repeater (*_repeater) always publishes the pre-release: the app needs its .bin as the
 #   base of a later LoRa OTA delta, and artifacts expire.
@@ -447,9 +448,9 @@ on:
         type: boolean
         default: false
       ui:
-        description: 'Нашият UI (меню като Faketec) за companion с OLED 128x64'
+        description: 'Нашият UI (меню като Faketec) за companion с OLED 128x64 (иначе UI на платката от upstream)'
         type: boolean
-        default: false
+        default: true
       mailbox:
         description: 'Mailbox за лични съобщения (repeater)'
         type: boolean
@@ -554,8 +555,8 @@ jobs:
           WITH_POWER_METERS: ${{ inputs.power_meters }}
           WITH_OTHER_SENSORS: ${{ inputs.other_sensors }}
           WITH_GPS: ${{ inputs.gps }}
-          WITH_DISPLAY: ${{ inputs.display || inputs.ui }}   # our UI needs the screen
-          MESHCORE_UI: ${{ inputs.ui && 'encoder' || '' }}   # tools/ui_select.py
+          WITH_DISPLAY: ${{ inputs.display || (inputs.ui && contains(matrix.target, '_companion_radio_')) }}   # our UI needs the screen
+          MESHCORE_UI: ${{ inputs.ui && 'encoder' || 'upstream' }}   # tools/ui_select.py
           WITH_MAILBOX: ${{ inputs.mailbox }}
           WITH_LORA_OTA: ${{ inputs.lora_ota }}
           WITH_DEBUG: ${{ inputs.debug }}
@@ -565,13 +566,6 @@ jobs:
           source tools/lite-flags.sh
           echo "Extra flags: $PLATFORMIO_BUILD_FLAGS"
           /usr/bin/env bash build.sh build-firmware ${{ matrix.target }} 2>&1 | tee /tmp/pio-size.txt
-          if grep -q 'ui_select: ${{ matrix.target }}: our UI' /tmp/pio-size.txt; then
-            # Heltec_v3_companion_radio_ble-v1.18.0-abc1234.bin -> Heltec_v3_companion_radio_ble-ui-v1.18.0-abc1234.bin
-            shopt -s nullglob
-            for f in out/${{ matrix.target }}-*; do
-              mv "$f" "out/${{ matrix.target }}-ui-${f#out/${{ matrix.target }}-}"
-            done
-          fi
           if [ -s "$LITE_REMOVED" ]; then
             # Xiao_C3_repeater-v1.18.0-abc1234.bin -> Xiao_C3_repeater-lite-v1.18.0-abc1234.bin
             shopt -s nullglob
