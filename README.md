@@ -25,7 +25,7 @@ A companion radio build for a Faketec v5 (rev A) board without the on-board BMS/
 | MCU | Nice!Nano v2 / nRF52840 Pro Micro clone |
 | Radio | Heltec HT-RA62 (SX1262) |
 | Display | 128x64 SSD1306 I2C OLED (e.g. WINSTAR WEA012864) |
-| Encoder | Quadrature rotary encoder with push switch (e.g. ZIPPY AN-P1S-2SP-Z), or a 5-way switch instead (see below) |
+| Encoder | Quadrature rotary encoder with push switch (e.g. ZIPPY AN-P1S-2SP-Z), push buttons, or a 5-way switch (see below) |
 | Buttons | User button (Back) and reset; use 2-pin switches, a 4-pin switch shorts on the SW1/SW2 footprint |
 | Haptics | 3 V coin vibration motor on the board's T2 MOSFET footprint (optional) |
 | Power | 1S LiPo straight from the controller's charger, battery read through a divider |
@@ -36,6 +36,7 @@ A companion radio build for a Faketec v5 (rev A) board without the on-board BMS/
 |---|---|
 | Encoder A / B | P1.01 / P1.02 (common to GND) |
 | Encoder push | P1.07 |
+| Buttons instead of the encoder | Up P1.01, Down P1.02, Enter P1.07 (each to GND; Back on P1.00) |
 | 5-way instead of the encoder | Up/down switch on P1.01, left/right switch on P1.02 (each: common through 1 kOhm to the pin, ends to 3.3V and GND), Enter P1.07 to GND |
 | User button (Back) | P1.00 |
 | OLED SDA / SCL | P1.04 / P0.11 (board I2C) |
@@ -82,12 +83,12 @@ A companion radio build for a Faketec v5 (rev A) board without the on-board BMS/
 | Group | Settings |
 |---|---|
 | Display | menu font and text font size (large / medium / small / tiny), screen timeout (15 s – 5 min), brightness, page dots |
-| Hardware | encoder direction, encoder steps per detent (2 / 4; hidden in 5-way); in 5-way: flip up/down, flip left/right, swap axes, vibration, keyboard jump to the likely next letter, key lock (by hand / automatic when the screen goes off), input test, vibration test, screen test, readings (battery raw/ADC, USB, reset reason, noise floor, uptime) |
+| Hardware | encoder direction, encoder steps per detent (2 / 4; hidden with buttons or 5-way); in 5-way: flip ↕, flip ↔, swap axes, vibration, keyboard jump to the likely next letter, key lock (by hand / automatic when the screen goes off), input test, vibration test, screen test, readings (battery raw/ADC, USB, reset reason, noise floor, uptime) |
 | Messages | alerts (without phone / always / never), wake the screen for (direct and mentions / all / never), quiet hours, confirm deletes, contacts sort, 10 quick replies (stored in `/ui_quick`), learned words (count, clear) |
-| Radio | transmit on/off, TX power, antenna question (after a new battery / every boot / never), preset (EU/UK Narrow, EU/UK Deprecated; anything else shows as custom), repeater |
-| System | node name (an advert with the new name is offered; the Bluetooth name changes after a restart), language BG / EN, time zone, EU summer time, battery calibration, about, CLI rescue, firmware update over USB (UF2 drive) or BLE (DFU) |
+| Radio | transmit on/off, TX power, antenna question (after a new battery / every boot / never), signal trace interval, preset (EU/UK Narrow, EU/UK Deprecated; anything else shows as custom), repeater |
+| System | node name (an advert with the new name is offered; the Bluetooth name changes after a restart), language BG / EN, time zone, EU summer time, economy, deep sleep, battery calibration, about, CLI rescue, firmware update over USB (UF2 drive) or BLE (DFU) |
 
-**5-way instead of the encoder:** each axis is a three-position switch whose common contact goes to the pin through 1 kOhm, one end to 3.3V and the other to GND: up/down on P1.01, left/right on P1.02; Enter on P1.07 to GND (hold = menu). The firmware is the same: it reads each pin with the pull-up and then the pull-down, and when a pin is driven high (both reads 1) it switches to 5-way and remembers that across restarts and power off (after a new battery it checks again). Up/down move through lists, left/right open and go back (left/right also move the cursor on the keyboard, which becomes a double strip like on the joystick boards), held directions repeat. Settings > Hardware: Flip U/D, Flip L/R, Swap axes.
+**Buttons or 5-way instead of the encoder:** the same firmware detects all three on P1.01 / P1.02 (plus Enter on P1.07 and Back on P1.00) and remembers the mode across restarts and power off (`ui_input`). With push buttons to GND (Up on P1.01, Down on P1.02), a held button repeats and a wrong guess fixes itself (two encoder clicks the same way / two single-pin taps). With a 5-way switch (each axis's common through 1 kOhm to the pin, ends to 3.3V and GND), reading a pin driven high switches to 5-way: up/down move through lists, right opens, left goes back, the keyboard becomes a double strip, and Settings > Hardware exposes Flip ↕, Flip ↔ and Swap axes.
 
 **Repeater (emergency only):** Settings > Radio > Repeater (or the phone app) makes the companion repeat other nodes' packets. It loads the mesh and the battery, so it asks "Emergency only! Turn on?" first, and a tower icon shows in the status row while it is on. It is allowed on 433.000, 869.495, 869.618 (EU/UK Narrow) and 918.000 MHz (`-D ALLOWED_REPEAT_FREQ_RANGE` in the Faketec ini); while it is on, a preset on another frequency is refused.
 

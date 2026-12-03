@@ -637,7 +637,7 @@ static void scenario(uint8_t lang) {
       turn(-9);
       shot("hardware_5way", bg ? "Хардуер с 5 посоки: без „Стъпки“, с настройки за осите" : "Hardware with the 5-way: no steps row, axis settings first");
       press();
-      shot("edit_flip_ud", bg ? "Обърни Г/Д: включено или изключено" : "Flip U/D: on or off");
+      shot("edit_flip_ud", bg ? "Обърни ↕: включено или изключено" : "Flip ↕: on or off");
       back();
       turn(5); press();
       sim_rotary.dirs = DIR_UP | DIR_RIGHT; run(300);

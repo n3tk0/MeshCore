@@ -254,7 +254,7 @@ enum StrId {
   // power save
   S_SET_PS1, S_SET_PS2, S_HOURS_FMT,
   // 5-way input (Faketec)
-  S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_DIR_UP, S_DIR_DOWN, S_DIR_LEFT, S_DIR_RIGHT, S_DIR_BACK,
+  S_FIVE_WAY, S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_DIR_UP, S_DIR_DOWN, S_DIR_LEFT, S_DIR_RIGHT, S_DIR_BACK,
   S_COUNT
 };
 
@@ -502,7 +502,7 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Чакам %luс", "Waiting %lus" },
   { "Пусни за", "Let go to" },
   { "отказ", "cancel" },
-  { "5 посоки", "5-way" },
+  { "Бутони", "Buttons" },
   { "Натисни", "Press" },
   { "Избери", "Choose" },
   { "Репийтър", "Repeater" },
@@ -530,16 +530,17 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Махнато", "Removed" },
   { "Списъкът е пълен", "List is full" },
   { "Тест режим: само брои", "Dry-run: only counts" },
-  { "TX попр. %lu", "TX fixed %lu" },
-  { "Грешки %03X", "Errors %03X" },
+  { "TX фикс %lu", "TX fix %lu" },
+  { "Радио %03X", "Radio %03X" },
   { "Сигнал", "Signal" },
   { "%d мин", "%d min" },
   { "Икономия", "Economy" },
   { "Дълбок сън", "Deep sleep" },
-  { "след %d ч", "after %d h" },
+  { "%d ч", "%d h" },
   // 5-way input: setting names are at most 10 characters
-  { "Обърни Г/Д", "Flip U/D" },
-  { "Обърни Л/Д", "Flip L/R" },
+  { "5 посоки", "5-way" },
+  { "Обърни ↕", "Flip ↕" },
+  { "Обърни ↔", "Flip ↔" },
   { "Смени оси", "Swap axes" },
   { "Горе", "Up" },
   { "Долу", "Down" },
@@ -3075,16 +3076,18 @@ static uint8_t encoderSteps(const NodePrefs* p) {
   return (p->ui_enc_steps == 2 || p->ui_enc_steps == 4) ? p->ui_enc_steps : ENCODER_STEPS_PER_DETENT;
 }
 
+static bool buttonsFitted() { return rotary_input.mode() == RotaryInputMode::Buttons; }
 static bool fiveWay() { return rotary_input.mode() == RotaryInputMode::FiveWay; }
 
-// encoder or two buttons on the encoder pins: found out on the first turn or press after a
-// battery was put in (remembered in ui_input until then), and switched over whenever the other
-// one is clearly in use
+// encoder, two buttons (to GND), or 5-way joystick on the encoder pins: found out on the first
+// turn or press after a battery was put in (remembered in ui_input: 1=encoder, 2=buttons, 3=5-way)
 static void applyInputMode(const NodePrefs* p) {
-  if (coldBoot() || (p->ui_input != 1 && p->ui_input != 2)) {
+  if (coldBoot() || p->ui_input < 1 || p->ui_input > 3) {
     rotary_input.setMode(RotaryInputMode::Detect);
   } else {
-    rotary_input.setMode(p->ui_input == 2 ? RotaryInputMode::FiveWay : RotaryInputMode::Encoder);
+    rotary_input.setMode(p->ui_input == 3 ? RotaryInputMode::FiveWay
+                       : p->ui_input == 2 ? RotaryInputMode::Buttons
+                       : RotaryInputMode::Encoder);
   }
 }
 
@@ -3370,6 +3373,8 @@ public:
   }
   bool handleInput(char c) override {
     int n = optCount(_id);
+    if (c == KEY_LEFT) c = KEY_PREV;
+    else if (c == KEY_RIGHT) c = KEY_NEXT;
     if ((c == KEY_NEXT || c == KEY_PREV) && n > 0) {
       int v = _val + (c == KEY_NEXT ? 1 : -1);
       if (n <= 4) v = (v + n) % n;            // short lists wrap around
@@ -3537,27 +3542,30 @@ class SettingsGroupScreen : public ListScreen {
   const uint8_t* _items = NULL;
   int _n = 0;
   StrId _title = S_SETTINGS;
-  // in 5-way input the encoder settings mean nothing, and the three axis settings only mean something there
-  bool _steps_hidden = false;   // 5-way, as last listed
-  static bool hidden(uint8_t id, bool five) {
-    if (id == ST_ENC || id == ST_STEPS) return five;
+  // in 5-way input the encoder settings mean nothing (axis settings replace them); with two buttons Steps means nothing
+  uint8_t _mode_seen = 0;
+  static bool hidden(uint8_t id, uint8_t m) {
+    bool five = m == (uint8_t)RotaryInputMode::FiveWay;
+    bool btns = m == (uint8_t)RotaryInputMode::Buttons;
+    if (id == ST_ENC) return five;
+    if (id == ST_STEPS) return five || btns;
     if (id == ST_UD || id == ST_LR || id == ST_SWAP) return !five;
     return false;
   }
-  uint8_t item(int i, bool steps_hidden) const {
+  uint8_t item(int i, uint8_t m) const {
     for (int k = 0; k < _n; k++) {
-      if (hidden(_items[k], steps_hidden)) continue;
+      if (hidden(_items[k], m)) continue;
       if (i-- == 0) return _items[k];
     }
     return _items[_n - 1];
   }
-  uint8_t item(int i) const { return item(i, fiveWay()); }
-  // the input switched over by itself (the encoder or the axis settings came or went): keep the same setting selected
+  uint8_t item(int i) const { return item(i, (uint8_t)rotary_input.mode()); }
+  // the input switched over by itself (Steps or the axis settings came or went): keep the same setting selected
   void followInput() {
-    bool h = fiveWay();
-    if (h == _steps_hidden) return;
-    uint8_t id = item(_sel, _steps_hidden);
-    _steps_hidden = h;
+    uint8_t m = (uint8_t)rotary_input.mode();
+    if (m == _mode_seen) return;
+    uint8_t id = item(_sel, _mode_seen);
+    _mode_seen = m;
     for (int i = 0; i < count(); i++) if (item(i) == id) { _sel = i; break; }
     if (_sel >= count()) _sel = count() - 1;
   }
@@ -3565,8 +3573,8 @@ protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(_title)); }
   int count() override {
     int c = 0;
-    bool h = fiveWay();
-    for (int k = 0; k < _n; k++) if (!hidden(_items[k], h)) c++;
+    uint8_t m = (uint8_t)rotary_input.mode();
+    for (int k = 0; k < _n; k++) if (!hidden(_items[k], m)) c++;
     return c;
   }
   // names only (a value does not fit beside them at this font size); press opens the value
@@ -3619,25 +3627,10 @@ protected:
   }
 public:
   SettingsGroupScreen(UITask* task) : ListScreen(task) { }
-  void open(StrId title, const uint8_t* items, int n) { _title = title; _items = items; _n = n; _steps_hidden = fiveWay(); reset(); }
+  void open(StrId title, const uint8_t* items, int n) { _title = title; _items = items; _n = n; _mode_seen = (uint8_t)rotary_input.mode(); reset(); }
   int render(DisplayDriver& d) override { followInput(); return ListScreen::render(d); }
   bool handleInput(char c) override {
     followInput();
-    if ((c == KEY_LEFT || c == KEY_RIGHT) && count() > 0) {   // joystick: the value changes right in the list
-      uint8_t id = item(_sel);
-      int n = optCount(id);
-      // what asks first or reconfigures the radio at each step is left to the editor (press)
-      bool direct = n >= 2 && id != ST_TX && id != ST_ANT && id != ST_REPEAT && id != ST_PRESET && id != ST_BATT && id != ST_TXPOW;
-      if (!direct) return false;   // falls back to Enter (left: Back)... a plain row opens, not a value
-      int v = getOpt(_task, id) + (c == KEY_RIGHT ? 1 : -1);
-      if (n <= 4) v = (v + n) % n;
-      else if (v < 0 || v >= n) return true;
-      saveOpt(_task, id, v);
-      char val[24];
-      optText(id, v, val, sizeof(val));
-      _task->showAlert(val, 600);
-      return true;
-    }
     return ListScreen::handleInput(c);
   }
 };
@@ -4769,7 +4762,7 @@ uint32_t UITask::airtimeWindowSecs() {
 
 // ---------------------------------------------------------------- hardware check (Settings > System)
 
-static StrId inputLabel() { return fiveWay() ? S_BUTTONS : S_ENCODER; }
+static StrId inputLabel() { return fiveWay() ? S_FIVE_WAY : buttonsFitted() ? S_BUTTONS : S_ENCODER; }
 
 class EncoderTestScreen : public UIScreen {
   UITask* _task;
@@ -4825,7 +4818,7 @@ public:
       if (_hint_until && !timeReached(_hint_until)) {
         big(d);
         d.setColor(COLOR_BLACK);
-        d.drawTextCentered(w / 2, (h - LH) / 2 + TEXT_DY, T(fourWay() ? S_PRESS_HINT : S_TURN_HINT));
+        d.drawTextCentered(w / 2, (h - LH) / 2 + TEXT_DY, T((fourWay() || buttonsFitted()) ? S_PRESS_HINT : S_TURN_HINT));
         d.setColor(UIColor::primary_txt);
         return 300;
       }
@@ -6005,7 +5998,7 @@ void UITask::loop() {
     _raw_detents += net;
     if (net != 0) {   // after a battery change the first turn or press shows what is fitted: keep it
       RotaryInputMode m = rotary_input.mode();
-      uint8_t v = m == RotaryInputMode::Encoder ? 1 : 0;
+      uint8_t v = m == RotaryInputMode::Buttons ? 2 : m == RotaryInputMode::Encoder ? 1 : 0;
       if (v != 0 && _node_prefs->ui_input != v) {
         _node_prefs->ui_input = v;
         the_mesh.savePrefs();
@@ -6014,7 +6007,8 @@ void UITask::loop() {
       int n = net > 0 ? net : -net;
       unsigned long now = millis();
       unsigned long per_detent = (now - _last_turn) / n;
-      int steps = ui::accelSteps(per_detent, dir == _last_dir);
+      // buttons repeat at their own pace while held; only a turning encoder speeds up
+      int steps = buttonsFitted() ? 1 : ui::accelSteps(per_detent, dir == _last_dir);
       _last_turn = now;
       _last_dir = dir;
       c = checkDisplayOn(dir > 0 ? KEY_NEXT : KEY_PREV);
@@ -6028,8 +6022,8 @@ void UITask::loop() {
   // 5-way input (the encoder pins as two three-state axes): remembered as soon as it is found, then the four
   // directions as KEY_UP/DOWN/LEFT/RIGHT with hold repeat, like the joystick boards
   if (fiveWay()) {
-    if (_node_prefs->ui_input != 2) {
-      _node_prefs->ui_input = 2;
+    if (_node_prefs->ui_input != 3) {
+      _node_prefs->ui_input = 3;
       the_mesh.savePrefs();
     }
     uint8_t dm = _locked ? 0 : rotary_input.directions();

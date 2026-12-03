@@ -515,7 +515,7 @@ void UITask::loop() {
   userLedHandler();
 #ifdef COMPANION_ORIG_POWER_SCREEN
   if (_power_item >= 0) {
-    if (millis() > _power_until) { _power_item = -1; _need_refresh = true; }
+    if ((long)(millis() - _power_until) >= 0) { _power_item = -1; _need_refresh = true; }
     else _auto_off = millis() + AUTO_OFF_MILLIS;   // the screen stays on while it is in use
   }
 #endif

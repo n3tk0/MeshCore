@@ -73,7 +73,7 @@ public:
   uint8_t ui_wake = 0;           // encoder UI: screen wakes for 0=direct messages, 1=all messages, 2=never
   uint8_t ui_lock = 0;           // encoder UI: key lock 0=by hand (hold Back on standby), 1=when the screen goes off
   uint8_t ui_axes = 0;           // 5-way input: bit 0 flip up/down, bit 1 flip left/right, bit 2 swap the axes
-  uint8_t ui_input = 0;          // encoder UI: on the encoder pins 0=not known yet, 1=encoder, 2=5-way
+  uint8_t ui_input = 0;          // encoder UI: on the encoder pins 0=not known yet, 1=encoder, 2=buttons, 3=5-way
   uint8_t ui_quiet = 0;          // encoder UI: quiet hours (channels neither wake nor buzz) 0=off, else ui::QUIET_FROM/TO
   uint8_t ui_sig = 0;            // signal bars: a trace every 0=15 min, 1=5, 2=30, 3=off
   uint8_t ui_ps1 = 0;            // power save step 1 (no signal trace) after 0=1 h, 1=2, 2=4, 3=off unused

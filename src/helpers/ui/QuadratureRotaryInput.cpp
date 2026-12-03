@@ -31,6 +31,7 @@ bool QuadratureRotaryInput::begin() {
 
   _state = readState();
   _accum = 0;
+  _buttons.reset();
   _fwd_seen = _fwd_count;
   _back_seen = _back_count;
   _instance = this;
@@ -71,16 +72,17 @@ int8_t QuadratureRotaryInput::triState(int8_t pin) {
 }
 
 void QuadratureRotaryInput::enterFiveWay() {
-  noInterrupts();
-  _mode = (uint8_t)RotaryInputMode::FiveWay;
+  _probing = true;
   detachEdges();   // the probes would toggle the pins under the encoder decoder
+  _mode = (uint8_t)RotaryInputMode::FiveWay;
+  _buttons.reset();
   _accum = 0;
   _fwd_seen = _fwd_count;
   _back_seen = _back_count;
   _ax[0] = Axis();
   _ax[1] = Axis();
   _sample_ms = 0;
-  interrupts();
+  _probing = false;
 }
 
 QRI_ISR_ATTR uint8_t QuadratureRotaryInput::readState() const {
@@ -92,10 +94,12 @@ QRI_ISR_ATTR void QuadratureRotaryInput::onEdge() {
 }
 
 QRI_ISR_ATTR void QuadratureRotaryInput::handleEdge() {
+  if (_probing) return;
   _last_edge = millis();
   uint8_t s = readState();
   int8_t acc = _accum + QRI_TRANSITIONS[(_state << 2) | s];
   _state = s;
+  _buttons.onEdge(s);
 
   int8_t step = 0;
   // rest positions: 11 for full-step encoders, 11 and 00 for half-step (2 transitions per detent)
@@ -134,12 +138,13 @@ void QuadratureRotaryInput::end() {
 
 void QuadratureRotaryInput::setMode(RotaryInputMode mode) {
   if (mode == RotaryInputMode::FiveWay) { enterFiveWay(); return; }
-  noInterrupts();
+  _probing = true;
   _mode = (uint8_t)mode;
+  _buttons.reset();
   _accum = 0;
   _fwd_seen = _fwd_count;
   _back_seen = _back_count;
-  interrupts();
+  _probing = false;
   if (_ready) attachEdges();
 }
 
@@ -176,22 +181,52 @@ RotaryInputEvent QuadratureRotaryInput::poll() {
     return RotaryInputEvent::None;
   }
 
-  // Encoder / Detect: look for a pin driven to 3.3 V now and then, which an encoder never does. Only while
-  // both pins rest high and no encoder edge came for 30 ms, with the edge interrupt masked for the ~80 us
-  // of the probe: the pull-down dip then reaches neither the decoder nor a half-seen step, and an edge that
-  // is latched meanwhile is read after the pull-up is back (a 11 -> 11 "transition", no step). Two probes in
-  // a row (about 200 ms of holding the switch) switch over.
+  // Encoder / Buttons / Detect: look for a pin driven to 3.3 V now and then, which neither an encoder
+  // nor GND push buttons ever do. Only while both pins rest high and no edge came for 30 ms, with
+  // _probing set so the ~40 us pull-down dip is ignored by handleEdge() without masking BLE radio IRQs.
+  // Two probes in a row (~200 ms of holding up or right) switch over to FiveWay.
   if (now - _probe_ms >= 100) {
     _probe_ms = now;
     if (readState() == 0x03 && now - _last_edge >= 30) {
-      noInterrupts();
+      _probing = true;
       int8_t a = triState(_pin_a), b = triState(_pin_b);
-      interrupts();
+      delayMicroseconds(QRI_SETTLE_US);
+      _state = readState();
+      _probing = false;
       if (a > 0 || b > 0) {
         if (++_probe_hits >= 2) { enterFiveWay(); _probe_hits = 0; return RotaryInputEvent::None; }
       } else {
         _probe_hits = 0;
       }
+    }
+  }
+
+  if (mode == RotaryInputMode::Encoder) {   // buttons after all?
+    uint8_t s = readState();
+    _probing = true;
+    int8_t b = _buttons.poll(s, now, false);   // a press that pulled one pin only, on its release
+    _probing = false;
+    if (b != 0 && _buttons.buttonTap(now)) {   // the second one soon after: buttons after all
+      _probing = true;
+      _mode = (uint8_t)RotaryInputMode::Buttons;
+      _buttons.reset();
+      _accum = 0;
+      _fwd_seen = _fwd_count;
+      _back_seen = _back_count;
+      _probing = false;
+      if (_reverse) b = -b;
+      return b > 0 ? RotaryInputEvent::Next : RotaryInputEvent::Prev;
+    }
+  }
+  if (mode != RotaryInputMode::Encoder) {   // Detect or Buttons
+    uint8_t s = readState();
+    _probing = true;
+    int8_t b = _buttons.poll(s, now, mode == RotaryInputMode::Buttons);
+    _probing = false;
+    if (b != 0) {
+      _mode = (uint8_t)RotaryInputMode::Buttons;   // a press with one pin low: buttons from now on
+      if (_reverse) b = -b;
+      return b > 0 ? RotaryInputEvent::Next : RotaryInputEvent::Prev;
     }
   }
 
@@ -205,6 +240,15 @@ RotaryInputEvent QuadratureRotaryInput::poll() {
   else if (back > 0) { _back_seen++; dir = -1; }
 
   if (dir == 0) return RotaryInputEvent::None;
+  if (mode == RotaryInputMode::Buttons) {
+    // two buttons pressed over each other can look like one step; a second step the same way
+    // soon after is an encoder turning (e.g. it was taken for buttons after a half click)
+    if (!_buttons.encoderStep(dir, now)) return RotaryInputEvent::None;
+    _probing = true;
+    _mode = (uint8_t)RotaryInputMode::Encoder;
+    _buttons.reset();
+    _probing = false;
+  }
   if (mode == RotaryInputMode::Detect) _mode = (uint8_t)RotaryInputMode::Encoder;   // a full Gray-code step
   if (_reverse) dir = -dir;
   return dir > 0 ? RotaryInputEvent::Next : RotaryInputEvent::Prev;

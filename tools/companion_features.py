@@ -1,11 +1,10 @@
-# PlatformIO pre-script: the companion firmware features of the Faketec build on every companion that has a
-# screen (nRF52 and ESP32; not STM32 / RP2040, where flash or the file system is too small):
+# PlatformIO pre-script: the companion firmware features of the Faketec build on every nRF52 and ESP32
+# companion (not STM32 / RP2040, and not ESP32 builds on min_spiffs.csv where flash is already tight):
 #   OFFLINE_QUEUE_PERSIST=1   messages for the app are kept in flash until the app has fetched them
 #   BACK_ADVERT=1             a zero-hop advert after start-up / when a repeater is heard again (mailbox)
 #   TELEMETRY_HISTORY=1       battery, temperature, noise and traffic for 24 h / a week (the app reads it)
 #   ALLOWED_REPEAT_FREQ_RANGE the frequencies where "Repeat" may be switched on (as on the Faketec)
-# A flag the env sets itself is kept as it is; -D NO_COMPANION_FEATURES in an env turns all of this off for it.
-# Builds without a screen (DISPLAY_CLASS=NullDisplayDriver, the "display" box of build-boards.yml unticked) stay as they were.
+# A flag the env sets itself is kept as it is; -D NO_COMPANION_FEATURES (or LITE_NO_DISPLAY) turns this off.
 import re
 
 Import("env")
@@ -18,13 +17,15 @@ for f in env.get("BUILD_FLAGS", []):
 text = " ".join(str(f) for f in flags)
 src = env.get("SRC_FILTER", "")
 src = " ".join(src) if isinstance(src, (list, tuple)) else str(src)
+try:
+    parts = env.GetProjectOption("board_build.partitions", "")
+except Exception:
+    parts = ""
 
-m = re.findall(r"-D\s*DISPLAY_CLASS=(\w+)", text)
-disp = m[-1] if m else ""
 ok = (
     "examples/companion_radio" in src
-    and disp not in ("", "NullDisplayDriver")
     and ("NRF52_PLATFORM" in text or "ESP32_PLATFORM" in text)
+    and "min_spiffs" not in str(parts)
     and "LITE_NO_DISPLAY" not in text
     and "NO_COMPANION_FEATURES" not in text
 )
@@ -33,7 +34,7 @@ if ok:
     for name, val in (("OFFLINE_QUEUE_PERSIST", "1"), ("BACK_ADVERT", "1"), ("TELEMETRY_HISTORY", "1")):
         if not re.search(r"-D\s*%s\b" % name, text):
             add.append("-D %s=%s" % (name, val))
-    if not re.search(r"-D\s*ALLOWED_REPEAT_FREQ_RANGE\b", text):
+    if not re.search(r"-D\s*ALLOWED_REPEAT_FREQ_RANGE\b" % (), text):
         add.append("-D ALLOWED_REPEAT_FREQ_RANGE='%s'" % REPEAT_RANGE)
     if add:
         env.Append(BUILD_FLAGS=add)

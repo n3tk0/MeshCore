@@ -8,12 +8,13 @@ enum class RotaryInputEvent : uint8_t {
   Prev,
 };
 
-// what is on the two encoder pins: a rotary encoder, or a 5-way joystick whose up/down and left/right
-// switches each drive one pin to 3.3 V, to GND or leave it floating (FiveWay).
-// Detect accepts both and settles on whichever is used first.
+// what is on the two encoder pins: a rotary encoder, two push buttons to GND (previous / next),
+// or a 5-way joystick whose up/down and left/right switches each drive one pin to 3.3 V, to GND
+// or leave it floating (FiveWay). Detect accepts all three and settles on whichever is used first.
 enum class RotaryInputMode : uint8_t {
   Detect,
   Encoder,
+  Buttons,
   FiveWay,
 };
 
