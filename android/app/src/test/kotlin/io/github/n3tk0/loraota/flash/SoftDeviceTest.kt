@@ -76,6 +76,12 @@ class SoftDeviceTest {
         assert(checked > 50) { "only $checked envs checked" }
         assertEquals(SoftDevice.V6_START, SoftDevice.startOfName("RAK WisMesh Tag"))
         assertEquals(SoftDevice.V7_START, SoftDevice.startOfName("Seeed Wio Tracker L1"))
+        // OTAFIX bootloader short names
+        assertEquals(SoftDevice.V7_START, SoftDevice.startOfName("WTL1_DFU"))
+        assertEquals(SoftDevice.V7_START, SoftDevice.startOfName("T1KE_DFU"))
+        assertEquals(SoftDevice.V6_START, SoftDevice.startOfName("RTAG_DFU"))
+        assertEquals(SoftDevice.V6_START, SoftDevice.startOfName("4631_DFU"))
+        assertNull(SoftDevice.startOfName("AdaDFU"))
     }
 
     @Test

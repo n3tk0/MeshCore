@@ -79,6 +79,10 @@ object SoftDevice {
 
     /** From a board's name (device, DFU name or build env), when its bootloader's SoftDevice is known. */
     fun startOfName(name: String): Int? {
+        // an OTAFIX bootloader's short name (WTL1_DFU, T1KE_DFU...): by the envs it stands for
+        BoardCheck.bootloaderEnvs(name)?.let { envs ->
+            return envs.mapNotNull { startOfName(it) }.toSet().singleOrNull()
+        }
         val n = name.lowercase().replace(Regex("[^a-z0-9]"), "")
         if (v7Words.any { it in n }) return V7_START
         if (v6Words.any { it in n }) return V6_START

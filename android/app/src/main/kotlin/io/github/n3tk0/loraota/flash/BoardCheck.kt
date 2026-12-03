@@ -85,6 +85,10 @@ object BoardCheck {
         "RTAG" to listOf("rak_wismesh_tag"),
     )
 
+    /** The build env prefixes of a bootloader's "<BOARD>_DFU" name (WTL1_DFU: wiotrackerl1), or null. */
+    fun bootloaderEnvs(name: String): List<String>? =
+        if (isBootloaderName(name)) bootloaderBoards[name.uppercase().removeSuffix("_DFU")] else null
+
     /** Is a bootloader's "<BOARD>_DFU" name one OTAFIX gives a board (then [fitsDfuName] can tell its envs). */
     fun knowsBootloaderBoard(name: String) = bootloaderBoards.containsKey(name.uppercase().removeSuffix("_DFU"))
 
