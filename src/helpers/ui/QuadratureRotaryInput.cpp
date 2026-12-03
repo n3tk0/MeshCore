@@ -10,6 +10,19 @@
 
 #define QRI_MAX_PENDING  8   // steps queued beyond this are dropped
 
+// Short main-loop sections that read or reset what the edge interrupt writes. On nRF52 only the
+// GPIOTE interrupt is held off (the SoftDevice's radio interrupts keep running), so an edge that comes
+// meanwhile is latched and handled right after, not lost: losing one would put the Gray-code decoder
+// one transition behind and cost a step. Elsewhere _probing makes handleEdge() skip it (rare: these
+// sections last a few microseconds).
+#if defined(NRF52_PLATFORM)
+  #define QRI_EDGES_HOLD()     NVIC_DisableIRQ(GPIOTE_IRQn)
+  #define QRI_EDGES_RELEASE()  NVIC_EnableIRQ(GPIOTE_IRQn)
+#else
+  #define QRI_EDGES_HOLD()     (_probing = true)
+  #define QRI_EDGES_RELEASE()  (_probing = false)
+#endif
+
 QuadratureRotaryInput* QuadratureRotaryInput::_instance = nullptr;
 
 // indexed by (prev_state << 2) | new_state, state = (A << 1) | B
@@ -138,13 +151,13 @@ void QuadratureRotaryInput::end() {
 
 void QuadratureRotaryInput::setMode(RotaryInputMode mode) {
   if (mode == RotaryInputMode::FiveWay) { enterFiveWay(); return; }
-  _probing = true;
+  QRI_EDGES_HOLD();
   _mode = (uint8_t)mode;
   _buttons.reset();
   _accum = 0;
   _fwd_seen = _fwd_count;
   _back_seen = _back_count;
-  _probing = false;
+  QRI_EDGES_RELEASE();
   if (_ready) attachEdges();
 }
 
@@ -203,26 +216,26 @@ RotaryInputEvent QuadratureRotaryInput::poll() {
 
   if (mode == RotaryInputMode::Encoder) {   // buttons after all?
     uint8_t s = readState();
-    _probing = true;
+    QRI_EDGES_HOLD();
     int8_t b = _buttons.poll(s, now, false);   // a press that pulled one pin only, on its release
-    _probing = false;
+    QRI_EDGES_RELEASE();
     if (b != 0 && _buttons.buttonTap(now)) {   // the second one soon after: buttons after all
-      _probing = true;
+      QRI_EDGES_HOLD();
       _mode = (uint8_t)RotaryInputMode::Buttons;
       _buttons.reset();
       _accum = 0;
       _fwd_seen = _fwd_count;
       _back_seen = _back_count;
-      _probing = false;
+      QRI_EDGES_RELEASE();
       if (_reverse) b = -b;
       return b > 0 ? RotaryInputEvent::Next : RotaryInputEvent::Prev;
     }
   }
   if (mode != RotaryInputMode::Encoder) {   // Detect or Buttons
     uint8_t s = readState();
-    _probing = true;
+    QRI_EDGES_HOLD();
     int8_t b = _buttons.poll(s, now, mode == RotaryInputMode::Buttons);
-    _probing = false;
+    QRI_EDGES_RELEASE();
     if (b != 0) {
       _mode = (uint8_t)RotaryInputMode::Buttons;   // a press with one pin low: buttons from now on
       if (_reverse) b = -b;
@@ -244,10 +257,10 @@ RotaryInputEvent QuadratureRotaryInput::poll() {
     // two buttons pressed over each other can look like one step; a second step the same way
     // soon after is an encoder turning (e.g. it was taken for buttons after a half click)
     if (!_buttons.encoderStep(dir, now)) return RotaryInputEvent::None;
-    _probing = true;
+    QRI_EDGES_HOLD();
     _mode = (uint8_t)RotaryInputMode::Encoder;
     _buttons.reset();
-    _probing = false;
+    QRI_EDGES_RELEASE();
   }
   if (mode == RotaryInputMode::Detect) _mode = (uint8_t)RotaryInputMode::Encoder;   // a full Gray-code step
   if (_reverse) dir = -dir;
