@@ -78,6 +78,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -212,12 +213,14 @@ fun AppScreen(
                         AppMenu(vm = vm, enabled = !vm.busy)
                     }
                 },
+                // the repeater tabs: a lower bar (56 dp, not 64) so the name, the link row and the content sit closer
+                expandedHeight = if (showRepeaterNav) 56.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
             )
-            // the link under the name, so the name keeps the whole bar; the overview has its own link card
+            // the link under the name, so the name keeps the whole bar; the overview has its own link card.
+            // No band of colour, only a hairline below it: lighter, and the row reads as part of the header.
             if (showRepeaterNav && vm.repeaterTab != RepeaterTab.OVERVIEW) {
-                Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                    LinkTitleIndicator(vm, Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
-                }
+                LinkTitleIndicator(vm, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp))
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
             }
             }
         },
