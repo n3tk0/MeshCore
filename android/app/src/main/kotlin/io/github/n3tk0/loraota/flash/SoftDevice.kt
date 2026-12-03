@@ -22,7 +22,8 @@ object SoftDevice {
     // SoftDevice; checked by BoardCheck-like matching on the name without separators. v7 first:
     // the Seeed boards (boards/*.json sd_fwid 0x0123), then v6 ones (0x00B6).
     private val v7Words = listOf("xiao", "wiotracker", "sensecap", "t1000", "ikoka", "wm1110", "minewsemi", "me25ls01", "meshtrackerx1")
-    private val v6Words = listOf("rak", "wismesh", "heltec", "t114", "techo", "thinknode", "promicro", "faketec", "nicenano")
+    private val v6Words = listOf("rak", "wismesh", "heltec", "t114", "techo", "thinknode", "promicro", "faketec", "nicenano",
+        "nanog2", "muzi", "keepteen", "meshtiny", "impulse")
 
     fun label(start: Int?) = when (start) {
         V6_START -> "S140 v6"
@@ -52,7 +53,7 @@ object SoftDevice {
         fun u16(i: Int) = (dat[i].toInt() and 0xFF) or ((dat[i + 1].toInt() and 0xFF) shl 8)
         if (dat.size < 12) return null
         val n = u16(8)
-        if (n == 0 || dat.size < 10 + 2 * n) return null
+        if (n == 0 || dat.size < 12 + 2 * n) return null   // ids and the CRC after them
         val ids = (0 until n).map { u16(10 + 2 * it) }
         return if (ANY in ids) null else ids
     }
