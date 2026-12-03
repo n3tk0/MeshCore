@@ -151,6 +151,11 @@ public:
     timeout = 3000;
     return true;
   }
+  // signal bars (the scenario sets the reading)
+  bool sig_known = false;
+  int8_t sig_out4 = 0, sig_in4 = 0;
+  bool signalShown() const { return tx_allowed; }
+  bool signalReading(int8_t& o, int8_t& i) const { o = sig_out4; i = sig_in4; return sig_known; }
   bool sendNodeDiscover(uint32_t& tag) {
     if (!tx_allowed) return false;
     tag = last_tag = next_tag++;

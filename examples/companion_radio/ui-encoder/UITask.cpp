@@ -22,8 +22,74 @@
   #define UI_FILTER
 #endif
 
-#if !defined(UI_HAS_ROTARY_INPUT) || !defined(PIN_ENCODER_BTN) || !defined(PIN_USER_BTN)
-  #error "ui-encoder needs UI_HAS_ROTARY_INPUT, PIN_ENCODER_BTN (Enter) and PIN_USER_BTN (Back)"
+// Input: UI_INPUT_ENCODER (the Faketec: rotary encoder or two buttons on its pins, push = Enter, Back button)
+// or UI_INPUT_BUTTONS (UI_ONE_BUTTON, any other board: the buttons the board already has, see the table in
+// UITask::loop). Only the Faketec has an encoder.
+#if defined(UI_HAS_ROTARY_INPUT) && defined(PIN_ENCODER_BTN) && defined(PIN_USER_BTN)
+  #define UI_INPUT_ENCODER
+#elif defined(UI_ONE_BUTTON) && (defined(PIN_USER_BTN) || defined(PIN_USER_BTN_ANA))
+  #define UI_INPUT_BUTTONS
+  #include <helpers/ui/RotaryInput.h>
+  // no encoder: the same interface, never turns; the keys come from the buttons in UITask::loop
+  class NoRotaryInput : public RotaryInput {
+  public:
+    bool begin() override { return true; }
+    RotaryInputEvent poll() override { return RotaryInputEvent::None; }
+    bool isReady() const override { return true; }
+    RotaryInputMode mode() const override { return RotaryInputMode::Encoder; }
+  };
+  static NoRotaryInput rotary_input;
+  // A 5-way joystick (Wio Tracker L1, GAT562, Muzi Base) also has up and down, which the stock UI never reads:
+  // the buttons are made here, so the stock companion-new builds are not touched.
+  #if UI_HAS_JOYSTICK && defined(JOYSTICK_UP) && defined(JOYSTICK_DOWN)
+    #define UI_JOY4
+    static MomentaryButton joy_up(JOYSTICK_UP, 1000, true, false, false);
+    static MomentaryButton joy_down(JOYSTICK_DOWN, 1000, true, false, false);
+  #endif
+  // The screens ask only for this: an input that delivers KEY_UP / KEY_DOWN / KEY_LEFT / KEY_RIGHT (with hold repeat for
+  // up / down). The joystick above is one source; another (e.g. a Faketec 5-way) defines UI_FOUR_WAY and sends the same keys.
+  #ifdef UI_JOY4
+    #define UI_FOUR_WAY
+  #endif
+#else
+  #error "ui-encoder needs an encoder (UI_HAS_ROTARY_INPUT, PIN_ENCODER_BTN, PIN_USER_BTN) or UI_ONE_BUTTON with PIN_USER_BTN"
+#endif
+
+  // a held direction repeats like the Faketec 5-way does: after 400 ms, every 150 ms, every 70 ms after 8 steps
+  struct JoyRepeat {
+    bool held = false;
+    uint8_t n = 0;
+    unsigned long next = 0, off_at = 0;
+    bool step(bool pressed) {
+      unsigned long now = millis();
+      if (!pressed) { if (held) { held = false; off_at = now; } return false; }
+      if (!held) {
+        if (now - off_at < 30) return false;   // contact bounce
+        held = true; n = 0; next = now + 400;
+        return true;
+      }
+      if ((long)(now - next) >= 0) {
+        if (n < 255) n++;
+        next = now + (n >= 8 ? 70 : 150);
+        return true;
+      }
+      return false;
+    }
+  };
+
+#ifdef UI_JOY4
+static JoyRepeat joy_up_rep, joy_down_rep;
+#endif
+
+// The screens ask only this: does the input deliver KEY_UP / KEY_DOWN / KEY_LEFT / KEY_RIGHT? A joystick board always
+// does; the Faketec only in "5-way" input mode (the encoder pins read as two three-state axes), found out at run time.
+#ifdef UI_INPUT_ENCODER
+  #define UI_FOUR_WAY
+static bool fourWay() { return rotary_input.mode() == RotaryInputMode::FiveWay; }
+#elif defined(UI_JOY4)
+static bool fourWay() { return true; }
+#else
+static bool fourWay() { return false; }
 #endif
 
 #ifndef ENCODER_STEPS_PER_DETENT
@@ -38,7 +104,6 @@
 #define MARQUEE_STEP_MILLIS  300
 #define NEW_MSG_HIGHLIGHT    3000
 #define SEND_UNDO_MILLIS     3000     // a message waits this long, Back cancels it
-#define SIGNAL_STALE_MILLIS  (15 * 60 * 1000UL)   // nothing received for this long: no signal bars
 #define VALID_EPOCH          1735689600UL   // 2025-01-01; VolatileRTCClock boots in May 2024, so earlier means "no clock yet"
 #define LOW_BATT_PERCENT     10       // warn once below this
 #define LOW_BATT_REARM       20       // ... and again after charging above this
@@ -130,6 +195,9 @@ static const BrightStep BRIGHT_TABLE[] = {
 // boards that cannot tell report 0, so they are asked every time.
 #ifdef UI_SIM
   static bool coldBoot() { return true; }
+#elif defined(ESP32_PLATFORM)
+  #include <esp_system.h>
+  static bool coldBoot() { return esp_reset_reason() == ESP_RST_POWERON; }
 #else
   static bool coldBoot() { return board.getResetReason() == 0; }
 #endif
@@ -179,6 +247,14 @@ enum StrId {
   // block list
   S_BLOCK, S_BLOCK_Q_FMT, S_BLOCKED, S_BLOCKED_DONE, S_MUTE_SENDER, S_MUTE_SENDER_Q_FMT, S_MUTE_CHANNEL, S_MUTE_CHANNEL_Q_FMT,
   S_REMOVE_Q, S_REMOVED, S_LIST_FULL, S_TEST_MODE,
+  // radio health (Airtime screen)
+  S_TX_FIX_FMT, S_RADIO_ERR_FMT,
+  // signal bars
+  S_SET_SIG, S_MIN_FMT,
+  // power save
+  S_SET_PS1, S_SET_PS2, S_HOURS_FMT,
+  // 5-way input (Faketec)
+  S_FIVE_WAY, S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_DIR_UP, S_DIR_DOWN, S_DIR_LEFT, S_DIR_RIGHT, S_DIR_BACK,
   S_COUNT
 };
 
@@ -274,7 +350,11 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "+ Back", "+ Back" },
   { "GPS: вкл", "GPS: on" },
   { "GPS: изкл", "GPS: off" },
+#ifdef UI_INPUT_ENCODER
   { "Заключено. Задръж Back", "Locked. Hold Back" },
+#else
+  { "Заключено. Задръж бутона", "Locked. Hold the button" },
+#endif
   { "Отключено", "Unlocked" },
   { "Записано. BT име след рестарт", "Saved. BT name after restart" },
   { "Прати advert с новото име?", "Send an advert with the new name?" },
@@ -450,6 +530,23 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Махнато", "Removed" },
   { "Списъкът е пълен", "List is full" },
   { "Тест режим: само брои", "Dry-run: only counts" },
+  { "TX фикс %lu", "TX fix %lu" },
+  { "Радио %03X", "Radio %03X" },
+  { "Сигнал", "Signal" },
+  { "%d мин", "%d min" },
+  { "Икономия", "Economy" },
+  { "Дълбок сън", "Deep sleep" },
+  { "%d ч", "%d h" },
+  // 5-way input: setting names are at most 10 characters
+  { "5 посоки", "5-way" },
+  { "Обърни ↕", "Flip ↕" },
+  { "Обърни ↔", "Flip ↔" },
+  { "Смени оси", "Swap axes" },
+  { "Горе", "Up" },
+  { "Долу", "Down" },
+  { "Ляво", "Left" },
+  { "Дясно", "Right" },
+  { "Назад", "Back" },
 };
 
 // built-in quick replies, used until the user edits one in Settings
@@ -609,13 +706,35 @@ static void drawBattery(DisplayDriver& d, int x, int y, int pct) {   // 24x12
 }
 
 // 4 bars by the SNR of the last packet received, 16x14
-static void drawSignal(DisplayDriver& d, int x, int y, float snr) {
-  int bars = snr > 5 ? 4 : snr > 0 ? 3 : snr > -7 ? 2 : 1;
-  for (int i = 0; i < 4; i++) {
-    int h = 5 + i * 3;
-    if (i < bars) d.fillRect(x + i * 4, y + 14 - h, 3, h);
-    else d.fillRect(x + i * 4, y + 12, 3, 2);
+// the app's link bars (LinkQuality.bars): 5 from 10 dB, 4 from 5, 3 from 0, 2 from -7.5, 1 below
+static int linkBars(int8_t snr4) {
+  float snr = snr4 / 4.0f;
+  return snr >= 10 ? 5 : snr >= 5 ? 4 : snr >= 0 ? 3 : snr >= -7.5f ? 2 : 1;
+}
+
+// a 3 px wide arrow from y + 2 to y + 14: up = how a repeater hears us, down = how we hear it
+static void drawArrow(DisplayDriver& d, int x, int y, bool up) {
+  d.fillRect(x + 1, up ? y + 2 : y + 14, 1, 1);
+  d.fillRect(x, up ? y + 3 : y + 13, 3, 1);
+  d.fillRect(x + 1, up ? y + 4 : y + 2, 1, 11);
+}
+
+// the arrow and 5 bars, 18 px wide; not known (or too old): the arrow with the bars' empty bases
+#define LINK_W 18
+static void drawLink(DisplayDriver& d, int x, int y, bool up, bool known, int8_t snr4) {
+  drawArrow(d, x, y, up);
+  int bars = known ? linkBars(snr4) : 0;
+  for (int i = 0; i < 5; i++) {
+    int h = 4 + i * 2, bx = x + 4 + i * 3;
+    if (i < bars) d.fillRect(bx, y + 15 - h, 2, h);
+    else d.fillRect(bx, y + 13, 2, 2);
   }
+}
+
+// "+6.5", or "-13" from 10 dB on: 4 characters at most, so both directions fit one row
+static void fmtSnr(char* buf, size_t n, int8_t snr4) {
+  float v = snr4 / 4.0f;
+  snprintf(buf, n, (v >= 10 || v <= -10) ? "%+.0f" : "%+.1f", v);
 }
 
 static int battPercent(uint16_t mv) { return ui::lipoPercent(mv); }
@@ -1109,6 +1228,15 @@ private:
   // row 3: recipient and characters left
   static const int LINE_CHARS = 10, TEXT_LINES = 2, KB_TOP = 32;   // the keyboard is always 2x
 
+  // Two strips instead of one (UI_FOUR_WAY: joystick boards): rows 3 and 4 are strip A and strip B, scrolling
+  // sideways together as a grid; the encoder, the Faketec buttons and the one-button boards keep one strip.
+  // A: first half of the letters + shift + space; B: the rest + 123, language, send.
+  static const int STRIP_MAX = 24;
+  int _cx = 0;                   // grid scroll: the middle of the selected key, along its strip
+  unsigned long _info_until = 0; // recipient and characters left over the second strip until then
+  int _info_len = 0;
+  bool _was_two = false;
+
   UITask* _task;
   WordPredictor _predict;
   ComposeTarget _target;
@@ -1168,6 +1296,69 @@ private:
     for (int i = numChars(); i < numKeys(); i++) if (specialAt(i - numChars()) == special) return i;
     return 0;
   }
+  bool two() const { return fourWay(); }
+  int halfLetters() const { return _set == SET_EN ? 13 : 16; }   // letters on strip A (BG: а-п, EN: a-m)
+  // the keys of strip s (0 = A, 1 = B) as indices of the flat key list
+  int strip(int s, uint8_t* out) const {
+    int nc = numChars(), h = halfLetters(), n = 0;
+    if (s == 0) {
+      for (int i = 0; i < h; i++) out[n++] = i;
+      if (_set != SET_SYM) out[n++] = findSpecial(K_SHIFT);
+      out[n++] = findSpecial(K_SPACE);
+    } else {
+      for (int i = h; i < nc; i++) out[n++] = i;
+      out[n++] = findSpecial(K_SYM);
+      if (_set != SET_SYM) out[n++] = findSpecial(K_LANG);
+      out[n++] = findSpecial(K_SEND);
+    }
+    return n;
+  }
+  int stripOf(int key) const {
+    int nc = numChars();
+    if (key < nc) return key < halfLetters() ? 0 : 1;
+    int sp = specialAt(key - nc);
+    return (sp == K_SHIFT || sp == K_SPACE) ? 0 : 1;
+  }
+  int stripWidth(const uint8_t* k, int n) const { int w = 0; for (int j = 0; j < n; j++) w += keyWidth(k[j]); return w; }
+  // the middle of the selected key along its strip
+  void recenter() {
+    uint8_t k[STRIP_MAX];
+    int n = strip(stripOf(_sel), k), x = 0;
+    for (int j = 0; j < n; j++) {
+      if (k[j] == _sel) { _cx = x + keyWidth(_sel) / 2; return; }
+      x += keyWidth(k[j]);
+    }
+  }
+  void moveAlong(int dir) {
+    uint8_t k[STRIP_MAX];
+    int n = strip(stripOf(_sel), k), at = 0;
+    for (int j = 0; j < n; j++) if (k[j] == _sel) at = j;
+    _sel = k[(at + dir + n) % n];
+    recenter();
+  }
+  // to the key of the other strip that is nearest to the selected one on the screen (the grid is drawn
+  // from _cx, and a strip repeats after its width)
+  void moveVertical() {
+    uint8_t k[STRIP_MAX], o[STRIP_MAX];
+    int s = stripOf(_sel), n = strip(s, k), no = strip(1 - s, o);
+    int x = 0, sx = 0;
+    for (int j = 0; j < n; j++) {
+      if (k[j] == _sel) sx = x + keyWidth(_sel) / 2 - _cx;
+      x += keyWidth(k[j]);
+    }
+    int W = stripWidth(o, no), best = 0, best_d = 1 << 20;
+    x = 0;
+    for (int j = 0; j < no; j++) {
+      int w = keyWidth(o[j]);
+      for (int m = -1; m <= 2; m++) {
+        int d = x + w / 2 + m * W - _cx - sx;
+        if (d < 0) d = -d;
+        if (d < best_d) { best_d = d; best = j; }
+      }
+      x += w;
+    }
+    _sel = o[best];
+  }
   // key of a character (either case), -1 if the current set has none
   int keyOf(const char* ch) const {
     int bytes = utf8Skip(ch, 1) - ch;
@@ -1210,7 +1401,8 @@ private:
         _has_rest = _predict.suggestNext(_prev_word, _rest, sizeof(_rest)) && _len + (int)strlen(_rest) + 1 <= _max_len;
       }
     }
-    _on_word = _has_rest;
+    _on_word = fourWay() ? false   // four ways: Up from strip A steps onto the suggestion
+                         : _has_rest;
   }
 
   void autoShift() {   // capital letter at the start and after . ! ?
@@ -1260,7 +1452,7 @@ private:
     _on_word = false;
     if (_task->prefs()->ui_skip == 0) {
       int k = keyOf(_rest);
-      if (k >= 0) _sel = k;
+      if (k >= 0) { _sel = k; if (two()) recenter(); }
     }
   }
 
@@ -1287,10 +1479,12 @@ private:
       case K_SYM:
         _set = (_set == SET_SYM) ? (int)_letters : (int)SET_SYM;
         _sel = findSpecial(K_SYM);
+        recenter();
         break;
       case K_LANG:
         _set = _letters = (_set == SET_BG) ? SET_EN : SET_BG;
         _sel = findSpecial(K_LANG);
+        recenter();
         break;
       case K_SEND:
         finish();
@@ -1358,6 +1552,23 @@ private:
       if (right + kw > d.width()) break;
       drawKey(d, i, right, KB_TOP);
       right += kw;
+    }
+  }
+
+  // both strips, each key where it is along its strip, shifted so the selected key is in the middle
+  void renderGrid(DisplayDriver& d, bool info) {
+    for (int s = 0; s < 2; s++) {
+      if (info && s == 1) break;   // the second row shows the recipient for a moment
+      uint8_t k[STRIP_MAX];
+      int n = strip(s, k), W = stripWidth(k, n), x = 0;
+      for (int j = 0; j < n; j++) {
+        int w = keyWidth(k[j]);
+        for (int m = -1; m <= 2; m++) {
+          int dx = d.width() / 2 + x + m * W - _cx - 0;
+          if (dx >= 0 && dx + w <= d.width()) drawKey(d, k[j], dx, KB_TOP + s * LH);
+        }
+        x += w;
+      }
     }
   }
 
@@ -1481,6 +1692,10 @@ public:
     while (_len > _max_len) backspace();
     _set = _letters = (_task->prefs()->ui_lang % LANG_COUNT) == 0 && _mode != MODE_CHANNEL ? SET_BG : SET_EN;
     _sel = 0;
+    _was_two = two();
+    _info_until = millis() + 2000;
+    _info_len = _len;
+    recenter();
     autoShift();
     if (_len > 0 && _text[_len - 1] != ' ') _shift = false;
     updateSuggestion();
@@ -1502,7 +1717,18 @@ public:
     big(d);
     d.setColor(UIColor::primary_txt);
     renderText(d);
-    renderKeys(d);
+    bool grid = two(), info = true;
+    if (grid != _was_two) { _was_two = grid; _sel = 0; if (grid) recenter(); }   // the input switched over
+    if (grid) {
+      // recipient and characters left: for a moment on open, then only with less than 20 left
+      int room = (_max_len - _len) / (_set == SET_BG ? 2 : 1);
+      if (_len != _info_len) { _info_len = _len; if (room < 20) _info_until = millis() + 1500; }
+      info = !timeReached(_info_until);
+      renderGrid(d, info);
+    } else {
+      renderKeys(d);
+    }
+    if (!info) return 5000;
 
     d.setColor(UIColor::title_txt);
     char left[8];
@@ -1519,11 +1745,25 @@ public:
     drawMarquee(d, 0, y + TEXT_DY, title, (d.width() - lw - 4) / CW, 0, false);
     d.drawTextRightAlign(d.width(), y + TEXT_DY, left);
     d.setColor(UIColor::primary_txt);
-    return 5000;
+    return grid ? 200 : 5000;
   }
+
+  bool hasText() const { return _len > 0; }
+  bool twoStrips() const { return two(); }
 
   bool handleInput(char c) override {
     int n = numKeys();
+    if (two() && (c == KEY_LEFT || c == KEY_RIGHT || c == KEY_NEXT || c == KEY_PREV || c == KEY_UP || c == KEY_DOWN)) {
+      if (_on_word) {   // off the suggestion first
+        if (c != KEY_UP) _on_word = false;   // Up stays on it
+        return true;
+      }
+      if (c == KEY_LEFT || c == KEY_PREV) moveAlong(-1);
+      else if (c == KEY_RIGHT || c == KEY_NEXT) moveAlong(1);
+      else if (c == KEY_UP && stripOf(_sel) == 0 && _has_rest) _on_word = true;
+      else moveVertical();   // up / down: the other strip, same place
+      return true;
+    }
     if (c == KEY_NEXT || c == KEY_PREV) {
       if (_on_word) { leaveSuggestion(); return true; }
       _sel = (c == KEY_NEXT) ? (_sel + 1) % n : (_sel + n - 1) % n;
@@ -1549,6 +1789,26 @@ public:
 };
 
 static ComposeScreen* compose_screen;
+
+#ifdef UI_FOUR_WAY
+static void doLeaveKeyboard(UITask* task) { if (task->current() == compose_screen) task->pop(); }
+#endif
+// four ways: holding Back on the keyboard leaves it (asks first when there is text; the draft is kept)
+static bool keyboardLeave(UITask* task) {
+#ifdef UI_FOUR_WAY
+  if (!fourWay() || task->current() != compose_screen) return false;
+  if (compose_screen->hasText()) {
+    char q[40];
+    snprintf(q, sizeof(q), "%s?", T(S_DISCARD));
+    askConfirm(task, q, doLeaveKeyboard);
+  } else {
+    task->pop();
+  }
+  return true;
+#else
+  return false;
+#endif
+}
 
 // ---- learned words: names and words the dictionary lacks, from sent messages, in /ui_words
 
@@ -2039,6 +2299,9 @@ public:
       clampFirst();
       return true;
     }
+    // joystick: left / right turn the pages of a long message; a short one falls back to Back / reply
+    if (c == KEY_RIGHT && _msg_last[_sel] >= _first + rows()) { _first += rows(); clampFirst(); return true; }
+    if (c == KEY_LEFT && _msg_first[_sel] < _first) { _first -= rows(); if (_first < 0) _first = 0; clampFirst(); return true; }
     UIMsgEntry* m = entry(_sel);
     if (!m) return false;
     if (c == KEY_ENTER) { replyTo(_task, m); return true; }
@@ -2814,15 +3077,17 @@ static uint8_t encoderSteps(const NodePrefs* p) {
 }
 
 static bool buttonsFitted() { return rotary_input.mode() == RotaryInputMode::Buttons; }
+static bool fiveWay() { return rotary_input.mode() == RotaryInputMode::FiveWay; }
 
-// encoder or two buttons on the encoder pins: found out on the first turn or press after a
-// battery was put in (remembered in ui_input until then), and switched over whenever the other
-// one is clearly in use
+// encoder, two buttons (to GND), or 5-way joystick on the encoder pins: found out on the first
+// turn or press after a battery was put in (remembered in ui_input: 1=encoder, 2=buttons, 3=5-way)
 static void applyInputMode(const NodePrefs* p) {
-  if (coldBoot() || (p->ui_input != 1 && p->ui_input != 2)) {
+  if (coldBoot() || p->ui_input < 1 || p->ui_input > 3) {
     rotary_input.setMode(RotaryInputMode::Detect);
   } else {
-    rotary_input.setMode(p->ui_input == 2 ? RotaryInputMode::Buttons : RotaryInputMode::Encoder);
+    rotary_input.setMode(p->ui_input == 3 ? RotaryInputMode::FiveWay
+                       : p->ui_input == 2 ? RotaryInputMode::Buttons
+                       : RotaryInputMode::Encoder);
   }
 }
 
@@ -2839,7 +3104,8 @@ enum SettingId : uint8_t {
   ST_TX, ST_TXPOW, ST_ANT, ST_PRESET,
   ST_NAME, ST_LANG, ST_TZ, ST_DST, ST_BATT, ST_ABOUT, ST_RESCUE, ST_DFU_USB, ST_DFU_BLE,
   ST_WORDS, ST_HW, ST_REPEAT, ST_TEST_INPUT, ST_TEST_VIBE, ST_TEST_SCREEN,
-  ST_QUIET, ST_BLOCKED,
+  ST_QUIET, ST_BLOCKED, ST_SIG, ST_PS1, ST_PS2,
+  ST_UD, ST_LR, ST_SWAP,   // 5-way: flip up/down, flip left/right, swap the axes
 };
 
 // the EU/UK radio presets of the MeshCore app (api.meshcore.nz/api/v1/config, 2026-10-12):
@@ -2877,7 +3143,8 @@ static StrId settingName(uint8_t id) {
     S_TX_FMT, S_SET_TXPOW, S_SET_ANT, S_SET_PRESET,
     S_SET_NAME, S_SET_LANG, S_SET_TZ, S_SET_DST, S_SET_BATT, S_ABOUT, S_RESCUE, S_SET_DFU_USB, S_SET_DFU_BLE,
     S_WORDS, S_HARDWARE, S_SET_REPEAT, S_TEST_INPUT, S_TEST_VIBE, S_TEST_SCREEN,
-    S_SET_QUIET, S_BLOCKED,
+    S_SET_QUIET, S_BLOCKED, S_SET_SIG, S_SET_PS1, S_SET_PS2,
+    S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP,
   };
   return N[id];
 }
@@ -2890,9 +3157,9 @@ static int optCount(uint8_t id) {
     case ST_DOTS: case ST_NOTIFY: case ST_ANT: case ST_WAKE: return 3;
     case ST_PRESET: return NUM_PRESETS + 1;
     case ST_BATT: return BATT_CAL_STEPS;
-    case ST_MENU_SZ: case ST_TEXT_SZ: return 4;
+    case ST_MENU_SZ: case ST_TEXT_SZ: case ST_SIG: case ST_PS1: case ST_PS2: return 4;
     case ST_VIBE: case ST_ENC: case ST_STEPS: case ST_SKIP: case ST_DELCONF: case ST_CSORT: case ST_LOCK:
-    case ST_TX: case ST_LANG: case ST_DST: case ST_REPEAT: return 2;
+    case ST_TX: case ST_LANG: case ST_DST: case ST_REPEAT: case ST_UD: case ST_LR: case ST_SWAP: return 2;
     case ST_TXPOW: return MAX_LORA_TX_POWER - TXPOW_MIN + 1;
     case ST_TZ: return TZ_MAX - TZ_MIN + 1;
     case ST_QUIET: return QUIET_PRESETS;
@@ -2911,6 +3178,7 @@ static int getOpt(UITask* task, uint8_t id) {
     case ST_VIBE: return p->vibe_quiet ? 0 : 1;
     case ST_ENC: return p->ui_enc_rev ? 1 : 0;
     case ST_STEPS: return encoderSteps(p) == 2 ? 0 : 1;
+    case ST_UD: case ST_LR: case ST_SWAP: return (p->ui_axes >> (id - ST_UD)) & 1;
     case ST_SKIP: return p->ui_skip ? 0 : 1;
     case ST_NOTIFY: return p->ui_notify % 3;
     case ST_WAKE: return p->ui_wake % 3;
@@ -2931,6 +3199,9 @@ static int getOpt(UITask* task, uint8_t id) {
     case ST_DST: return p->ui_dst ? 1 : 0;
     case ST_REPEAT: return p->isRepeatEn() ? 1 : 0;
     case ST_QUIET: return p->ui_quiet < QUIET_PRESETS ? p->ui_quiet : 0;
+    case ST_SIG: { static const uint8_t V[] = { 1, 0, 2, 3 }; return V[p->ui_sig % 4]; }
+    case ST_PS1: return p->ui_ps1 % 4;   // 1 / 2 / 4 h / off
+    case ST_PS2: return p->ui_ps2 % 4;   // 6 / 12 / 24 h / off
     default: return 0;
   }
 }
@@ -2961,6 +3232,16 @@ static void optText(uint8_t id, int v, char* buf, size_t n) {
       if (v == 0) snprintf(buf, n, "%s", T(S_OFF));
       else snprintf(buf, n, "%02d-%02d", ui::QUIET_FROM[v], ui::QUIET_TO[v]);
       break;
+    case ST_SIG: {   // 5 / 15 / 30 min / off
+      static const uint8_t M[] = { 5, 15, 30 };
+      if (v < 3) snprintf(buf, n, T(S_MIN_FMT), M[v]); else snprintf(buf, n, "%s", T(S_OFF));
+      break;
+    }
+    case ST_PS1: case ST_PS2: {   // hours unused
+      static const uint8_t H1[] = { 1, 2, 4 }, H2[] = { 6, 12, 24 };
+      if (v < 3) snprintf(buf, n, T(S_HOURS_FMT), id == ST_PS1 ? H1[v] : H2[v]); else snprintf(buf, n, "%s", T(S_OFF));
+      break;
+    }
     default: snprintf(buf, n, "%s", T(v ? S_ON : S_OFF)); break;
   }
 }
@@ -2974,9 +3255,17 @@ static void setOpt(UITask* task, uint8_t id, int v) {
     case ST_DOTS: p->ui_dots = v; break;
     case ST_MENU_SZ: p->ui_menu_sz = v; break;
     case ST_TEXT_SZ: p->ui_text_sz = v; break;
-    case ST_VIBE: p->vibe_quiet = v ? 0 : 1; break;
+    case ST_VIBE: p->vibe_quiet = v ? 0 : 1;
+#ifdef PIN_BUZZER
+      p->buzzer_quiet = p->vibe_quiet;
+#endif
+      break;
     case ST_ENC: p->ui_enc_rev = v; task->applyEncoderPrefs(); break;
     case ST_STEPS: p->ui_enc_steps = v ? 4 : 2; task->applyEncoderPrefs(); break;
+    case ST_UD: case ST_LR: case ST_SWAP:
+      p->ui_axes = (p->ui_axes & ~(1 << (id - ST_UD))) | ((v ? 1 : 0) << (id - ST_UD));
+      task->applyEncoderPrefs();
+      break;
     case ST_SKIP: p->ui_skip = v ? 0 : 1; break;
     case ST_NOTIFY: p->ui_notify = v; break;
     case ST_WAKE: p->ui_wake = v; break;
@@ -2999,6 +3288,9 @@ static void setOpt(UITask* task, uint8_t id, int v) {
     case ST_TZ: p->tz_offset = v + TZ_MIN; break;
     case ST_DST: p->ui_dst = v; break;
     case ST_QUIET: p->ui_quiet = v; break;
+    case ST_SIG: { static const uint8_t V[] = { 1, 0, 2, 3 }; p->ui_sig = V[v % 4]; break; }
+    case ST_PS1: p->ui_ps1 = v; break;
+    case ST_PS2: p->ui_ps2 = v; break;
   }
 }
 
@@ -3081,6 +3373,8 @@ public:
   }
   bool handleInput(char c) override {
     int n = optCount(_id);
+    if (c == KEY_LEFT) c = KEY_PREV;
+    else if (c == KEY_RIGHT) c = KEY_NEXT;
     if ((c == KEY_NEXT || c == KEY_PREV) && n > 0) {
       int v = _val + (c == KEY_NEXT ? 1 : -1);
       if (n <= 4) v = (v + n) % n;            // short lists wrap around
@@ -3248,23 +3542,30 @@ class SettingsGroupScreen : public ListScreen {
   const uint8_t* _items = NULL;
   int _n = 0;
   StrId _title = S_SETTINGS;
-  // steps per detent mean nothing with two buttons: not listed then
-  bool _steps_hidden = false;   // as last listed
-  static bool hidden(uint8_t id, bool steps_hidden) { return id == ST_STEPS && steps_hidden; }
-  uint8_t item(int i, bool steps_hidden) const {
+  // in 5-way input the encoder settings mean nothing (axis settings replace them); with two buttons Steps means nothing
+  uint8_t _mode_seen = 0;
+  static bool hidden(uint8_t id, uint8_t m) {
+    bool five = m == (uint8_t)RotaryInputMode::FiveWay;
+    bool btns = m == (uint8_t)RotaryInputMode::Buttons;
+    if (id == ST_ENC) return five;
+    if (id == ST_STEPS) return five || btns;
+    if (id == ST_UD || id == ST_LR || id == ST_SWAP) return !five;
+    return false;
+  }
+  uint8_t item(int i, uint8_t m) const {
     for (int k = 0; k < _n; k++) {
-      if (hidden(_items[k], steps_hidden)) continue;
+      if (hidden(_items[k], m)) continue;
       if (i-- == 0) return _items[k];
     }
     return _items[_n - 1];
   }
-  uint8_t item(int i) const { return item(i, buttonsFitted()); }
-  // the input switched over by itself (Steps came or went): keep the same setting selected
+  uint8_t item(int i) const { return item(i, (uint8_t)rotary_input.mode()); }
+  // the input switched over by itself (Steps or the axis settings came or went): keep the same setting selected
   void followInput() {
-    bool h = buttonsFitted();
-    if (h == _steps_hidden) return;
-    uint8_t id = item(_sel, _steps_hidden);
-    _steps_hidden = h;
+    uint8_t m = (uint8_t)rotary_input.mode();
+    if (m == _mode_seen) return;
+    uint8_t id = item(_sel, _mode_seen);
+    _mode_seen = m;
     for (int i = 0; i < count(); i++) if (item(i) == id) { _sel = i; break; }
     if (_sel >= count()) _sel = count() - 1;
   }
@@ -3272,8 +3573,8 @@ protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(_title)); }
   int count() override {
     int c = 0;
-    bool h = buttonsFitted();
-    for (int k = 0; k < _n; k++) if (!hidden(_items[k], h)) c++;
+    uint8_t m = (uint8_t)rotary_input.mode();
+    for (int k = 0; k < _n; k++) if (!hidden(_items[k], m)) c++;
     return c;
   }
   // names only (a value does not fit beside them at this font size); press opens the value
@@ -3326,23 +3627,48 @@ protected:
   }
 public:
   SettingsGroupScreen(UITask* task) : ListScreen(task) { }
-  void open(StrId title, const uint8_t* items, int n) { _title = title; _items = items; _n = n; _steps_hidden = buttonsFitted(); reset(); }
+  void open(StrId title, const uint8_t* items, int n) { _title = title; _items = items; _n = n; _mode_seen = (uint8_t)rotary_input.mode(); reset(); }
   int render(DisplayDriver& d) override { followInput(); return ListScreen::render(d); }
-  bool handleInput(char c) override { followInput(); return ListScreen::handleInput(c); }
+  bool handleInput(char c) override {
+    followInput();
+    return ListScreen::handleInput(c);
+  }
 };
 
 static SettingsGroupScreen* settings_group;
 
 static const uint8_t GROUP_DISPLAY[] = { ST_MENU_SZ, ST_TEXT_SZ, ST_OFF, ST_BRIGHT, ST_DOTS };
 // controls and hardware in one place: the input settings, the tests, then the readings
-static const uint8_t GROUP_INPUT[]   = { ST_ENC, ST_STEPS, ST_VIBE, ST_SKIP, ST_LOCK, ST_TEST_INPUT, ST_TEST_VIBE, ST_TEST_SCREEN, ST_HW };
+static const uint8_t GROUP_INPUT[]   = {
+#ifdef UI_INPUT_ENCODER
+  ST_ENC, ST_STEPS, ST_UD, ST_LR, ST_SWAP,
+#endif
+#if defined(PIN_VIBRATION) || defined(PIN_BUZZER)
+  ST_VIBE,   // vibration, and the buzzer where there is one
+#endif
+  ST_SKIP, ST_LOCK,
+#ifdef UI_INPUT_ENCODER
+  ST_TEST_INPUT,
+#endif
+#ifdef PIN_VIBRATION
+  ST_TEST_VIBE,
+#endif
+  ST_TEST_SCREEN, ST_HW };
 static const uint8_t GROUP_MSGS[]    = { ST_NOTIFY, ST_WAKE, ST_QUIET, ST_DELCONF, ST_CSORT, ST_QUICK, ST_WORDS
 #ifdef UI_FILTER
   , ST_BLOCKED
 #endif
 };
-static const uint8_t GROUP_RADIO[]   = { ST_TX, ST_TXPOW, ST_ANT, ST_PRESET, ST_REPEAT };
-static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG, ST_TZ, ST_DST, ST_BATT, ST_ABOUT, ST_RESCUE, ST_DFU_USB, ST_DFU_BLE };
+static const uint8_t GROUP_RADIO[]   = { ST_TX, ST_TXPOW, ST_ANT, ST_SIG, ST_PRESET, ST_REPEAT };
+static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG, ST_TZ, ST_DST,
+#if defined(FAKETEC_V5) || defined(UI_SIM)
+  ST_BATT,   // calibration of the Faketec's battery divider
+#endif
+  ST_PS1, ST_PS2, ST_ABOUT, ST_RESCUE,
+#if defined(NRF52_PLATFORM) || defined(UI_SIM)
+  ST_DFU_USB, ST_DFU_BLE   // the nRF52 bootloaders
+#endif
+};
 
 class SettingsScreen : public ListScreen {
 protected:
@@ -3397,6 +3723,9 @@ class QuickMenuScreen : public ListScreen {
 #if ENV_INCLUDE_GPS == 1
     GPS,
 #endif
+#ifndef UI_INPUT_ENCODER
+    LOCK,   // the Faketec locks with hold Back on the standby screen; the other boards have no such gesture
+#endif
     HIBERNATE, COUNT };
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_QUICK)); }
@@ -3416,6 +3745,9 @@ protected:
         break;
 #if ENV_INCLUDE_GPS == 1
       case GPS: snprintf(buf, n, "GPS: %s", _task->getGPSState() ? T(S_ON) : T(S_OFF)); break;
+#endif
+#ifndef UI_INPUT_ENCODER
+      case LOCK: snprintf(buf, n, "%s", T(S_SET_LOCK)); break;
 #endif
       default: snprintf(buf, n, "%s", T(S_HIBERNATE)); break;
     }
@@ -3447,6 +3779,11 @@ protected:
 #if ENV_INCLUDE_GPS == 1
       case GPS:
         _task->toggleGPS();
+        break;
+#endif
+#ifndef UI_INPUT_ENCODER
+      case LOCK:
+        _task->lock();
         break;
 #endif
       default:
@@ -3502,26 +3839,37 @@ class StandbyScreen : public UIScreen {
   // status row: card icon or unread count on the left; signal, Bluetooth, charging, battery on the right
   void renderHeader(DisplayDriver& d) {
     d.setColor(UIColor::title_txt);
+    int unread = _task->unreadCount();
+    // the left icon (and the unread count on the summary card) stays clear: an icon that does not
+    // fit is left out, the less important ones (range test, repeat, signal bars) first
+    int min_x = 18;
+    char cnt[8] = "";
+    if (_card == SUMMARY && unread > 0) {
+      snprintf(cnt, sizeof(cnt), unread > 99 ? "99+" : "%d", unread);
+      min_x += d.getTextWidth(cnt) + 2;
+    }
     int x = d.width() - 24;
     drawBattery(d, x, 2, battPercent(_task->battMilliVolts()));
     if (isCharging()) { x -= 16; drawIcon2(d, x, 0, icon_bolt); }
     if (_task->isBluetoothEnabled()) { x -= 16; drawIcon2(d, x, 0, icon_bt); }
-    if (rx_any && millis() - rx_at < SIGNAL_STALE_MILLIS) { x -= 18; drawSignal(d, x, 0, rx_snr); }
-    if (rangeRunning()) { x -= 16; drawIcon2(d, x, 0, icon_range); }
-    if (_prefs->isRepeatEn()) { x -= 16; drawIcon2(d, x, 0, icon_tower); }   // repeat on (emergencies)
     if (!the_mesh.isTxAllowed()) {   // crossed-out "TX": receive only
       x -= 2 * CW + 4;
       d.setCursor(x, TEXT_DY);
       d.print("TX");
       d.fillRect(x - 1, 7, 2 * CW + 1, 2);
     }
-    int unread = _task->unreadCount();
+    if (the_mesh.signalShown() && x - 2 * (LINK_W + 2) >= min_x) {   // off, or TX off: no trace, no bars
+      int8_t out4, in4;
+      bool known = the_mesh.signalReading(out4, in4);
+      x -= LINK_W + 2; drawLink(d, x, 0, false, known, in4);
+      x -= LINK_W + 2; drawLink(d, x, 0, true, known, out4);
+    }
+    if (rangeRunning() && x - 16 >= min_x) { x -= 16; drawIcon2(d, x, 0, icon_range); }
+    if (_prefs->isRepeatEn() && x - 16 >= min_x) { x -= 16; drawIcon2(d, x, 0, icon_tower); }   // repeat on (emergencies)
     if (_card == SUMMARY) {
       if (unread > 0) {
-        char buf[8];
-        snprintf(buf, sizeof(buf), unread > 99 ? "99+" : "%d", unread);
         drawIcon2(d, 0, 0, icon_mail);
-        if (18 + d.getTextWidth(buf) <= x - 2) { d.setCursor(18, TEXT_DY); d.print(buf); }
+        if (18 + d.getTextWidth(cnt) <= x - 2) { d.setCursor(18, TEXT_DY); d.print(cnt); }
       }
     } else {
       static const uint8_t* const ICONS[] = { NULL, icon_person, icon_radio, icon_batt,
@@ -3636,6 +3984,18 @@ class StandbyScreen : public UIScreen {
     d.setCursor(0, rowY(0) + TEXT_DY); d.print(buf);
     snprintf(buf, sizeof(buf), "SF%d BW%d", _prefs->sf, (int)(_prefs->bw + 0.5f));
     d.setCursor(0, rowY(1) + TEXT_DY); d.print(buf);
+    int8_t out4, in4;
+    if (the_mesh.signalReading(out4, in4)) {   // the trace to a repeater next to us, as in the app
+      int x = 0, y = rowY(2);
+      drawArrow(d, x, y, true);
+      fmtSnr(buf, sizeof(buf), out4);
+      d.setCursor(x + 5, y + TEXT_DY); d.print(buf);
+      x = 5 + 4 * CW + 6;
+      drawArrow(d, x, y, false);
+      fmtSnr(buf, sizeof(buf), in4);
+      d.setCursor(x + 5, y + TEXT_DY); d.print(buf);
+      return;
+    }
     if (rx_any) snprintf(buf, sizeof(buf), "SNR %.1f", rx_snr);
     else snprintf(buf, sizeof(buf), "TX %ddBm", _prefs->tx_power_dbm);
     d.setCursor(0, rowY(2) + TEXT_DY); d.print(buf);
@@ -3771,6 +4131,29 @@ bool StandbyScreen::handleInput(char c) {
     return true;
   }
   if (c == KEY_CONTEXT_MENU) { quick_menu->reset(); _task->push(quick_menu); return true; }
+  // joystick shortcuts: up = the newest message, down = contacts (the quick menu is hold on the joystick press, as with the
+  // other inputs; the Network menu is in the main menu)
+  // (Back walks up through the main menu, as after Enter)
+  if (c == KEY_UP) {
+    UIMsgEntry* m = _task->historyAt(0);
+    if (!m) { _task->showAlert(T(S_EMPTY), 800); return true; }
+    main_menu->reset();
+    _task->push(main_menu);
+    conversations->reset();
+    _task->push(conversations);
+    thread_screen->open(m->seq);
+    _task->push(thread_screen);
+    return true;
+  }
+  if (c == KEY_DOWN) {
+    main_menu->reset();
+    _task->push(main_menu);
+    contacts_screen->open();
+    _task->push(contacts_screen);
+    return true;
+  }
+  // left / right browse the status cards, as turning does
+  if (c == KEY_LEFT || c == KEY_RIGHT) return handleInput(c == KEY_RIGHT ? KEY_NEXT : KEY_PREV);
   return false;   // Back: UITask turns the screen off
 }
 
@@ -3961,6 +4344,7 @@ static void nearbySortWhenDone() {   // strongest first, once no more answers co
 void UITask::onTraceRecv(mesh::Packet *pkt, uint32_t tag, uint32_t auth_code, uint8_t flags,
                          const uint8_t *path_snrs, const uint8_t *path_hashes, uint8_t path_len) {
   int hops = path_len >> (flags & 3);
+  _next_refresh = 0;   // a one-hop answer is also a signal reading (MyMesh)
   if (trace_run.waiting && tag == trace_run.tag) {
     trace_run.waiting = false;
     trace_run.done = trace_run.ok = true;
@@ -4302,7 +4686,7 @@ bool NearbyScreen::onEnter(int i) {
 // ---- airtime and radio counters, live
 
 class AirtimeScreen : public ListScreen {
-  char _lines[9][40];
+  char _lines[11][40];
   int _n = 0;
   void build() {
     _n = 0;
@@ -4317,6 +4701,9 @@ class AirtimeScreen : public ListScreen {
     snprintf(_lines[_n++], 40, T(S_RX_FMT), (unsigned long)radio_driver.getPacketsRecv());
     snprintf(_lines[_n++], 40, T(S_ERR_FMT), (unsigned long)radio_driver.getPacketsRecvErrors());
     snprintf(_lines[_n++], 40, T(S_NOISE_FMT), radio_driver.getNoiseFloor());
+    // shown only when it happened: transmits whose PA settings had to be put back, radio errors
+    if (radio_driver.getTxRepairs() > 0) snprintf(_lines[_n++], 40, T(S_TX_FIX_FMT), (unsigned long)radio_driver.getTxRepairs());
+    if (radio_driver.getLastDeviceErrors()) snprintf(_lines[_n++], 40, T(S_RADIO_ERR_FMT), (unsigned)radio_driver.getLastDeviceErrors());
     if (rx_any) {
       snprintf(_lines[_n++], 40, T(S_SNR_FMT), rx_snr);
       snprintf(_lines[_n++], 40, T(S_RSSI_FMT), (int)radio_driver.getLastRSSI());
@@ -4375,7 +4762,7 @@ uint32_t UITask::airtimeWindowSecs() {
 
 // ---------------------------------------------------------------- hardware check (Settings > System)
 
-static StrId inputLabel() { return buttonsFitted() ? S_BUTTONS : S_ENCODER; }
+static StrId inputLabel() { return fiveWay() ? S_FIVE_WAY : buttonsFitted() ? S_BUTTONS : S_ENCODER; }
 
 class EncoderTestScreen : public UIScreen {
   UITask* _task;
@@ -4390,7 +4777,17 @@ public:
     d.drawTextCentered(d.width() / 2, TEXT_DY, T(inputLabel()));
     d.setColor(UIColor::primary_txt);
     char buf[32];
-    snprintf(buf, sizeof(buf), T(S_TURNS_FMT), (int)(_task->rawDetents() - _base));
+    if (fourWay()) {   // 5-way: what is held right now (the five switches), Back leaves
+      uint8_t dm = rotary_input.directions();
+      buf[0] = 0;
+      static const uint8_t BITS[4] = { DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT };
+      static const StrId NAMES[4] = { S_DIR_UP, S_DIR_DOWN, S_DIR_LEFT, S_DIR_RIGHT };
+      for (int i = 0; i < 4; i++) if (dm & BITS[i]) { if (buf[0]) strncat(buf, " ", sizeof(buf) - strlen(buf) - 1); strncat(buf, T(NAMES[i]), sizeof(buf) - strlen(buf) - 1); }
+      if (user_btn.isPressed()) { if (buf[0]) strncat(buf, " ", sizeof(buf) - strlen(buf) - 1); strncat(buf, T(S_DIR_BACK), sizeof(buf) - strlen(buf) - 1); }
+      if (!buf[0]) strcpy(buf, "-");
+    } else {
+      snprintf(buf, sizeof(buf), T(S_TURNS_FMT), (int)(_task->rawDetents() - _base));
+    }
     d.setCursor(0, LH + TEXT_DY); d.print(buf);
     snprintf(buf, sizeof(buf), T(S_PRESSES_FMT), _presses);
     d.setCursor(0, 2 * LH + TEXT_DY); d.print(buf);
@@ -4401,6 +4798,7 @@ public:
   bool handleInput(char c) override {
     if (c == KEY_ENTER) _presses++;
     else if (c == KEY_CONTEXT_MENU) _holds++;
+    else if (c >= KEY_LEFT && c <= KEY_RIGHT) return true;   // 5-way: shown live above, not acted on
     else if (c == KEY_CANCEL) return false;   // leave
     return true;   // turns are counted raw, without the acceleration
   }
@@ -4420,7 +4818,7 @@ public:
       if (_hint_until && !timeReached(_hint_until)) {
         big(d);
         d.setColor(COLOR_BLACK);
-        d.drawTextCentered(w / 2, (h - LH) / 2 + TEXT_DY, T(buttonsFitted() ? S_PRESS_HINT : S_TURN_HINT));
+        d.drawTextCentered(w / 2, (h - LH) / 2 + TEXT_DY, T((fourWay() || buttonsFitted()) ? S_PRESS_HINT : S_TURN_HINT));
         d.setColor(UIColor::primary_txt);
         return 300;
       }
@@ -4434,6 +4832,7 @@ public:
     return 5000;
   }
   bool handleInput(char c) override {
+    if (c == KEY_UP) c = KEY_PREV; else if (c == KEY_DOWN || c == KEY_RIGHT) c = KEY_NEXT; else if (c == KEY_LEFT) c = KEY_CANCEL;
     if (c == KEY_NEXT || c == KEY_PREV) _hint_until = 0;
     if (c == KEY_NEXT) _pattern = (_pattern + 1) % 3;
     else if (c == KEY_PREV) _pattern = (_pattern + 2) % 3;
@@ -4517,15 +4916,42 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   rx_count_seen = 0;
   rx_any = false;
 
+#ifdef PIN_USER_BTN
   user_btn.begin();
   // the loop sleeps until an interrupt: a pin change wakes it, and the first edge counts
   user_btn.setDebounce(15, true);
   user_btn.wakeOnChange();
+#endif
+#ifdef UI_INPUT_ENCODER
   encoder_btn.begin();
   encoder_btn.setDebounce(15, true);
   encoder_btn.wakeOnChange();
+#else
+  #if !UI_HAS_JOYSTICK && defined(PIN_USER_BTN)
+  user_btn.setMultiClick(true);   // one button: double = Back, triple = menu
+  #endif
+  #ifdef UI_JOY4
+  joy_up.begin();
+  joy_down.begin();
+  #endif
+  #if UI_HAS_JOYSTICK
+  joystick_left.begin();
+  joystick_right.begin();
+  back_btn.begin();
+  #endif
+  #ifdef PIN_USER_BTN_ANA
+  analog_btn.begin();
+  #endif
+#endif
   rotary_input.begin();
   applyEncoderPrefs();
+  // test builds of 2026-12-02 stored 2 for the 5-way joystick, which is now 3 (2 = buttons):
+  // a stored 2 from before this format (ui_axes bit 7 unset) is found out again on first use
+  if (!(_node_prefs->ui_axes & 0x80)) {
+    if (_node_prefs->ui_input == 2) _node_prefs->ui_input = 0;
+    _node_prefs->ui_axes |= 0x80;
+    the_mesh.savePrefs();
+  }
   applyInputMode(_node_prefs);
 
   if (_display != NULL) {
@@ -4721,6 +5147,7 @@ bool UITask::setChannelMuted(int idx, bool muted) {
 void UITask::applyEncoderPrefs() {
   rotary_input.setReverse((bool)ENCODER_REVERSE != (_node_prefs->ui_enc_rev != 0));
   rotary_input.setStepsPerDetent(encoderSteps(_node_prefs));
+  rotary_input.setAxes(_node_prefs->ui_axes & 1, _node_prefs->ui_axes & 2, _node_prefs->ui_axes & 4);
 }
 
 void UITask::applyContrast() {
@@ -4845,7 +5272,7 @@ void UITask::hapticPattern(const uint16_t* pattern, int n) {
 
 void UITask::notify(UIEventType t) {
 #if defined(PIN_BUZZER)
-  switch (t) {
+  if (!_node_prefs->buzzer_quiet) switch (t) {
     case UIEventType::contactMessage: buzzer.play("MsgRcv3:d=4,o=6,b=200:32e,32g,32b,16c7"); break;
     case UIEventType::channelMessage: buzzer.play("kerplop:d=16,o=6,b=120:32g#,32c#"); break;
     case UIEventType::ack: buzzer.play("ack:d=32,o=8,b=120:c"); break;
@@ -5099,6 +5526,16 @@ bool UITask::isQuietNow() const {
 }
 
 // a repeater's mailbox handed over messages kept while we were away (after our "I'm back" advert)
+// power save step 2: radio and Bluetooth are off; back to standby with the screen off. The first
+// press shows the screen as usual (and wakes the radio); the key lock stays as it was
+void UITask::onDeepSleep(bool sleeping) {
+  if (sleeping) {
+    home();
+    if (_display != NULL && _display->isOn()) { _display->turnOff(); _off_at = millis(); }
+  }
+  _next_refresh = 0;
+}
+
 void UITask::onMailboxDelivered(int count) {
   if (_display == NULL || !_display->isOn()) return;   // the messages themselves woke it, or not
   char alert[40];
@@ -5298,6 +5735,7 @@ void UITask::wakeDisplay() {
 }
 
 char UITask::checkDisplayOn(char c) {
+  noteInput();   // power save: in use
   if (_display != NULL) {
     if (!_display->isOn()) {
       wakeDisplay();   // wake only, consume the key
@@ -5437,6 +5875,88 @@ void UITask::loop() {
   char c = 0;
   int repeat = 1;
 
+#ifdef UI_INPUT_BUTTONS
+  // The board's own buttons, the way companion-new reads them; only Next/Prev differ from an encoder:
+  //   one button (user_btn / analog_btn):  click = Next (down), double click = Back, hold = Enter,
+  //                                        triple click = menu (what holding the encoder push does)
+  //   joystick (UI_HAS_JOYSTICK):          right = Next, left = Prev, centre press (user_btn) = Enter,
+  //                                        hold = menu, back_btn: click = Back, hold = standby / rescue
+  //   joystick with up and down (UI_JOY4): up / down = Prev / Next, held they repeat; right = open, left = Back,
+  //                                        and the screens that use the four ways (see KEY_UP.. below)
+  //   an analog button next to user_btn (PIN_USER_BTN_ANA) does what user_btn does
+  // Locked: any button shows how to unlock, hold Enter (joystick: hold Back) unlocks.
+  {
+    int ev_main = BUTTON_EVENT_NONE, ev_ana = BUTTON_EVENT_NONE, ev_back = BUTTON_EVENT_NONE;
+    int ev_l = BUTTON_EVENT_NONE, ev_r = BUTTON_EVENT_NONE, ev_u = BUTTON_EVENT_NONE, ev_d = BUTTON_EVENT_NONE;
+#ifdef PIN_USER_BTN
+    ev_main = user_btn.check();
+#endif
+#if UI_HAS_JOYSTICK
+    ev_l = joystick_left.check();
+    ev_r = joystick_right.check();
+    ev_back = back_btn.check();
+#ifdef UI_JOY4
+    if (joy_up_rep.step(joy_up.isPressed())) ev_u = BUTTON_EVENT_CLICK;
+    if (joy_down_rep.step(joy_down.isPressed())) ev_d = BUTTON_EVENT_CLICK;
+#endif
+#endif
+#ifdef PIN_USER_BTN_ANA
+    static unsigned long ana_read = 0;
+    if (millis() - ana_read > 10) { ev_ana = analog_btn.check(); ana_read = millis(); }
+#endif
+    bool any = ev_main || ev_ana || ev_back || ev_l || ev_r || ev_u || ev_d;
+    if (any && current() == _splash && (ev_main == BUTTON_EVENT_LONG_PRESS || ev_back == BUTTON_EVENT_LONG_PRESS)) {
+      enterRescue();   // held while the splash shows
+      any = false;
+    }
+    if (any && _locked && !in_rescue) {
+#if UI_HAS_JOYSTICK
+      bool unlock = ev_back == BUTTON_EVENT_LONG_PRESS;
+#else
+      bool unlock = ev_main == BUTTON_EVENT_LONG_PRESS || ev_ana == BUTTON_EVENT_LONG_PRESS;
+#endif
+      noteInput();
+      if (_display != NULL && !_display->isOn()) wakeDisplay();
+      if (unlock) {
+        _locked = false;
+        haptic(UI_HAPTIC_CLICK_MS);
+        showAlert(T(S_UNLOCKED), 800);
+      } else {
+        showAlert(T(S_LOCKED), 1500);
+      }
+      if (_display != NULL) _auto_off = millis() + autoOffMillis();
+    } else if (any) {
+      char k = 0;
+#if UI_HAS_JOYSTICK
+      if (ev_main == BUTTON_EVENT_CLICK) k = KEY_ENTER;
+      else if (ev_main == BUTTON_EVENT_LONG_PRESS) k = KEY_CONTEXT_MENU;
+#ifdef UI_JOY4
+      // four ways: the screens take KEY_UP/DOWN/LEFT/RIGHT (standby: up newest message, down contacts, left/right cards, values in Settings lists, the
+      // keyboard grid, pages of a long message); what a screen does not use falls back to Prev / Next / Back / Enter
+      else if (ev_u == BUTTON_EVENT_CLICK) k = KEY_UP;
+      else if (ev_d == BUTTON_EVENT_CLICK) k = KEY_DOWN;
+      else if (ev_r == BUTTON_EVENT_CLICK) k = KEY_RIGHT;
+      else if (ev_l == BUTTON_EVENT_CLICK) k = KEY_LEFT;
+#else
+      else if (ev_r == BUTTON_EVENT_CLICK) k = KEY_NEXT;
+      else if (ev_l == BUTTON_EVENT_CLICK) k = KEY_PREV;
+#endif
+      else if (ev_back == BUTTON_EVENT_CLICK) k = KEY_CANCEL;
+      else if (ev_back == BUTTON_EVENT_LONG_PRESS) k = KEY_HOME;
+#else
+      int ev = ev_main ? ev_main : ev_ana;
+      if (ev == BUTTON_EVENT_CLICK) k = KEY_NEXT;
+      else if (ev == BUTTON_EVENT_DOUBLE_CLICK) k = KEY_CANCEL;
+      else if (ev == BUTTON_EVENT_LONG_PRESS) k = KEY_ENTER;
+      else if (ev == BUTTON_EVENT_TRIPLE_CLICK) k = KEY_CONTEXT_MENU;
+#endif
+      // the first press only wakes the screen (checkDisplayOn consumes it)
+      if (k != 0) c = checkDisplayOn(k);
+      else if (_display != NULL && !_display->isOn()) checkDisplayOn(0);
+      if (c != 0) haptic(UI_HAPTIC_CLICK_MS);
+    }
+  }
+#else
   // key lock: turning does nothing (not even waking the screen), a press only shows how to unlock,
   // hold Back unlocks
   if (_locked && !in_rescue) {
@@ -5449,6 +5969,7 @@ void UITask::loop() {
       showAlert(T(S_UNLOCKED), 800);
       if (_display != NULL) _auto_off = millis() + autoOffMillis();
     } else if (e1 != BUTTON_EVENT_NONE || e2 != BUTTON_EVENT_NONE) {
+      noteInput();
       if (_display != NULL) {
         if (!_display->isOn()) wakeDisplay();
         _auto_off = millis() + autoOffMillis();
@@ -5505,8 +6026,39 @@ void UITask::loop() {
     haptic(UI_HAPTIC_CLICK_MS);
   }
 
+  // 5-way input (the encoder pins as two three-state axes): remembered as soon as it is found, then the four
+  // directions as KEY_UP/DOWN/LEFT/RIGHT with hold repeat, like the joystick boards
+  if (fiveWay()) {
+    if (_node_prefs->ui_input != 3) {
+      _node_prefs->ui_input = 3;
+      the_mesh.savePrefs();
+    }
+    uint8_t dm = _locked ? 0 : rotary_input.directions();
+    static JoyRepeat fw_rep[4];
+    static const uint8_t BITS[4] = { DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT };
+    static const char KEYS[4] = { KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT };
+    char k = 0;
+    for (int i = 0; i < 4; i++) if (fw_rep[i].step(dm & BITS[i]) && k == 0) k = KEYS[i];
+    if (_locked && rotary_input.directions() != 0) {   // locked: only shows how to unlock
+      static unsigned long lock_hint = 0;
+      if (millis() - lock_hint > 1500) {
+        lock_hint = millis();
+        noteInput();
+        if (_display != NULL) { if (!_display->isOn()) wakeDisplay(); _auto_off = millis() + autoOffMillis(); }
+        showAlert(T(S_LOCKED), 1500);
+      }
+    }
+    if (c == 0 && k != 0) {
+      c = checkDisplayOn(k);
+      if (c != 0) haptic(UI_HAPTIC_TICK_MS);
+    }
+  }
+#endif
+
   if (c != 0) {
-    if (c == KEY_HOME) {
+    if (c == KEY_HOME && keyboardLeave(this)) {
+      // left the keyboard (or asked)
+    } else if (c == KEY_HOME) {
       if (current() == standby && _depth == 1 && !in_rescue) {
         lock();   // hold Back on standby: key lock, screen off
       } else {
@@ -5517,7 +6069,12 @@ void UITask::loop() {
       for (int k = 0; k < repeat; k++) {
         UIScreen* s = current();
         bool handled = s && s->handleInput(c);
-        if (!handled && c == KEY_CANCEL) {
+        char key = c;
+        if (!handled && c >= KEY_LEFT && c <= KEY_RIGHT) {   // a way the screen has no use for
+          key = c == KEY_UP ? KEY_PREV : c == KEY_DOWN ? KEY_NEXT : c == KEY_RIGHT ? KEY_ENTER : KEY_CANCEL;
+          handled = s && s->handleInput(key);
+        }
+        if (!handled && key == KEY_CANCEL) {
           if (_depth > 1) pop();
           else if (_display != NULL && !in_rescue) {   // Back on standby = screen off
             _display->turnOff();

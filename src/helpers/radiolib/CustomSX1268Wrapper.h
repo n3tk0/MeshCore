@@ -55,5 +55,15 @@ public:
     return ((CustomSX1268 *)_radio)->getRxBoostedGainMode();
   }
 
+  void prepareTransmit() override {
+    uint16_t errs = 0;
+    if (sx126xReapplyTx((SX126x *)_radio, _tx_dbm, &errs)) {
+      n_tx_repairs++;
+      MESH_DEBUG_PRINTLN("SX126x: PA registers had changed, re-applied (#%u)", (unsigned)n_tx_repairs);
+    }
+    // XOSC_START_ERR (bit 5) is normal with a TCXO; anything else is worth showing
+    if (errs & ~0x0020) _last_dev_errors = errs;
+  }
+
   void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); }
 };

@@ -42,6 +42,7 @@ public:
   // while the main loop sleeps between radio and BLE events. end() undoes it (before system off).
   void wakeOnChange();
   void end();
+  void setMultiClick(bool on);   // double / triple clicks: a click is reported after the multi-click window
   uint8_t getPin() { return _pin; }
   bool isPressed() const;
 };

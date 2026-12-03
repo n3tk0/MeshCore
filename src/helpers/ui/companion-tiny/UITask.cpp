@@ -1,4 +1,6 @@
 #include "UITask.h"
+#include <helpers/ui/SignalBars.h>
+#include <helpers/ui/CompanionPowerPages.h>
 #include <helpers/TxtDataHelpers.h>
 #include "target.h"
 #include "u8g2_icons.h"
@@ -109,6 +111,9 @@ class HomeScreen : public UIScreen {
 #if UI_SENSORS_PAGE == 1
     SENSORS,
 #endif
+    SIGNAL_SET,   // CompanionPowerPages.h, in PowerPage order
+    ECONOMY_SET,
+    SLEEP_SET,
     SHUTDOWN,
     Count    // keep as last
   };
@@ -184,6 +189,10 @@ public:
       // display.setCursor(0, 0);
       // display.print(filtered_name);
 
+
+      // signal bars, top right: up = how a repeater next to us heard us, down = how we heard it
+      display.setColor(UIColor::primary_txt);
+      drawSignalBarsLeftOf(display, _task->getMesh(), display.width(), 0, 8);
 
       display.setColor(UIColor::primary_txt);
       display.setTextSize(2);
@@ -386,6 +395,8 @@ public:
       if (sensors_scroll) sensors_scroll_offset = (sensors_scroll_offset+1)%sensors_nb;
       else sensors_scroll_offset = 0;
 #endif
+    } else if (_page >= HomePage::SIGNAL_SET && _page <= HomePage::SLEEP_SET) {
+      drawPowerPage(display, _node_prefs, _page - HomePage::SIGNAL_SET, 8, 0, NULL);
     } else if (_page == HomePage::SHUTDOWN) {
       display.setColor(UIColor::secondary_txt);
       display.setTextSize(1);
@@ -448,6 +459,11 @@ public:
       return true;
     }
 #endif
+    if (c == KEY_ENTER && _page >= HomePage::SIGNAL_SET && _page <= HomePage::SLEEP_SET) {
+      powerPageStep(_node_prefs, _page - HomePage::SIGNAL_SET);
+      _task->getMesh()->savePrefs();
+      return true;
+    }
     if (c == KEY_ENTER && _page == HomePage::SHUTDOWN) {
       _shutdown_init = true;  // need to wait for button to be released
       return true;
@@ -819,7 +835,14 @@ void UITask::loop() {
 #endif
 }
 
+// power save step 2: radio and Bluetooth are off; the screen goes off and the first press shows it again
+void UITask::onDeepSleep(bool sleeping) {
+  if (sleeping && _display != NULL && _display->isOn()) _display->turnOff();
+  _next_refresh = 0;
+}
+
 char UITask::checkDisplayOn(char c) {
+  noteInput();   // power save: in use
   if (_display != NULL) {
     if (!_display->isOn()) {
       _display->turnOn();   // turn display on and consume event
@@ -832,6 +855,7 @@ char UITask::checkDisplayOn(char c) {
 }
 
 char UITask::handleLongPress(char c) {
+  noteInput();
   if (millis() - ui_started_at < 8000) {   // long press in first 8 seconds since startup -> CLI/rescue
     the_mesh->enterCLIRescue();
     c = 0;   // consume event

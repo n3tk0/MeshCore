@@ -26,6 +26,8 @@ class AbstractUITask : public MeshEventListener {
 protected:
   mesh::MainBoard* _board;
   MultiSerialInterface* _interfaceManager;
+  unsigned long _last_input = 0;   // power save: a button or turn, see noteInput()
+  void noteInput() { _last_input = millis() ? millis() : 1; }
 
   AbstractUITask(mesh::MainBoard* board, MultiSerialInterface* interfaceManager = NULL) : _board(board), _interfaceManager(interfaceManager) {
   }
@@ -43,4 +45,5 @@ public:
   // an ACK hash (4 bytes) arrived, for UIs that track their own sent messages
   virtual void ackReceived(const uint8_t* ack) { }
   virtual void loop() = 0;
+  unsigned long lastUserInput() const override { return _last_input; }
 };
