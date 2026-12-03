@@ -134,7 +134,7 @@ fun QuickActionsCard(vm: AppViewModel) {
                                     rttText,
                                 ),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (pingSummary.received == pingSummary.sent) MaterialTheme.colorScheme.primary
+                                color = if (pingSummary.received == pingSummary.sent) successColors().accent
                                 else MaterialTheme.colorScheme.error,
                                 modifier = Modifier.weight(1f),
                             )
@@ -148,7 +148,7 @@ fun QuickActionsCard(vm: AppViewModel) {
                             for (s in vm.pingSamples) {
                                 val ok = s.ok
                                 Surface(
-                                    color = if (ok) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
+                                    color = if (ok) successColors().container else MaterialTheme.colorScheme.errorContainer,
                                     shape = MaterialTheme.shapes.extraSmall,
                                 ) {
                                     Text(
@@ -283,7 +283,7 @@ fun NeighborsCard(vm: AppViewModel) {
                             }
                             for (n in vm.neighbors) {
                                 val snrColor = when {
-                                    n.snrDb >= 0f -> MaterialTheme.colorScheme.primary
+                                    n.snrDb >= 0f -> successColors().accent
                                     n.snrDb >= -8f -> if (dark) Color(0xFFFFB74D) else Color(0xFF9A5B00)
                                     else -> MaterialTheme.colorScheme.error
                                 }

@@ -132,7 +132,7 @@ private fun BatchPicker(vm: AppViewModel) {
                         else -> pluralStringResource(R.plurals.route_hops, h, h)
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (c.hops == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (c.hops == 0) successColors().accent else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -201,7 +201,7 @@ private fun BatchReport(vm: AppViewModel, b: ProfileBatchState) {
                 val current = vm.profileBatchCurrent === e
                 val (icon, tint) = when {
                     current -> Icons.Default.PlayArrow to MaterialTheme.colorScheme.primary
-                    e.result == BatchResult.APPLIED -> Icons.Default.CheckCircle to MaterialTheme.colorScheme.primary
+                    e.result == BatchResult.APPLIED -> Icons.Default.CheckCircle to successColors().accent
                     e.result == BatchResult.UNCHANGED -> Icons.Default.CheckCircle to MaterialTheme.colorScheme.outline
                     e.result == BatchResult.SKIPPED -> Icons.Default.Warning to warnTint
                     e.result == BatchResult.FAILED -> Icons.Default.Close to MaterialTheme.colorScheme.error

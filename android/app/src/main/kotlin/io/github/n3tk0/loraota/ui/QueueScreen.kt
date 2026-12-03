@@ -119,7 +119,7 @@ private fun QueuePick(vm: AppViewModel) {
                         else -> pluralStringResource(R.plurals.route_hops, h, h)
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (c.hops == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (c.hops == 0) successColors().accent else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 // only a direct route can take an update over LoRa; the route may still change by then
                 if (c.hops != 0) Text(stringResource(R.string.q_skipped_unless_direct), style = MaterialTheme.typography.bodySmall,
@@ -180,7 +180,7 @@ private fun QueueList(q: OtaQueueState, current: QueueEntry?) {
                 Row(verticalAlignment = Alignment.Top) {
                     val (icon, tint) = when {
                         e === current -> Icons.Default.PlayArrow to MaterialTheme.colorScheme.primary
-                        e.result == QueueResult.DONE || e.result == QueueResult.CURRENT -> Icons.Default.Check to MaterialTheme.colorScheme.primary
+                        e.result == QueueResult.DONE || e.result == QueueResult.CURRENT -> Icons.Default.Check to successColors().accent
                         e.result == QueueResult.FAILED -> Icons.Default.Close to MaterialTheme.colorScheme.error
                         e.result == QueueResult.SKIPPED -> Icons.Default.Info to MaterialTheme.colorScheme.onSurfaceVariant
                         else -> Icons.AutoMirrored.Filled.ArrowForward to MaterialTheme.colorScheme.outline

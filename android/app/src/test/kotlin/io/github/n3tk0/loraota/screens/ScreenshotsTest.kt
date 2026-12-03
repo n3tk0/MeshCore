@@ -11,7 +11,10 @@ import androidx.compose.runtime.MutableState
 import androidx.core.app.ActivityOptionsCompat
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
+import androidx.compose.material3.ColorScheme
 import io.github.n3tk0.loraota.DarkColors
+import io.github.n3tk0.loraota.appColorScheme
+import io.github.n3tk0.loraota.theme.AccentTheme
 import io.github.n3tk0.loraota.LightColors
 import io.github.n3tk0.loraota.ThemeMode
 import io.github.n3tk0.loraota.backup.Backup
@@ -156,17 +159,23 @@ class ScreenshotsTest {
     private fun phone(heightPx: Int) =
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(locale = "bg", screenHeight = heightPx))
 
-    private fun shot(dark: Boolean = false, content: @Composable () -> Unit) {
+    private fun shot(dark: Boolean = false, scheme: ColorScheme? = null, content: @Composable () -> Unit) {
         paparazzi.snapshot {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
-                MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) { content() }
+                MaterialTheme(colorScheme = scheme ?: if (dark) DarkColors else LightColors) { content() }
             }
         }
     }
 
-    private fun app(vm: AppViewModel, dark: Boolean = false) = shot(dark) {
-        AppScreen(vm = vm, themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, setThemeMode = {}, setLang = {})
-    }
+    private fun app(vm: AppViewModel, dark: Boolean = false, accent: Int? = null, black: Boolean = false) =
+        shot(dark || black, accent?.let { appColorScheme(it, dark || black, black) }) {
+            AppScreen(
+                vm = vm,
+                themeMode = if (black) ThemeMode.BLACK else if (dark) ThemeMode.DARK else ThemeMode.LIGHT,
+                setThemeMode = {}, setLang = {},
+                accent = accent ?: AccentTheme.DEFAULT_SEED,
+            )
+        }
 
     /** A repeater logged in, as the repeater tabs show it. */
     private fun loggedIn(vm: AppViewModel, d: Demo = r1, tab: RepeaterTab = RepeaterTab.OVERVIEW) {
@@ -200,7 +209,7 @@ class ScreenshotsTest {
 
     // ---- the screens ----
 
-    private fun overview(dark: Boolean) {
+    private fun overview(dark: Boolean, accent: Int? = null, black: Boolean = false) {
         phone(3100)
         val vm = newVm()
         loggedIn(vm)
@@ -223,11 +232,13 @@ class ScreenshotsTest {
             ),
         )
         vm.toolsState.neighborsLoaded = true
-        app(vm, dark)
+        app(vm, dark, accent, black)
     }
 
     @Test fun repeaterOverview() = overview(dark = false)
     @Test fun repeaterOverviewDark() = overview(dark = true)
+    // not docs images: the accent colour (purple) in the black (AMOLED) mode
+    @Test fun repeaterOverviewPurpleBlack() = overview(dark = true, accent = 0xFF7E57C2.toInt(), black = true)
 
     /** A repeater two hops away: the trace goes along the learned route and back, a direct check found no direct link. */
     @Test fun repeaterOverviewMultihop() {
@@ -529,6 +540,8 @@ class ScreenshotsTest {
     @Test fun dfu() { phone(2000); val vm = newVm(); vm.dfuScanned = true; vm.step = Step.DFU; app(vm) }
 
     @Test fun settings() { phone(3400); val vm = newVm(); vm.step = Step.SETTINGS; app(vm) }
+    // not a docs image: the accent colour (blue)
+    @Test fun settingsBlueAccent() { phone(3400); val vm = newVm(); vm.step = Step.SETTINGS; app(vm, accent = 0xFF1E6FD9.toInt()) }
 
     @Test fun queue() {
         phone(2400)

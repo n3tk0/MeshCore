@@ -62,6 +62,9 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import io.github.n3tk0.loraota.AmberColors
 import io.github.n3tk0.loraota.DarkAmber
+import io.github.n3tk0.loraota.DarkSuccess
+import io.github.n3tk0.loraota.LightSuccess
+import io.github.n3tk0.loraota.SuccessColors
 import io.github.n3tk0.loraota.LightAmber
 import io.github.n3tk0.loraota.R
 import io.github.n3tk0.loraota.tools.KnownHealth
@@ -77,6 +80,10 @@ internal fun isDarkTheme() = MaterialTheme.colorScheme.background.luminance() < 
 @Composable
 internal fun amberColors(): AmberColors = if (isDarkTheme()) DarkAmber else LightAmber
 
+/** The fixed green of "all good" (OK, direct link, enough battery): it does not follow the accent colour. */
+@Composable
+internal fun successColors(): SuccessColors = if (isDarkTheme()) DarkSuccess else LightSuccess
+
 /** Container, text and icon colour of a [MessageLevel]. */
 internal class MessageColors(val container: Color, val content: Color, val icon: Color)
 
@@ -87,7 +94,7 @@ internal fun messageColors(level: MessageLevel): MessageColors {
         MessageLevel.INFO -> MessageColors(c.surfaceVariant, c.onSurfaceVariant, c.onSurfaceVariant)
         MessageLevel.WARNING -> amberColors().let { MessageColors(it.container, it.onContainer, it.accent) }
         MessageLevel.DANGER -> MessageColors(c.errorContainer, c.onErrorContainer, c.error)
-        MessageLevel.SUCCESS -> MessageColors(c.primaryContainer, c.onPrimaryContainer, c.primary)
+        MessageLevel.SUCCESS -> successColors().let { MessageColors(it.container, it.onContainer, it.accent) }
     }
 }
 
@@ -168,9 +175,10 @@ internal fun Hint(short: String, long: String) {
 internal fun BatteryChip(text: String, percent: Int?, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     val amber = amberColors()
+    val succ = successColors()
     val (bg, fg) = when {
         percent == null -> c.surfaceVariant to c.onSurfaceVariant
-        percent > 40 -> c.primaryContainer to c.onPrimaryContainer
+        percent > 40 -> succ.container to succ.onContainer
         percent >= 20 -> amber.container to amber.onContainer
         else -> c.errorContainer to c.onErrorContainer
     }
@@ -215,7 +223,7 @@ internal class RepeaterRowInfo(
 
 @Composable
 internal fun healthDotColor(health: KnownHealth): Color = when (health) {
-    KnownHealth.OK -> MaterialTheme.colorScheme.primary
+    KnownHealth.OK -> successColors().accent
     KnownHealth.WARN -> amberColors().accent
     KnownHealth.DANGER -> MaterialTheme.colorScheme.error
     KnownHealth.UNKNOWN -> MaterialTheme.colorScheme.outline
@@ -235,7 +243,7 @@ internal fun healthLabel(health: KnownHealth) = stringResource(
 @Composable
 internal fun RouteBadge(hops: Int?) {
     val (bg, fg) = when (hops) {
-        0 -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+        0 -> successColors().container to successColors().onContainer
         null -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
     }

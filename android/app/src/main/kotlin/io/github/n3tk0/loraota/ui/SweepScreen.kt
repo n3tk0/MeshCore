@@ -114,7 +114,7 @@ fun SweepScreen(vm: AppViewModel) {
                         else -> pluralStringResource(R.plurals.route_hops, h, h)
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (c.hops == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (c.hops == 0) successColors().accent else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -227,7 +227,7 @@ private fun SweepReport(vm: AppViewModel) {
             for (e in entries) {
                 val (icon, tint) = when (e.status) {
                     SweepStatus.RUNNING -> Icons.Default.PlayArrow to MaterialTheme.colorScheme.primary
-                    SweepStatus.OK -> Icons.Default.CheckCircle to MaterialTheme.colorScheme.primary
+                    SweepStatus.OK -> Icons.Default.CheckCircle to successColors().accent
                     SweepStatus.WARN -> Icons.Default.Warning to warnTint
                     SweepStatus.DANGER -> Icons.Default.Warning to MaterialTheme.colorScheme.error
                     SweepStatus.FAILED -> Icons.Default.Close to MaterialTheme.colorScheme.error

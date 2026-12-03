@@ -299,7 +299,7 @@ private fun SummaryCard(t: SelfTest?, problems: List<HealthProblem>, checkedMs: 
     val (title, color) = when {
         danger.isNotEmpty() -> stringResource(R.string.health_problem, names) to MaterialTheme.colorScheme.error
         warn.isNotEmpty() -> stringResource(R.string.health_attention, names) to warnColor()
-        else -> stringResource(R.string.health_ok) to MaterialTheme.colorScheme.primary
+        else -> stringResource(R.string.health_ok) to successColors().accent
     }
     val battery = t?.let { st ->
         val v = st.batteryMv?.let { String.format(Locale.ROOT, "%.2f V", it / 1000.0) }

@@ -420,7 +420,7 @@ private fun OfflineHealthDeviceCard(
     val tint = when {
         hasDanger -> MaterialTheme.colorScheme.error
         hasWarn -> warnTint
-        else -> MaterialTheme.colorScheme.primary
+        else -> successColors().accent
     }
 
     Card(Modifier.fillMaxWidth()) {
@@ -1002,12 +1002,12 @@ private fun OfflineAuditAndMeshTab(
                     val (icon, tint, detailText) = when (r.status) {
                         DeltaReadinessStatus.READY -> Triple(
                             Icons.Default.CheckCircle,
-                            MaterialTheme.colorScheme.primary,
+                            successColors().accent,
                             stringResource(R.string.audit_status_ready, r.currentVersion, r.targetVersion),
                         )
                         DeltaReadinessStatus.UP_TO_DATE -> Triple(
                             Icons.Default.CheckCircle,
-                            MaterialTheme.colorScheme.primary,
+                            successColors().accent,
                             stringResource(R.string.audit_status_uptodate, r.currentVersion),
                         )
                         DeltaReadinessStatus.MISSING_BASE -> Triple(
@@ -1043,7 +1043,7 @@ private fun OfflineAuditAndMeshTab(
             )
             if (auditFindings.isEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.CheckCircle, null, tint = successColors().accent, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.audit_findings_ok), style = MaterialTheme.typography.bodySmall)
                 }

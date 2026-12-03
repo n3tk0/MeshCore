@@ -111,6 +111,7 @@ import androidx.compose.ui.unit.dp
 import io.github.n3tk0.loraota.Lang
 import io.github.n3tk0.loraota.R
 import io.github.n3tk0.loraota.ThemeMode
+import io.github.n3tk0.loraota.theme.AccentTheme
 import io.github.n3tk0.loraota.backup.DeviceKind
 import io.github.n3tk0.loraota.ble.Contact
 import io.github.n3tk0.loraota.github.BuildPhase
@@ -138,6 +139,8 @@ fun AppScreen(
     themeMode: ThemeMode,
     setThemeMode: (ThemeMode) -> Unit,
     setLang: (String) -> Unit,
+    accent: Int = AccentTheme.DEFAULT_SEED,
+    setAccent: (Int) -> Unit = {},
     dynamicColor: Boolean = false,
     setDynamicColor: (Boolean) -> Unit = {},
 ) {
@@ -256,7 +259,7 @@ fun AppScreen(
                         Step.BACKUP -> BackupScreen(vm)
                         Step.HEALTH -> HealthScreen(vm)
                         Step.QUEUE -> QueueScreen(vm)
-                        Step.SETTINGS -> SettingsScreen(vm, themeMode, setThemeMode, setLang, dynamicColor, setDynamicColor)
+                        Step.SETTINGS -> SettingsScreen(vm, themeMode, setThemeMode, setLang, accent, setAccent, dynamicColor, setDynamicColor)
                         Step.CLI -> CliConsole(vm, isCompanion = true)
                         Step.SWEEP -> SweepScreen(vm)
                         Step.NEARBY -> NearbyScreen(vm)
@@ -602,7 +605,7 @@ private fun CompanionStep(vm: AppViewModel) {
                 }
                 if (rssi != null) {
                     Surface(
-                        color = if (rssi >= -70) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                        color = if (rssi >= -70) successColors().accent.copy(alpha = 0.15f)
                         else MaterialTheme.colorScheme.surfaceVariant,
                         shape = MaterialTheme.shapes.small,
                     ) {
@@ -610,7 +613,7 @@ private fun CompanionStep(vm: AppViewModel) {
                             stringResource(R.string.signal_dbm, rssi),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (rssi >= -70) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (rssi >= -70) successColors().accent else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -1014,7 +1017,7 @@ private fun RunningCard(info: OtaProtocol.Info?, fallbackIdent: String = "", not
 private fun ReadyRow(ok: Boolean, text: String, action: String? = null, enabled: Boolean = true, onAction: () -> Unit = {}) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Icon(if (ok) Icons.Default.Check else Icons.Default.Close, null, modifier = Modifier.size(20.dp),
-            tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            tint = if (ok) successColors().accent else MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(8.dp))
         Text(text, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         if (!ok && action != null) TextButton(onClick = onAction, enabled = enabled) { Text(action) }
@@ -1076,13 +1079,13 @@ private fun LoraTab(vm: AppViewModel) {
                     if (prereqsOk) Icons.Default.CheckCircle else Icons.Default.Warning,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
-                    tint = if (prereqsOk) MaterialTheme.colorScheme.primary else amber.accent,
+                    tint = if (prereqsOk) successColors().accent else amber.accent,
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     stringResource(if (prereqsOk) R.string.ready_all_ok else R.string.ready_title),
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (prereqsOk) MaterialTheme.colorScheme.primary else amber.onContainer,
+                    color = if (prereqsOk) successColors().accent else amber.onContainer,
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
@@ -1873,21 +1876,21 @@ private fun StatusCard(vm: AppViewModel) {
                     }
                 }
                 Surface(
-                    color = if (hops == 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                    color = if (hops == 0) successColors().container else MaterialTheme.colorScheme.secondaryContainer,
                     shape = MaterialTheme.shapes.small,
                 ) {
                     Text(
                         routeLabel,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (hops == 0) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                        color = if (hops == 0) successColors().onContainer else MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                 }
             }
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("%.2f V".format(volts), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 if (percent != null) {
-                    Text("$percent%", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+                    Text("$percent%", style = MaterialTheme.typography.titleMedium, color = successColors().accent,
                         modifier = Modifier.padding(bottom = 2.dp))
                 }
             }
@@ -1895,7 +1898,7 @@ private fun StatusCard(vm: AppViewModel) {
                 LinearProgressIndicator(
                     progress = { battPct },
                     modifier = Modifier.fillMaxWidth().height(6.dp),
-                    color = if (volts < chem.lowV) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    color = if (volts < chem.lowV) MaterialTheme.colorScheme.error else successColors().accent,
                 )
             }
             if (sb != null) {
@@ -1904,7 +1907,7 @@ private fun StatusCard(vm: AppViewModel) {
                     !sb.signed -> stringResource(R.string.status_batt_current, ma)
                     sb.amps < 0 -> stringResource(R.string.status_batt_charging, ma)
                     else -> stringResource(R.string.status_batt_discharging, ma)
-                }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }, style = MaterialTheme.typography.bodySmall, color = successColors().accent)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatMetric(stringResource(R.string.status_uptime), duration(s.upTimeSecs), Modifier.weight(1f))
