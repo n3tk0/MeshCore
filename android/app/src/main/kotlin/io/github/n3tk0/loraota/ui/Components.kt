@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TopAppBar
@@ -192,7 +191,7 @@ internal fun BatteryChip(text: String, percent: Int?, modifier: Modifier = Modif
 @Composable
 internal fun PinStar(pinned: Boolean, description: String?, modifier: Modifier = Modifier) {
     Icon(
-        if (pinned) Icons.Default.Star else Icons.Outlined.Star,
+        if (pinned) Icons.Default.Star else AppIcons.StarBorder,
         description,
         modifier = modifier.size(22.dp),
         tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,

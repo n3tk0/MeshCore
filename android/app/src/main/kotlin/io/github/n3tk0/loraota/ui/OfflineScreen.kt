@@ -144,7 +144,7 @@ fun OfflineScreen(vm: AppViewModel) {
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(labelRes), maxLines = 1, softWrap = false)
-                        if (count > 0) Badge { Text(count.toString()) }
+                        if (count > 0) Badge(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer) { Text(count.toString()) }
                     }
                 },
             )

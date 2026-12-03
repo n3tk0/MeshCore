@@ -167,7 +167,7 @@ fun AppScreen(
                         Step.COMPANION -> stringResource(R.string.app_name)
                         Step.REPEATER -> vm.companionName
                         Step.UPDATE -> vm.repeater?.name ?: ""
-                        Step.FLASH -> if (vm.flashDeviceName.isBlank()) stringResource(R.string.dfu_title) else stringResource(R.string.flash_title, vm.flashDeviceName)
+                        Step.FLASH -> stringResource(R.string.dfu_title)   // one title for the one screen; the device is named in its card
                         Step.BACKUP -> stringResource(R.string.backup_title, vm.backupDeviceName)
                         Step.HEALTH -> stringResource(R.string.health_title, vm.healthDeviceName)
                         Step.QUEUE -> stringResource(R.string.q_title)
