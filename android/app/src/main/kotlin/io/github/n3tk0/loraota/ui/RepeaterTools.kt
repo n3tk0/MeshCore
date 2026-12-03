@@ -757,11 +757,13 @@ private fun RepeaterSettingsEditor(vm: AppViewModel) {
                         OutlinedTextField(
                             value = current,
                             onValueChange = { vm.updateRepeaterSettingDraft(spec.key, it) },
-                            label = {
-                                Text(stringResource(spec.labelRes) + " (${spec.key})" + if (dirty) " *" else "")
-                            },
+                            label = { Text(stringResource(spec.labelRes) + if (dirty) " *" else "") },
                             isError = err != null,
-                            supportingText = err?.let { e -> { Text(validationMessage(e)) } },
+                            // the CLI key as small grey text under the field (the error takes its place)
+                            supportingText = {
+                                if (err != null) Text(validationMessage(err))
+                                else Text(spec.key, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
+                            },
                             keyboardOptions = KeyboardOptions(keyboardType = spec.keyboard),
                             singleLine = true,
                             enabled = !vm.busy,

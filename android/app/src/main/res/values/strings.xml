@@ -1218,4 +1218,7 @@
     <string name="flash_mode_connected">Свързано устройство</string>
     <string name="flash_mode_dfu">Устройство в DFU</string>
     <string name="menu_dfu">Запиши firmware по DFU</string>
+    <string name="health_check_now">Провери сега</string>
+    <string name="health_refresh_companion">Опресни графиките</string>
+    <string name="health_not_checked">Още няма проверка на този рипитър</string>
 </resources>

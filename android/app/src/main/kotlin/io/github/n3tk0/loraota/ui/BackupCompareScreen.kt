@@ -52,12 +52,12 @@ fun BackupCompareContent(a: Backup, b: Backup, onClose: () -> Unit) {
 
     run {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.compare_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onClose) { Text(stringResource(R.string.build_close)) }
-                }
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.statusBarsPadding()) {
+                ModalTopBar(stringResource(R.string.compare_title), onClose)
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(stringResource(R.string.compare_old, label(old)), style = MaterialTheme.typography.bodySmall)
                     Text(stringResource(R.string.compare_new, label(new)), style = MaterialTheme.typography.bodySmall)
                     if (old.deviceKey != new.deviceKey) {

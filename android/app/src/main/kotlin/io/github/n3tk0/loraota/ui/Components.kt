@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -27,6 +29,8 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -390,4 +394,17 @@ internal fun RefreshListButton(onClick: () -> Unit, enabled: Boolean, modifier: 
     IconButton(onClick = onClick, enabled = enabled, modifier = modifier) {
         Icon(Icons.Default.Refresh, stringResource(R.string.releases_refresh_desc))
     }
+}
+
+/** The top bar of a full-screen page that opens over the app: the same bar as the other screens, ✕ on the left, one line of title. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ModalTopBar(title: String, onClose: () -> Unit, closeEnabled: Boolean = true) {
+    TopAppBar(
+        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = {
+            IconButton(onClick = onClose, enabled = closeEnabled) { Icon(Icons.Default.Close, stringResource(R.string.build_close)) }
+        },
+        windowInsets = WindowInsets(0, 0, 0, 0),   // the page already keeps clear of the status bar
+    )
 }

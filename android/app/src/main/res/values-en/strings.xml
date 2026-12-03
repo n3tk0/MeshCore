@@ -1218,4 +1218,7 @@
     <string name="flash_mode_connected">Connected device</string>
     <string name="flash_mode_dfu">Device in DFU</string>
     <string name="menu_dfu">Write firmware over DFU</string>
+    <string name="health_check_now">Check now</string>
+    <string name="health_refresh_companion">Refresh the charts</string>
+    <string name="health_not_checked">This repeater has not been checked yet</string>
 </resources>

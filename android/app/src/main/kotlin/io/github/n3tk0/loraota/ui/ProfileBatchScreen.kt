@@ -66,15 +66,10 @@ fun ProfileBatchHost(vm: AppViewModel) {
 fun ProfileBatchContent(vm: AppViewModel) {
     run {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.pbatch_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { vm.closeProfileBatch() }, enabled = vm.profileBatchCurrent == null) {
-                        Text(stringResource(R.string.build_close))
-                    }
-                }
+            Column(Modifier.statusBarsPadding()) {
+                ModalTopBar(stringResource(R.string.pbatch_title), { vm.closeProfileBatch() }, closeEnabled = vm.profileBatchCurrent == null)
                 Column(
-                    Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+                    Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     val b = vm.profileBatch
