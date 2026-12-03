@@ -65,6 +65,7 @@ import io.github.n3tk0.loraota.flash.BoardCheck
 import io.github.n3tk0.loraota.flash.FlashFailed
 import io.github.n3tk0.loraota.flash.PickedImage
 import io.github.n3tk0.loraota.flash.Role
+import io.github.n3tk0.loraota.flash.SoftDevice
 import io.github.n3tk0.loraota.flash.WifiOta
 import io.github.n3tk0.loraota.github.AppRelease
 import io.github.n3tk0.loraota.github.AppUpdater
@@ -142,7 +143,8 @@ data class SweepEntry(
 enum class FlashTarget { REPEATER, COMPANION }
 
 /** A file to flash: a DFU .zip (nRF52, Bluetooth) or an app image .bin (ESP32, Wi-Fi); [env] null: from a file. */
-class FlashImage(val name: String, val data: ByteArray, val env: String?, val version: String = "") {
+class FlashImage(val name: String, val data: ByteArray, val env: String?, val version: String = "",
+                 val uf2Start: Int? = null) {   // made from a .uf2: where its application starts (the SoftDevice it needs)
     val isZip get() = name.endsWith(".zip", ignoreCase = true)
     /** For people: "Xiao nrf52 repeater v1.3.0" (a file: its name). */
     val label get() = if (env == null) name else "${env.replace('_', ' ')} $version".trim()
@@ -2222,7 +2224,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (it is CancellationException) throw it
                     throw Exception(str(R.string.err_flash_uf2, it.message ?: ""))
                 }
-            FlashImage(name.dropLast(4) + ".zip", zip, null)
+            FlashImage(name.dropLast(4) + ".zip", zip, null, uf2Start = io.github.n3tk0.loraota.flash.Uf2.appStart(data))
         } else FlashImage(name, data, null)
     }
 
@@ -2246,6 +2248,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 working = str(R.string.working_bootloader)
                 val stock = isStockBootloader { companion.cli(it) }
                 if (stock) warnings.add(str(R.string.warn_stock_bootloader))
+                checkSoftDevice(img, lastBootloaderSd, companionModel)
                 flashPlan = FlashPlan(img, "$companionName (${dev.address})", dev.address, warnings, companionName,
                     stockBootloader = stock)
                 return@work
@@ -2256,6 +2259,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             dfuTarget?.let { d ->
                 // picked on the Bluetooth DFU screen: it already waits there, nothing to wake and no scan
                 if (!img.isZip) throw Exception(str(R.string.err_flash_need_zip))
+                checkSoftDevice(img, null, d.name)
                 boardWarning(env, d.name)?.let { warnings.add(it) }
                 if (BoardCheck.isBootloaderName(d.name)) warnings.add(str(R.string.warn_dfu_waiting, d.name))
                 flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name, fromLora = false)
@@ -2270,6 +2274,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val devices = BleDfu.scan(ctx, 12_000)
             val d = devices.firstOrNull() ?: throw Exception(str(R.string.err_no_dfu))
             if (devices.size > 1) warnings.add(str(R.string.warn_many_dfu, devices.size, d.name))
+            checkSoftDevice(img, null, d.name)
             boardWarning(env, d.name)?.let { warnings.add(it) }
             flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name)
             return@work
@@ -2301,6 +2306,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
         }
         if (stock) warnings.add(str(R.string.warn_stock_bootloader))
+        // before `start ota`: what the bootloader says, else the board of the firmware it runs
+        checkSoftDevice(img, lastBootloaderSd, running)
         // nRF52: `start ota` over LoRa, then the repeater shows up over Bluetooth as <BOARD>_OTA
         var devices = emptyList<io.github.n3tk0.loraota.flash.DfuDevice>()
         // the repeater takes one Bluetooth connection: ours would keep the DFU client out
@@ -2322,6 +2329,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             throw Exception(str(R.string.err_no_dfu))
         }
         if (devices.size > 1) warnings.add(str(R.string.warn_many_dfu, devices.size, d.name))
+        try {
+            checkSoftDevice(img, lastBootloaderSd, running, d.name)
+        } catch (e: Exception) {
+            leaveDfuMode()   // nothing was written: let it start its firmware again
+            throw e
+        }
         boardWarning(env, d.name, variantKnown = env == running)?.let { warnings.add(it) }
         flashPlan = FlashPlan(img, "${d.name} (${d.address})", d.address, warnings, d.name, stockBootloader = stock)
     }
@@ -2332,6 +2345,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * `get bootloader.ver` (upstream); false when neither tells.
      */
     private suspend fun isStockBootloader(ask: suspend (String) -> String?): Boolean {
+        lastBootloaderSd = null
         suspend fun line(cmd: String): String? = try {
             ask(cmd)
         } catch (e: CancellationException) {
@@ -2340,11 +2354,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             null
         }
         line(BootloaderInfo.COMMAND)?.let { BootloaderInfo.parse(it) }?.let {
+            lastBootloaderSd = it.softDevice
             return it.kind == BootloaderInfo.Kind.ADAFRUIT || it.kind == BootloaderInfo.Kind.OTHER
         }
         val ver = line("get bootloader.ver")?.trim()?.removePrefix(">")?.trim() ?: return false
         if (ver.isEmpty() || ver.equals("unknown", true) || ver.contains("unknown", true) || ver.startsWith("Err", true)) return false
         return !ver.contains("OTAFIX", ignoreCase = true)
+    }
+
+    /** The SoftDevice the last `bootloader` answer named ("S140 7.3.0"), null when it did not say. */
+    private var lastBootloaderSd: String? = null
+
+    /**
+     * Stops before anything is written when the image needs the other SoftDevice: the bootloader would erase
+     * the firmware first and refuse the image after (the device is left with none). [names]: the device's
+     * board names, best first, for when the bootloader did not say.
+     */
+    private fun checkSoftDevice(img: FlashImage, bootloaderSd: String?, vararg names: String?) {
+        if (!img.isZip) return
+        SoftDevice.mismatch(img.data, img.uf2Start, img.env, bootloaderSd, names.toList())?.let { (device, image) ->
+            throw Exception(str(R.string.err_flash_softdevice, device, image))
+        }
     }
 
     /** 'Try again' after a broken Bluetooth flash: to the same device (or its bootloader on address + 1), no LoRa. */
@@ -2368,6 +2398,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!img.isZip) throw Exception(str(R.string.err_flash_need_zip))
         val warnings = ArrayList<String>()
         val env = img.env
+        checkSoftDevice(img, null, d.name)
         if (env == null) warnings.add(str(R.string.warn_board_unknown))
         else boardWarning(env, d.name)?.let { warnings.add(it) }
         if (BoardCheck.isBootloaderName(d.name)) warnings.add(str(R.string.warn_dfu_waiting, d.name))
