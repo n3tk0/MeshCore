@@ -102,6 +102,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
+import io.github.n3tk0.loraota.flash.BoardCheck
+import io.github.n3tk0.loraota.flash.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -306,6 +308,7 @@ fun AppScreen(
             title = { Text(stringResource(R.string.flash_start)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlashWhatCard(p.image)
                     Text(stringResource(R.string.flash_confirm_text, p.image.label, p.device))
                     for (w in p.warnings) Text(w, color = MaterialTheme.colorScheme.error)
                     if (p.stockBootloader) {
@@ -328,6 +331,47 @@ fun AppScreen(
             text = { Text(stringResource(R.string.back_flash_text)) },
             confirmButton = { TextButton(onClick = { flashNoStop = false }) { Text(stringResource(R.string.ok)) } },
         )
+    }
+}
+
+/**
+ * The 'are you sure' says in big letters what goes on the device: the board name from the release (or the
+ * build env, or the file), its role and version, and the release's one-line description. A wrong board is
+ * easy to spot here, before anything is written.
+ */
+@Composable
+private fun FlashWhatCard(img: FlashImage) {
+    val lang = Lang.current(LocalContext.current)
+    val f = img.release
+    val board = f?.title?.takeIf { it.isNotBlank() }
+        ?: img.env?.let { e -> e.replace(Regex("_(repeater|companion|room_server).*$", RegexOption.IGNORE_CASE), "").replace('_', ' ') }
+        ?: img.name
+    val role = img.env?.let {
+        when (BoardCheck.role(it)) {
+            Role.COMPANION -> stringResource(R.string.flash_what_companion)
+            Role.REPEATER -> stringResource(R.string.flash_what_repeater)
+            Role.ROOM_SERVER -> stringResource(R.string.flash_what_room)
+            Role.OTHER -> null
+        }
+    }
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.flash_what_title), style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Text(board, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer)
+            listOfNotNull(role, img.version.takeIf { it.isNotBlank() }).joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
+                Text(it, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            f?.descriptionFor(lang)?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Text(stringResource(R.string.flash_what_check), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
     }
 }
 

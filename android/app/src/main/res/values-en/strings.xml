@@ -139,6 +139,11 @@
     <string name="flash_none">No fitting firmware in the releases. Choose a file.</string>
     <string name="flash_from_file">From a file (.zip / .uf2 / .bin)</string>
     <string name="flash_start">Flash</string>
+    <string name="flash_what_title">Firmware to be written for</string>
+    <string name="flash_what_companion">Companion</string>
+    <string name="flash_what_repeater">Repeater</string>
+    <string name="flash_what_room">Room server</string>
+    <string name="flash_what_check">Check that this is your device. If it is not, tap Cancel and pick another firmware.</string>
     <string name="flash_confirm_text">File: %1$s\nDevice: %2$s\n\nDo not cut the power and stay close until it is done (1–3 minutes).</string>
     <string name="flash_progress">Writing: %1$d%%</string>
     <string name="working_start_ota">Putting the repeater in update mode (start ota)…</string>
@@ -147,6 +152,7 @@
     <string name="working_flash">Writing the firmware…</string>
     <string name="warn_board_unknown">The board this file is for cannot be checked. Make sure it is for this device.</string>
     <string name="warn_board">The board does not match: the device is "%1$s", the firmware is for %2$s.</string>
+    <string name="err_flash_softdevice">This firmware does not fit the device: it has %1$s, the firmware needs %2$s. Stopped before writing: the bootloader would erase the old firmware first and refuse the new one after, leaving the device with none. Pick a firmware for this board.</string>
     <string name="warn_board_variant">Check the variant: the device only says "%1$s", the firmware is for %2$s (e.g. E-Ink or 1W). The wrong variant may not start.</string>
     <string name="warn_not_repeater">This firmware is not for a repeater (%1$s).</string>
     <string name="warn_not_companion">This firmware is not a Bluetooth companion (%1$s). After it the phone may not connect to the device.</string>
