@@ -4945,6 +4945,13 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
 #endif
   rotary_input.begin();
   applyEncoderPrefs();
+  // test builds of 2026-12-02 stored 2 for the 5-way joystick, which is now 3 (2 = buttons):
+  // a stored 2 from before this format (ui_axes bit 7 unset) is found out again on first use
+  if (!(_node_prefs->ui_axes & 0x80)) {
+    if (_node_prefs->ui_input == 2) _node_prefs->ui_input = 0;
+    _node_prefs->ui_axes |= 0x80;
+    the_mesh.savePrefs();
+  }
   applyInputMode(_node_prefs);
 
   if (_display != NULL) {
