@@ -4,7 +4,8 @@
 #
 # Choose per build with MESHCORE_UI (the "ui" box of the build-boards workflow sets it) or `custom_ui` in the env:
 #   encoder (default)          our UI where the env can take it
-#   upstream / none / off      the board's own UI (companion-new), as upstream builds it
+#   upstream / none / off      the board's own UI (companion-new), as upstream builds it; `custom_ui = upstream` in
+#                              an env (flash too small for our UI) wins over MESHCORE_UI=encoder
 #   MESHCORE_UI=upstream pio run -e Heltec_v3_companion_radio_ble
 # A one-line note is printed when our UI was asked for explicitly but the env cannot use it.
 #
@@ -22,11 +23,14 @@ try:
     opt = env.GetProjectOption("custom_ui", "").strip().lower()
 except Exception:
     opt = ""
+UPSTREAM = ("upstream", "none", "off", "0", "no")
 asked = want or opt
 want = asked or "encoder"
+if opt in UPSTREAM:
+    want = opt   # the env says our UI does not fit it (custom_ui = upstream): that wins over MESHCORE_UI
 name = env["PIOENV"]
 
-if want not in ("upstream", "none", "off", "0", "no"):
+if want not in UPSTREAM:
     flags = []
     for f in env.get("BUILD_FLAGS", []):
         flags += f if isinstance(f, (list, tuple)) else str(f).split()
