@@ -2,6 +2,11 @@
 
 #include "BaseSerialInterface.h"
 
+// some board libraries (e.g. NMIoT meshsolar utils/logger.h on the Heltec Mesh Solar) #define NONE as a log level,
+// which breaks InterfaceType::NONE: keep their macro out of this header and give it back at the end
+#pragma push_macro("NONE")
+#undef NONE
+
 #ifndef MAX_INTERFACES
   // ble, usb, wifi, ethernet
   #define MAX_INTERFACES 4
@@ -198,3 +203,5 @@ public:
   }
 
 };
+
+#pragma pop_macro("NONE")
