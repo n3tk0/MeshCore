@@ -139,6 +139,11 @@
     <string name="flash_none">Няма подходящ firmware в изданията. Избери файл.</string>
     <string name="flash_from_file">От файл (.zip / .uf2 / .bin)</string>
     <string name="flash_start">Запиши</string>
+    <string name="flash_what_title">Ще бъде записан firmware за</string>
+    <string name="flash_what_companion">Companion</string>
+    <string name="flash_what_repeater">Рипитър</string>
+    <string name="flash_what_room">Room server</string>
+    <string name="flash_what_check">Провери, че това е твоето устройство. Ако не е, натисни Отказ и избери друг firmware.</string>
     <string name="flash_confirm_text">Файл: %1$s\nУстройство: %2$s\n\nНе спирай захранването и стой наблизо, докато свърши (1–3 минути).</string>
     <string name="flash_progress">Записвам: %1$d%%</string>
     <string name="working_start_ota">Пускам режима за обновяване на repeater-а (start ota)…</string>
@@ -147,6 +152,7 @@
     <string name="working_flash">Записвам firmware-а…</string>
     <string name="warn_board_unknown">Не мога да проверя за коя платка е този файл. Увери се, че е за това устройство.</string>
     <string name="warn_board">Платката не съвпада: устройството е „%1$s“, а firmware-ът е за %2$s.</string>
+    <string name="err_flash_softdevice">Този firmware не пасва на устройството: то е с %1$s, а firmware-ът иска %2$s. Записът е спрян преди да започне, защото bootloader-ът първо трие стария firmware и чак след това отказва новия, и устройството остава без firmware. Избери firmware за тази платка.</string>
     <string name="warn_board_variant">Провери варианта: устройството казва само „%1$s“, а firmware-ът е за %2$s (напр. E-Ink или 1W). Грешен вариант може да не тръгне.</string>
     <string name="warn_not_repeater">Този firmware не е за repeater (%1$s).</string>
     <string name="warn_not_companion">Този firmware не е за companion по Bluetooth (%1$s). След него телефонът може да не се свърже с устройството.</string>

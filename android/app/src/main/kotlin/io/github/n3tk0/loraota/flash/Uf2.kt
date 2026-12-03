@@ -23,8 +23,20 @@ object Uf2 {
     private const val APP_MIN = 0x19000
     private const val APP_END = 0xF4000
 
+    /** Where the application starts (the lowest block address): 0x26000 for S140 v6, 0x27000 for v7. */
+    fun appStart(uf2: ByteArray): Int? = runCatching { blocks(uf2).minOf { it.first } }.getOrNull()
+
     /** The application image: the blocks' data, gaps filled with 0xFF. */
     fun image(uf2: ByteArray): ByteArray {
+        val parts = blocks(uf2)
+        val start = parts.minOf { it.first }
+        val end = parts.maxOf { it.first + it.second.size }
+        val out = ByteArray(end - start) { 0xFF.toByte() }
+        for ((addr, data) in parts) data.copyInto(out, addr - start)
+        return out
+    }
+
+    private fun blocks(uf2: ByteArray): List<Pair<Int, ByteArray>> {
         if (uf2.isEmpty() || uf2.size % 512 != 0) throw IllegalArgumentException("not a .uf2")
         val parts = ArrayList<Pair<Int, ByteArray>>()
         val b = ByteBuffer.wrap(uf2).order(ByteOrder.LITTLE_ENDIAN)
@@ -47,11 +59,7 @@ object Uf2 {
             parts.add(addr to uf2.copyOfRange(off + 32, off + 32 + size))
         }
         if (parts.isEmpty()) throw IllegalArgumentException("empty .uf2")
-        val start = parts.minOf { it.first }
-        val end = parts.maxOf { it.first + it.second.size }
-        val out = ByteArray(end - start) { 0xFF.toByte() }
-        for ((addr, data) in parts) data.copyInto(out, addr - start)
-        return out
+        return parts
     }
 
     /** CRC-16/CCITT-FALSE, as the legacy init packet has it. */
