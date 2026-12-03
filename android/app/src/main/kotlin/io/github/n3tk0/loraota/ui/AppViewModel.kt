@@ -2851,6 +2851,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val dev = deviceKey(kind)
         healthRecords = withContext(Dispatchers.IO) { healthStore.records(dev) }
         val warnings = ArrayList<HealthWarning>()
+        var companionNoHistory = false
         if (kind == DeviceKind.REPEATER) {
             val r = repeater ?: return@work
             if (!RepeaterBackup.supported(companion)) {
@@ -2902,6 +2903,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (_: Exception) {
                 null
             }
+            // only companions built with TELEMETRY_HISTORY keep one (the Faketec): asked once here, so the charts
+            // say so instead of each one ending in "Not read"
+            companionNoHistory = companion.hasHistory() == false
         }
         healthWarnings = warnings.toList()
         historyCache.clear()
@@ -2910,7 +2914,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loadingHistoryKey = null
         healthGeneration++
         // a repeater without `selftest` (older or stock firmware) has no history either
-        historyMissing = selfTestMissing
+        historyMissing = selfTestMissing || companionNoHistory
     }
 
     /** `battsave` and `battery capacity`, with the console capture already on. */

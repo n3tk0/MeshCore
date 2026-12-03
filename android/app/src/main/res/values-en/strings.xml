@@ -467,7 +467,7 @@
     <string name="hw_fresh_firmware">The new firmware was confirmed in the last hour (the login confirms it).</string>
     <string name="health_fresh">new, confirmed recently</string>
     <string name="health_history">History</string>
-    <string name="health_no_history">This device keeps no history (stock or older firmware).</string>
+    <string name="health_no_history">This device keeps no history: its firmware has none (stock, older, or built without it).</string>
     <string name="health_24h">24 h</string>
     <string name="health_week">Week</string>
     <string name="health_loading">Reading…</string>

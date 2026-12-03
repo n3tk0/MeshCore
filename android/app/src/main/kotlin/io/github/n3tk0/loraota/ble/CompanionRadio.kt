@@ -468,6 +468,17 @@ class CompanionRadio(private val link: CompanionLink) {
         null
     }
 
+    /**
+     * Whether this companion keeps a telemetry history: false when its firmware says it has none (built without
+     * TELEMETRY_HISTORY: "disabled"; stock: "unsupported command"), null when it did not answer.
+     */
+    suspend fun hasHistory(): Boolean? = try {
+        val f = command(byteArrayOf(CMD_GET_TELEMETRY_HISTORY.toByte(), 0, 0, 0, 0, 0), 5000, RESP_TELEMETRY_HISTORY, RESP_DISABLED)
+        code(f) == RESP_TELEMETRY_HISTORY
+    } catch (e: CompanionError) {
+        if (e.message?.startsWith("companion error") == true) false else null
+    }
+
     /** The link's ATT MTU (a frame is one write of at most mtu - 3 bytes). */
     val mtu: Int get() = link.mtu
 

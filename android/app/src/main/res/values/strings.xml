@@ -467,7 +467,7 @@
     <string name="hw_fresh_firmware">Новият firmware е потвърден в последния час (влизането го потвърждава).</string>
     <string name="health_fresh">нов, потвърден наскоро</string>
     <string name="health_history">История</string>
-    <string name="health_no_history">Това устройство не пази история (стандартен или по-стар firmware).</string>
+    <string name="health_no_history">Това устройство не пази история: firmware-ът му е без нея (стандартен, по-стар или build без история).</string>
     <string name="health_24h">24 ч</string>
     <string name="health_week">Седмица</string>
     <string name="health_loading">Чета…</string>
