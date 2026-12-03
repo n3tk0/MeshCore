@@ -137,6 +137,8 @@ data class SweepEntry(
     val detail: String = "",
     val batteryText: String = "",
     val warnings: List<HealthWarning> = emptyList(),
+    /** the battery percent (the repeater's own, else from the volts by the chemistry), for the colour of the chip */
+    val batteryPercent: Int? = null,
 )
 
 /** What the flash screen writes: the repeater the app is logged in to, or the companion itself. */
@@ -191,6 +193,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var lastCompanionAddress by mutableStateOf(companionPrefs.getString("address", null))
     var lastCompanionName by mutableStateOf(companionPrefs.getString("name", null))
     var scanning by mutableStateOf(false)
+    /** A scan ran to its end (not cut short): only then "no companions found" is a finding, not the state before the first search. */
+    var scanFinished by mutableStateOf(false)
     var companionName by mutableStateOf("")
     var companionOta by mutableStateOf(true)   // our companion firmware: it can go to the side channel
     // stock companion firmware: the app moves it to the side channel with the standard radio command (no auto return)
@@ -899,6 +903,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { scanner.stopScan(scanCallback) }
         devices.clear()
         deviceRssi.clear()
+        scanFinished = false
         val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(CompanionLink.SERVICE)).build()
         try {
             scanner.startScan(listOf(filter), ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCallback)
@@ -914,6 +919,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 runCatching { scanner.stopScan(scanCallback) }
                 scanning = false
+                if (isActive) scanFinished = true
             }
         }
     }
@@ -1078,6 +1084,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         busy = true
         step = Step.COMPANION
         devices.clear()   // a new connect waits for a new scan, after the clean-up
+        scanFinished = false
         viewModelScope.launch {
             try {
                 rj?.cancelAndJoin()    // wait for any in-flight reconnect attempt before closing GATT
@@ -1656,6 +1663,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun releasesWhy(e: Throwable?): String =
         if ((e as? io.github.n3tk0.loraota.ota.HttpError)?.rateLimited == true) str(R.string.msg_releases_rate_limit, e.code)
+        // no network (DNS, no route, timeout): a plain sentence, not the system's exception text
+        else if (e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.SocketTimeoutException ||
+            e is java.net.NoRouteToHostException) str(R.string.msg_no_internet)
         else e?.message ?: ""
 
     private var releasesLoadedAt = 0L
@@ -1683,20 +1693,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         list.getOrNull()?.let { l -> if (l.manifestFailed > 0) releasesWarning = l.manifestFailed to l.lastError }
         releases = list.getOrNull()?.files ?: withContext(Dispatchers.IO) { Releases.cached(repo, ctx.filesDir) }
         if (list.isSuccess) releasesLoadedAt = System.currentTimeMillis()
-        if (list.isFailure) {
-            val why = releasesWhy(list.exceptionOrNull())
-            releasesError = why
-            if (releases.isNotEmpty()) {
-                // no internet on site: the list kept last time (an error on screen stays)
-                if (!messageIsError || message.isEmpty()) {
-                    message = str(R.string.msg_releases_offline, why)
-                    messageIsError = false
-                }
-            } else {
-                message = str(R.string.msg_releases_failed, why)
-                messageIsError = true
-            }
-        }
+        // why it failed is shown once, in the card above the list (ReleasesErrorCard), not again in the bottom bar
+        if (list.isFailure) releasesError = releasesWhy(list.exceptionOrNull())
         // the firmware the repeater runs, if a release has it
         val i = info ?: return@launch
         searchRunning(hex(i.imageSha), Releases.MAX_PAGES, list.isSuccess, list.getOrNull()?.releaseCount ?: -1)
@@ -2006,6 +2004,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (!flashStandalone) clearDeviceSession()
                 devices.clear()
                 step = if (flashReturn == Step.OFFLINE || flashReturn == Step.DFU) flashReturn else Step.COMPANION
+                scanFinished = false   // the list was cleared above: no scan found nothing
             } else {
                 // back where it was opened: the repeater's screen keeps its login and route
                 flashTarget = FlashTarget.REPEATER
@@ -2112,7 +2111,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The Bluetooth DFU screen (⋮ menu): devices waiting in DFU mode near by, the strongest first. */
     fun openDfu() {
         // from the flash screen of a DFU device: back where the DFU screen was opened from; from another flash screen: there
-        if (step != Step.DFU && !(step == Step.FLASH && dfuTarget != null)) dfuReturn = if (step == Step.FLASH) flashReturn else step
+        // (a flash screen that was itself opened from the DFU mode must not make the DFU mode return to itself)
+        val from = if (step == Step.FLASH) flashReturn else step
+        if (step != Step.DFU && !(step == Step.FLASH && dfuTarget != null) && from != Step.DFU) dfuReturn = from
         dfuTarget = null
         dfuScanned = false
         dfuDevices.clear()
@@ -2120,6 +2121,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         step = Step.DFU
         refreshOursIfStale()
         scanDfu()
+    }
+
+    /** The unified flash screen's "Connected device" in its DFU mode: there is a repeater or a companion to write to. */
+    val canShowConnectedFlash: Boolean get() = hasCompanionConnection || dfuReturn == Step.UPDATE
+
+    /**
+     * "Connected device" while the screen is in DFU mode: back to the repeater's Firmware tab it was opened from,
+     * else the connected companion's flash screen.
+     */
+    fun showConnectedFlash() {
+        if (busy) return
+        if (dfuReturn != Step.UPDATE && hasCompanionConnection) openFlash(FlashTarget.COMPANION) else closeDfu()
     }
 
     fun closeDfu() {
@@ -2199,12 +2212,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val list = runCatching { withContext(Dispatchers.IO) { Releases.list(Releases.UPSTREAM_REPO, ctx.filesDir) } }
         upstream = list.getOrNull() ?: withContext(Dispatchers.IO) { Releases.cached(Releases.UPSTREAM_REPO, ctx.filesDir) }
         if (list.isSuccess) upstreamLoadedAt = System.currentTimeMillis()
-        if (list.isFailure) {
-            val why = releasesWhy(list.exceptionOrNull())
-            upstreamError = why
-            message = str(if (upstream.isEmpty()) R.string.msg_releases_failed else R.string.msg_releases_offline, why)
-            messageIsError = upstream.isEmpty()
-        }
+        if (list.isFailure) upstreamError = releasesWhy(list.exceptionOrNull())   // shown in ReleasesErrorCard
     }
 
     fun pickFlashRelease(f: FirmwareFile) = work {
@@ -2849,6 +2857,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val dev = deviceKey(kind)
         healthRecords = withContext(Dispatchers.IO) { healthStore.records(dev) }
         val warnings = ArrayList<HealthWarning>()
+        var companionNoHistory = false
         if (kind == DeviceKind.REPEATER) {
             val r = repeater ?: return@work
             if (!RepeaterBackup.supported(companion)) {
@@ -2900,6 +2909,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (_: Exception) {
                 null
             }
+            // only companions built with TELEMETRY_HISTORY keep one (the Faketec): asked once here, so the charts
+            // say so instead of each one ending in "Not read"
+            companionNoHistory = companion.hasHistory() == false
         }
         healthWarnings = warnings.toList()
         historyCache.clear()
@@ -2908,7 +2920,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loadingHistoryKey = null
         healthGeneration++
         // a repeater without `selftest` (older or stock firmware) has no history either
-        historyMissing = selfTestMissing
+        historyMissing = selfTestMissing || companionNoHistory
     }
 
     /** `battsave` and `battery capacity`, with the console capture already on. */
@@ -4636,7 +4648,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             val baseDetail = if (st == SweepStatus.OK) str(R.string.health_ok)
                             else parsed.problems.joinToString(", ").ifEmpty { str(R.string.sweep_check_warnings) }
                             val detail = if (syncedClock) "$baseDetail · ${str(R.string.sweep_clock_synced)}" else baseDetail
-                            SweepEntry(existing.key, c.name, st, detail, batt, warns)
+                            // the repeater's own percent, else from its volts by ITS chemistry (not the logged-in repeater's)
+                            val chem = BatteryChem.byName(chemPrefs.getString(existing.key, null))
+                            val pct = parsed.batteryPercent
+                                ?: parsed.batteryMv?.let { StatusFormat.percent(it / 1000.0, chem) }
+                            SweepEntry(existing.key, c.name, st, detail, batt, warns, pct)
                         }
                     }
                 } catch (e: CancellationException) {

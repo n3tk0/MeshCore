@@ -26,7 +26,7 @@
     <string name="msg_not_admin">Not logged in as admin. Check the password.</string>
     <string name="msg_releases_failed">Releases did not load: %1$s</string>
     <string name="msg_running_download_failed">Found the running firmware (%1$s) but it did not download: %2$s. Pick the old file by hand.</string>
-    <string name="msg_releases_offline">No connection (%1$s): showing the releases kept on this phone.</string>
+    <string name="msg_no_internet">No internet.</string>
     <string name="msg_not_running_detail">The repeater runs commit %1$s, image %2$d B; the file is %3$d B.</string>
     <string name="releases_manifest_failed">%1$d releases: manifest could not be downloaded (%2$s); shown from GitHub\'s file list.</string>
     <string name="msg_not_running_firmware">This is not the firmware the repeater runs.</string>
@@ -133,7 +133,7 @@
     <string name="no_ota">Logged in, but this repeater does not answer LoRa OTA. Most likely it runs stock MeshCore firmware: to update it over LoRa, flash our repeater firmware once. If it already runs ours, the answer may have been lost: tap "Check again". The "Over Bluetooth / Wi-Fi" tab writes ours.</string>
     <string name="recheck">Check again</string>
     <string name="flash_open">Flash firmware…</string>
-    <string name="flash_title">Firmware for %1$s</string>
+    <string name="flash_title">Write firmware: %1$s</string>
     <string name="flash_hint_repeater">nRF52 repeaters are flashed over Bluetooth (.zip or .uf2), ESP32 over Wi-Fi (.bin). The app runs `start ota` in the repeater\'s console over LoRa, so stay within 10–30 m of it.</string>
     <string name="flash_hint_companion">The companion is flashed over Bluetooth (.zip). The link drops; connect again afterwards.</string>
     <string name="flash_none">No fitting firmware in the releases. Choose a file.</string>
@@ -194,7 +194,7 @@
     <string name="ready_ota_on">OTA is on</string>
     <string name="ready_direct">Next to you, no hop</string>
     <string name="ready_companion">The companion can switch to the side channel</string>
-    <string name="ready_running">The running firmware is known</string>
+    <string name="ready_running">Base .bin for delta found</string>
     <string name="ready_new">New firmware chosen</string>
     <string name="pick_running_short">Choose file</string>
     <string name="flash_hint_repeater_short">Whole firmware over Bluetooth (nRF52) or Wi-Fi (ESP32).</string>
@@ -467,7 +467,7 @@
     <string name="hw_fresh_firmware">The new firmware was confirmed in the last hour (the login confirms it).</string>
     <string name="health_fresh">new, confirmed recently</string>
     <string name="health_history">History</string>
-    <string name="health_no_history">This device keeps no history (stock or older firmware).</string>
+    <string name="health_no_history">This device keeps no history: its firmware has none (stock, older, or built without it).</string>
     <string name="health_24h">24 h</string>
     <string name="health_week">Week</string>
     <string name="health_loading">Reading…</string>
@@ -580,6 +580,23 @@
     <string name="theme_system">System</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
+    <string name="theme_black">Black (AMOLED)</string>
+    <string name="settings_accent">Accent</string>
+    <string name="settings_accent_wallpaper_note">Colors from the wallpaper are on and take precedence over the accent.</string>
+    <string name="accent_green">Green</string>
+    <string name="accent_blue">Blue</string>
+    <string name="accent_teal">Teal</string>
+    <string name="accent_indigo">Indigo</string>
+    <string name="accent_purple">Purple</string>
+    <string name="accent_pink">Pink</string>
+    <string name="accent_brown">Brown</string>
+    <string name="accent_grey">Grey</string>
+    <string name="accent_other">Other colour…</string>
+    <string name="accent_picker_title">Pick a colour</string>
+    <string name="accent_hex">Colour (#RRGGBB)</string>
+    <string name="accent_hue">Hue</string>
+    <string name="accent_saturation">Saturation</string>
+    <string name="accent_brightness">Brightness</string>
     <string name="settings_language">Language</string>
     <string name="settings_updates">App updates</string>
     <string name="settings_current_version">Current version: v%1$s (build %2$d)</string>
@@ -712,7 +729,6 @@
     <string name="filter_stats_air_dry">Airtime it would have saved: %1$s</string>
     <string name="set_filter">Filter: %1$s</string>
     <string name="cli_title_companion">CLI · %1$s</string>
-    <string name="cli_quick_commands">Quick commands</string>
     <string name="cli_input_hint">Command (e.g. ver, get name, set tx 20)</string>
     <string name="cli_send">Send</string>
     <string name="cli_hist_prev">Previous command</string>
@@ -930,7 +946,7 @@
     <string name="ping_title">Link range test (Ping x5)</string>
     <string name="ping_start">Run Ping x5</string>
     <string name="ping_summary">Success: %1$d/%2$d (%3$d%%) · Min/Avg/Max: %4$s</string>
-    <string name="offline_tab_audit">Audit &amp; Mesh</string>
+    <string name="offline_tab_audit">Audit</string>
     <string name="audit_section_readiness">Offline LoRa OTA readiness (%1$d)</string>
     <string name="audit_readiness_none">No repeater backups with firmware version saved yet.</string>
     <string name="audit_status_ready">Ready for OTA (%1$s → %2$s)</string>
@@ -1046,8 +1062,8 @@
 
     <!-- link quality (trace) -->
     <string name="working_link">Measuring the link…</string>
-    <string name="link_out">→ to repeater</string>
-    <string name="link_in">← to you</string>
+    <string name="link_out">↑ to repeater</string>
+    <string name="link_in">↓ to you</string>
     <string name="link_snr">%1$.1f dB</string>
     <string name="link_unknown">—</string>
     <string name="link_rssi">RSSI %1$d dBm</string>
@@ -1093,7 +1109,7 @@
     <string name="link_bars_desc">%1$d of %2$d bars</string>
     <string name="link_strip_desc">Link: to repeater %1$s, to you %2$s</string>
     <string name="running_from_backup">from the last backup</string>
-    <string name="paused_update_note">An update is paused → Firmware</string>
+    <string name="paused_update_note">An update is paused</string>
     <string name="cached_settings">Settings from %1$d min ago</string>
     <string name="cached_settings_reread">Read again</string>
 
@@ -1101,7 +1117,7 @@
     <string name="nearby_open">Find nearby</string>
     <string name="nearby_title">Nearby repeaters</string>
     <string name="nearby_hint_short">Sends a zero-hop discovery request on the air and listens 10 s for repeaters in direct range.</string>
-    <string name="nearby_hint">Works without relaying (0 hop) — only repeaters that hear the companion directly reply (unless hidden or with repeating off). Shows SNR in both directions (→ how the repeater heard you, ← how you heard it) and RSSI. New repeaters can be added straight to the companion\'s contacts.</string>
+    <string name="nearby_hint">Works without relaying (0 hop) — only repeaters that hear the companion directly reply (unless hidden or with repeating off). Shows SNR in both directions (↑ how the repeater heard you, ↓ how you heard it) and RSSI. New repeaters can be added straight to the companion\'s contacts.</string>
     <string name="nearby_search">Search nearby</string>
     <string name="nearby_searching">Listening for nearby repeaters… (%1$d s)</string>
     <string name="nearby_stop">Stop (%1$d s)</string>
@@ -1192,7 +1208,7 @@
     <string name="bl_update_link">How to put our bootloader on</string>
     <string name="err_flash_staged">The companion\'s staged update stopped: %1$s The old firmware still runs, try again.</string>
     <string name="working_restart_companion">The companion restarts with the new firmware…</string>
-    <string name="dfu_title">Bluetooth DFU update</string>
+    <string name="dfu_title">Write firmware</string>
     <string name="dfu_intro">Whole firmware over Bluetooth to a device near by: pick the device, then the firmware (the ones for its board come first; if the app wrote to it before, the newest version of that one is picked) and confirm.</string>
     <string name="dfu_companion_connected">Connected companion</string>
     <string name="dfu_devices">Devices in Bluetooth DFU</string>
@@ -1212,4 +1228,20 @@
     <string name="dfu_role_companion">Companion</string>
     <string name="dfu_role_room">Room server</string>
     <string name="dfu_board_unknown">The name does not say the board: pick the firmware yourself and make sure it is for this board.</string>
+    <!-- design review 2026-12 -->
+    <string name="companion_flash_short">Write firmware</string>
+    <string name="companion_backup_short">Backup</string>
+    <string name="q_open_short">Update several</string>
+    <string name="releases_refresh_desc">Refresh the list</string>
+    <string name="qa_clock_short">Clock</string>
+    <string name="qa_advert_short">Advert</string>
+    <string name="qa_ping_short">Ping ×5</string>
+    <string name="qa_status_short">Status</string>
+    <string name="flash_mode_connected">Connected device</string>
+    <string name="flash_mode_dfu">Device in DFU</string>
+    <string name="menu_dfu">Write firmware over DFU</string>
+    <string name="health_check_now">Check now</string>
+    <string name="health_refresh_companion">Refresh the charts</string>
+    <string name="health_not_checked">This repeater has not been checked yet</string>
+    <string name="dfu_intro_short">Whole firmware over Bluetooth to a device in DFU mode near by.</string>
 </resources>

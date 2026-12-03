@@ -64,6 +64,7 @@ import io.github.n3tk0.loraota.BuildConfig
 import io.github.n3tk0.loraota.Lang
 import io.github.n3tk0.loraota.R
 import io.github.n3tk0.loraota.ThemeMode
+import io.github.n3tk0.loraota.theme.AccentTheme
 import io.github.n3tk0.loraota.flash.BoardCheck
 import io.github.n3tk0.loraota.flash.Role
 import io.github.n3tk0.loraota.github.AppUpdater
@@ -77,6 +78,8 @@ fun SettingsScreen(
     themeMode: ThemeMode,
     setThemeMode: (ThemeMode) -> Unit,
     setLang: (String) -> Unit,
+    accent: Int = AccentTheme.DEFAULT_SEED,
+    setAccent: (Int) -> Unit = {},
     dynamicColor: Boolean = false,
     setDynamicColor: (Boolean) -> Unit = {},
 ) {
@@ -135,22 +138,35 @@ fun SettingsScreen(
 
             Text(stringResource(R.string.settings_theme), style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // four modes do not fit one segmented row at 360 dp: two rows of two
             val themes = listOf(
                 ThemeMode.SYSTEM to R.string.theme_system,
                 ThemeMode.LIGHT to R.string.theme_light,
                 ThemeMode.DARK to R.string.theme_dark,
+                ThemeMode.BLACK to R.string.theme_black,
             )
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                for ((i, pair) in themes.withIndex()) {
-                    val (mode, labelRes) = pair
-                    SegmentedButton(
-                        selected = themeMode == mode,
-                        onClick = { setThemeMode(mode) },
-                        shape = SegmentedButtonDefaults.itemShape(i, themes.size),
-                    ) {
-                        Text(stringResource(labelRes), maxLines = 1)
+            for (row in themes.chunked(2)) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    for ((i, pair) in row.withIndex()) {
+                        val (mode, labelRes) = pair
+                        SegmentedButton(
+                            selected = themeMode == mode,
+                            onClick = { setThemeMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(i, row.size),
+                        ) {
+                            Text(stringResource(labelRes), maxLines = 1)
+                        }
                     }
                 }
+            }
+
+            val wallpaperOn = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            Text(stringResource(R.string.settings_accent), style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            AccentRow(accent, enabled = !wallpaperOn, setAccent = setAccent)
+            if (wallpaperOn) {
+                Text(stringResource(R.string.settings_accent_wallpaper_note), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -313,7 +329,7 @@ fun SettingsScreen(
                 }
             } else if (vm.appUpdateChecked && !vm.checkingAppUpdate && vm.appUpdateError == null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.CheckCircle, null, tint = successColors().accent, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
                         if (vm.latestAppRelease != null) stringResource(R.string.settings_up_to_date)

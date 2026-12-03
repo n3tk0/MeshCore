@@ -52,12 +52,12 @@ fun BackupCompareContent(a: Backup, b: Backup, onClose: () -> Unit) {
 
     run {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.compare_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onClose) { Text(stringResource(R.string.build_close)) }
-                }
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.statusBarsPadding()) {
+                ModalTopBar(stringResource(R.string.compare_title), onClose)
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(stringResource(R.string.compare_old, label(old)), style = MaterialTheme.typography.bodySmall)
                     Text(stringResource(R.string.compare_new, label(new)), style = MaterialTheme.typography.bodySmall)
                     if (old.deviceKey != new.deviceKey) {
@@ -110,7 +110,7 @@ private fun Line(key: String, value: String, secret: Boolean, mark: Char, note: 
     Column(Modifier.fillMaxWidth()) {
         Text("$mark $key", style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace,
             color = when (mark) {
-                '+' -> MaterialTheme.colorScheme.primary
+                '+' -> successColors().accent
                 '−' -> MaterialTheme.colorScheme.error
                 else -> MaterialTheme.colorScheme.onSurface
             })
@@ -127,5 +127,5 @@ private fun Names(mark: Char, names: List<String>) {
     if (names.isEmpty()) return
     val shown = names.take(MAX_NAMES).joinToString(", ") + if (names.size > MAX_NAMES) " … +${names.size - MAX_NAMES}" else ""
     Text("$mark $shown", style = MaterialTheme.typography.bodySmall,
-        color = if (mark == '+') MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+        color = if (mark == '+') successColors().accent else MaterialTheme.colorScheme.error)
 }

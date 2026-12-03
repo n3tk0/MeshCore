@@ -47,3 +47,17 @@ copy fleetSweep fleet_sweep
 copy startMyRepeaters start_my_repeaters
 copy backupCompare backup_compare
 copy profileBatch profile_batch
+copy companionStart companion_start
+copy repeaterList repeater_list
+copy repeaterListDark repeater_list_dark
+copy firmwareTab firmware_tab
+copy healthTab health_tab
+copy toolsTab tools_tab
+copy flash flash
+copy dfu dfu
+copy settings settings
+copy queue queue
+copy nearby nearby
+copy backup backup
+copy healthScreen health_screen
+copy offlineHome offline_home

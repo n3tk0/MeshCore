@@ -191,7 +191,7 @@ private fun NearbyRepeaterCard(vm: AppViewModel, item: NodeDiscover.DiscoveredRe
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text("→", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = OUT_COLOR)
+                    Text("↑", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = OUT_COLOR)
                     SignalBars(item.outSnr, OUT_COLOR, barWidth = 3.dp, unit = 2.5.dp)
                     Text(
                         "${LinkQuality.shortSnr(item.outSnr)} dB",
@@ -203,7 +203,7 @@ private fun NearbyRepeaterCard(vm: AppViewModel, item: NodeDiscover.DiscoveredRe
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text("←", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = IN_COLOR)
+                    Text("↓", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = IN_COLOR)
                     SignalBars(item.inSnr, IN_COLOR, barWidth = 3.dp, unit = 2.5.dp)
                     Text(
                         "${LinkQuality.shortSnr(item.inSnr)} dB",

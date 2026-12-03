@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -93,26 +94,16 @@ fun QuickActionsCard(vm: AppViewModel) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.qa_title), style = MaterialTheme.typography.titleMedium)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                OutlinedButton(onClick = { vm.syncRepeaterClock() }, enabled = !vm.busy) {
-                    Text(stringResource(R.string.qa_clock_sync))
-                }
-                OutlinedButton(onClick = { vm.sendRepeaterAdvert(flood = true) }, enabled = !vm.busy) {
-                    Text(stringResource(R.string.qa_advert))
-                }
-                OutlinedButton(onClick = { vm.runRepeaterPingTest(5) }, enabled = !vm.busy && !vm.pingRunning) {
-                    Text(stringResource(R.string.ping_start))
-                }
-                OutlinedButton(onClick = { vm.recheck() }, enabled = !vm.busy) {
-                    Text(stringResource(R.string.qa_refresh_status))
-                }
-                OutlinedButton(onClick = { confirmReboot = true }, enabled = !vm.busy) {
-                    Text(stringResource(R.string.qa_reboot), color = MaterialTheme.colorScheme.error)
-                }
-            }
+            // five actions in one row: a restart is the only red one
+            IconActionRow(
+                listOf(
+                    IconAction(AppIcons.Schedule, stringResource(R.string.qa_clock_short), { vm.syncRepeaterClock() }, !vm.busy),
+                    IconAction(Icons.AutoMirrored.Filled.Send, stringResource(R.string.qa_advert_short), { vm.sendRepeaterAdvert(flood = true) }, !vm.busy),
+                    IconAction(AppIcons.Signal, stringResource(R.string.qa_ping_short), { vm.runRepeaterPingTest(5) }, !vm.busy && !vm.pingRunning),
+                    IconAction(Icons.Default.Refresh, stringResource(R.string.qa_status_short), { vm.recheck() }, !vm.busy),
+                    IconAction(AppIcons.Restart, stringResource(R.string.qa_reboot), { confirmReboot = true }, !vm.busy, danger = true),
+                ),
+            )
             vm.lastClockReply?.let { reply ->
                 Text(
                     reply,
@@ -126,29 +117,38 @@ fun QuickActionsCard(vm: AppViewModel) {
                 } else {
                     "—"
                 }
+                var pingOpen by rememberSaveable { mutableStateOf(false) }   // the result is one line; the samples on a tap
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().clickable { pingOpen = !pingOpen },
                 ) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            stringResource(
-                                R.string.ping_summary,
-                                pingSummary.received,
-                                pingSummary.sent,
-                                pingSummary.successPercent,
-                                rttText,
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (pingSummary.received == pingSummary.sent) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.error,
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                stringResource(
+                                    R.string.ping_summary,
+                                    pingSummary.received,
+                                    pingSummary.sent,
+                                    pingSummary.successPercent,
+                                    rttText,
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (pingSummary.received == pingSummary.sent) successColors().accent
+                                else MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                if (pingOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (pingOpen) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             for (s in vm.pingSamples) {
                                 val ok = s.ok
                                 Surface(
-                                    color = if (ok) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
+                                    color = if (ok) successColors().container else MaterialTheme.colorScheme.errorContainer,
                                     shape = MaterialTheme.shapes.extraSmall,
                                 ) {
                                     Text(
@@ -283,7 +283,7 @@ fun NeighborsCard(vm: AppViewModel) {
                             }
                             for (n in vm.neighbors) {
                                 val snrColor = when {
-                                    n.snrDb >= 0f -> MaterialTheme.colorScheme.primary
+                                    n.snrDb >= 0f -> successColors().accent
                                     n.snrDb >= -8f -> if (dark) Color(0xFFFFB74D) else Color(0xFF9A5B00)
                                     else -> MaterialTheme.colorScheme.error
                                 }
@@ -757,11 +757,13 @@ private fun RepeaterSettingsEditor(vm: AppViewModel) {
                         OutlinedTextField(
                             value = current,
                             onValueChange = { vm.updateRepeaterSettingDraft(spec.key, it) },
-                            label = {
-                                Text(stringResource(spec.labelRes) + " (${spec.key})" + if (dirty) " *" else "")
-                            },
+                            label = { Text(stringResource(spec.labelRes) + if (dirty) " *" else "") },
                             isError = err != null,
-                            supportingText = err?.let { e -> { Text(validationMessage(e)) } },
+                            // the CLI key as small grey text under the field (the error takes its place)
+                            supportingText = {
+                                if (err != null) Text(validationMessage(err))
+                                else Text(spec.key, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
+                            },
                             keyboardOptions = KeyboardOptions(keyboardType = spec.keyboard),
                             singleLine = true,
                             enabled = !vm.busy,

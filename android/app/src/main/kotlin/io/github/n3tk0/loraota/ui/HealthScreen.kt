@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Share
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
@@ -93,7 +95,16 @@ fun HealthScreen(vm: AppViewModel) {
         if (vm.canReadRepeater == false) InfoCard(stringResource(R.string.health_no_capture))
         if (vm.selfTestMissing) InfoCard(stringResource(R.string.health_no_selftest))
     }
-    if (vm.selfTest != null || problems.isNotEmpty()) SummaryCard(vm.selfTest, problems)
+    // the one thing to do first: a big button; under it the last result as one row, as in the fleet check
+    Button(onClick = { vm.refreshHealth() }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+        Icon(Icons.Default.Refresh, null, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(if (repeater) R.string.health_check_now else R.string.health_refresh_companion), style = MaterialTheme.typography.titleMedium)
+    }
+    if (vm.selfTest != null || problems.isNotEmpty()) SummaryCard(vm.selfTest, problems, vm.healthRecords.lastOrNull()?.time, vm.batteryChem)
+    else if (repeater && !vm.busy) LastResultRow(
+        Icons.Default.Info, MaterialTheme.colorScheme.onSurfaceVariant, stringResource(R.string.health_not_checked), null, null, null,
+    )
     vm.bootloaderInfo?.takeIf { it.kind != BootloaderInfo.Kind.NOT_NRF52 }?.let { BootloaderCard(it) }
     HistorySection(vm, defaultExpanded = !repeater || vm.canReadRepeater == false)
     if (repeater && vm.healthRecords.size > 1) PastChecks(vm)
@@ -261,10 +272,26 @@ private fun shortName(w: HealthWarning) = when (w) {
 
 /** Amber for "degraded, it tries again": not in the Material scheme. */
 @Composable
-private fun warnColor() = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFFFB74D) else Color(0xFF9A5B00)
+private fun warnColor() = amberColors().accent
+
+/** One row, as in the fleet check: an icon, what it says, when, and the battery as a chip. */
+@Composable
+private fun LastResultRow(icon: ImageVector, tint: Color, title: String, whenText: String?, battery: String?, percent: Int?) {
+    Card(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = tint)
+                if (whenText != null) Text(whenText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (battery != null) BatteryChip(battery, percent)
+        }
+    }
+}
 
 @Composable
-private fun SummaryCard(t: SelfTest?, problems: List<HealthProblem>) {
+private fun SummaryCard(t: SelfTest?, problems: List<HealthProblem>, checkedMs: Long?, chem: BatteryChem) {
     val danger = problems.filter { it.severity == HealthSeverity.DANGER }
     val warn = problems.filter { it.severity == HealthSeverity.WARN }
     val worst = if (danger.isNotEmpty()) danger else warn
@@ -272,18 +299,22 @@ private fun SummaryCard(t: SelfTest?, problems: List<HealthProblem>) {
     val (title, color) = when {
         danger.isNotEmpty() -> stringResource(R.string.health_problem, names) to MaterialTheme.colorScheme.error
         warn.isNotEmpty() -> stringResource(R.string.health_attention, names) to warnColor()
-        else -> stringResource(R.string.health_ok) to MaterialTheme.colorScheme.primary
+        else -> stringResource(R.string.health_ok) to successColors().accent
     }
+    // the repeater's own percent, else from its volts by its chemistry (as the fleet sweep does)
+    val batteryPct = t?.let { st -> st.batteryPercent ?: st.batteryMv?.let { StatusFormat.percent(it / 1000.0, chem) } }
+    val battery = t?.let { st ->
+        val v = st.batteryMv?.let { String.format(Locale.ROOT, "%.2f V", it / 1000.0) }
+        val p = batteryPct?.let { "$it%" }
+        listOfNotNull(v, p).joinToString(" · ").ifEmpty { null }
+    }
+    LastResultRow(
+        if (worst.isEmpty()) Icons.Default.CheckCircle else Icons.Default.Warning, color, title,
+        checkedMs?.let { checkedText(it) }, battery, batteryPct,
+    )
+    if (problems.isEmpty() && t == null) return
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    if (worst.isEmpty()) Icons.Default.CheckCircle else Icons.Default.Warning, null, tint = color,
-                    modifier = Modifier.size(24.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(title, style = MaterialTheme.typography.titleMedium, color = color)
-            }
             for (p in problems) {
                 val tint = when (p.severity) {
                     HealthSeverity.DANGER -> MaterialTheme.colorScheme.error
@@ -300,7 +331,7 @@ private fun SummaryCard(t: SelfTest?, problems: List<HealthProblem>) {
                 }
             }
             if (t != null) {
-                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                if (problems.isNotEmpty()) HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 SelfTestRows(t)
             }
         }

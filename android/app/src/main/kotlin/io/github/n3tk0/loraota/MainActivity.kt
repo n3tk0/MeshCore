@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import io.github.n3tk0.loraota.theme.AccentTheme
 import io.github.n3tk0.loraota.ui.AppScreen
 import io.github.n3tk0.loraota.ui.AppViewModel
 
@@ -55,16 +57,21 @@ class MainActivity : ComponentActivity() {
         setContent {
             var themeMode by remember { mutableStateOf(AppPrefs.theme(this)) }
             var dynamicColor by remember { mutableStateOf(AppPrefs.dynamicColor(this)) }
+            var accent by remember { mutableStateOf(AppPrefs.accent(this)) }
             val darkTheme = when (themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
+                ThemeMode.DARK, ThemeMode.BLACK -> true
             }
-            val colorScheme = when {
-                dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-                    if (darkTheme) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
-                darkTheme -> DarkColors
-                else -> LightColors
+            val black = themeMode == ThemeMode.BLACK
+            val useWallpaper = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            val colorScheme = remember(darkTheme, black, accent, useWallpaper) {
+                if (useWallpaper) {
+                    val s = if (darkTheme) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
+                    if (black) AccentTheme.toAmoled(s, s.primary.toArgb()) else s
+                } else {
+                    appColorScheme(accent, darkTheme, black)
+                }
             }
             val view = LocalView.current
             if (!view.isInEditMode) {
@@ -93,6 +100,11 @@ class MainActivity : ComponentActivity() {
                         themeMode = mode
                         AppPrefs.setTheme(this, mode)
                     },
+                    accent = accent,
+                    setAccent = { argb ->
+                        accent = argb
+                        AppPrefs.setAccent(this, argb)
+                    },
                     dynamicColor = dynamicColor,
                     setDynamicColor = { on ->
                         dynamicColor = on
@@ -114,6 +126,8 @@ val LightColors = lightColorScheme(
     primaryContainer = Color(0xFFB8F0B9), onPrimaryContainer = Color(0xFF002106),
     secondary = Color(0xFF52634F), secondaryContainer = Color(0xFFD5E8CF), onSecondaryContainer = Color(0xFF101F10),
     tertiary = Color(0xFF38656A), tertiaryContainer = Color(0xFFBCEBF0), onTertiaryContainer = Color(0xFF002023),
+    // neutral grey-green for information cards (the default is a purple-grey)
+    surfaceVariant = Color(0xFFDDE5DA), onSurfaceVariant = Color(0xFF414941),
 )
 
 val DarkColors = darkColorScheme(
@@ -121,4 +135,27 @@ val DarkColors = darkColorScheme(
     primaryContainer = Color(0xFF1B5E20), onPrimaryContainer = Color(0xFFA6F2A7),
     secondary = Color(0xFFB9CCB4), secondaryContainer = Color(0xFF3B4B39), onSecondaryContainer = Color(0xFFD5E8CF),
     tertiary = Color(0xFFA0CFD4), tertiaryContainer = Color(0xFF1F4D52), onTertiaryContainer = Color(0xFFBCEBF0),
+    surfaceVariant = Color(0xFF414941), onSurfaceVariant = Color(0xFFC1C9BF),
 )
+
+/** The warning level of the messages (see [MessageCard]): amber, which the Material scheme has no role for. */
+class AmberColors(val container: Color, val onContainer: Color, val accent: Color)
+
+val LightAmber = AmberColors(container = Color(0xFFFFE9B8), onContainer = Color(0xFF3D2A00), accent = Color(0xFF9A5B00))
+val DarkAmber = AmberColors(container = Color(0xFF4A3500), onContainer = Color(0xFFFFE0A3), accent = Color(0xFFFFB74D))
+
+/**
+ * The colour scheme for an accent [seed]: the hand-made green schemes for the default seed (so nothing changes until the
+ * user picks), generated ones ([AccentTheme]) for any other. [black] is the AMOLED variant of the dark scheme.
+ */
+fun appColorScheme(seed: Int, dark: Boolean, black: Boolean): ColorScheme = when {
+    !dark -> if (seed == AccentTheme.DEFAULT_SEED) LightColors else AccentTheme.light(seed)
+    seed == AccentTheme.DEFAULT_SEED -> if (black) AccentTheme.toAmoled(DarkColors, seed) else DarkColors
+    else -> AccentTheme.dark(seed, black)
+}
+
+/** The "all good" green: fixed, whatever the accent (like the amber of [AmberColors]); generic accents follow the scheme. */
+typealias SuccessColors = AmberColors
+
+val LightSuccess = AmberColors(container = Color(0xFFB8F0B9), onContainer = Color(0xFF002106), accent = Color(0xFF2E7D32))
+val DarkSuccess = AmberColors(container = Color(0xFF1B5E20), onContainer = Color(0xFFA6F2A7), accent = Color(0xFF8BD68D))

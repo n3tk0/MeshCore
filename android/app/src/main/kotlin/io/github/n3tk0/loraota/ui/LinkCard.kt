@@ -85,12 +85,12 @@ private fun shownOut(vm: AppViewModel): Double? =
     vm.linkOut ?: if (vm.routeHops == 0) vm.status?.lastSnr?.takeIf { vm.linkTime == 0L } else null
 
 /**
- * The link in the top bar of the tabs other than the overview, next to the repeater's name: "→", the outgoing bars and
- * SNR on the left, the incoming bars, SNR and "←" on the right (with hops: the weakest of the route and its length). The
- * numbers go first when there is little room ([showNumbers] false). A tap measures again; a small spinner shows it.
+ * The link as a thin row under the top bar of the tabs other than the overview: "↑" the outgoing bars and SNR, "↓" the
+ * incoming bars and SNR (with hops: the weakest of the route and its length). Up is towards the repeater, down towards
+ * you. A tap measures again; a small spinner shows it.
  */
 @Composable
-internal fun LinkTitleIndicator(vm: AppViewModel, showNumbers: Boolean, modifier: Modifier = Modifier) {
+internal fun LinkTitleIndicator(vm: AppViewModel, modifier: Modifier = Modifier) {
     val out = shownOut(vm)
     val inn = vm.linkIn
     val measuring = vm.linkState == LinkState.MEASURING
@@ -108,26 +108,22 @@ internal fun LinkTitleIndicator(vm: AppViewModel, showNumbers: Boolean, modifier
             .semantics(mergeDescendants = true) { contentDescription = desc }
             .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        val numStyle = MaterialTheme.typography.labelSmall
-        Text("→", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = OUT_COLOR)
+        val numStyle = MaterialTheme.typography.labelMedium
+        Text("↑", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = OUT_COLOR)
         SignalBars(out, OUT_COLOR, barWidth = 3.dp, unit = 2.5.dp)
-        if (showNumbers && out != null) {
-            Text(LinkQuality.shortSnr(out), style = numStyle, maxLines = 1, color = barColor(LinkQuality.bars(out), OUT_COLOR))
-        }
-        Box(Modifier.width(if (measuring) 14.dp else 4.dp), contentAlignment = Alignment.Center) {
-            if (measuring) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
-        }
-        if (showNumbers && hops != null) {
+        if (out != null) Text(LinkQuality.shortSnr(out) + " dB", style = numStyle, maxLines = 1, color = barColor(LinkQuality.bars(out), OUT_COLOR))
+        Spacer(Modifier.width(10.dp))
+        Text("↓", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = IN_COLOR)
+        SignalBars(inn, IN_COLOR, barWidth = 3.dp, unit = 2.5.dp)
+        if (inn != null) Text(LinkQuality.shortSnr(inn) + " dB", style = numStyle, maxLines = 1, color = barColor(LinkQuality.bars(inn), IN_COLOR))
+        if (hops != null) {
+            Spacer(Modifier.width(10.dp))
             Text(pluralStringResource(R.plurals.link_hops_short, hops, hops), style = numStyle, maxLines = 1,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        SignalBars(inn, IN_COLOR, barWidth = 3.dp, unit = 2.5.dp)
-        if (showNumbers && inn != null) {
-            Text(LinkQuality.shortSnr(inn), style = numStyle, maxLines = 1, color = barColor(LinkQuality.bars(inn), IN_COLOR))
-        }
-        Text("←", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = IN_COLOR)
+        if (measuring) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
     }
 }
 
@@ -161,9 +157,9 @@ private fun HopRow(from: String, to: String, out: Double, inn: Double) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("$from → $to", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f))
-        Text("→ ${LinkQuality.shortSnr(out)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+        Text("↑ ${LinkQuality.shortSnr(out)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
             color = barColor(LinkQuality.bars(out), OUT_COLOR))
-        Text("← ${LinkQuality.shortSnr(inn)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+        Text("↓ ${LinkQuality.shortSnr(inn)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
             color = barColor(LinkQuality.bars(inn), IN_COLOR))
     }
 }
@@ -324,7 +320,7 @@ private fun LinkGraph(samples: List<LinkSample>, outColor: Color, inColor: Color
     val o = LinkFollow.stat(samples.mapNotNull { it.out })
     val n = LinkFollow.stat(samples.mapNotNull { it.inn })
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((st, arrow, color) in listOf(Triple(o, "→", outColor), Triple(n, "←", inColor))) {
+        for ((st, arrow, color) in listOf(Triple(o, "↑", outColor), Triple(n, "↓", inColor))) {
             Text(
                 if (st == null) "$arrow ${stringResource(R.string.link_unknown)}"
                 else stringResource(R.string.link_stat_triple, arrow, st.min, st.avg, st.max),

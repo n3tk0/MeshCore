@@ -170,23 +170,7 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
         }
     }
 
-    // Quick command chips + custom pinned snippets
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            stringResource(R.string.cli_quick_commands),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        TextButton(onClick = { newSnippetText = input.trim(); showAddSnippet = true }) {
-            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(2.dp))
-            Text(stringResource(R.string.cli_add_snippet), style = MaterialTheme.typography.labelSmall)
-        }
-    }
+    // Quick command chips + custom pinned snippets, "+ Add" as the last chip (no header row: saves a line)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -217,6 +201,11 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
                 label = { Text(cmd, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium) },
             )
         }
+        AssistChip(
+            onClick = { newSnippetText = input.trim(); showAddSnippet = true },
+            label = { Text(stringResource(R.string.cli_add_snippet), style = MaterialTheme.typography.labelMedium) },
+            leadingIcon = { Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp)) },
+        )
     }
 
     // Terminal output box (tap command -> refill input; tap reply -> copy single redacted line)

@@ -66,15 +66,10 @@ fun ProfileBatchHost(vm: AppViewModel) {
 fun ProfileBatchContent(vm: AppViewModel) {
     run {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.pbatch_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { vm.closeProfileBatch() }, enabled = vm.profileBatchCurrent == null) {
-                        Text(stringResource(R.string.build_close))
-                    }
-                }
+            Column(Modifier.statusBarsPadding()) {
+                ModalTopBar(stringResource(R.string.pbatch_title), { vm.closeProfileBatch() }, closeEnabled = vm.profileBatchCurrent == null)
                 Column(
-                    Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+                    Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     val b = vm.profileBatch
@@ -137,21 +132,12 @@ private fun BatchPicker(vm: AppViewModel) {
                         else -> pluralStringResource(R.plurals.route_hops, h, h)
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (c.hops == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (c.hops == 0) successColors().accent else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
     }
-    for (c in noPassword) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Checkbox(checked = false, onCheckedChange = null, enabled = false, modifier = Modifier.padding(12.dp))
-            Column(Modifier.weight(1f)) {
-                val grey = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                Text(c.name, color = grey)
-                Text(stringResource(R.string.q_login_once), style = MaterialTheme.typography.bodySmall, color = grey)
-            }
-        }
-    }
+    for (c in noPassword) NoPasswordRow(c.name)
     val picked = candidates.count { vm.profileBatchPicked[hex(it.publicKey)] == true }
     Button(
         onClick = { vm.profileBatchAsk = true },
@@ -215,7 +201,7 @@ private fun BatchReport(vm: AppViewModel, b: ProfileBatchState) {
                 val current = vm.profileBatchCurrent === e
                 val (icon, tint) = when {
                     current -> Icons.Default.PlayArrow to MaterialTheme.colorScheme.primary
-                    e.result == BatchResult.APPLIED -> Icons.Default.CheckCircle to MaterialTheme.colorScheme.primary
+                    e.result == BatchResult.APPLIED -> Icons.Default.CheckCircle to successColors().accent
                     e.result == BatchResult.UNCHANGED -> Icons.Default.CheckCircle to MaterialTheme.colorScheme.outline
                     e.result == BatchResult.SKIPPED -> Icons.Default.Warning to warnTint
                     e.result == BatchResult.FAILED -> Icons.Default.Close to MaterialTheme.colorScheme.error

@@ -11,7 +11,10 @@ import androidx.compose.runtime.MutableState
 import androidx.core.app.ActivityOptionsCompat
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
+import androidx.compose.material3.ColorScheme
 import io.github.n3tk0.loraota.DarkColors
+import io.github.n3tk0.loraota.appColorScheme
+import io.github.n3tk0.loraota.theme.AccentTheme
 import io.github.n3tk0.loraota.LightColors
 import io.github.n3tk0.loraota.ThemeMode
 import io.github.n3tk0.loraota.backup.Backup
@@ -156,17 +159,23 @@ class ScreenshotsTest {
     private fun phone(heightPx: Int) =
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(locale = "bg", screenHeight = heightPx))
 
-    private fun shot(dark: Boolean = false, content: @Composable () -> Unit) {
+    private fun shot(dark: Boolean = false, scheme: ColorScheme? = null, content: @Composable () -> Unit) {
         paparazzi.snapshot {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
-                MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) { content() }
+                MaterialTheme(colorScheme = scheme ?: if (dark) DarkColors else LightColors) { content() }
             }
         }
     }
 
-    private fun app(vm: AppViewModel, dark: Boolean = false) = shot(dark) {
-        AppScreen(vm = vm, themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, setThemeMode = {}, setLang = {})
-    }
+    private fun app(vm: AppViewModel, dark: Boolean = false, accent: Int? = null, black: Boolean = false) =
+        shot(dark || black, accent?.let { appColorScheme(it, dark || black, black) }) {
+            AppScreen(
+                vm = vm,
+                themeMode = if (black) ThemeMode.BLACK else if (dark) ThemeMode.DARK else ThemeMode.LIGHT,
+                setThemeMode = {}, setLang = {},
+                accent = accent ?: AccentTheme.DEFAULT_SEED,
+            )
+        }
 
     /** A repeater logged in, as the repeater tabs show it. */
     private fun loggedIn(vm: AppViewModel, d: Demo = r1, tab: RepeaterTab = RepeaterTab.OVERVIEW) {
@@ -200,7 +209,7 @@ class ScreenshotsTest {
 
     // ---- the screens ----
 
-    private fun overview(dark: Boolean) {
+    private fun overview(dark: Boolean, accent: Int? = null, black: Boolean = false) {
         phone(3100)
         val vm = newVm()
         loggedIn(vm)
@@ -223,11 +232,13 @@ class ScreenshotsTest {
             ),
         )
         vm.toolsState.neighborsLoaded = true
-        app(vm, dark)
+        app(vm, dark, accent, black)
     }
 
     @Test fun repeaterOverview() = overview(dark = false)
     @Test fun repeaterOverviewDark() = overview(dark = true)
+    // not docs images: the accent colour (purple) in the black (AMOLED) mode
+    @Test fun repeaterOverviewPurpleBlack() = overview(dark = true, accent = 0xFF7E57C2.toInt(), black = true)
 
     /** A repeater two hops away: the trace goes along the learned route and back, a direct check found no direct link. */
     @Test fun repeaterOverviewMultihop() {
@@ -343,11 +354,11 @@ class ScreenshotsTest {
         vm.canReadRepeater = true
         vm.fleetState.sweepEntries.addAll(
             listOf(
-                SweepEntry(r1.keyHex, r1.name, SweepStatus.OK, "Всичко е наред · 3д 04ч", "3.99 V · 72%"),
+                SweepEntry(r1.keyHex, r1.name, SweepStatus.OK, "Всичко е наред · 3д 04ч", "3.99 V · 72%", batteryPercent = 72),
                 SweepEntry(r2.keyHex, r2.name, SweepStatus.WARN, "I²C сензор изключен", "3.48 V · 12%",
-                    listOf(HealthWarning.I2C_OFF)),
-                SweepEntry(r3.keyHex, r3.name, SweepStatus.DANGER, "Радиото не отговаря", "3.71 V · 48%",
-                    listOf(HealthWarning.RADIO)),
+                    listOf(HealthWarning.I2C_OFF), 12),
+                SweepEntry(r3.keyHex, r3.name, SweepStatus.DANGER, "Радиото не отговаря", "3.71 V · 32%",
+                    listOf(HealthWarning.RADIO), 32),
                 SweepEntry(r4.keyHex, r4.name, SweepStatus.FAILED, "Няма отговор"),
             ),
         )
@@ -434,5 +445,160 @@ class ScreenshotsTest {
                 }
             }
         }
+    }
+
+    // ---- design review 2026-12: the screens of the second round (start, lists, tabs, flash, DFU, ...) ----
+
+    /** The demo fleet as the screen after a companion connects shows it: contacts, health checks, backups, pins. */
+    private fun fleetVm(): AppViewModel {
+        val vm = newVm(
+            extraPrefs = mapOf(
+                "pins" to mapOf(r1.keyHex to true),
+                "device_names" to fleet.associate { it.keyHex to it.name },
+                "passwords" to mapOf(r1.keyHex to "demo", r2.keyHex to "demo", r3.keyHex to "demo"),
+                "battery_chem" to mapOf(r1.keyHex to "LI_ION", r2.keyHex to "LI_ION", r3.keyHex to "LI_ION"),
+            ),
+            prepare = { dir ->
+                val health = HealthStore(dir)
+                health.add(r1.keyHex, healthLine(3987, 72), hoursAgo(2))
+                health.add(r2.keyHex, "WARN i2c batt=3480mV/12% left=6h", hoursAgo(5))
+                health.add(r3.keyHex, "WARN radio batt=3710mV/32%", hoursAgo(26))
+            },
+        )
+        vm.companionName = "MeshCore-Companion"
+        vm.companionModel = "Xiao nRF52 Companion"
+        vm.companionVersion = "v1.3.0"
+        vm.companionOta = true
+        vm.repeaters.addAll(fleet.map(::contact))
+        val health = mapOf(
+            r1.keyHex to listOf(HealthStore.Record(hoursAgo(2), healthLine(3987, 72))),
+            r2.keyHex to listOf(HealthStore.Record(hoursAgo(5), "WARN i2c batt=3480mV/12% left=6h")),
+            r3.keyHex to listOf(HealthStore.Record(hoursAgo(26), "WARN radio batt=3710mV/32%")),
+        )
+        for ((k, v) in health) vm.fleetState.fleetHealth[k] = v.last()
+        force(
+            vm, "knownRepeaters",
+            KnownRepeaters.build(
+                health = health,
+                backups = listOf(
+                    backup(r1, "$fwBoard|$fwNew", hoursAgo(2), settings(r1)),
+                    backup(r2, "$fwBoard|$fwOld", hoursAgo(40), settings(r2)),
+                    backup(r4, "$fwBoard|$fwOld", hoursAgo(80), settings(r4)),
+                ),
+                pinned = listOf(r1.keyHex),
+                names = fleet.associate { it.keyHex to it.name },
+                chems = mapOf(r1.keyHex to BatteryChem.LI_ION, r2.keyHex to BatteryChem.LI_ION, r3.keyHex to BatteryChem.LI_ION),
+                passwordKeys = listOf(r1.keyHex, r2.keyHex, r3.keyHex),
+            ),
+        )
+        return vm
+    }
+
+    /** The start screen: only "Connect" (the last companion) is filled, no "none found" before the first scan. */
+    @Test fun companionStart() {
+        phone(2000)
+        val vm = newVm(extraPrefs = mapOf("companion" to mapOf("address" to "AA:BB:CC:DD:EE:01", "name" to "MeshCore-Companion")))
+        app(vm)
+    }
+
+    /** The list after a companion: its name folded, chips and filters in one row each, the same row as "My repeaters". */
+    @Test fun repeaterList() { phone(2400); val vm = fleetVm(); vm.step = Step.REPEATER; app(vm) }
+    @Test fun repeaterListDark() { phone(2400); val vm = fleetVm(); vm.step = Step.REPEATER; app(vm, dark = true) }
+
+    /** The Firmware tab with the readiness card amber (the running .bin is not found yet) and a paused update. */
+    @Test fun firmwareTab() {
+        phone(3000)
+        val vm = newVm()
+        loggedIn(vm, tab = RepeaterTab.FIRMWARE)
+        vm.releases = fwFiles
+        vm.runningUnknown = false
+        app(vm)
+    }
+
+    @Test fun healthTab() {
+        phone(2600)
+        val vm = newVm()
+        loggedIn(vm, tab = RepeaterTab.HEALTH)
+        vm.fleetState.fleetHealth[r1.keyHex] = HealthStore.Record(hoursAgo(1), healthLine(3987, 72))
+        vm.healthRecords = listOf(HealthStore.Record(hoursAgo(1), healthLine(3987, 72)))
+        vm.selfTest = io.github.n3tk0.loraota.ota.SelfTest.parse(healthLine(3987, 72))
+        app(vm)
+    }
+
+    @Test fun toolsTab() { phone(3000); val vm = newVm(); loggedIn(vm, tab = RepeaterTab.TOOLS); app(vm) }
+
+    @Test fun flash() {
+        phone(2600)
+        val vm = fleetVm()
+        vm.repeater = contact(r1)
+        vm.releases = fwFiles
+        vm.step = Step.FLASH
+        app(vm)
+    }
+
+    /** The flash screen in its second mode: a device waiting in DFU mode. */
+    @Test fun dfu() { phone(2000); val vm = newVm(); vm.dfuScanned = true; vm.step = Step.DFU; app(vm) }
+
+    @Test fun settings() { phone(3400); val vm = newVm(); vm.step = Step.SETTINGS; app(vm) }
+    // not a docs image: the accent colour (blue)
+    @Test fun settingsBlueAccent() { phone(3400); val vm = newVm(); vm.step = Step.SETTINGS; app(vm, accent = 0xFF1E6FD9.toInt()) }
+
+    @Test fun queue() {
+        phone(2400)
+        val vm = fleetVm()
+        vm.releases = fwFiles
+        vm.step = Step.QUEUE
+        app(vm)
+    }
+
+    @Test fun nearby() {
+        phone(2000)
+        val vm = fleetVm()
+        vm.step = Step.NEARBY
+        vm.nearbyRepeaters.addAll(
+            listOf(
+                io.github.n3tk0.loraota.ota.NodeDiscover.DiscoveredRepeater(r2.key, r2.keyHex, 9.5, 7.0, -71, r2.name, true, r2.keyHex, 0),
+                io.github.n3tk0.loraota.ota.NodeDiscover.DiscoveredRepeater(ByteArray(32) { (it * 3).toByte() }, "0102030405060708", 3.0, -1.5, -104, "Musala-Peak-R7", false),
+            ),
+        )
+        vm.nearbySearched = true
+        app(vm)
+    }
+
+    @Test fun backup() {
+        phone(2400)
+        val vm = newVm()
+        loggedIn(vm)
+        vm.backupKind = DeviceKind.REPEATER
+        vm.backups = listOf(
+            backup(r1, "$fwBoard|$fwNew", hoursAgo(3), settings(r1)),
+            backup(r1, "$fwBoard|$fwOld", hoursAgo(70), settings(r1, radio = "869.618,62.5,8,8")),
+        )
+        vm.step = Step.BACKUP
+        app(vm)
+    }
+
+    @Test fun healthScreen() {
+        phone(2400)
+        val vm = newVm()
+        loggedIn(vm)
+        vm.step = Step.HEALTH
+        vm.healthKind = DeviceKind.REPEATER
+        vm.healthRecords = listOf(HealthStore.Record(hoursAgo(1), "WARN i2c batt=3480mV/12% left=6h"))
+        vm.selfTest = io.github.n3tk0.loraota.ota.SelfTest.parse("WARN i2c batt=3480mV/12% left=6h")
+        app(vm)
+    }
+
+    @Test fun offlineHome() {
+        phone(2400)
+        val vm = fleetVm()
+        vm.step = Step.OFFLINE
+        val f = vm.fleetState
+        f.offlineHealth[r1.keyHex] = listOf(HealthStore.Record(hoursAgo(2), healthLine(3987, 72)))
+        f.offlineHealth[r2.keyHex] = listOf(HealthStore.Record(hoursAgo(5), "WARN i2c batt=3480mV/12% left=6h"))
+        f.offlineBackups.addAll(listOf(backup(r1, "$fwBoard|$fwNew", hoursAgo(2), settings(r1)), backup(r2, "$fwBoard|$fwOld", hoursAgo(40), settings(r2))))
+        f.offlineFirmwares.addAll(fwFiles.map { CachedFirmwareItem(it, hasCachedOta = true, hasCachedDfu = true) })
+        for (d in fleet) f.knownDeviceNames[d.keyHex] = d.name
+        app(vm)
     }
 }

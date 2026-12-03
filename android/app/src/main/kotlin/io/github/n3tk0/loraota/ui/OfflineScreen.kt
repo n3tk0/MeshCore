@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,6 +39,8 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -131,17 +134,21 @@ fun OfflineScreen(vm: AppViewModel) {
         R.string.offline_tab_firmware to vm.offlineFirmwares.size,
         R.string.offline_tab_audit to auditFindings.size,
     )
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+    // four equal tabs on one line: the label and a small count badge, sized to fit 360 dp
+    TabRow(selectedTabIndex = tab) {
         for ((i, pair) in tabs.withIndex()) {
             val (labelRes, count) = pair
-            SegmentedButton(
-                selected = tab == i,
-                onClick = { tab = i },
-                shape = SegmentedButtonDefaults.itemShape(i, tabs.size),
-                icon = {},   // no check mark: four labels need the whole width
-            ) {
-                Text("${stringResource(labelRes)} ($count)", maxLines = 2, style = MaterialTheme.typography.labelSmall,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Tab(selected = tab == i, onClick = { tab = i }, modifier = Modifier.height(48.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        stringResource(labelRes), maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge,
+                        color = if (tab == i) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (count > 0) Badge(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) { Text(count.toString()) }
+                }
             }
         }
     }
@@ -413,7 +420,7 @@ private fun OfflineHealthDeviceCard(
     val tint = when {
         hasDanger -> MaterialTheme.colorScheme.error
         hasWarn -> warnTint
-        else -> MaterialTheme.colorScheme.primary
+        else -> successColors().accent
     }
 
     Card(Modifier.fillMaxWidth()) {
@@ -995,12 +1002,12 @@ private fun OfflineAuditAndMeshTab(
                     val (icon, tint, detailText) = when (r.status) {
                         DeltaReadinessStatus.READY -> Triple(
                             Icons.Default.CheckCircle,
-                            MaterialTheme.colorScheme.primary,
+                            successColors().accent,
                             stringResource(R.string.audit_status_ready, r.currentVersion, r.targetVersion),
                         )
                         DeltaReadinessStatus.UP_TO_DATE -> Triple(
                             Icons.Default.CheckCircle,
-                            MaterialTheme.colorScheme.primary,
+                            successColors().accent,
                             stringResource(R.string.audit_status_uptodate, r.currentVersion),
                         )
                         DeltaReadinessStatus.MISSING_BASE -> Triple(
@@ -1036,7 +1043,7 @@ private fun OfflineAuditAndMeshTab(
             )
             if (auditFindings.isEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.CheckCircle, null, tint = successColors().accent, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.audit_findings_ok), style = MaterialTheme.typography.bodySmall)
                 }

@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -44,7 +44,7 @@ import java.util.Locale
 private const val COLLAPSED_ROWS = 3
 
 @Composable
-private fun checkedText(ms: Long?): String {
+internal fun checkedText(ms: Long?): String {
     if (ms == null) return stringResource(R.string.known_never_checked)
     val age = (System.currentTimeMillis() - ms).coerceAtLeast(0L)
     val mins = (age / 60_000L).toInt()
@@ -69,13 +69,11 @@ private fun checkedText(ms: Long?): String {
 fun KnownRepeatersSection(vm: AppViewModel) {
     val rows = vm.knownRepeaters
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val warnTint = if (dark) Color(0xFFFFB74D) else Color(0xFF9A5B00)
 
     Text(stringResource(R.string.known_title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
     val pending = vm.pendingOpenKey
     if (pending != null) {
-        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
             Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     stringResource(R.string.known_pending, vm.pendingOpenName),
@@ -96,7 +94,7 @@ fun KnownRepeatersSection(vm: AppViewModel) {
     }
     val shown = if (expanded) rows else rows.take(COLLAPSED_ROWS)
     for (row in shown) {
-        KnownRepeaterCard(vm, row, warnTint)
+        KnownRepeaterCard(vm, row)
     }
     if (rows.size > COLLAPSED_ROWS) {
         TextButton(onClick = { expanded = !expanded }) {
@@ -105,38 +103,28 @@ fun KnownRepeatersSection(vm: AppViewModel) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun KnownRepeaterCard(vm: AppViewModel, row: KnownRepeaterRow, warnTint: Color) {
-    val (dot, statusRes) = when (row.health) {
-        KnownHealth.OK -> MaterialTheme.colorScheme.primary to R.string.known_health_ok
-        KnownHealth.WARN -> warnTint to R.string.known_health_warn
-        KnownHealth.DANGER -> MaterialTheme.colorScheme.error to R.string.known_health_bad
-        KnownHealth.UNKNOWN -> MaterialTheme.colorScheme.outline to R.string.known_health_unknown
-    }
-    val battery = row.batteryV?.let {
+/** What the phone knows of a repeater from its health checks and backups, as the shared row shows it. */
+internal fun knownRowInfo(row: KnownRepeaterRow) = RepeaterRowInfo(
+    name = row.name,
+    health = row.health,
+    batteryText = row.batteryV?.let {
         String.format(Locale.ROOT, "%.2f V", it) + (row.batteryPercent?.let { p -> " · $p%" } ?: "")
-    }
-    Card(Modifier.fillMaxWidth().clickable(enabled = !vm.busy) { vm.openKnownOffline(row) }) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(row.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                if (row.pinned) {
-                    Icon(Icons.Default.Star, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(statusRes), style = MaterialTheme.typography.labelMedium)
-                }
-                if (battery != null) Text(battery, style = MaterialTheme.typography.labelMedium)
-                vm.mailboxSummaries[row.key]?.let { MailboxBadge(it, vm.badgeSelfKey) }
-                if (row.firmware.isNotEmpty()) {
-                    Text(row.firmware.replace("|", " · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+    },
+    batteryPercent = row.batteryPercent,
+    firmware = row.firmware,
+    hops = null,
+    showRoute = false,   // no connection: no route
+)
+
+@Composable
+private fun KnownRepeaterCard(vm: AppViewModel, row: KnownRepeaterRow) {
+    RepeaterRowCard(
+        info = knownRowInfo(row),
+        enabled = !vm.busy,
+        onClick = { vm.openKnownOffline(row) },
+        pinned = true.takeIf { row.pinned },   // a star only on the pinned ones: here it is not a button
+        badges = { vm.mailboxSummaries[row.key]?.let { MailboxBadge(it, vm.badgeSelfKey) } },
+        extra = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     checkedText(row.lastCheckedMs),
@@ -144,10 +132,11 @@ private fun KnownRepeaterCard(vm: AppViewModel, row: KnownRepeaterRow, warnTint:
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                Button(onClick = { vm.connectAndOpen(row) }, enabled = !vm.busy) {
+                // the last companion's "Connect" is the one filled button of the screen
+                FilledTonalButton(onClick = { vm.connectAndOpen(row) }, enabled = !vm.busy) {
                     Text(stringResource(R.string.known_connect_open))
                 }
             }
-        }
-    }
+        },
+    )
 }

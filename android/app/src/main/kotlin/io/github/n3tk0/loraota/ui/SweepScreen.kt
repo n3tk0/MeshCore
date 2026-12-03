@@ -114,22 +114,13 @@ fun SweepScreen(vm: AppViewModel) {
                         else -> pluralStringResource(R.plurals.route_hops, h, h)
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (c.hops == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (c.hops == 0) successColors().accent else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
     }
 
-    for (c in noPassword) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Checkbox(checked = false, onCheckedChange = null, enabled = false, modifier = Modifier.padding(12.dp))
-            Column(Modifier.weight(1f)) {
-                val grey = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                Text(c.name, color = grey)
-                Text(stringResource(R.string.q_login_once), style = MaterialTheme.typography.bodySmall, color = grey)
-            }
-        }
-    }
+    for (c in noPassword) NoPasswordRow(c.name)
 
     if (candidates.isNotEmpty()) {
         Row(
@@ -200,8 +191,7 @@ private fun SweepReport(vm: AppViewModel) {
     val entries = vm.sweepEntries
     val done = entries.count { it.status != SweepStatus.PENDING && it.status != SweepStatus.RUNNING }
     val failedCount = entries.count { it.status == SweepStatus.FAILED || it.status == SweepStatus.PENDING }
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val warnTint = if (dark) Color(0xFFFFB74D) else Color(0xFF9A5B00)
+    val warnTint = amberColors().accent
 
     if (vm.sweepRunning && entries.isNotEmpty()) {
         Text(
@@ -237,7 +227,7 @@ private fun SweepReport(vm: AppViewModel) {
             for (e in entries) {
                 val (icon, tint) = when (e.status) {
                     SweepStatus.RUNNING -> Icons.Default.PlayArrow to MaterialTheme.colorScheme.primary
-                    SweepStatus.OK -> Icons.Default.CheckCircle to MaterialTheme.colorScheme.primary
+                    SweepStatus.OK -> Icons.Default.CheckCircle to successColors().accent
                     SweepStatus.WARN -> Icons.Default.Warning to warnTint
                     SweepStatus.DANGER -> Icons.Default.Warning to MaterialTheme.colorScheme.error
                     SweepStatus.FAILED -> Icons.Default.Close to MaterialTheme.colorScheme.error
@@ -259,19 +249,7 @@ private fun SweepReport(vm: AppViewModel) {
                             Text(e.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if (e.batteryText.isNotEmpty()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = MaterialTheme.shapes.small,
-                        ) {
-                            Text(
-                                e.batteryText,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                    }
+                    if (e.batteryText.isNotEmpty()) BatteryChip(e.batteryText, e.batteryPercent)
                 }
             }
         }
@@ -306,9 +284,6 @@ private fun SweepReport(vm: AppViewModel) {
             }
             OutlinedButton(onClick = { vm.resetSweep() }, enabled = !vm.busy) {
                 Text(stringResource(R.string.sweep_new))
-            }
-            TextButton(onClick = { vm.closeSweep() }, enabled = !vm.busy) {
-                Text(stringResource(R.string.back))
             }
         }
     }
