@@ -1227,4 +1227,5 @@
     <string name="health_check_now">Check now</string>
     <string name="health_refresh_companion">Refresh the charts</string>
     <string name="health_not_checked">This repeater has not been checked yet</string>
+    <string name="dfu_intro_short">Whole firmware over Bluetooth to a device in DFU mode near by.</string>
 </resources>

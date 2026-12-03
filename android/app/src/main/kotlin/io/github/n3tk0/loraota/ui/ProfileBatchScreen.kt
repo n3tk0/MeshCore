@@ -137,16 +137,7 @@ private fun BatchPicker(vm: AppViewModel) {
             }
         }
     }
-    for (c in noPassword) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Checkbox(checked = false, onCheckedChange = null, enabled = false, modifier = Modifier.padding(12.dp))
-            Column(Modifier.weight(1f)) {
-                val grey = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                Text(c.name, color = grey)
-                Text(stringResource(R.string.q_login_once), style = MaterialTheme.typography.bodySmall, color = grey)
-            }
-        }
-    }
+    for (c in noPassword) NoPasswordRow(c.name)
     val picked = candidates.count { vm.profileBatchPicked[hex(it.publicKey)] == true }
     Button(
         onClick = { vm.profileBatchAsk = true },

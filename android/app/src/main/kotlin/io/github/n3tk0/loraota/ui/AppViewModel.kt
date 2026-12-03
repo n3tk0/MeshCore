@@ -1084,6 +1084,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         busy = true
         step = Step.COMPANION
         devices.clear()   // a new connect waits for a new scan, after the clean-up
+        scanFinished = false
         viewModelScope.launch {
             try {
                 rj?.cancelAndJoin()    // wait for any in-flight reconnect attempt before closing GATT
@@ -2012,6 +2013,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (!flashStandalone) clearDeviceSession()
                 devices.clear()
                 step = if (flashReturn == Step.OFFLINE || flashReturn == Step.DFU) flashReturn else Step.COMPANION
+                scanFinished = false   // the list was cleared above: no scan found nothing
             } else {
                 // back where it was opened: the repeater's screen keeps its login and route
                 flashTarget = FlashTarget.REPEATER
@@ -2118,7 +2120,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The Bluetooth DFU screen (⋮ menu): devices waiting in DFU mode near by, the strongest first. */
     fun openDfu() {
         // from the flash screen of a DFU device: back where the DFU screen was opened from; from another flash screen: there
-        if (step != Step.DFU && !(step == Step.FLASH && dfuTarget != null)) dfuReturn = if (step == Step.FLASH) flashReturn else step
+        // (a flash screen that was itself opened from the DFU mode must not make the DFU mode return to itself)
+        val from = if (step == Step.FLASH) flashReturn else step
+        if (step != Step.DFU && !(step == Step.FLASH && dfuTarget != null) && from != Step.DFU) dfuReturn = from
         dfuTarget = null
         dfuScanned = false
         dfuDevices.clear()
@@ -4648,8 +4652,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             val baseDetail = if (st == SweepStatus.OK) str(R.string.health_ok)
                             else parsed.problems.joinToString(", ").ifEmpty { str(R.string.sweep_check_warnings) }
                             val detail = if (syncedClock) "$baseDetail · ${str(R.string.sweep_clock_synced)}" else baseDetail
+                            // the repeater's own percent, else from its volts by ITS chemistry (not the logged-in repeater's)
+                            val chem = BatteryChem.byName(chemPrefs.getString(existing.key, null))
                             val pct = parsed.batteryPercent
-                                ?: parsed.batteryMv?.let { StatusFormat.percent(it / 1000.0, batteryChem) }
+                                ?: parsed.batteryMv?.let { StatusFormat.percent(it / 1000.0, chem) }
                             SweepEntry(existing.key, c.name, st, detail, batt, warns, pct)
                         }
                     }

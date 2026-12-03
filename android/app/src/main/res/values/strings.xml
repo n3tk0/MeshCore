@@ -1030,7 +1030,7 @@
     <string name="compare_secret_changed">стойността е различна (скрита)</string>
     <string name="map_title">Карта на мрежата</string>
     <string name="map_open">Карта на мрежата</string>
-    <string name="map_open_hint">Ретранслатори с GPS и връзките между тях (SNR)</string>
+    <string name="map_open_hint">Рипитъри с GPS и връзките между тях (SNR)</string>
     <string name="map_back">Назад</string>
     <string name="map_fit">Побери всичко</string>
     <string name="map_close">Затвори</string>
@@ -1227,4 +1227,5 @@
     <string name="health_check_now">Провери сега</string>
     <string name="health_refresh_companion">Опресни графиките</string>
     <string name="health_not_checked">Още няма проверка на този рипитър</string>
+    <string name="dfu_intro_short">Цял firmware по Bluetooth към устройство в DFU наблизо.</string>
 </resources>

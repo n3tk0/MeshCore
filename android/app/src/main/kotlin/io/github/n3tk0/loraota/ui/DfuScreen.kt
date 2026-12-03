@@ -47,7 +47,7 @@ internal fun DfuScreen(vm: AppViewModel) {
     }
     // the same screen as the flash of the connected device, in its other mode
     FlashModeSwitch(vm, dfuMode = true)
-    Text(stringResource(R.string.dfu_intro), style = MaterialTheme.typography.bodyMedium)
+    Hint(stringResource(R.string.dfu_intro_short), stringResource(R.string.dfu_intro))
     DfuRetryCard(vm)
 
     Text(stringResource(R.string.dfu_devices), style = MaterialTheme.typography.titleSmall)

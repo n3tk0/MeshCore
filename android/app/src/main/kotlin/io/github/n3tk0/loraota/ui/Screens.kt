@@ -1352,7 +1352,8 @@ private fun FlashContent(vm: AppViewModel) {
         return
     }
     if (vm.flashLog.isNotEmpty() && !vm.busy) FlashLogCard(vm.flashLog)
-    if (dfuTarget == null) { if (vm.isStandaloneFlash) DfuRecovery(vm) else DfuRetryCard(vm) }
+    // a chosen image can be written straight to a device in DFU mode (the list), as before the mode switch existed
+    if (dfuTarget == null) { if (vm.isStandaloneFlash || vm.flashImage != null) DfuRecovery(vm) else DfuRetryCard(vm) }
     SourceRow(vm.flashSource, !vm.busy, onRefresh = { if (vm.flashUpstream) vm.loadUpstream() else vm.loadReleases() }) { vm.flashSource = it }
     when (vm.flashSource) {
         Source.RELEASES -> {

@@ -38,9 +38,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -134,20 +134,22 @@ fun OfflineScreen(vm: AppViewModel) {
         R.string.offline_tab_firmware to vm.offlineFirmwares.size,
         R.string.offline_tab_audit to auditFindings.size,
     )
-    // four tabs on one line each, scrolling when the words do not fit; the count is a small badge
-    ScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp) {
+    // four equal tabs on one line: the label and a small count badge, sized to fit 360 dp
+    TabRow(selectedTabIndex = tab) {
         for ((i, pair) in tabs.withIndex()) {
             val (labelRes, count) = pair
-            Tab(
-                selected = tab == i,
-                onClick = { tab = i },
-                text = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(stringResource(labelRes), maxLines = 1, softWrap = false)
-                        if (count > 0) Badge(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer) { Text(count.toString()) }
-                    }
-                },
-            )
+            Tab(selected = tab == i, onClick = { tab = i }, modifier = Modifier.height(48.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        stringResource(labelRes), maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge,
+                        color = if (tab == i) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (count > 0) Badge(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) { Text(count.toString()) }
+                }
+            }
         }
     }
 
