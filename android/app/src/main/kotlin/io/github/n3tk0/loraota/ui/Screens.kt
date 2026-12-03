@@ -84,6 +84,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -147,7 +148,7 @@ fun AppScreen(
 ) {
     var askStop by remember { mutableStateOf(false) }      // Back during an update
     var flashNoStop by remember { mutableStateOf(false) }  // Back during a flash
-    fun back() = when {
+    fun backNow() = when {
         vm.step == Step.SETTINGS && !vm.busy -> vm.closeSettings()
         vm.step == Step.OFFLINE && !vm.busy -> vm.closeOffline()
         vm.running && vm.flashPercent >= 0 -> flashNoStop = true
@@ -158,6 +159,16 @@ fun AppScreen(
         vm.busy -> {}             // a disconnect's clean-up: it ends on its own
         else -> vm.back()
     }
+    // A second Back within 0.5 s is dropped: on a slow phone (or a debug build) the first one's new screen can take a
+    // moment to draw, and a double press then went two screens back.
+    var lastBackAt by remember { mutableLongStateOf(0L) }
+    fun back() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastBackAt < 500) return
+        lastBackAt = now
+        backNow()
+    }
+
     BackHandler(enabled = vm.step != Step.COMPANION || vm.canStop) { back() }
 
     val showRepeaterNav = vm.step == Step.UPDATE && !vm.running
