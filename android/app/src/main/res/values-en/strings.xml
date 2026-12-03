@@ -133,7 +133,7 @@
     <string name="no_ota">Logged in, but this repeater does not answer LoRa OTA. Most likely it runs stock MeshCore firmware: to update it over LoRa, flash our repeater firmware once. If it already runs ours, the answer may have been lost: tap "Check again". The "Over Bluetooth / Wi-Fi" tab writes ours.</string>
     <string name="recheck">Check again</string>
     <string name="flash_open">Flash firmware…</string>
-    <string name="flash_title">Firmware for %1$s</string>
+    <string name="flash_title">Write firmware: %1$s</string>
     <string name="flash_hint_repeater">nRF52 repeaters are flashed over Bluetooth (.zip or .uf2), ESP32 over Wi-Fi (.bin). The app runs `start ota` in the repeater\'s console over LoRa, so stay within 10–30 m of it.</string>
     <string name="flash_hint_companion">The companion is flashed over Bluetooth (.zip). The link drops; connect again afterwards.</string>
     <string name="flash_none">No fitting firmware in the releases. Choose a file.</string>
@@ -1186,7 +1186,7 @@
     <string name="bl_update_link">How to put our bootloader on</string>
     <string name="err_flash_staged">The companion\'s staged update stopped: %1$s The old firmware still runs, try again.</string>
     <string name="working_restart_companion">The companion restarts with the new firmware…</string>
-    <string name="dfu_title">Bluetooth DFU update</string>
+    <string name="dfu_title">Write firmware</string>
     <string name="dfu_intro">Whole firmware over Bluetooth to a device near by: pick the device, then the firmware (the ones for its board come first; if the app wrote to it before, the newest version of that one is picked) and confirm.</string>
     <string name="dfu_companion_connected">Connected companion</string>
     <string name="dfu_devices">Devices in Bluetooth DFU</string>
@@ -1215,4 +1215,7 @@
     <string name="qa_advert_short">Advert</string>
     <string name="qa_ping_short">Ping ×5</string>
     <string name="qa_status_short">Status</string>
+    <string name="flash_mode_connected">Connected device</string>
+    <string name="flash_mode_dfu">Device in DFU</string>
+    <string name="menu_dfu">Write firmware over DFU</string>
 </resources>

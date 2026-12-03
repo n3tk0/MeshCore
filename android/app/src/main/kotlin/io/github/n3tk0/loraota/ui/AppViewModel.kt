@@ -2123,6 +2123,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         scanDfu()
     }
 
+    /** The unified flash screen's "Connected device" in its DFU mode: there is a repeater or a companion to write to. */
+    val canShowConnectedFlash: Boolean get() = hasCompanionConnection || dfuReturn == Step.UPDATE
+
+    /**
+     * "Connected device" while the screen is in DFU mode: back to the repeater's Firmware tab it was opened from,
+     * else the connected companion's flash screen.
+     */
+    fun showConnectedFlash() {
+        if (busy) return
+        if (dfuReturn != Step.UPDATE && hasCompanionConnection) openFlash(FlashTarget.COMPANION) else closeDfu()
+    }
+
     fun closeDfu() {
         dfuTarget = null
         step = dfuReturn

@@ -133,7 +133,7 @@
     <string name="no_ota">Входът е успешен, но този рипитър не отговаря на OTA по LoRa. Най-вероятно е със стандартния MeshCore firmware: за обновяване по LoRa първо му запиши нашия рипитър firmware веднъж (раздел „По Bluetooth / Wi-Fi“). Ако вече е с нашия, отговорът може да се е изгубил: натисни „Провери пак“.</string>
     <string name="recheck">Провери пак</string>
     <string name="flash_open">Запиши firmware…</string>
-    <string name="flash_title">Firmware за %1$s</string>
+    <string name="flash_title">Запиши firmware: %1$s</string>
     <string name="flash_hint_repeater">nRF52 рипитърите се записват по Bluetooth (.zip или .uf2), ESP32 по Wi-Fi (.bin). Приложението пуска `start ota` в конзолата на рипитъра по LoRa, затова стой на 10–30 м от него.</string>
     <string name="flash_hint_companion">Companion-ът се записва по Bluetooth (.zip). Връзката с него прекъсва и след записа се свързваш отново.</string>
     <string name="flash_none">Няма подходящ firmware в изданията. Избери файл.</string>
@@ -1186,7 +1186,7 @@
     <string name="bl_update_link">Как се слага нашият bootloader</string>
     <string name="err_flash_staged">Поетапният update на companion-а спря: %1$s Старият firmware още работи, опитай пак.</string>
     <string name="working_restart_companion">Companion-ът се рестартира с новия firmware…</string>
-    <string name="dfu_title">Bluetooth DFU обновяване</string>
+    <string name="dfu_title">Запиши firmware</string>
     <string name="dfu_intro">Цял firmware по Bluetooth към устройство наблизо: избери устройството, после firmware (firmware-ите за борда му са най-горе; ако приложението вече е записвало на него, същият е избран в най-новата версия) и потвърди.</string>
     <string name="dfu_companion_connected">Свързан companion</string>
     <string name="dfu_devices">Устройства в Bluetooth DFU</string>
@@ -1215,4 +1215,7 @@
     <string name="qa_advert_short">Advert</string>
     <string name="qa_ping_short">Ping ×5</string>
     <string name="qa_status_short">Статус</string>
+    <string name="flash_mode_connected">Свързано устройство</string>
+    <string name="flash_mode_dfu">Устройство в DFU</string>
+    <string name="menu_dfu">Запиши firmware по DFU</string>
 </resources>

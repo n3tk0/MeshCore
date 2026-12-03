@@ -167,7 +167,7 @@ fun AppScreen(
                         Step.COMPANION -> stringResource(R.string.app_name)
                         Step.REPEATER -> vm.companionName
                         Step.UPDATE -> vm.repeater?.name ?: ""
-                        Step.FLASH -> stringResource(R.string.flash_title, vm.flashDeviceName)
+                        Step.FLASH -> if (vm.flashDeviceName.isBlank()) stringResource(R.string.dfu_title) else stringResource(R.string.flash_title, vm.flashDeviceName)
                         Step.BACKUP -> stringResource(R.string.backup_title, vm.backupDeviceName)
                         Step.HEALTH -> stringResource(R.string.health_title, vm.healthDeviceName)
                         Step.QUEUE -> stringResource(R.string.q_title)
@@ -393,7 +393,7 @@ private fun AppMenu(vm: AppViewModel, enabled: Boolean) {
         }
         if (vm.step != Step.DFU) {
             DropdownMenuItem(
-                text = { Text(stringResource(R.string.dfu_title)) },
+                text = { Text(stringResource(R.string.menu_dfu)) },
                 leadingIcon = { Icon(AppIcons.SystemUpdate, null) },
                 onClick = { open = false; vm.openDfu() },
             )
@@ -420,7 +420,7 @@ private fun AppMenu(vm: AppViewModel, enabled: Boolean) {
 private fun UpdateAvailableBanner(version: String, enabled: Boolean, onOpen: () -> Unit, onDismiss: () -> Unit) {
     Card(
         Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -430,7 +430,7 @@ private fun UpdateAvailableBanner(version: String, enabled: Boolean, onOpen: () 
                 Text(
                     stringResource(R.string.settings_update_available, version),
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             TextButton(onClick = onOpen, enabled = enabled) { Text(stringResource(R.string.update)) }
@@ -758,11 +758,12 @@ private fun RepeaterRow(vm: AppViewModel, c: Contact, onClick: () -> Unit, onEdi
 /** An update this repeater keeps (cut short earlier): from the app's own record, no radio traffic. */
 @Composable
 private fun PausedBadge() {
-    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = MaterialTheme.shapes.small) {
+    val amber = amberColors()
+    Surface(color = amber.container, shape = MaterialTheme.shapes.small) {
         Text(
             stringResource(R.string.paused_badge),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onTertiaryContainer,
+            style = MaterialTheme.typography.labelMedium,
+            color = amber.onContainer,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
@@ -848,7 +849,7 @@ private fun CompanionCard(vm: AppViewModel) {
 private fun ReloginBanner(vm: AppViewModel) {
     Card(
         Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -858,7 +859,7 @@ private fun ReloginBanner(vm: AppViewModel) {
             Text(
                 stringResource(R.string.relogin_banner),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = { vm.reloginCurrentRepeater() }, enabled = !vm.busy) {
@@ -1012,7 +1013,13 @@ private fun LoraTab(vm: AppViewModel) {
             lastPrereqsOk = prereqsOk
         }
     }
-    Card(Modifier.fillMaxWidth()) {
+    // amber ⚠ while something is missing (it is not an error: a file is just not chosen yet), green ✓ when all is ready
+    val amber = amberColors()
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = if (prereqsOk) CardDefaults.cardColors()
+        else CardDefaults.cardColors(containerColor = amber.container, contentColor = amber.onContainer),
+    ) {
         Column(Modifier.fillMaxWidth()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1025,19 +1032,19 @@ private fun LoraTab(vm: AppViewModel) {
                     if (prereqsOk) Icons.Default.CheckCircle else Icons.Default.Warning,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
-                    tint = if (prereqsOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    tint = if (prereqsOk) MaterialTheme.colorScheme.primary else amber.accent,
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     stringResource(if (prereqsOk) R.string.ready_all_ok else R.string.ready_title),
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (prereqsOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    color = if (prereqsOk) MaterialTheme.colorScheme.primary else amber.onContainer,
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
                     if (readyExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (prereqsOk) MaterialTheme.colorScheme.onSurfaceVariant else amber.onContainer,
                 )
             }
             if (readyExpanded) {
@@ -1074,7 +1081,7 @@ private fun LoraTab(vm: AppViewModel) {
         // no release and no build has the image the repeater runs: no delta without the same .bin
         val sha8 = hex(info.imageSha).take(8)
         val commit = info.commit
-        InfoCard(if (commit != null) stringResource(R.string.unknown_fw_commit, sha8, commit) else stringResource(R.string.unknown_fw, sha8))
+        WarningCard(if (commit != null) stringResource(R.string.unknown_fw_commit, sha8, commit) else stringResource(R.string.unknown_fw, sha8))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { vm.showFlashTab() }, enabled = !vm.busy) { Text(stringResource(R.string.unknown_fw_flash)) }
             OutlinedButton(onClick = { pickOld.launch(arrayOf("*/*")) }, enabled = !vm.busy) { Text(stringResource(R.string.unknown_fw_pick)) }
@@ -1084,7 +1091,7 @@ private fun LoraTab(vm: AppViewModel) {
     if (vm.olderPage > 0) Text(stringResource(R.string.searching_older, vm.olderPage), style = MaterialTheme.typography.bodySmall)
     if (vm.runningNotChecked && vm.oldImage == null && vm.olderPage == 0) {
         // the search ended early (page cap or a failed fetch): the firmware may still be in an older release
-        InfoCard(stringResource(R.string.unchecked_fw, hex(info.imageSha).take(8)))
+        WarningCard(stringResource(R.string.unchecked_fw, hex(info.imageSha).take(8)))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { vm.searchAgain() }, enabled = !vm.busy) { Text(stringResource(R.string.unchecked_fw_again)) }
             OutlinedButton(onClick = { vm.showFlashTab() }, enabled = !vm.busy) { Text(stringResource(R.string.unknown_fw_flash)) }
@@ -1094,10 +1101,10 @@ private fun LoraTab(vm: AppViewModel) {
 
     val continuing = info.state == OtaProtocol.STATE_PAUSED || vm.resumable
     // a message about the cut-short update already says what to do
-    if (continuing && vm.message.isEmpty()) InfoCard(stringResource(R.string.paused_hint))
+    if (continuing && vm.message.isEmpty()) WarningCard(stringResource(R.string.paused_hint))
 
     Text(stringResource(R.string.new_firmware), style = MaterialTheme.typography.titleMedium)
-    SourceRow(vm.loraSource, !vm.busy) { vm.loraSource = it }
+    SourceRow(vm.loraSource, !vm.busy, onRefresh = { vm.loadReleases() }) { vm.loraSource = it }
     val candidates = vm.newCandidates()
     when (vm.loraSource) {
         Source.RELEASES -> {
@@ -1124,7 +1131,6 @@ private fun LoraTab(vm: AppViewModel) {
                         )
                     }
                 }
-                TextButton(onClick = { vm.loadReleases() }, enabled = !vm.busy) { Text(stringResource(R.string.releases_refresh)) }
             }
             val hidden = vm.otherBoardCount()
             if (hidden > 0) Text(pluralStringResource(R.plurals.other_boards_hidden, hidden, hidden), style = MaterialTheme.typography.bodySmall,
@@ -1144,17 +1150,7 @@ private fun LoraTab(vm: AppViewModel) {
     } else if (vm.patch != null) {
         val p = vm.patch!!
         val est = vm.estimateMinutes() ?: 0.0
-        Card(
-            Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        ) {
-            Text(
-                stringResource(R.string.delta_preview, p.size / 1024.0, est),
-                modifier = Modifier.padding(12.dp),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-        }
+        InfoCard(stringResource(R.string.delta_preview, p.size / 1024.0, est))
     }
     if (vm.inPlace()) InPlaceWarning(detail = true)
     if (vm.nrfCopy()) CopyNote()
@@ -1228,24 +1224,26 @@ private fun LoraTab(vm: AppViewModel) {
 
 // ---- flash over Bluetooth / Wi-Fi ----
 
+/** A broken Bluetooth flash: "Try again" to the same device (a repeater in its bootloader does not answer over LoRa). */
+@Composable
+internal fun DfuRetryCard(vm: AppViewModel) {
+    val retry = vm.flashRetry
+    if (retry != null && !vm.busy) {
+        MessageCard(
+            MessageLevel.DANGER,
+            stringResource(R.string.flash_retry_title) + "\n" + stringResource(R.string.flash_retry_text, retry.device),
+            action = stringResource(R.string.flash_retry),
+        ) { vm.flashRetryNow() }
+    }
+}
+
 /**
- * A device left in Bluetooth DFU mode by a broken flash: 'Try again' to the same one, or 'Find devices in DFU'
- * (a repeater in its bootloader does not answer over LoRa, so the usual `start ota` cannot reach it).
+ * The offline flash of an image chosen beforehand (no connected device): the devices waiting in DFU mode to write it to.
+ * Everything else reaches DFU through the screen's mode switch.
  */
 @Composable
 private fun DfuRecovery(vm: AppViewModel) {
-    val retry = vm.flashRetry
-    if (retry != null && !vm.busy) {
-        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.flash_retry_title), style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer)
-                Text(stringResource(R.string.flash_retry_text, retry.device), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer)
-                Button(onClick = { vm.flashRetryNow() }) { Text(stringResource(R.string.flash_retry)) }
-            }
-        }
-    }
+    DfuRetryCard(vm)
     TextButton(onClick = { vm.scanDfu() }, enabled = !vm.busy) { Text(stringResource(R.string.dfu_scan)) }
     if (vm.dfuScanned && !vm.busy) {
         if (vm.dfuDevices.isEmpty()) {
@@ -1266,6 +1264,24 @@ private fun DfuRecovery(vm: AppViewModel) {
     }
 }
 
+/** The two ways to write a firmware, one screen: to the connected device (LoRa / Bluetooth / Wi-Fi) or to one waiting in DFU mode. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun FlashModeSwitch(vm: AppViewModel, dfuMode: Boolean) {
+    val labels = listOf(R.string.flash_mode_connected, R.string.flash_mode_dfu)
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        for ((i, res) in labels.withIndex()) {
+            val dfu = i == 1
+            SegmentedButton(
+                selected = dfu == dfuMode,
+                onClick = { if (dfu != dfuMode) { if (dfu) vm.openDfu() else vm.showConnectedFlash() } },
+                enabled = !vm.busy && (dfu || !dfuMode || vm.canShowConnectedFlash),
+                shape = SegmentedButtonDefaults.itemShape(i, labels.size),
+            ) { Text(stringResource(res), maxLines = 1) }
+        }
+    }
+}
+
 @Composable
 private fun FlashContent(vm: AppViewModel) {
     var filterQuery by rememberSaveable { mutableStateOf("") }
@@ -1278,6 +1294,7 @@ private fun FlashContent(vm: AppViewModel) {
     if (dfuTarget != null) {
         if (!vm.flashDone) DfuTargetCard(vm, dfuTarget)
     } else {
+    if (!vm.isStandaloneFlash) FlashModeSwitch(vm, dfuMode = false)
     if (toCompanion && vm.hasCompanionConnection && !vm.isStandaloneFlash) CompanionCard(vm)
     Hint(
         stringResource(if (toCompanion) R.string.flash_hint_companion_short else R.string.flash_hint_repeater_short),
@@ -1291,8 +1308,8 @@ private fun FlashContent(vm: AppViewModel) {
         return
     }
     if (vm.flashLog.isNotEmpty() && !vm.busy) FlashLogCard(vm.flashLog)
-    if (dfuTarget == null) DfuRecovery(vm)
-    SourceRow(vm.flashSource, !vm.busy) { vm.flashSource = it }
+    if (dfuTarget == null) { if (vm.isStandaloneFlash) DfuRecovery(vm) else DfuRetryCard(vm) }
+    SourceRow(vm.flashSource, !vm.busy, onRefresh = { if (vm.flashUpstream) vm.loadUpstream() else vm.loadReleases() }) { vm.flashSource = it }
     when (vm.flashSource) {
         Source.RELEASES -> {
             // ours (with mailbox and LoRa OTA) or stock MeshCore
@@ -1345,9 +1362,6 @@ private fun FlashContent(vm: AppViewModel) {
                         )
                     }
                 }
-                TextButton(onClick = { if (vm.flashUpstream) vm.loadUpstream() else vm.loadReleases() }, enabled = !vm.busy) {
-                    Text(stringResource(R.string.releases_refresh))
-                }
             }
         }
         Source.BUILD -> BuildPanel(vm)
@@ -1366,18 +1380,21 @@ private fun FlashContent(vm: AppViewModel) {
     }
 }
 
-/** Releases (and builds made before) / a new build on GitHub / a file. */
+/** Releases (and builds made before) / a new build on GitHub / a file; with the releases, ↻ reloads their list. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SourceRow(selected: Source, enabled: Boolean, onSelect: (Source) -> Unit) {
+private fun SourceRow(selected: Source, enabled: Boolean, onRefresh: (() -> Unit)? = null, onSelect: (Source) -> Unit) {
     val labels = listOf(R.string.src_releases, R.string.src_build, R.string.src_file)
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        for ((i, src) in Source.entries.withIndex()) {
-            SegmentedButton(selected = selected == src, onClick = { onSelect(src) }, enabled = enabled,
-                shape = SegmentedButtonDefaults.itemShape(i, Source.entries.size)) {
-                Text(stringResource(labels[i]), maxLines = 1)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+            for ((i, src) in Source.entries.withIndex()) {
+                SegmentedButton(selected = selected == src, onClick = { onSelect(src) }, enabled = enabled,
+                    shape = SegmentedButtonDefaults.itemShape(i, Source.entries.size)) {
+                    Text(stringResource(labels[i]), maxLines = 1)
+                }
             }
         }
+        if (onRefresh != null && selected == Source.RELEASES) RefreshListButton(onRefresh, enabled)
     }
 }
 
@@ -1385,19 +1402,12 @@ private fun SourceRow(selected: Source, enabled: Boolean, onSelect: (Source) -> 
 @Composable
 internal fun ReleasesErrorCard(vm: AppViewModel, upstream: Boolean = false) {
     val warn = if (upstream) null else vm.releasesWarning
-    if (warn != null) Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)) {
-        Text(stringResource(R.string.releases_manifest_failed, warn.first, warn.second), Modifier.padding(12.dp),
-            style = MaterialTheme.typography.bodyMedium)
-    }
+    if (warn != null) WarningCard(stringResource(R.string.releases_manifest_failed, warn.first, warn.second))
     val why = (if (upstream) vm.upstreamError else vm.releasesError) ?: return
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(stringResource(R.string.releases_stale, why), style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = { if (upstream) vm.loadUpstream() else vm.loadReleases() }, enabled = !vm.busy) { Text(stringResource(R.string.releases_retry)) }
-        }
-    }
+    MessageCard(
+        MessageLevel.DANGER, stringResource(R.string.releases_stale, why),
+        action = stringResource(R.string.releases_retry), actionEnabled = !vm.busy,
+    ) { if (upstream) vm.loadUpstream() else vm.loadReleases() }
 }
 
 @Composable
@@ -1925,17 +1935,7 @@ private fun InPlaceWarning(detail: Boolean) {
 
 /** Smaller: every nRF52 update ends with the same copy over the running firmware. */
 @Composable
-private fun CopyNote() {
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-        ),
-    ) {
-        Text(stringResource(R.string.copy_note), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
-    }
-}
+private fun CopyNote() = WarningCard(stringResource(R.string.copy_note))
 
 @Composable
 private fun PhaseView(vm: AppViewModel, phase: Phase) {

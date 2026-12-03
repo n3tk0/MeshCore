@@ -37,7 +37,7 @@ import io.github.n3tk0.loraota.flash.DfuDevice
 import io.github.n3tk0.loraota.flash.Role
 
 /**
- * Bluetooth DFU (⋮ menu): 1. a device waiting in DFU mode near by, 2. the firmware (the build last written
+ * Bluetooth DFU, the "Device in DFU" mode of the flash screen (also the ⋮ menu): 1. a device waiting in DFU mode near by, 2. the firmware (the build last written
  * there is picked again, newest version), 3. the 'are you sure'. A device that still runs its firmware is put there first (help below).
  */
 @Composable
@@ -45,23 +45,10 @@ internal fun DfuScreen(vm: AppViewModel) {
     LaunchedEffect(vm.dfuScanned) {
         if (!vm.dfuScanned && !vm.busy) vm.scanDfu()
     }
+    // the same screen as the flash of the connected device, in its other mode
+    FlashModeSwitch(vm, dfuMode = true)
     Text(stringResource(R.string.dfu_intro), style = MaterialTheme.typography.bodyMedium)
-
-    // the connected companion goes the usual way (its own link, bond kept, staged when it has room)
-    if (vm.hasCompanionConnection) {
-        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.dfu_companion_connected), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary)
-                    Text(vm.companionName, style = MaterialTheme.typography.titleMedium)
-                }
-                Button(onClick = { vm.openFlash(FlashTarget.COMPANION) }, enabled = !vm.busy) {
-                    Text(stringResource(R.string.flash_open))
-                }
-            }
-        }
-    }
+    DfuRetryCard(vm)
 
     Text(stringResource(R.string.dfu_devices), style = MaterialTheme.typography.titleSmall)
     if (vm.dfuScanned && !vm.busy && vm.dfuDevices.isEmpty()) {
@@ -121,7 +108,7 @@ private fun DfuHelp(startOpen: Boolean) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DfuTargetCard(vm: AppViewModel, d: DfuDevice) {
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
