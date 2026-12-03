@@ -526,7 +526,7 @@ class ScreenshotsTest {
     }
 
     /** The flash screen in its second mode: a device waiting in DFU mode. */
-    @Test fun dfu() { phone(2400); val vm = newVm(); vm.step = Step.DFU; app(vm) }
+    @Test fun dfu() { phone(2000); val vm = newVm(); vm.dfuScanned = true; vm.step = Step.DFU; app(vm) }
 
     @Test fun settings() { phone(3400); val vm = newVm(); vm.step = Step.SETTINGS; app(vm) }
 
