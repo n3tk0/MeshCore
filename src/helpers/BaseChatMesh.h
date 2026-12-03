@@ -184,6 +184,9 @@ public:
 
   virtual void savePrefs() { }
   virtual void enterCLIRescue() { }
+  // companion signal bars (MyMesh): out/in SNR x 4 of a one-hop trace; true = fresh reading
+  virtual bool signalReading(int8_t& out4, int8_t& in4) const { return false; }
+  virtual bool signalShown() const { return false; }
 
   void loop();
 };

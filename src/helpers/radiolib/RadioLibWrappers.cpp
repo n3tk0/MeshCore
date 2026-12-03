@@ -48,6 +48,7 @@ uint32_t RadioLibWrapper::getRngSeed() {
 }
 
 void RadioLibWrapper::setTxPower(int8_t dbm) {
+  _tx_dbm = dbm;
 #if defined(USE_LR2021)
   idle();
 #endif
@@ -82,6 +83,24 @@ void RadioLibWrapper::resetAGC() {
   // Without this, a stuck _noise_floor of -120 makes the sampling threshold
   // too low (-106) to accept normal samples (~-105), self-reinforcing the
   // stuck value even after the receiver has recovered.
+  _noise_floor = 0;
+  _num_floor_samples = 0;
+  _floor_sample_sum = 0;
+}
+
+void RadioLibWrapper::sleepRadio() {
+  // SX126x: REG_RX_GAIN (0x08AC) is not kept in a warm sleep (boosted 0x96 -> 0x94), so doResetAGC()
+  // would read "not boosted" afterwards: remember it here and put it back in wakeRadio()
+  _sleep_rx_boost = supportsRxBoostedGain() && getRxBoostedGainMode();
+  _radio->sleep();      // SX126x/SX127x/LR11x0: keeps the configuration
+  state = STATE_IDLE;
+}
+
+void RadioLibWrapper::wakeRadio() {
+  _radio->standby();
+  if (_sleep_rx_boost) setRxBoostedGainMode(true);
+  doResetAGC();         // SX126x: recalibrates (keeps the RX gain just put back)
+  state = STATE_IDLE;   // the next recvRaw() starts receiving
   _noise_floor = 0;
   _num_floor_samples = 0;
   _floor_sample_sum = 0;
@@ -167,6 +186,7 @@ uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
 }
 
 bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
+  prepareTransmit();   // SPI work in standby, before an external PA/FEM is switched to TX
   _board->onBeforeTransmit();
   int err = _radio->startTransmit((uint8_t *) bytes, len);
   if (err == RADIOLIB_ERR_NONE) {

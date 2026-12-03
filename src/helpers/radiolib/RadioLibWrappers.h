@@ -28,6 +28,12 @@ protected:
   virtual bool isReceivingPacket() =0;
   virtual bool lastRxHadCRC() { return true; }
   virtual void doResetAGC();
+  // runs just before each transmit: chips that can lose their PA settings re-apply them here
+  virtual void prepareTransmit() { }
+  int8_t _tx_dbm = INT8_MAX;        // last setTxPower() (INT8_MAX = not set yet), re-applied before a transmit
+  uint32_t n_tx_repairs = 0;        // transmits where a PA register had lost its value
+  bool _sleep_rx_boost = false;     // RX boosted gain before sleepRadio(): a warm sleep resets that register
+  uint16_t _last_dev_errors = 0;    // last non-zero device error flags seen before a transmit
 
 public:
   RadioLibWrapper(PhysicalLayer& radio, mesh::MainBoard& board)
@@ -74,6 +80,8 @@ public:
   void triggerNoiseFloorCalibrate(int threshold) override;
   void setCADEnabled(bool enable) override { _cad_enabled = enable; }
   void resetAGC() override;
+  void sleepRadio() override;
+  void wakeRadio() override;
 
   void loop() override;
 
@@ -81,6 +89,8 @@ public:
   uint32_t getPacketsRecvErrors() const { return n_recv_errors; }
   uint32_t getPacketsSent() const { return n_sent; }
   void resetStats() { n_recv = n_sent = n_recv_errors = 0; }
+  uint32_t getTxRepairs() const { return n_tx_repairs; }
+  uint16_t getLastDeviceErrors() const { return _last_dev_errors; }
 
   virtual float getLastRSSI() const override;
   virtual float getLastSNR() const override;

@@ -242,7 +242,31 @@ public:
   void expectAck(uint32_t ack, ContactInfo* contact);
   bool isClockApprox() const { return _clock_approx; }   // time taken from an advert, not the phone
   bool isTxAllowed() const { return _tx_allowed; }
+  // the strongest repeater heard directly in the last max_age_ms (its 1-byte hash); false = none
+  bool bestNeighbour(uint8_t& hash, unsigned long max_age_ms) const;
+  // a trace to it got no answer (not a repeater, or gone): the next best is asked, until it is heard again
+  void forgetNeighbour(uint8_t hash);
   void setTxAllowed(bool on) { _tx_allowed = on; }
+
+  // ---- signal bars (every companion UI): a one-hop trace to the strongest repeater heard directly
+  // brings the SNR it heard us with (out) and the SNR we heard its answer with (in), x 4.
+  // true = a reading younger than 30 min; false = none or too old (the bars show empty)
+  bool signalReading(int8_t& out4, int8_t& in4) const override;
+  // the bars are shown: a screen is present, the setting is on and transmit is allowed
+  bool signalShown() const override;
+  // set from main.cpp with the result of display.begin(): false for headless builds and when the screen is not found
+  void setHasScreen(bool on) { _has_screen = on; }
+
+  // ---- power save (every companion UI). Activity = a button (the UI calls noteUserActivity()),
+  // a connected app, or external power. Step 1 (ui_ps1: 1/2/4 h/off) stops the signal trace;
+  // step 2 (ui_ps2: 6/12/24 h/off) is deep sleep: radio and Bluetooth off until a button.
+  void noteUserActivity() { _last_activity = millis(); _wake_requested = true; }
+  bool powerEconomy() const;           // step 1 reached
+  bool deepSleepDue() const;           // step 2 reached and not sleeping yet
+  bool inDeepSleep() const { return _deep_sleep; }
+  void setDeepSleep(bool on);          // main.cpp turns the radio and Bluetooth off/on around it
+  bool wakeRequested() const;          // in deep sleep: a button or external power since it began
+  void pollUserActivity();             // also called from main.cpp's deep sleep loop
 
 #ifdef TELEMETRY_HISTORY
   const TelemetryHistory& getHistory() const { return _history; }
@@ -356,6 +380,28 @@ private:
   void logOfflineTake();
   bool flushOfflineTakes();
   bool _tx_allowed;
+  // repeaters heard directly (their zero-hop advert, or the last hop of a flood packet), for the
+  // signal bars' trace: 1-byte hash, SNR x 4, millis heard (0 = empty slot)
+  // signal trace state (see signalReading())
+  int8_t _sig_out4, _sig_in4;
+  bool _has_screen = false;
+  bool _sig_known, _sig_waiting;
+  unsigned long _sig_at, _sig_sent_at, _sig_deadline;
+  uint32_t _sig_tag;
+  uint32_t _own_tags[4];   // tags of the last traces this node sent (UI, signal bars, app)
+  uint8_t _own_tag_i;
+  void noteOwnTrace(uint32_t tag) { _own_tags[_own_tag_i++ & 3] = tag; }
+  bool isOwnTrace(uint32_t tag) const;
+  uint8_t _sig_hash, _sig_fails;
+  void signalLoop();
+  // power save
+  unsigned long _last_activity, _seen_input;
+  bool _deep_sleep, _wake_requested;
+  struct Neighbour { uint8_t hash; int8_t snr4; unsigned long heard; };
+  #define NEIGHBOURS_MAX 8
+  Neighbour _nbr[NEIGHBOURS_MAX];
+  void noteNeighbour(uint8_t hash, int8_t snr4);
+  void logRx(mesh::Packet* packet, int len, float score) override;
 #ifdef BACK_ADVERT
   unsigned long _back_repeater_heard;   // millis a repeater next to us was last heard (advert or traffic), 0 = not yet
   unsigned long _back_advert_at;        // millis of the last "I'm back" advert, 0 = none yet
@@ -363,7 +409,6 @@ private:
   unsigned long _mail_window_until;     // millis: direct messages with no hop now come from a mailbox
   int _mail_count;
   void noteRepeaterHeard();
-  void logRx(mesh::Packet* packet, int len, float score) override;
   bool sendBackAdvert();
   void backAdvertLoop();
 #endif

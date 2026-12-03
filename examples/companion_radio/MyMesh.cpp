@@ -486,6 +486,9 @@ void MyMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32
     }
   }
 #endif
+  if (packet->getPathHashCount() == 0 && app_data_len > 0 && (app_data[0] & 0x0F) == ADV_TYPE_REPEATER) {
+    noteNeighbour(id.pub_key[0], packet->_snr);
+  }
 #ifdef BACK_ADVERT
   // a repeater next to us again after a while (or the first since start-up): we are back in its range,
   // and its mailbox learns it from our advert (zero hop) and hands over what it kept for us
@@ -505,9 +508,6 @@ void MyMesh::noteRepeaterHeard() {
   _back_repeater_heard = millis() ? millis() : 1;
 }
 
-void MyMesh::logRx(mesh::Packet* packet, int len, float score) {
-  if (packet->isRouteFlood() && packet->getPathHashCount() > 0) noteRepeaterHeard();
-}
 
 bool MyMesh::sendBackAdvert() {
   if (_back_advert_at && millis() - _back_advert_at < BACK_ADVERT_AWAY_MILLIS) return false;   // at most every 10 min
@@ -1092,6 +1092,27 @@ void MyMesh::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code,
     MESH_DEBUG_PRINTLN("onTraceRecv(), path_len is too long: %d", (uint32_t)path_len);
     return;
   }
+  // a trace to a repeater next to us (ours, the UI's or the app's): a signal reading. A longer one that
+  // comes back the way it went (the app's out + repeater + reversed path) measures the first hop too:
+  // that node heard us at the first SNR, and we heard it at the final one.
+  int hops = path_len >> path_sz, hsz = 1 << path_sz;
+  bool via_first = hops >= 3 && (hops & 1) && memcmp(path_hashes, &path_hashes[(hops - 1) * hsz], hsz) == 0;
+  // only an answer to a trace this node sent: another companion's trace to the same repeater ends
+  // with an empty path too, and every node in range hears it (its first SNR is how THEY were heard)
+  if ((hops == 1 || via_first) && isOwnTrace(tag)) {
+    _sig_out4 = (int8_t)path_snrs[0];
+    _sig_in4 = (int8_t)(packet->getSNR() * 4);
+    _sig_known = true;
+    _sig_at = millis() ? millis() : 1;
+    _sig_sent_at = _sig_at;   // a reading just came: the next own trace waits a full interval
+    _sig_fails = 0;
+    noteNeighbour(path_hashes[0], _sig_in4);   // e.g. a repeater the app logged in to, heard only direct
+  }
+  if (_sig_waiting && tag == _sig_tag) {   // our own: not for the app
+    _sig_waiting = false;
+    if (_listener) _listener->onTraceRecv(packet, tag, auth_code, flags, path_snrs, path_hashes, path_len);  // redraw the bars
+    return;
+  }
   int i = 0;
   out_frame[i++] = PUSH_CODE_TRACE_DATA;
   out_frame[i++] = 0; // reserved
@@ -1136,11 +1157,137 @@ bool MyMesh::setChannelAndSave(int idx, const ChannelDetails& ch) {
   return true;
 }
 
+void MyMesh::logRx(mesh::Packet* packet, int len, float score) {
+  if (packet->isRouteFlood() && packet->getPathHashCount() > 0) {
+    // the last hop of a flood packet is the repeater that passed it on to us
+    noteNeighbour(packet->path[(packet->getPathHashCount() - 1) * packet->getPathHashSize()], packet->_snr);
+#ifdef BACK_ADVERT
+    noteRepeaterHeard();
+#endif
+  }
+}
+
+void MyMesh::noteNeighbour(uint8_t hash, int8_t snr4) {
+  int slot = 0;
+  for (int i = 0; i < NEIGHBOURS_MAX; i++) {
+    if (_nbr[i].heard && _nbr[i].hash == hash) { slot = i; break; }
+    if (_nbr[slot].heard && (!_nbr[i].heard || millis() - _nbr[i].heard > millis() - _nbr[slot].heard)) slot = i;   // empty, else oldest
+  }
+  _nbr[slot].hash = hash;
+  _nbr[slot].snr4 = snr4;
+  _nbr[slot].heard = millis() ? millis() : 1;
+}
+
+bool MyMesh::bestNeighbour(uint8_t& hash, unsigned long max_age_ms) const {
+  int best = -1;
+  for (int i = 0; i < NEIGHBOURS_MAX; i++) {
+    if (!_nbr[i].heard || millis() - _nbr[i].heard > max_age_ms) continue;
+    if (best < 0 || _nbr[i].snr4 > _nbr[best].snr4) best = i;
+  }
+  if (best < 0) return false;
+  hash = _nbr[best].hash;
+  return true;
+}
+
+#define SIG_STALE_MILLIS     (30 * 60 * 1000UL)   // older: the bars show empty
+#define SIG_NEIGHBOUR_MILLIS (30 * 60 * 1000UL)   // a repeater heard directly in this time can be asked
+#define SIG_FIRST_MILLIS     60000UL              // the first trace, a minute after start-up
+#define SIG_RETRY_MILLIS     (2 * 60000UL)        // after a trace without an answer
+#define SIG_MIN_WAIT_MILLIS  4000UL
+static const uint8_t SIG_MINUTES[] = { 15, 5, 30, 0 };   // prefs ui_sig: 0 (default) = 15 min, 3 = off
+static const uint8_t PS1_HOURS[] = { 1, 2, 4, 0 };       // prefs ui_ps1: 0 (default) = 1 h, 3 = off
+static const uint8_t PS2_HOURS[] = { 6, 12, 24, 0 };     // prefs ui_ps2: 0 = 6 h, 3 = off (default)
+
+bool MyMesh::signalReading(int8_t& out4, int8_t& in4) const {
+  out4 = _sig_out4;
+  in4 = _sig_in4;
+  return _sig_known && millis() - _sig_at < SIG_STALE_MILLIS;
+}
+
+bool MyMesh::signalShown() const {
+#ifdef DISPLAY_CLASS   // only devices with a screen show (and measure) it
+  return _has_screen && SIG_MINUTES[_prefs.ui_sig % 4] != 0 && _tx_allowed;
+#else
+  return false;
+#endif
+}
+
+// every few minutes (ui_sig) one trace; none in power save, with transmit off, or with no repeater
+// heard directly. No answer: that repeater is forgotten and the next one is asked after 2 min; two
+// misses in a row drop the reading.
+void MyMesh::signalLoop() {
+  unsigned long every = SIG_MINUTES[_prefs.ui_sig % 4] * 60000UL;
+  if (_sig_waiting && millisHasNowPassed(_sig_deadline)) {
+    _sig_waiting = false;
+    if (++_sig_fails >= 2) _sig_known = false;
+    forgetNeighbour(_sig_hash);
+  }
+  if (_sig_waiting || !signalShown() || powerEconomy() || _deep_sleep) return;
+  unsigned long gap = _sig_sent_at == 0 ? SIG_FIRST_MILLIS : (_sig_fails == 1 ? SIG_RETRY_MILLIS : every);
+  if (millis() - _sig_sent_at < gap) return;
+  uint8_t hash;
+  if (!bestNeighbour(hash, SIG_NEIGHBOUR_MILLIS)) return;   // checked again on the next loop
+  uint32_t timeout = 0;
+  _sig_hash = hash;
+  if (!sendTrace(&hash, 1, _sig_tag, timeout)) {   // no packet free now: again in a minute, not a full interval
+    _sig_sent_at = millis() - (gap > SIG_FIRST_MILLIS ? gap - SIG_FIRST_MILLIS : 0);
+    if (_sig_sent_at == 0) _sig_sent_at = 1;
+    return;
+  }
+  _sig_sent_at = millis() ? millis() : 1;
+  _sig_deadline = futureMillis((timeout < SIG_MIN_WAIT_MILLIS ? SIG_MIN_WAIT_MILLIS : timeout) + 2000);
+  _sig_waiting = true;
+}
+
+static bool idleFor(unsigned long last, uint8_t hours) {
+  return hours != 0 && millis() - last >= hours * 3600000UL;
+}
+
+bool MyMesh::powerEconomy() const {
+  return idleFor(_last_activity, PS1_HOURS[_prefs.ui_ps1 % 4]);
+}
+
+bool MyMesh::deepSleepDue() const {
+  return !_deep_sleep && idleFor(_last_activity, PS2_HOURS[_prefs.ui_ps2 % 4]);
+}
+
+void MyMesh::setDeepSleep(bool on) {
+  _deep_sleep = on;
+  _wake_requested = false;
+  if (!on) {
+    noteUserActivity();
+    _sig_waiting = false;
+    _sig_sent_at = 0;   // a fresh reading as soon as a repeater is heard again
+  }
+}
+
+// a button (the UI's last input), a connected app or external power counts as use
+void MyMesh::pollUserActivity() {
+  unsigned long t = _listener ? _listener->lastUserInput() : 0;
+  if (t != _seen_input) { _seen_input = t; noteUserActivity(); }
+  if (!_deep_sleep && ((_serial && _serial->isConnected()) || board.isExternalPowered())) noteUserActivity();
+}
+
+bool MyMesh::wakeRequested() const {
+  return _deep_sleep && (_wake_requested || board.isExternalPowered());
+}
+
+bool MyMesh::isOwnTrace(uint32_t tag) const {
+  if (tag == 0) return false;   // empty slots
+  for (int i = 0; i < 4; i++) if (_own_tags[i] == tag) return true;
+  return false;
+}
+
+void MyMesh::forgetNeighbour(uint8_t hash) {
+  for (int i = 0; i < NEIGHBOURS_MAX; i++) if (_nbr[i].hash == hash) _nbr[i].heard = 0;
+}
+
 bool MyMesh::sendTrace(const uint8_t* hashes, uint8_t n, uint32_t& tag, uint32_t& est_timeout) {
   if (!_tx_allowed || n == 0 || n > MAX_PATH_SIZE) return false;
   getRNG()->random((uint8_t*)&tag, sizeof(tag));
   auto pkt = createTrace(tag, 0, 0);   // flags 0: 1-byte path hashes
   if (pkt == NULL) return false;
+  noteOwnTrace(tag);
   sendDirect(pkt, hashes, n);
   uint32_t t = _radio->getEstAirtimeFor(pkt->payload_len + 2);
   est_timeout = calcDirectTimeoutMillisFor(t, n);
@@ -1195,6 +1342,16 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   memset(advert_paths, 0, sizeof(advert_paths));
   memset(send_scope.key, 0, sizeof(send_scope.key));
   send_unscoped = false;
+  memset(_nbr, 0, sizeof(_nbr));
+  _sig_out4 = _sig_in4 = 0;
+  _sig_known = _sig_waiting = false;
+  _sig_at = _sig_sent_at = _sig_deadline = 0;
+  _sig_tag = 0;
+  memset(_own_tags, 0, sizeof(_own_tags));
+  _own_tag_i = 0;
+  _sig_hash = _sig_fails = 0;
+  _last_activity = _seen_input = 0;
+  _deep_sleep = _wake_requested = false;
 #ifdef BACK_ADVERT
   _back_repeater_heard = _back_advert_at = _mail_window_until = 0;
   _back_boot_advert = BACK_BOOT_DELAY_MILLIS;   // millis() is about 0 here
@@ -2196,6 +2353,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       memcpy(&auth, &cmd_frame[5], 4);
       auto pkt = createTrace(tag, auth, flags);
       if (pkt) {
+        noteOwnTrace(tag);
         sendDirect(pkt, &cmd_frame[10], path_len);
 
         uint32_t t = _radio->getEstAirtimeFor(pkt->payload_len + pkt->path_len + 2);
@@ -3023,6 +3181,9 @@ void MyMesh::checkSerialInterface() {
 
 void MyMesh::loop() {
   BaseChatMesh::loop();
+
+  pollUserActivity();
+  signalLoop();
 
   if (_cli_rescue) {
     checkCLIRescueCmd();

@@ -43,7 +43,9 @@ const uint8_t emoji_icons_5x8[EMOJI_ICON_COUNT][5] = {
   {0x08, 0x18, 0x3F, 0x18, 0x08},  // 35: EMOJI_ARROW_DOWN
   {0x08, 0x1C, 0x3E, 0x08, 0x08},  // 36: EMOJI_ARROW_LEFT
   {0x08, 0x08, 0x3E, 0x1C, 0x08},  // 37: EMOJI_ARROW_RIGHT
-  {0x08, 0x14, 0x22, 0x14, 0x08},  // 38: EMOJI_GENERIC (hollow diamond)
+  {0x08, 0x1C, 0x08, 0x1C, 0x08},  // 38: EMOJI_ARROW_LR (↔)
+  {0x00, 0x12, 0x3F, 0x12, 0x00},  // 39: EMOJI_ARROW_UD (↕)
+  {0x08, 0x14, 0x22, 0x14, 0x08},  // 40: EMOJI_GENERIC (hollow diamond)
 };
 
 namespace {
@@ -72,6 +74,8 @@ const EmojiEntry kEmojiTable[] = {
   { 0x2049, EMOJI_ICON_NONE,    "!?" },       // ⁉️
   { 0x2190, EMOJI_ARROW_LEFT,   "<-" },       // ←
   { 0x2192, EMOJI_ARROW_RIGHT,  "->" },       // →
+  { 0x2194, EMOJI_ARROW_LR,     "<->" },      // ↔
+  { 0x2195, EMOJI_ARROW_UD,     "^v" },       // ↕
 #ifndef NO_EMOJI_TABLE   // small-flash builds (STM32): punctuation/arrows above stay, emojis become the generic icon / '?'
   { 0x2600, EMOJI_SUN,          "[sun]" },    // ☀️
   { 0x2601, EMOJI_CLOUD,        "[cloud]" },  // ☁️

@@ -2228,12 +2228,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val name = fileName(uri)
         flashImage = if (name.endsWith(".uf2", ignoreCase = true)) {
             // the USB drive's file: made into the Bluetooth DFU .zip here
-            val zip = runCatching { withContext(Dispatchers.Default) { io.github.n3tk0.loraota.flash.Uf2.toDfuZip(data) } }
+            val (zip, start) = runCatching {
+                withContext(Dispatchers.Default) {
+                    io.github.n3tk0.loraota.flash.Uf2.toDfuZip(data) to io.github.n3tk0.loraota.flash.Uf2.appStart(data)
+                }
+            }
                 .getOrElse {
                     if (it is CancellationException) throw it
                     throw Exception(str(R.string.err_flash_uf2, it.message ?: ""))
                 }
-            FlashImage(name.dropLast(4) + ".zip", zip, null, uf2Start = io.github.n3tk0.loraota.flash.Uf2.appStart(data))
+            FlashImage(name.dropLast(4) + ".zip", zip, null, uf2Start = start)
         } else FlashImage(name, data, null)
     }
 
@@ -2255,9 +2259,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 boardWarning(env, companionModel)?.let { warnings.add(it) }
                 autoBackup(DeviceKind.COMPANION)?.let { warnings.add(it) }
                 working = str(R.string.working_bootloader)
-                val stock = isStockBootloader { companion.cli(it) }
+                val bl = checkBootloader { companion.cli(it) }
+                val stock = bl.stock
                 if (stock) warnings.add(str(R.string.warn_stock_bootloader))
-                checkSoftDevice(img, lastBootloaderSd, companionModel)
+                checkSoftDevice(img, bl.softDevice, companionModel)
                 flashPlan = FlashPlan(img, "$companionName (${dev.address})", dev.address, warnings, companionName,
                     stockBootloader = stock)
                 return@work
@@ -2309,14 +2314,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         // nRF52: a stock bootloader cannot take a broken write again over Bluetooth (USB only): say so first
         working = str(R.string.working_bootloader)
-        val stock = try {
-            isStockBootloader { RepeaterBackup.ask(companion, r, it) }
+        val bl = try {
+            checkBootloader { RepeaterBackup.ask(companion, r, it) }
         } finally {
             withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
         }
+        val stock = bl.stock
         if (stock) warnings.add(str(R.string.warn_stock_bootloader))
         // before `start ota`: what the bootloader says, else the board of the firmware it runs
-        checkSoftDevice(img, lastBootloaderSd, running)
+        checkSoftDevice(img, bl.softDevice, running)
         // nRF52: `start ota` over LoRa, then the repeater shows up over Bluetooth as <BOARD>_OTA
         var devices = emptyList<io.github.n3tk0.loraota.flash.DfuDevice>()
         // the repeater takes one Bluetooth connection: ours would keep the DFU client out
@@ -2339,7 +2345,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (devices.size > 1) warnings.add(str(R.string.warn_many_dfu, devices.size, d.name))
         try {
-            checkSoftDevice(img, lastBootloaderSd, running, d.name)
+            checkSoftDevice(img, bl.softDevice, running, d.name)
         } catch (e: Exception) {
             leaveDfuMode()   // nothing was written: let it start its firmware again
             throw e
@@ -2349,12 +2355,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * True when the device's bootloader is a stock Adafruit one (or another not OTAFIX-based): after a broken Bluetooth
-     * write it waits on USB only, OTAFIX and ours wait in Bluetooth DFU. `bootloader` first (our firmware), else
-     * `get bootloader.ver` (upstream); false when neither tells.
+     * What the device says of its bootloader. [stock]: a stock Adafruit one (or another not OTAFIX-based), which after
+     * a broken Bluetooth write waits on USB only (OTAFIX and ours wait in Bluetooth DFU). [softDevice]: "S140 7.3.0",
+     * null when it did not say.
      */
-    private suspend fun isStockBootloader(ask: suspend (String) -> String?): Boolean {
-        lastBootloaderSd = null
+    private class BootloaderCheck(val stock: Boolean, val softDevice: String?)
+
+    /** `bootloader` first (our firmware), else `get bootloader.ver` (upstream); not stock when neither tells. */
+    private suspend fun checkBootloader(ask: suspend (String) -> String?): BootloaderCheck {
         suspend fun line(cmd: String): String? = try {
             ask(cmd)
         } catch (e: CancellationException) {
@@ -2363,16 +2371,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             null
         }
         line(BootloaderInfo.COMMAND)?.let { BootloaderInfo.parse(it) }?.let {
-            lastBootloaderSd = it.softDevice
-            return it.kind == BootloaderInfo.Kind.ADAFRUIT || it.kind == BootloaderInfo.Kind.OTHER
+            return BootloaderCheck(it.kind == BootloaderInfo.Kind.ADAFRUIT || it.kind == BootloaderInfo.Kind.OTHER, it.softDevice)
         }
-        val ver = line("get bootloader.ver")?.trim()?.removePrefix(">")?.trim() ?: return false
-        if (ver.isEmpty() || ver.equals("unknown", true) || ver.contains("unknown", true) || ver.startsWith("Err", true)) return false
-        return !ver.contains("OTAFIX", ignoreCase = true)
+        val ver = line("get bootloader.ver")?.trim()?.removePrefix(">")?.trim() ?: return BootloaderCheck(false, null)
+        if (ver.isEmpty() || ver.equals("unknown", true) || ver.contains("unknown", true) || ver.startsWith("Err", true)) {
+            return BootloaderCheck(false, null)
+        }
+        return BootloaderCheck(!ver.contains("OTAFIX", ignoreCase = true), null)
     }
-
-    /** The SoftDevice the last `bootloader` answer named ("S140 7.3.0"), null when it did not say. */
-    private var lastBootloaderSd: String? = null
 
     /**
      * Stops before anything is written when the image needs the other SoftDevice: the bootloader would erase

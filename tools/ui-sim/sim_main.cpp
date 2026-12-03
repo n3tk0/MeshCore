@@ -485,6 +485,30 @@ static void scenario(uint8_t lang) {
   back();
   press();               // contacts: press = write
   press();               // Write...
+#ifdef SIM_FOUR
+  sim_rotary.setMode(RotaryInputMode::FiveWay);   // four ways: the keys below are what the 5-way or a joystick sends
+  // four ways (joystick): the double strip; the keys are sent to the screen as the joystick would
+  auto key = [&](char k, int n = 1) { for (int i = 0; i < n; i++) { ui_task->current()->handleInput(k); ui->refresh(); run(50); } };
+  shot("kb2_open", bg ? "Двойна лента: получателят за 2 s" : "Double strip: the recipient for 2 s");
+  run(2200);
+  shot("kb2_start", bg ? "Двойна лента: лента А (а-п, ⇧, интервал) и лента Б (р-я, . , ? !, 123, EN, изпрати)" : "Double strip: A (a-m, shift, space) and B (n-z, . , ? ! ' -, 123, language, send)");
+  key(KEY_RIGHT, bg ? 7 : 6);
+  shot("kb2_right", bg ? "Надясно по лентата: двата реда се местят заедно" : "Right along the strip: both rows scroll together");
+  key(KEY_DOWN);
+  shot("kb2_down", bg ? "Долу: клавишът под избрания (по позиция)" : "Down: the key below the selected one (by position)");
+  key(KEY_UP);
+  key(KEY_ENTER);
+  shot("kb2_typed", bg ? "Буква, предложената дума е подчертана" : "A letter; the suggested word is underlined");
+  key(KEY_UP);
+  shot("kb2_suggest", bg ? "Горе от лента А: курсорът на предложената дума" : "Up from strip A: the cursor on the suggested word");
+  key(KEY_ENTER);
+  shot("kb2_accepted", bg ? "Натискане: думата е приета" : "Press: the word is taken");
+  key(KEY_DOWN); key(KEY_LEFT, 2);
+  shot("kb2_lang", bg ? "Лента Б: края е 123, EN, изпрати (кръг)" : "Strip B: its end is 123, language, send (a ring)");
+  key(KEY_ENTER);
+  shot("kb2_other_lang", bg ? "Езикът сменен: латиница, половината на лента А" : "Language switched: Latin, half on strip A");
+  return;
+#endif
   shot("keyboard", bg ? "Клавиатура" : "Keyboard");
   turn(7); press();      // "з" / "h"
   shot("keyboard_suggest", bg ? "Предложена дума: курсорът е на нея, натискане я приема" : "Suggested word: the cursor is on it, a press takes it");
@@ -498,6 +522,9 @@ static void scenario(uint8_t lang) {
   shot("compose_menu", bg ? "Задържане: меню на клавиатурата" : "Hold: keyboard menu");
   back();
   holdBack();
+  the_mesh.sig_known = true; the_mesh.sig_out4 = 34; the_mesh.sig_in4 = 22; run(1100);
+  turn(2); shot("card_radio_signal", bg ? "Карта радио: ↑/↓ SNR от trace-а до съседен repeater" : "Radio card: up/down SNR from the trace to a nearby repeater"); turn(-2);
+  shot("standby_signal", bg ? "Статус бар: ↑ как ни чува repeater-ът, ↓ как го чуваме (от trace)" : "Status bar: up = how the repeater hears us, down = how we hear it (from a trace)");
 
   // menus
   press();
@@ -605,11 +632,19 @@ static void scenario(uint8_t lang) {
       back(); turn(1); press();
       shot("hardware", bg ? "Показания: батерия, ADC, USB, рестарт, шум" : "Readings: battery, ADC, USB, reset, noise");
       back();
-      sim_rotary.setMode(RotaryInputMode::Buttons);   // two buttons on the encoder pins instead
+      sim_rotary.setMode(RotaryInputMode::FiveWay);   // the 5-way on the encoder pins instead
       ui->refresh(); run(50);
-      shot("hardware_buttons", bg ? "Хардуер с два бутона: без „Стъпки“" : "Hardware with two buttons: no steps row");
-      turn(-1); press();
-      shot("display_test_buttons", bg ? "Тест на екрана с бутони: Натисни" : "Screen test with buttons: Press");
+      turn(-9);
+      shot("hardware_5way", bg ? "Хардуер с 5 посоки: без „Стъпки“, с настройки за осите" : "Hardware with the 5-way: no steps row, axis settings first");
+      press();
+      shot("edit_flip_ud", bg ? "Обърни ↕: включено или изключено" : "Flip ↕: on or off");
+      back();
+      turn(5); press();
+      sim_rotary.dirs = DIR_UP | DIR_RIGHT; run(300);
+      shot("input_test_5way", bg ? "Тест вход с 5 посоки: държани посоки" : "Input test with the 5-way: directions held");
+      sim_rotary.dirs = 0;
+      back(); turn(1); press();
+      shot("display_test_5way", bg ? "Тест на екрана с 5 посоки: Натисни" : "Screen test with the 5-way: Press");
       back();
       sim_rotary.setMode(RotaryInputMode::Encoder);
     }

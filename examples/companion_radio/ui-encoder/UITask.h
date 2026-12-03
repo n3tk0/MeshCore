@@ -260,6 +260,7 @@ public:
                    const uint8_t *path_snrs, const uint8_t *path_hashes, uint8_t path_len) override;
   void onControlDataRecv(const mesh::Packet* pkt) override;
   void onMailboxDelivered(int count) override;
+  void onDeepSleep(bool sleeping) override;
   bool isQuietNow() const;   // quiet hours, by the local clock (off without a clock)
 
   void shutdown(bool restart = false);

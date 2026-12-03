@@ -41,6 +41,11 @@ class UITask : public AbstractUITask {
   bool _displayWasOn = false;  // Track display state before button press
   unsigned long ui_started_at;
 
+#ifdef COMPANION_ORIG_POWER_SCREEN
+  int8_t _power_item = -1;          // Signal / Economy / Deep sleep screen (CompanionPowerPages.h): -1 = not shown
+  unsigned long _power_until = 0;   // leaves by itself when nothing is pressed for a while
+#endif
+
   // Button handlers
 #ifdef PIN_USER_BTN
   Button* _userButton = nullptr;
@@ -78,6 +83,7 @@ public:
   void onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_details, const char* text) override;
   void onQueueSizeChanged(int offline_queue_size) override;
   void onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path_len, const uint8_t* path) override;
+  void onDeepSleep(bool sleeping) override;
 
   // from AbstractUITask
   void notify(UIEventType t = UIEventType::none) override;
