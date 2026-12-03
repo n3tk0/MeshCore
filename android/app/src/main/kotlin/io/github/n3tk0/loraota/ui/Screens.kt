@@ -214,7 +214,7 @@ fun AppScreen(
                     if (vm.step == Step.REPEATER) IconButton(onClick = { vm.refreshRepeaters() }, enabled = !vm.busy) {
                         Icon(Icons.Default.Refresh, stringResource(R.string.refresh))
                     }
-                                    if (vm.step == Step.DFU) IconButton(onClick = { vm.scanDfu() }, enabled = !vm.busy) {
+                    if (vm.step == Step.DFU) IconButton(onClick = { vm.scanDfu() }, enabled = !vm.busy) {
                         Icon(Icons.Default.Refresh, stringResource(R.string.dfu_scan))
                     }
                     if (vm.step == Step.OFFLINE) IconButton(onClick = { vm.loadOfflineData() }, enabled = !vm.busy && !vm.offlineLoading) {
