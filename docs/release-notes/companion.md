@@ -21,6 +21,8 @@
 | **RP2040** | `.uf2` (или `.bin`) | презаписване |
 | **STM32** | `.bin` / `.hex` | презаписване |
 
+**Station G2 / Station G3 (companion):** ползват 16 MB таблица на дяловете (`default_16MB.csv`, програмата вече не се побира в 1,3 MB). Първия път: пълен flash с `...-merged.bin` на 0x0; файловата система започва празна, затова първо архивирайте контактите и ключа (приложението: Backup). След това обновяванията са както обикновено.
+
 `_ble` е за телефон през Bluetooth, `_usb` за кабел/компютър. В `SHA256SUMS` са контролните суми на всички файлове (`sha256sum -c SHA256SUMS`).
 
 ### Как да намерите вашата платка
@@ -39,6 +41,8 @@
 | **ESP32** | `...-merged.bin` at address **0x0** (e.g. with the MeshCore Flasher) | the `.bin` (app image) |
 | **RP2040** | the `.uf2` (or the `.bin`) | flash again |
 | **STM32** | the `.bin` / `.hex` | flash again |
+
+**Station G2 / Station G3 (companion):** these use a 16 MB partition table (`default_16MB.csv`, the program no longer fits the 1.3 MB slot). The first time: full flash of the `...-merged.bin` at 0x0; the filesystem starts empty, so back up contacts and the key first (app: Backup). Later updates work as usual.
 
 `_ble` is for a phone over Bluetooth, `_usb` for a cable / computer. `SHA256SUMS` has the checksums of every file (`sha256sum -c SHA256SUMS`).
 
