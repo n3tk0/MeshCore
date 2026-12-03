@@ -188,7 +188,7 @@
     <string name="ready_ota_on">OTA is on</string>
     <string name="ready_direct">Next to you, no hop</string>
     <string name="ready_companion">The companion can switch to the side channel</string>
-    <string name="ready_running">The running firmware is known</string>
+    <string name="ready_running">Base .bin for delta found</string>
     <string name="ready_new">New firmware chosen</string>
     <string name="pick_running_short">Choose file</string>
     <string name="flash_hint_repeater_short">Whole firmware over Bluetooth (nRF52) or Wi-Fi (ESP32).</string>
