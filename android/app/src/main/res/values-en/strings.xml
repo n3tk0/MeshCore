@@ -712,7 +712,6 @@
     <string name="filter_stats_air_dry">Airtime it would have saved: %1$s</string>
     <string name="set_filter">Filter: %1$s</string>
     <string name="cli_title_companion">CLI · %1$s</string>
-    <string name="cli_quick_commands">Quick commands</string>
     <string name="cli_input_hint">Command (e.g. ver, get name, set tx 20)</string>
     <string name="cli_send">Send</string>
     <string name="cli_hist_prev">Previous command</string>

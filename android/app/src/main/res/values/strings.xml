@@ -712,7 +712,6 @@
     <string name="filter_stats_air_dry">Би спестил ефирно време: %1$s</string>
     <string name="set_filter">Филтър: %1$s</string>
     <string name="cli_title_companion">CLI · %1$s</string>
-    <string name="cli_quick_commands">Бързи команди</string>
     <string name="cli_input_hint">Команда (напр. ver, get name, set tx 20)</string>
     <string name="cli_send">Изпрати</string>
     <string name="cli_hist_prev">Предишна команда</string>
