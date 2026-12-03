@@ -924,7 +924,7 @@
     <string name="ping_title">Link range test (Ping x5)</string>
     <string name="ping_start">Run Ping x5</string>
     <string name="ping_summary">Success: %1$d/%2$d (%3$d%%) · Min/Avg/Max: %4$s</string>
-    <string name="offline_tab_audit">Audit &amp; Mesh</string>
+    <string name="offline_tab_audit">Audit</string>
     <string name="audit_section_readiness">Offline LoRa OTA readiness (%1$d)</string>
     <string name="audit_readiness_none">No repeater backups with firmware version saved yet.</string>
     <string name="audit_status_ready">Ready for OTA (%1$s → %2$s)</string>

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -37,7 +38,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -131,18 +134,20 @@ fun OfflineScreen(vm: AppViewModel) {
         R.string.offline_tab_firmware to vm.offlineFirmwares.size,
         R.string.offline_tab_audit to auditFindings.size,
     )
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+    // four tabs on one line each, scrolling when the words do not fit; the count is a small badge
+    ScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp) {
         for ((i, pair) in tabs.withIndex()) {
             val (labelRes, count) = pair
-            SegmentedButton(
+            Tab(
                 selected = tab == i,
                 onClick = { tab = i },
-                shape = SegmentedButtonDefaults.itemShape(i, tabs.size),
-                icon = {},   // no check mark: four labels need the whole width
-            ) {
-                Text("${stringResource(labelRes)} ($count)", maxLines = 2, style = MaterialTheme.typography.labelSmall,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            }
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(labelRes), maxLines = 1, softWrap = false)
+                        if (count > 0) Badge { Text(count.toString()) }
+                    }
+                },
+            )
         }
     }
 

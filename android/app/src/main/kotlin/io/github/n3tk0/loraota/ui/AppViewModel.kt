@@ -136,6 +136,8 @@ data class SweepEntry(
     val detail: String = "",
     val batteryText: String = "",
     val warnings: List<HealthWarning> = emptyList(),
+    /** the battery percent (the repeater's own, else from the volts by the chemistry), for the colour of the chip */
+    val batteryPercent: Int? = null,
 )
 
 /** What the flash screen writes: the repeater the app is logged in to, or the companion itself. */
@@ -4614,7 +4616,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             val baseDetail = if (st == SweepStatus.OK) str(R.string.health_ok)
                             else parsed.problems.joinToString(", ").ifEmpty { str(R.string.sweep_check_warnings) }
                             val detail = if (syncedClock) "$baseDetail · ${str(R.string.sweep_clock_synced)}" else baseDetail
-                            SweepEntry(existing.key, c.name, st, detail, batt, warns)
+                            val pct = parsed.batteryPercent
+                                ?: parsed.batteryMv?.let { StatusFormat.percent(it / 1000.0, batteryChem) }
+                            SweepEntry(existing.key, c.name, st, detail, batt, warns, pct)
                         }
                     }
                 } catch (e: CancellationException) {

@@ -924,7 +924,7 @@
     <string name="ping_title">Тест на обхвата (Ping x5)</string>
     <string name="ping_start">Пусни Ping x5</string>
     <string name="ping_summary">Успеваемост: %1$d/%2$d (%3$d%%) · Мин/Среден/Макс: %4$s</string>
-    <string name="offline_tab_audit">Одит &amp; Мрежа</string>
+    <string name="offline_tab_audit">Одит</string>
     <string name="audit_section_readiness">Офлайн LoRa OTA готовност (%1$d)</string>
     <string name="audit_readiness_none">Няма запазени backup-и на рипитъри с версия на firmware.</string>
     <string name="audit_status_ready">Готов за OTA (%1$s → %2$s)</string>

@@ -408,3 +408,18 @@ internal fun ModalTopBar(title: String, onClose: () -> Unit, closeEnabled: Boole
         windowInsets = WindowInsets(0, 0, 0, 0),   // the page already keeps clear of the status bar
     )
 }
+
+/** A repeater that cannot be picked because no password is saved: muted, but readable (at least 3:1), with a lock instead of a ghost checkbox. */
+@Composable
+internal fun NoPasswordRow(name: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Lock, null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(name, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.q_login_once), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
