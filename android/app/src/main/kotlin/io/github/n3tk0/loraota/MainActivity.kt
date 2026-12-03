@@ -114,6 +114,8 @@ val LightColors = lightColorScheme(
     primaryContainer = Color(0xFFB8F0B9), onPrimaryContainer = Color(0xFF002106),
     secondary = Color(0xFF52634F), secondaryContainer = Color(0xFFD5E8CF), onSecondaryContainer = Color(0xFF101F10),
     tertiary = Color(0xFF38656A), tertiaryContainer = Color(0xFFBCEBF0), onTertiaryContainer = Color(0xFF002023),
+    // neutral grey-green for information cards (the default is a purple-grey)
+    surfaceVariant = Color(0xFFDDE5DA), onSurfaceVariant = Color(0xFF414941),
 )
 
 val DarkColors = darkColorScheme(
@@ -121,4 +123,11 @@ val DarkColors = darkColorScheme(
     primaryContainer = Color(0xFF1B5E20), onPrimaryContainer = Color(0xFFA6F2A7),
     secondary = Color(0xFFB9CCB4), secondaryContainer = Color(0xFF3B4B39), onSecondaryContainer = Color(0xFFD5E8CF),
     tertiary = Color(0xFFA0CFD4), tertiaryContainer = Color(0xFF1F4D52), onTertiaryContainer = Color(0xFFBCEBF0),
+    surfaceVariant = Color(0xFF414941), onSurfaceVariant = Color(0xFFC1C9BF),
 )
+
+/** The warning level of the messages (see [MessageCard]): amber, which the Material scheme has no role for. */
+class AmberColors(val container: Color, val onContainer: Color, val accent: Color)
+
+val LightAmber = AmberColors(container = Color(0xFFFFE9B8), onContainer = Color(0xFF3D2A00), accent = Color(0xFF9A5B00))
+val DarkAmber = AmberColors(container = Color(0xFF4A3500), onContainer = Color(0xFFFFE0A3), accent = Color(0xFFFFB74D))

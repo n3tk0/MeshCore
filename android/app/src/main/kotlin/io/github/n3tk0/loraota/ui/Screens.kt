@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -95,7 +97,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -119,6 +124,8 @@ import io.github.n3tk0.loraota.ota.SelfTest
 import io.github.n3tk0.loraota.ota.hex
 import io.github.n3tk0.loraota.tools.FleetFilter
 import io.github.n3tk0.loraota.tools.FleetFilterLogic
+import io.github.n3tk0.loraota.tools.KnownHealth
+import io.github.n3tk0.loraota.tools.KnownRepeaters
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -153,6 +160,7 @@ fun AppScreen(
     Scaffold(
         modifier = Modifier.imePadding(),
         topBar = {
+            Column {
             TopAppBar(
                 title = {
                     val titleText = when (vm.step) {
@@ -170,18 +178,7 @@ fun AppScreen(
                         Step.OFFLINE -> stringResource(R.string.offline_title)
                         Step.DFU -> stringResource(R.string.dfu_title)
                     }
-                    if (showRepeaterNav && vm.repeaterTab != RepeaterTab.OVERVIEW) {
-                        // the link next to the name instead of a row of its own; the name gives way first, then the numbers
-                        BoxWithConstraints {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(titleText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                Spacer(Modifier.width(8.dp))
-                                LinkTitleIndicator(vm, showNumbers = this@BoxWithConstraints.maxWidth >= 220.dp)
-                            }
-                        }
-                    } else {
-                        Text(titleText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    Text(titleText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
                 navigationIcon = {
                     if (vm.step != Step.COMPANION) IconButton(onClick = { back() }) {
@@ -211,6 +208,13 @@ fun AppScreen(
                     }
                 },
             )
+            // the link under the name, so the name keeps the whole bar; the overview has its own link card
+            if (showRepeaterNav && vm.repeaterTab != RepeaterTab.OVERVIEW) {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                    LinkTitleIndicator(vm, Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+                }
+            }
+            }
         },
         bottomBar = {
             Column {
@@ -507,7 +511,7 @@ private fun CompanionStep(vm: AppViewModel) {
     if (lastAddr != null && !lastName.isNullOrEmpty() && vm.devices.none { it.address == lastAddr }) {
         Card(
             modifier = Modifier.fillMaxWidth().clickable(enabled = !vm.busy) { vm.connectByAddress(lastAddr) },
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
         ) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -523,12 +527,13 @@ private fun CompanionStep(vm: AppViewModel) {
         }
     }
     KnownRepeatersSection(vm)
-    Button(onClick = { vm.scan() }, enabled = !vm.scanning && !vm.busy) {
+    // the filled button is the last companion's "Connect"; looking for another one is a quieter outlined button
+    OutlinedButton(onClick = { vm.scan() }, enabled = !vm.scanning && !vm.busy) {
         Text(stringResource(if (vm.scanning) R.string.scanning else R.string.scan))
     }
     // in the order found while scanning (cards do not jump under the finger), by signal once it ends
     val shownDevices = if (vm.scanning) vm.devices.toList() else vm.devices.sortedByDescending { vm.deviceRssi[it.address] ?: -120 }
-    if (!vm.scanning && !vm.busy && shownDevices.isEmpty()) {
+    if (vm.scanFinished && !vm.scanning && !vm.busy && shownDevices.isEmpty()) {
         Text(
             stringResource(R.string.no_companions_found),
             style = MaterialTheme.typography.bodyMedium,
@@ -577,16 +582,19 @@ private fun CompanionStep(vm: AppViewModel) {
 private fun RepeaterStep(vm: AppViewModel) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(FleetFilter.ALL) }
+    var companionOpen by rememberSaveable { mutableStateOf(false) }   // folded: the list is what this screen is for
+    // the rows show what the phone knows of each repeater (firmware, battery) next to what the connection says
+    LaunchedEffect(Unit) { vm.loadKnownRepeaters() }
 
-    CompanionCard(vm)
+    CompanionCollapsible(vm, companionOpen) { companionOpen = !companionOpen }
     // a queue cut short: it goes on from where it was
     val q = vm.queue
     if (q != null && !q.finished) {
         Card(
             Modifier.fillMaxWidth().clickable(enabled = !vm.busy) { vm.openQueue() },
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ),
         ) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
@@ -604,13 +612,14 @@ private fun RepeaterStep(vm: AppViewModel) {
             }
         }
     }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { vm.openNearby() }, enabled = !vm.busy) { Text(stringResource(R.string.nearby_open)) }
+    // the actions on the whole fleet: one row of chips that scrolls sideways
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AssistChip(onClick = { vm.openNearby() }, enabled = !vm.busy, label = { Text(stringResource(R.string.nearby_open)) })
         if (vm.companionCanOta) {
-            OutlinedButton(onClick = { vm.openQueue() }, enabled = !vm.busy) { Text(stringResource(R.string.q_open)) }
+            AssistChip(onClick = { vm.openQueue() }, enabled = !vm.busy, label = { Text(stringResource(R.string.q_open_short)) })
         }
         if (vm.repeaters.isNotEmpty()) {
-            OutlinedButton(onClick = { vm.openSweep() }, enabled = !vm.busy) { Text(stringResource(R.string.sweep_open)) }
+            AssistChip(onClick = { vm.openSweep() }, enabled = !vm.busy, label = { Text(stringResource(R.string.sweep_open)) })
         }
     }
     if (vm.repeaters.size > 4 || query.isNotEmpty()) {
@@ -631,7 +640,7 @@ private fun RepeaterStep(vm: AppViewModel) {
             FleetFilter.ISSUES to R.string.filter_issues,
             FleetFilter.PINNED to R.string.filter_pinned,
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((f, labelRes) in filters) {
                 FilterChip(
                     selected = filter == f,
@@ -695,89 +704,55 @@ private fun RepeaterStep(vm: AppViewModel) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** The row of one live contact: the connection's route plus what the phone knows (the last health check, the backups). */
 @Composable
-private fun RepeaterRow(vm: AppViewModel, c: Contact, onClick: () -> Unit, onEditPassword: () -> Unit) {
-    val hasPw = vm.hasSavedPassword(c)
-    val pinned = vm.isPinned(c)
-    val healthRec = vm.fleetHealth[hex(c.publicKey)]
-    val parsedHealth = remember(healthRec?.line) { healthRec?.let { SelfTest.parse(it.line) } }
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(enabled = !vm.busy, onClick = onClick),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(c.name, style = MaterialTheme.typography.titleMedium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    RouteBadge(c.hops)
-                    if (vm.isUpdatePaused(c)) PausedBadge()
-                    vm.mailboxSummaries[hex(c.publicKey)]?.let { MailboxBadge(it, vm.badgeSelfKey) }
-                    if (healthRec != null && parsedHealth != null) {
-                        val problems = HealthCheck.problems(HealthCheck.warnings(parsedHealth, null))
-                        val dotColor = when {
-                            problems.any { it.severity == HealthSeverity.DANGER } -> MaterialTheme.colorScheme.error
-                            problems.any { it.severity == HealthSeverity.WARN } || !parsedHealth.ok ->
-                                if (dark) Color(0xFFFFB74D) else Color(0xFF9A5B00)
-                            else -> MaterialTheme.colorScheme.primary
-                        }
-                        val ageMs = (System.currentTimeMillis() - healthRec.time).coerceAtLeast(0L)
-                        val ageText = formatRelativeAge(ageMs)
-                        val battText = parsedHealth.batteryPercent?.let { "$it%" }
-                            ?: parsedHealth.batteryMv?.let { String.format(Locale.ROOT, "%.2fV", it / 1000.0) }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
-                            Text(
-                                listOfNotNull(battText, ageText).joinToString(" · "),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    } else if (hasPw) {
-                        Text(
-                            stringResource(R.string.tap_to_login),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            if (hasPw) {
-                IconButton(onClick = onEditPassword, enabled = !vm.busy) {
-                    Icon(Icons.Default.Lock, stringResource(R.string.change_password), modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            IconButton(onClick = { vm.togglePin(c) }, enabled = !vm.busy) {
-                Icon(
-                    Icons.Default.Star,
-                    stringResource(if (pinned) R.string.unpin_repeater else R.string.pin_repeater),
-                    modifier = Modifier.size(20.dp),
-                    tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                )
-            }
-        }
+private fun liveRowInfo(vm: AppViewModel, c: Contact): RepeaterRowInfo {
+    val key = hex(c.publicKey)
+    val rec = vm.fleetHealth[key]
+    val parsed = remember(rec?.line) { rec?.let { SelfTest.parse(it.line) } }
+    val known = vm.knownRepeaters.firstOrNull { it.key == key }
+    val percent = parsed?.batteryPercent ?: known?.batteryPercent
+    val volts = parsed?.batteryMv?.let { it / 1000.0 } ?: known?.batteryV
+    val battery = when {
+        volts != null -> String.format(Locale.ROOT, "%.2f V", volts) + (percent?.let { " · $it%" } ?: "")
+        percent != null -> "$percent%"
+        else -> null
     }
+    return RepeaterRowInfo(
+        name = c.name,
+        health = if (rec != null) KnownRepeaters.healthOf(rec.line) else known?.health?.takeIf { it != KnownHealth.UNKNOWN },
+        batteryText = battery,
+        batteryPercent = percent,
+        firmware = known?.firmware ?: "",
+        hops = c.hops,
+        showRoute = true,
+    )
 }
 
 @Composable
-private fun formatRelativeAge(ageMs: Long): String {
-    val mins = (ageMs / 60_000L).toInt()
-    val hours = (ageMs / 3_600_000L).toInt()
-    val days = (ageMs / 86_400_000L).toInt()
-    return when {
-        mins < 1 -> stringResource(R.string.ago_just_now)
-        mins < 60 -> stringResource(R.string.ago_mins, mins)
-        hours < 24 -> stringResource(R.string.ago_hours, hours)
-        else -> stringResource(R.string.ago_days, days)
-    }
+private fun RepeaterRow(vm: AppViewModel, c: Contact, onClick: () -> Unit, onEditPassword: () -> Unit) {
+    val hasPw = vm.hasSavedPassword(c)
+    val rec = vm.fleetHealth[hex(c.publicKey)]
+    RepeaterRowCard(
+        info = liveRowInfo(vm, c),
+        enabled = !vm.busy,
+        onClick = onClick,
+        pinned = vm.isPinned(c),
+        onTogglePin = { vm.togglePin(c) },
+        badges = {
+            if (vm.isUpdatePaused(c)) PausedBadge()
+            vm.mailboxSummaries[hex(c.publicKey)]?.let { MailboxBadge(it, vm.badgeSelfKey) }
+        },
+        extra = {
+            if (rec != null) {
+                Text(checkedText(rec.time), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (hasPw) {
+                Text(stringResource(R.string.tap_to_login), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        trailing = { if (hasPw) PasswordIcon(onEditPassword, !vm.busy) },
+    )
 }
 
 /** An update this repeater keeps (cut short earlier): from the app's own record, no radio traffic. */
@@ -793,32 +768,6 @@ private fun PausedBadge() {
     }
 }
 
-@Composable
-private fun RouteBadge(hops: Int?) {
-    val (bg, fg) = when (hops) {
-        0 -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
-        null -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
-        else -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-    }
-    Surface(color = bg, shape = MaterialTheme.shapes.small) {
-        Text(
-            when (hops) {
-                null -> stringResource(R.string.route_unknown)
-                0 -> stringResource(R.string.route_direct)
-                else -> pluralStringResource(R.plurals.route_hops, hops, hops)
-            },
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = fg,
-        )
-    }
-}
-
-@Composable
-private fun RouteText(hops: Int?) {
-    RouteBadge(hops)
-}
-
 /** Name, route, password and Login together: the result shows here too, not under the list. */
 @Composable
 internal fun LoginSheet(vm: AppViewModel, c: Contact) {
@@ -826,7 +775,7 @@ internal fun LoginSheet(vm: AppViewModel, c: Contact) {
     var showPassword by remember { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(c.name, style = MaterialTheme.typography.titleLarge)
-        RouteText(c.hops)
+        RouteBadge(c.hops)
         OutlinedTextField(
             value = password, onValueChange = { password = it },
             label = { Text(stringResource(R.string.admin_password)) },
@@ -851,27 +800,43 @@ internal fun LoginSheet(vm: AppViewModel, c: Contact) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** The connected companion: folded to its name, its actions (a row of four) when opened. */
 @Composable
-private fun CompanionCard(vm: AppViewModel, withFlashButton: Boolean = true) {
-    if (!withFlashButton && vm.companionModel.isEmpty()) return
+private fun CompanionCollapsible(vm: AppViewModel, expanded: Boolean, onToggle: () -> Unit) {
+    CollapsibleCard(title = vm.companionName.ifEmpty { stringResource(R.string.companion) }, expanded = expanded, onToggle = onToggle) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (vm.companionModel.isNotEmpty()) {
+                Text("${vm.companionModel} · ${vm.companionVersion}", style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 8.dp))
+            }
+            if (!vm.companionOta) {
+                Text(stringResource(if (vm.companionStockSide) R.string.companion_stock_side else R.string.companion_stock),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp))
+            }
+            IconActionRow(
+                listOf(
+                    IconAction(AppIcons.SystemUpdate, stringResource(R.string.companion_flash_short), { vm.openFlash(FlashTarget.COMPANION) }, !vm.busy),
+                    IconAction(AppIcons.Backup, stringResource(R.string.companion_backup_short), { vm.openBackup(DeviceKind.COMPANION) }, !vm.busy),
+                    IconAction(Icons.Default.Favorite, stringResource(R.string.health_open), { vm.openHealth(DeviceKind.COMPANION) }, !vm.busy),
+                    IconAction(AppIcons.Terminal, stringResource(R.string.tools_cli), { vm.openCompanionCli() }, !vm.busy),
+                ),
+            )
+        }
+    }
+}
+
+/** What the companion runs now (the flash screen of the companion shows it above the hint). */
+@Composable
+private fun CompanionCard(vm: AppViewModel) {
+    if (vm.companionModel.isEmpty()) return
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(if (withFlashButton) R.string.companion else R.string.running_now),
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            if (vm.companionModel.isNotEmpty()) Text("${vm.companionModel} · ${vm.companionVersion}", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.running_now), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Text("${vm.companionModel} · ${vm.companionVersion}", style = MaterialTheme.typography.titleMedium)
             if (!vm.companionOta) {
                 Text(stringResource(if (vm.companionStockSide) R.string.companion_stock_side else R.string.companion_stock), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (withFlashButton) FlowRow(
-                modifier = Modifier.padding(top = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                TextButton(onClick = { vm.openFlash(FlashTarget.COMPANION) }, enabled = !vm.busy) { Text(stringResource(R.string.flash_open)) }
-                TextButton(onClick = { vm.openBackup(DeviceKind.COMPANION) }, enabled = !vm.busy) { Text(stringResource(R.string.backup_open)) }
-                TextButton(onClick = { vm.openHealth(DeviceKind.COMPANION) }, enabled = !vm.busy) { Text(stringResource(R.string.health_open)) }
-                TextButton(onClick = { vm.openCompanionCli() }, enabled = !vm.busy) { Text(stringResource(R.string.tools_cli)) }
             }
         }
     }
@@ -941,7 +906,6 @@ private fun RepeaterHome(vm: AppViewModel) {
             LinkCard(vm)
             BleRouteRow(vm)
             if (vm.pausedUpdate) PausedUpdateNote(vm)
-            RunningNow(vm)
             QuickActionsCard(vm)
             NeighborsCard(vm)
         }
@@ -964,31 +928,14 @@ private fun RepeaterHome(vm: AppViewModel) {
     }
 }
 
-/** What runs now: the live answer once the Firmware tab asked for it, until then the firmware of the last backup. */
-@Composable
-private fun RunningNow(vm: AppViewModel) {
-    val info = vm.info
-    val backup = vm.backupFirmware
-    when {
-        info != null -> RunningCard(info)
-        backup != null -> RunningCard(null, backup.first, stringResource(R.string.running_from_backup))
-    }
-}
-
 /** A LoRa update the app paused or stopped here: the repeater may still keep it; the Firmware tab goes on with it. */
 @Composable
 private fun PausedUpdateNote(vm: AppViewModel) {
-    Card(
-        Modifier.fillMaxWidth().clickable(enabled = !vm.busy) { vm.selectRepeaterTab(RepeaterTab.FIRMWARE) },
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-    ) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Warning, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onTertiaryContainer)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.paused_update_note), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onTertiaryContainer)
-        }
-    }
+    WarningCard(
+        stringResource(R.string.paused_update_note),
+        action = stringResource(R.string.resume),
+        actionEnabled = !vm.busy,
+    ) { vm.selectRepeaterTab(RepeaterTab.FIRMWARE) }
 }
 
 @Composable
@@ -1331,7 +1278,7 @@ private fun FlashContent(vm: AppViewModel) {
     if (dfuTarget != null) {
         if (!vm.flashDone) DfuTargetCard(vm, dfuTarget)
     } else {
-    if (toCompanion && vm.hasCompanionConnection && !vm.isStandaloneFlash) CompanionCard(vm, withFlashButton = false)
+    if (toCompanion && vm.hasCompanionConnection && !vm.isStandaloneFlash) CompanionCard(vm)
     Hint(
         stringResource(if (toCompanion) R.string.flash_hint_companion_short else R.string.flash_hint_repeater_short),
         stringResource(if (toCompanion) R.string.flash_hint_companion else R.string.flash_hint_repeater),
@@ -1822,16 +1769,6 @@ private fun Busy(vm: AppViewModel) {
     if (vm.working.isNotEmpty()) Text(vm.working, style = MaterialTheme.typography.bodyMedium)
 }
 
-/** One sentence, the rest on 'More'. */
-@Composable
-internal fun Hint(short: String, long: String) {
-    var open by rememberSaveable(long) { mutableStateOf(false) }
-    Column {
-        Text(if (open) long else short)
-        TextButton(onClick = { open = !open }) { Text(stringResource(if (open) R.string.less else R.string.more)) }
-    }
-}
-
 /** What every repeater tells an admin, also one with stock firmware. */
 @Composable
 private fun StatusCard(vm: AppViewModel) {
@@ -1924,6 +1861,20 @@ private fun StatusCard(vm: AppViewModel) {
                     (s.lastSnr?.let { " \u00b7 " + stringResource(R.string.status_snr, it) } ?: ""),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // what runs now: the live answer once the Firmware tab asked for it, until then the firmware of the last backup
+            val running = vm.info?.ident ?: vm.backupFirmware?.first
+            if (!running.isNullOrEmpty()) {
+                HorizontalDivider()
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)) {
+                            append(stringResource(R.string.running_now))
+                        }
+                        append(": " + running.replace('|', ' ') + (if (vm.info == null) " (" + stringResource(R.string.running_from_backup) + ")" else ""))
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         }
     }
 }
@@ -1951,31 +1902,6 @@ private fun duration(secs: Long): String {
 private fun Message(vm: AppViewModel) {
     if (vm.message.isNotEmpty()) {
         Text(vm.message, color = if (vm.messageIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-    }
-}
-
-/** Information, not danger: a neutral card with an icon. */
-@Composable
-internal fun InfoCard(text: String) = NoteCard(text, Icons.Default.Info, danger = false)
-
-/** Danger (power cuts, the air time law): red. */
-@Composable
-internal fun DangerCard(text: String) = NoteCard(text, Icons.Default.Warning, danger = true)
-
-@Composable
-private fun NoteCard(text: String, icon: ImageVector, danger: Boolean) {
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = if (danger) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = if (danger) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-        ),
-    ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
-            Icon(icon, null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(text, style = MaterialTheme.typography.bodyMedium)
-        }
     }
 }
 

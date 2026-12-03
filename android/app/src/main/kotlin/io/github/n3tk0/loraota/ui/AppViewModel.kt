@@ -188,6 +188,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var lastCompanionAddress by mutableStateOf(companionPrefs.getString("address", null))
     var lastCompanionName by mutableStateOf(companionPrefs.getString("name", null))
     var scanning by mutableStateOf(false)
+    /** A scan ran to its end (not cut short): only then "no companions found" is a finding, not the state before the first search. */
+    var scanFinished by mutableStateOf(false)
     var companionName by mutableStateOf("")
     var companionOta by mutableStateOf(true)   // our companion firmware: it can go to the side channel
     // stock companion firmware: the app moves it to the side channel with the standard radio command (no auto return)
@@ -896,6 +898,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { scanner.stopScan(scanCallback) }
         devices.clear()
         deviceRssi.clear()
+        scanFinished = false
         val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(CompanionLink.SERVICE)).build()
         try {
             scanner.startScan(listOf(filter), ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCallback)
@@ -911,6 +914,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 runCatching { scanner.stopScan(scanCallback) }
                 scanning = false
+                if (isActive) scanFinished = true
             }
         }
     }

@@ -1040,8 +1040,8 @@
 
     <!-- link quality (trace) -->
     <string name="working_link">Measuring the link…</string>
-    <string name="link_out">→ to repeater</string>
-    <string name="link_in">← to you</string>
+    <string name="link_out">↑ to repeater</string>
+    <string name="link_in">↓ to you</string>
     <string name="link_snr">%1$.1f dB</string>
     <string name="link_unknown">—</string>
     <string name="link_rssi">RSSI %1$d dBm</string>
@@ -1095,7 +1095,7 @@
     <string name="nearby_open">Find nearby</string>
     <string name="nearby_title">Nearby repeaters</string>
     <string name="nearby_hint_short">Sends a zero-hop discovery request on the air and listens 10 s for repeaters in direct range.</string>
-    <string name="nearby_hint">Works without relaying (0 hop) — only repeaters that hear the companion directly reply (unless hidden or with repeating off). Shows SNR in both directions (→ how the repeater heard you, ← how you heard it) and RSSI. New repeaters can be added straight to the companion\'s contacts.</string>
+    <string name="nearby_hint">Works without relaying (0 hop) — only repeaters that hear the companion directly reply (unless hidden or with repeating off). Shows SNR in both directions (↑ how the repeater heard you, ↓ how you heard it) and RSSI. New repeaters can be added straight to the companion\'s contacts.</string>
     <string name="nearby_search">Search nearby</string>
     <string name="nearby_searching">Listening for nearby repeaters… (%1$d s)</string>
     <string name="nearby_stop">Stop (%1$d s)</string>
@@ -1206,4 +1206,13 @@
     <string name="dfu_role_companion">Companion</string>
     <string name="dfu_role_room">Room server</string>
     <string name="dfu_board_unknown">The name does not say the board: pick the firmware yourself and make sure it is for this board.</string>
+    <!-- design review 2026-12 -->
+    <string name="companion_flash_short">Write firmware</string>
+    <string name="companion_backup_short">Backup</string>
+    <string name="q_open_short">Update several</string>
+    <string name="releases_refresh_desc">Refresh the list</string>
+    <string name="qa_clock_short">Clock</string>
+    <string name="qa_advert_short">Advert</string>
+    <string name="qa_ping_short">Ping ×5</string>
+    <string name="qa_status_short">Status</string>
 </resources>

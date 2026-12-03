@@ -1040,8 +1040,8 @@
 
     <!-- link quality (trace) -->
     <string name="working_link">Измервам връзката…</string>
-    <string name="link_out">→ рипитъра</string>
-    <string name="link_in">← към теб</string>
+    <string name="link_out">↑ рипитъра</string>
+    <string name="link_in">↓ към теб</string>
     <string name="link_snr">%1$.1f dB</string>
     <string name="link_unknown">—</string>
     <string name="link_rssi">RSSI %1$d dBm</string>
@@ -1095,7 +1095,7 @@
     <string name="nearby_open">Търси близки</string>
     <string name="nearby_title">Близки рипитъри</string>
     <string name="nearby_hint_short">Изпраща директна zero-hop заявка в ефира и слуша 10 с за рипитъри в обхват.</string>
-    <string name="nearby_hint">Работи без препредаване (0 hop) — отговарят само рипитъри, които чуват companion-а директно (освен скритите или с изключено препредаване). Показва SNR в двете посоки (→ как те чува рипитърът, ← как го чуваш ти) и RSSI. Новите рипитъри можеш да добавиш директно в контактите на companion-а.</string>
+    <string name="nearby_hint">Работи без препредаване (0 hop) — отговарят само рипитъри, които чуват companion-а директно (освен скритите или с изключено препредаване). Показва SNR в двете посоки (↑ как те чува рипитърът, ↓ как го чуваш ти) и RSSI. Новите рипитъри можеш да добавиш директно в контактите на companion-а.</string>
     <string name="nearby_search">Търси близки</string>
     <string name="nearby_searching">Слушам за близки рипитъри… (%1$d с)</string>
     <string name="nearby_stop">Спри (%1$d с)</string>
@@ -1206,4 +1206,13 @@
     <string name="dfu_role_companion">Companion</string>
     <string name="dfu_role_room">Room server</string>
     <string name="dfu_board_unknown">Името не казва борда: избери firmware ръчно и провери, че е за тази платка.</string>
+    <!-- design review 2026-12 -->
+    <string name="companion_flash_short">Запиши firmware</string>
+    <string name="companion_backup_short">Backup</string>
+    <string name="q_open_short">Обнови няколко</string>
+    <string name="releases_refresh_desc">Опресни списъка</string>
+    <string name="qa_clock_short">Час</string>
+    <string name="qa_advert_short">Advert</string>
+    <string name="qa_ping_short">Ping ×5</string>
+    <string name="qa_status_short">Статус</string>
 </resources>
