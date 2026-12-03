@@ -144,7 +144,8 @@ enum class FlashTarget { REPEATER, COMPANION }
 
 /** A file to flash: a DFU .zip (nRF52, Bluetooth) or an app image .bin (ESP32, Wi-Fi); [env] null: from a file. */
 class FlashImage(val name: String, val data: ByteArray, val env: String?, val version: String = "",
-                 val uf2Start: Int? = null) {   // made from a .uf2: where its application starts (the SoftDevice it needs)
+                 val uf2Start: Int? = null,   // made from a .uf2: where its application starts (the SoftDevice it needs)
+                 val release: FirmwareFile? = null) {   // from a release or a build: its board name and description
     val isZip get() = name.endsWith(".zip", ignoreCase = true)
     /** For people: "Xiao nrf52 repeater v1.3.0" (a file: its name). */
     val label get() = if (env == null) name else "${env.replace('_', ' ')} $version".trim()
@@ -2049,7 +2050,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         flashPlan = null
         flashPercent = -1
         flashDone = false
-        flashImage = FlashImage(name, bytes, f.env, f.version.ifEmpty { f.release })
+        flashImage = FlashImage(name, bytes, f.env, f.version.ifEmpty { f.release }, release = f)
         step = Step.FLASH
     }
 
@@ -2211,7 +2212,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val data = withContext(Dispatchers.IO) {
             if (f.hasDfu) Releases.downloadDfu(f, ctx.filesDir) else Releases.download(f, ctx.filesDir)
         }
-        flashImage = FlashImage(if (f.hasDfu) f.dfu else f.file, data, f.env, f.version.ifEmpty { f.release })
+        flashImage = FlashImage(if (f.hasDfu) f.dfu else f.file, data, f.env, f.version.ifEmpty { f.release }, release = f)
     }
 
     fun pickFlashFile(uri: Uri) = work {
