@@ -303,7 +303,8 @@ fun AppScreen(
             onDismissRequest = { vm.flashCancel() },
             title = { Text(stringResource(R.string.flash_start)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // scrolls: the card, the warnings and the bootloader link do not fit a small screen or a big font
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlashWhatCard(p.image)
                     Text(stringResource(R.string.flash_confirm_text, p.image.label, p.device))
                     for (w in p.warnings) Text(w, color = MaterialTheme.colorScheme.error)
