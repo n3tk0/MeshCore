@@ -45,6 +45,8 @@ copy offlineFirmware offline_firmware
 copy offlineAudit offline_audit_mesh
 copy fleetSweep fleet_sweep
 copy startMyRepeaters start_my_repeaters
+copy startUpdateCard start_update_card
+copy repeaterListUpdates repeater_list_updates
 copy backupCompare backup_compare
 copy profileBatch profile_batch
 copy companionStart companion_start

@@ -1145,7 +1145,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         backupFirmware = null
         pausedUpdate = pausedUpdates.has(hex((learned ?: contact).publicKey))
         // a paused update waits on the Firmware tab: open it straight away
-        val tab = if (initialTab == RepeaterTab.OVERVIEW && pausedUpdate) RepeaterTab.FIRMWARE else initialTab
+        // the start screen's "newer firmware" card asked for this one: straight to its Firmware tab
+        val forUpdate = pendingUpdate?.key == hex(contact.publicKey)
+        val tab = if ((initialTab == RepeaterTab.OVERVIEW && pausedUpdate) || forUpdate) RepeaterTab.FIRMWARE else initialTab
         patchJob?.cancel()
         calculatingPatch = false
         oldImage = null
@@ -1273,6 +1275,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             null
         }
         info = i
+        if (i != null) rememberRunning(r, i)
         otaChecked = true
         resumable = i?.state == OtaProtocol.STATE_PAUSED
         if (i != null) { if (i.state == OtaProtocol.STATE_PAUSED) markPaused(r) else clearPaused(r) }
@@ -1550,7 +1553,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .getOrNull()
             if (i?.enabled == true) break
         }
-        if (i != null) info = i
+        if (i != null) { info = i; rememberRunning(r, i) }
         if (i?.enabled != true) throw Exception(str(R.string.msg_ota_on_failed))
         message = str(R.string.msg_ota_on)
     }
@@ -1692,12 +1695,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val list = runCatching { withContext(Dispatchers.IO) { Releases.listDetailed(repo, ctx.filesDir) } }
         list.getOrNull()?.let { l -> if (l.manifestFailed > 0) releasesWarning = l.manifestFailed to l.lastError }
         releases = list.getOrNull()?.files ?: withContext(Dispatchers.IO) { Releases.cached(repo, ctx.filesDir) }
-        if (list.isSuccess) releasesLoadedAt = System.currentTimeMillis()
+        if (list.isSuccess) {
+            releasesLoadedAt = System.currentTimeMillis()
+            runCatching { updatePrefs.edit().putLong(KEY_RELEASES_CHECKED, releasesLoadedAt).apply() }
+        }
+        recomputeUpdates()
         // why it failed is shown once, in the card above the list (ReleasesErrorCard), not again in the bottom bar
         if (list.isFailure) releasesError = releasesWhy(list.exceptionOrNull())
         // the firmware the repeater runs, if a release has it
         val i = info ?: return@launch
         searchRunning(hex(i.imageSha), Releases.MAX_PAGES, list.isSuccess, list.getOrNull()?.releaseCount ?: -1)
+        pickPendingUpdate()
     }
 
     /** "Search again" on the card of an incomplete search: more pages. */
@@ -1954,6 +1962,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             clearPaused(r)
             done = true
             info = after
+            rememberRunning(r, after)
             // the repeater runs the image without the .uf2 padding: the next delta must start from that
             val n = after.imageSize
             oldImage = if (n in 1 until new.data.size && new.data.size - n < 256) Image(new.name, new.data.copyOf(n), new.env) else new
@@ -2727,6 +2736,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return QueueResult.SKIPPED to if (x.res == R.string.err_no_answer) str(R.string.q_no_ota) else str(x.res, *x.args.toTypedArray())
             }
             info = i
+            rememberRunning(r, i)
             if (i.state == OtaProtocol.STATE_PAUSED) markPaused(r) else clearPaused(r)
             if (!i.enabled) return QueueResult.SKIPPED to str(R.string.q_ota_off)
             val sha = hex(i.imageSha)
@@ -4711,6 +4721,121 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             knownRepeaters = io.github.n3tk0.loraota.tools.KnownRepeaters.build(
                 health, backups, fleetState.pinnedKeys.toList(), names, chems, savedKeys.toList(),
             )
+            recomputeUpdates()
+        }
+    }
+
+    // ---- newer firmware for the repeaters the phone knows (the amber card on the start screens) ----
+
+    private val updatePrefs get() = ctx.getSharedPreferences("repeater_updates", Context.MODE_PRIVATE)
+    private val runningPrefs get() = ctx.getSharedPreferences("repeater_running", Context.MODE_PRIVATE)
+
+    /** Known repeaters that have a newer full release for their board (see [RepeaterUpdates.find]). */
+    var repeaterUpdates by mutableStateOf<List<io.github.n3tk0.loraota.tools.RepeaterUpdate>>(emptyList())
+        private set
+
+    /** When "Hide for 7 days" was pressed (0: never); the row chips stay either way. */
+    var updatesSnoozedAt by mutableStateOf(0L)
+        private set
+
+    /** The list of several repeaters to update (a bottom sheet). */
+    var updatesSheetOpen by mutableStateOf(false)
+
+    /** The card's update, asked for until its repeater's Firmware tab has the release picked. */
+    private var pendingUpdate: io.github.n3tk0.loraota.tools.RepeaterUpdate? = null
+
+    val updatesCardVisible: Boolean
+        get() = io.github.n3tk0.loraota.tools.RepeaterUpdates.cardVisible(repeaterUpdates, updatesSnoozedAt, System.currentTimeMillis())
+
+    fun updateFor(key: String) = repeaterUpdates.firstOrNull { it.key == key }
+
+    /** What the repeater runs, kept per repeater from its LoRa OTA answer (a backup is not needed for the card). */
+    private fun rememberRunning(r: Contact?, i: OtaProtocol.Info) {
+        val key = r?.let { hex(it.publicKey) } ?: return
+        val run = io.github.n3tk0.loraota.tools.RepeaterUpdates.fromIdent(i.ident, hex(i.imageSha), System.currentTimeMillis()) ?: return
+        runCatching { runningPrefs.edit().putString(key, run.toJson().toString()).apply() }
+        recomputeUpdates()
+    }
+
+    private fun runningAll(): Map<String, io.github.n3tk0.loraota.tools.RunningFirmware> = runCatching {
+        runningPrefs.all.mapNotNull { (k, v) ->
+            (v as? String)?.let { runCatching { io.github.n3tk0.loraota.tools.RunningFirmware.fromJson(org.json.JSONObject(it)) }.getOrNull() }
+                ?.let { k to it }
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    private fun recomputeUpdates() {
+        repeaterUpdates = io.github.n3tk0.loraota.tools.RepeaterUpdates.find(
+            knownRepeaters, runningAll(), fleetState.offlineBackups.toList(), releases,
+        )
+        if (repeaterUpdates.isEmpty()) updatesSheetOpen = false
+    }
+
+    /**
+     * The start screens: the release list kept on the phone at once, a fresh one from GitHub when the last is
+     * older than 6 hours (no repeater, no companion needed).
+     */
+    fun checkRepeaterUpdatesIfDue() {
+        updatesSnoozedAt = runCatching { updatePrefs.getLong(KEY_SNOOZED, 0L) }.getOrDefault(0L)
+        viewModelScope.launch {
+            if (releases.isEmpty()) {
+                val kept = withContext(Dispatchers.IO) { Releases.cached(repo, ctx.filesDir) }
+                if (releases.isEmpty()) releases = kept
+                recomputeUpdates()
+            }
+            val last = runCatching { updatePrefs.getLong(KEY_RELEASES_CHECKED, 0L) }.getOrDefault(0L)
+            val now = System.currentTimeMillis()
+            if (last == 0L || now - last > io.github.n3tk0.loraota.tools.RepeaterUpdates.CHECK_EVERY_MS || now < last) loadReleases()
+        }
+    }
+
+    fun snoozeUpdates() {
+        val now = System.currentTimeMillis()
+        updatesSnoozedAt = now
+        updatesSheetOpen = false
+        runCatching { updatePrefs.edit().putLong(KEY_SNOOZED, now).apply() }
+    }
+
+    /** The card's "Update" (or the sheet's row): log in to that repeater, its Firmware tab with the release picked. */
+    fun startRepeaterUpdate(u: io.github.n3tk0.loraota.tools.RepeaterUpdate) {
+        if (busy || reconnecting) return
+        updatesSheetOpen = false
+        message = ""
+        pendingUpdate = u
+        when (step) {
+            Step.REPEATER -> {
+                val c = repeaters.firstOrNull { hex(it.publicKey) == u.key }
+                if (c == null) {
+                    pendingUpdate = null
+                    message = str(R.string.known_not_in_contacts, u.name)
+                    messageIsError = true
+                    return
+                }
+                val pw = savedPassword(c)
+                if (!pw.isNullOrEmpty()) login(c, pw, RepeaterTab.FIRMWARE) else loginSheet = c
+            }
+            else -> {
+                val row = knownRepeaters.firstOrNull { it.key == u.key }
+                if (row == null) { pendingUpdate = null; return }
+                connectAndOpen(row)
+            }
+        }
+    }
+
+    /** After the Firmware tab's release list: the card's release is picked for its repeater (the update still waits for the button). */
+    private fun pickPendingUpdate() {
+        val u = pendingUpdate ?: return
+        val r = repeater
+        if (r == null || hex(r.publicKey) != u.key) { if (r != null) pendingUpdate = null; return }
+        pendingUpdate = null
+        val f = allFirmware.firstOrNull { it.sha256 == u.target.sha256 && it.env == u.target.env } ?: return
+        if (f.sha256 == oldImage?.sha) return
+        viewModelScope.launch {
+            var waited = 0
+            while (busy && waited++ < 200) delay(50)
+            if (busy || repeater?.let { hex(it.publicKey) } != u.key) return@launch
+            loraSource = Source.RELEASES
+            pickRelease(f)
         }
     }
 
@@ -4737,6 +4862,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelPendingOpen() {
         pendingOpenKey = null
         pendingOpenName = ""
+        pendingUpdate = null
     }
 
     /** After a connect: when the work that did it has ended (a login cannot start inside it), the repeater's login. */
@@ -4747,7 +4873,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             while (busy && waited++ < 100) delay(50)
             val key = pendingOpenKey ?: return@launch
             val name = pendingOpenName
-            cancelPendingOpen()
+            pendingOpenKey = null
+            pendingOpenName = ""
             if (step != Step.REPEATER || busy) return@launch
             val c = repeaters.firstOrNull { hex(it.publicKey) == key }
             if (c == null) {
@@ -5275,6 +5402,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     companion object {
+        private const val KEY_SNOOZED = "card_snoozed_at"
+        private const val KEY_RELEASES_CHECKED = "releases_checked_at"
         /** A save that wrote at most this many settings reads them back (`get`) instead of dropping the repeater's cache. */
         const val READ_BACK_MAX = 5
 

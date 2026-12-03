@@ -123,7 +123,10 @@ private fun KnownRepeaterCard(vm: AppViewModel, row: KnownRepeaterRow) {
         enabled = !vm.busy,
         onClick = { vm.openKnownOffline(row) },
         pinned = true.takeIf { row.pinned },   // a star only on the pinned ones: here it is not a button
-        badges = { vm.mailboxSummaries[row.key]?.let { MailboxBadge(it, vm.badgeSelfKey) } },
+        badges = {
+            vm.updateFor(row.key)?.let { UpdateBadge(it) }
+            vm.mailboxSummaries[row.key]?.let { MailboxBadge(it, vm.badgeSelfKey) }
+        },
         extra = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(

@@ -19,7 +19,9 @@ data class FirmwareFile(val release: String, val env: String, val version: Strin
                         /** When the release was published (GitHub, ISO 8601) or the app's build was made; empty if unknown. */
                         val published: String = "",
                         /** The board's name, one-line description (English / Bulgarian) from the manifest (tools/board-info.sh); empty in older ones. */
-                        val title: String = "", val description: String = "", val descriptionBg: String = "") {
+                        val title: String = "", val description: String = "", val descriptionBg: String = "",
+                        /** GitHub marks its release a pre-release (build-boards runs "boards-N"); false in older caches. */
+                        val prerelease: Boolean = false) {
     /** The description in [lang] ("bg" or "en"); the Bulgarian one falls back to the English one when a manifest has none. */
     fun descriptionFor(lang: String): String = if (lang == "bg") descriptionBg.ifEmpty { description } else description
     /** [published] as epoch milliseconds, 0 when unknown. */
@@ -300,31 +302,40 @@ object Releases {
                 continue
             }
             if (!wanted(assets)) continue   // a search: this release cannot have the firmware
-            val published = rel.str("published_at").ifEmpty { rel.str("created_at") }
-            val fetched = runCatching { JSONObject(String(fetch(manifest))).getJSONArray("files") }
-            val files = fetched.getOrNull()
-            if (files == null) {
-                // no manifest: the .bin files GitHub lists, checked by the digest it keeps for each
-                val (fallback, covered) = fromBinAssets(rel.str("tag_name"), assets, published)
-                onFetchFailed(fetched.exceptionOrNull() ?: java.io.IOException("manifest"), covered)
-                onFallback(rel.str("tag_name"))
-                out.addAll(fallback)
-                continue
-            }
-            for (f in 0 until files.length()) {
-                val e = files.getJSONObject(f)
-                val file = e.str("file")
-                val url = if (file.isEmpty()) "" else urls[file] ?: continue
-                val dfu = e.str("dfu")
-                val dfuUrl = if (dfu.isEmpty()) "" else urls[dfu] ?: ""
-                if (file.isEmpty() && dfuUrl.isEmpty()) continue
-                out.add(FirmwareFile(rel.str("tag_name"), e.getString("env"), e.str("version"),
-                    file, e.optInt("size"), e.str("sha256").lowercase(), url,
-                    if (dfuUrl.isEmpty()) "" else dfu, e.optInt("dfu_size"), e.str("dfu_sha256").lowercase(), dfuUrl,
-                    published, e.str("title"), e.str("description"), e.str("description_bg")))
-            }
+            val pre = rel.optBoolean("prerelease")
+            val from = out.size
+            parseRelease(repo, rel, assets, urls, manifest, fetch, onFetchFailed, onFallback, out)
+            if (pre) for (k in from until out.size) out[k] = out[k].copy(prerelease = true)
         }
         return out
+    }
+
+    private fun parseRelease(repo: String, rel: JSONObject, assets: JSONArray, urls: Map<String, String>, manifest: String,
+                             fetch: (String) -> ByteArray, onFetchFailed: (Throwable, Boolean) -> Unit,
+                             onFallback: (String) -> Unit, out: MutableList<FirmwareFile>) {
+        val published = rel.str("published_at").ifEmpty { rel.str("created_at") }
+        val fetched = runCatching { JSONObject(String(fetch(manifest))).getJSONArray("files") }
+        val files = fetched.getOrNull()
+        if (files == null) {
+            // no manifest: the .bin files GitHub lists, checked by the digest it keeps for each
+            val (fallback, covered) = fromBinAssets(rel.str("tag_name"), assets, published)
+            onFetchFailed(fetched.exceptionOrNull() ?: java.io.IOException("manifest"), covered)
+            onFallback(rel.str("tag_name"))
+            out.addAll(fallback)
+            return
+        }
+        for (f in 0 until files.length()) {
+            val e = files.getJSONObject(f)
+            val file = e.str("file")
+            val url = if (file.isEmpty()) "" else urls[file] ?: continue
+            val dfu = e.str("dfu")
+            val dfuUrl = if (dfu.isEmpty()) "" else urls[dfu] ?: ""
+            if (file.isEmpty() && dfuUrl.isEmpty()) continue
+            out.add(FirmwareFile(rel.str("tag_name"), e.getString("env"), e.str("version"),
+                file, e.optInt("size"), e.str("sha256").lowercase(), url,
+                if (dfuUrl.isEmpty()) "" else dfu, e.optInt("dfu_size"), e.str("dfu_sha256").lowercase(), dfuUrl,
+                published, e.str("title"), e.str("description"), e.str("description_bg")))
+        }
     }
 
     private val ROLE_ENV = Regex("""^(.+?_(?:repeater|companion_radio_(?:ble|usb|wifi)|room_server))(?=-|$)""", RegexOption.IGNORE_CASE)
@@ -558,7 +569,8 @@ object Releases {
         FirmwareFile(it.getString("release"), it.getString("env"), it.str("version"), it.str("file"),
             it.optInt("size"), it.str("sha256"), it.str("url"),
             it.str("dfu"), it.optInt("dfu_size"), it.str("dfu_sha256"), it.str("dfu_url"),
-            it.str("published"), it.str("title"), it.str("description"), it.str("description_bg"))
+            it.str("published"), it.str("title"), it.str("description"), it.str("description_bg"),
+            it.optBoolean("prerelease"))
     }
 
     /** The .bin, from the phone when it was downloaded before; checked against its checksum either way. */
@@ -609,7 +621,7 @@ object Releases {
             .put("file", f.file).put("size", f.size).put("sha256", f.sha256).put("url", f.url)
             .put("dfu", f.dfu).put("dfu_size", f.dfuSize).put("dfu_sha256", f.dfuSha256).put("dfu_url", f.dfuUrl)
             .put("published", f.published).put("title", f.title).put("description", f.description)
-            .put("description_bg", f.descriptionBg))
+            .put("description_bg", f.descriptionBg).put("prerelease", f.prerelease))
     }
 }
 
