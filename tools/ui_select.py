@@ -1,16 +1,20 @@
-# PlatformIO pre-script: our own UI (the Faketec menu, examples/companion_radio/ui-encoder) as an option for
-# the companion builds with a 128x64 OLED (SSD1306Display, SH1106Display, AutoDetectDisplay).
+# PlatformIO pre-script: our own UI (the Faketec menu, examples/companion_radio/ui-encoder) is the DEFAULT UI of
+# every companion build with a 128x64 OLED (SSD1306Display, SH1106Display, AutoDetectDisplay) and no encoder UI of
+# its own (the rule: tools/ui_eligible.py). Every other env builds exactly as before.
 #
-# Use: set MESHCORE_UI=encoder for the build (the "ui" box of the build-boards workflow does it), e.g.
-#   MESHCORE_UI=encoder pio run -e Heltec_v3_companion_radio_ble
-# or put `custom_ui = encoder` in the env. Nothing else changes: any other env, and every env without the
-# variable, builds exactly as before (a one-line note is printed when the variable is set but the env cannot use it).
+# Choose per build with MESHCORE_UI (the "ui" box of the build-boards workflow sets it) or `custom_ui` in the env:
+#   encoder (default)          our UI where the env can take it
+#   upstream / none / off      the board's own UI (companion-new), as upstream builds it; `custom_ui = upstream` in
+#                              an env (flash too small for our UI) wins over MESHCORE_UI=encoder
+#   MESHCORE_UI=upstream pio run -e Heltec_v3_companion_radio_ble
+# A one-line note is printed when our UI was asked for explicitly but the env cannot use it.
 #
 # The script swaps src/helpers/ui/companion-new for ui-encoder (include path and sources), adds the sources it
 # needs and the flags: DISPLAY_CYRILLIC (where the display driver has the font), UI_ONE_BUTTON (the board's own
 # buttons drive the menu: see UI_INPUT in ui-encoder/UITask.cpp) and UI_ASK_ANTENNA.
 import os
 import re
+import sys
 
 Import("env")
 
@@ -19,10 +23,14 @@ try:
     opt = env.GetProjectOption("custom_ui", "").strip().lower()
 except Exception:
     opt = ""
-want = want or opt
+UPSTREAM = ("upstream", "none", "off", "0", "no")
+asked = want or opt
+want = asked or "encoder"
+if opt in UPSTREAM:
+    want = opt   # the env says our UI does not fit it (custom_ui = upstream): that wins over MESHCORE_UI
 name = env["PIOENV"]
 
-if want:
+if want not in UPSTREAM:
     flags = []
     for f in env.get("BUILD_FLAGS", []):
         flags += f if isinstance(f, (list, tuple)) else str(f).split()
@@ -33,22 +41,17 @@ if want:
         src = " ".join(src)
     src = str(src)
 
-    m = re.findall(r"-D\s*DISPLAY_CLASS=(\w+)", text)
-    disp = m[-1] if m else ""
     reason = ""
     if want != "encoder":
-        reason = "MESHCORE_UI=%s is not known (use: encoder)" % want
-    elif "companion-new" not in src:
-        reason = "not a companion-new build"
-    elif disp not in ("SSD1306Display", "SH1106Display", "AutoDetectDisplay"):
-        reason = "no 128x64 OLED (DISPLAY_CLASS=%s)" % (disp or "none")
-    elif "LITE_NO_DISPLAY" in text:
-        reason = "built without the display"
-    elif re.search(r"-D\s*UI_HAS_ROTARY_INPUT", text):
-        reason = "board has an encoder UI of its own"
+        reason = "MESHCORE_UI=%s is not known (use: encoder or upstream)" % want
+    else:
+        sys.path.insert(0, os.path.join(env.subst("$PROJECT_DIR"), "tools"))
+        from ui_eligible import ui_reason   # the same rule as the release workflow's list
+        reason = ui_reason(text, src)
 
     if reason:
-        print("ui_select: %s: keeps its own UI (%s)" % (name, reason))
+        if asked:
+            print("ui_select: %s: keeps its own UI (%s)" % (name, reason))
     else:
         new_src = []
         for line in re.split(r"(?<=>)\s+|\n", src):

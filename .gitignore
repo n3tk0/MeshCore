@@ -24,3 +24,4 @@ bootloader/_out/
 
 # built test images (flashed by hand, not for the repo)
 firmware/test/*.uf2
+tools/__pycache__/

@@ -1,7 +1,13 @@
 #include "WordPredictor.h"
 #include <string.h>
 #include <ctype.h>
+#ifdef UI_NO_DICTIONARY
+// no built-in word list (boards short of flash): suggestions come only from the words the user has written
+static const char DICT_BG[] = "";
+static const char DICT_EN[] = "";
+#else
 #include "Dictionary.h"
+#endif
 
 // One byte per letter: Latin a..z as ASCII, Cyrillic а..я as 0xE0..0xFF. Upper case is folded.
 // Returns the length, or -1 if the word has anything else in it (digits, punctuation, ...).
