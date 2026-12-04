@@ -169,7 +169,7 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
   instance = this;
 
   char charpin[20];
-  snprintf(charpin, sizeof(charpin), "%lu", (unsigned long)pin_code);
+  snprintf(charpin, sizeof(charpin), "%06lu", (unsigned long)(pin_code % 1000000));   // Bluefruit wants exactly 6 digits
   
   #ifdef DISABLE_BLE_LED  // use variant platformio.ini build_flags macro: -D DISABLE_BLE_LED
     Bluefruit.autoConnLed(false);  // false removes the automatic control of the LED by the Bluefruit library

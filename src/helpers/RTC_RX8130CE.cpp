@@ -1,3 +1,4 @@
+#include <string.h>
 #include "RTC_RX8130CE.h"
 #include "RTClib.h"
 
@@ -119,14 +120,14 @@ void RTC_RX8130CE::adjust(DateTime dt) {
 
 DateTime RTC_RX8130CE::now() {
    struct tm atv;
-   this->getTime(&atv);
+   if (!this->getTime(&atv)) return DateTime((uint32_t)0);   // I2C error: no time rather than a random one
 
    return DateTime((uint32_t)mktime(&atv));
 }
 
 uint32_t RTC_RX8130CE::unixtime() {
    struct tm atv;
-   this->getTime(&atv);
+   if (!this->getTime(&atv)) return 0;   // I2C error: no time rather than a random one
 
    return (uint32_t)mktime(&atv);
 }
@@ -136,7 +137,8 @@ bool RTC_RX8130CE::getTime(struct tm *t) {
 
     buff[0] = 0x10;
 
-    i2c_dev->write_then_read(buff, 1, buff, 7);
+    memset(t, 0, sizeof(*t));   // tm_isdst & co. must not be stack garbage for mktime()
+    if (!i2c_dev->write_then_read(buff, 1, buff, 7)) return false;
 
     t->tm_sec =  bcd2bin(buff[0] & 0x7F);
     t->tm_min =  bcd2bin(buff[1] & 0x7F);
@@ -166,7 +168,7 @@ size_t RTC_RX8130CE::writeRAM(uint8_t address, uint8_t *value, size_t len) {
 
     buf[0] = 0x20 + address;
 
-    for (int i = 1; i <= len + 1; i++) {
+    for (size_t i = 1; i <= len; i++) {   // buf has len + 1 bytes: [0] is the register
        buf[i] = value[i - 1];
     }
 

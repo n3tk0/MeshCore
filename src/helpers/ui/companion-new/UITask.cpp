@@ -1256,7 +1256,9 @@ void UITask::loop() {
       backlight_state = backlight_btn.isPressed();
     #endif
   } else {
-    backlight_state = (long)(millis() - _backlight_off) < 0;   // wrap-safe
+    // wrap-safe; 0 = off (boot / triple click), cleared on expiry so it never turns true again after 24.8 days
+    backlight_state = _backlight_off != 0 && (long)(millis() - _backlight_off) < 0;
+    if (!backlight_state) _backlight_off = 0;
   }
 
 #if defined(DISP_BACKLIGHT)

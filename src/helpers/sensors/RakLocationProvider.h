@@ -135,6 +135,7 @@ public:
             // The serial driver keeps its claim on serialPower, so the rail stays as it is without one.
             // The RAK12500 driver switches its own power pin, and serialPower is only used on the serial path.
             _useI2c = true;
+            _nmeaDriver.endSerial();   // no serial module: do not leave Serial1/UARTE running for nothing
         } else if (!_nmeaDriver.detect(0)) {
             _nmeaDriver.stop();
             return false;

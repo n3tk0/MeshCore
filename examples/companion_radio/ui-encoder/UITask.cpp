@@ -6326,8 +6326,8 @@ void UITask::loop() {
       int delay_millis = current()->render(*_display);
       if (_alert_expiry != 0 && !timeReached(_alert_expiry)) {
         renderAlert();
-        unsigned long now = millis();
-        unsigned long alert_left = _alert_expiry - now;   // not reached yet (wrap-safe), so this is what is left
+        long rem = (long)(_alert_expiry - millis());   // signed: it may have expired while rendering
+        unsigned long alert_left = rem > 0 ? (unsigned long)rem : 0;
         if ((unsigned long)delay_millis > alert_left) delay_millis = alert_left;
       }
       _next_refresh = millis() + delay_millis;

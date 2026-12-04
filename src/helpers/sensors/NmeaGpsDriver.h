@@ -197,11 +197,20 @@ class NmeaGpsDriver : public GpsDriver {
         if (_enablePin != -1) digitalWrite(_enablePin, !_enableActive);
         if (_resetPin != -1) digitalWrite(_resetPin, _resetActive);
 
+        // close the UART too: on nRF52 an open UARTE keeps EasyDMA/HFCLK running in sleep, and its TX pin
+        // (idle HIGH) would feed a powered-down GPS module through its ESD diodes. startHardware() re-opens it.
+        if (_hardwareSerial != nullptr) _hardwareSerial->end();
+
         if (_peripheralPower != nullptr) _peripheralPower->release();
         _started = false;
     }
 
 public:
+    // Close only the UART, keep the power claim (RakLocationProvider: the RAK12500 on I2C needs the slot rail).
+    void endSerial() {
+        if (_hardwareSerial != nullptr) _hardwareSerial->end();
+    }
+
     NmeaGpsDriver() = default;
 
     NmeaGpsDriver(UART_TYPE& serial, int txPin = PIN_GPS_TX, int rxPin = PIN_GPS_RX,

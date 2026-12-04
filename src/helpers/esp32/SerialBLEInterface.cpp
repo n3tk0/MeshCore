@@ -83,7 +83,7 @@ void SerialBLEInterface::onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) {
 
     //pServer->removePeerDevice(pServer->getConnId(), true);
     pServer->disconnect(pServer->getConnId());
-    adv_restart_time = millis() + ADVERT_RESTART_DELAY;
+    if (_isEnabled) adv_restart_time = millis() + ADVERT_RESTART_DELAY;   // not while BLE is switched off
   }
 }
 
@@ -189,12 +189,12 @@ size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
 #define  BLE_WRITE_MIN_INTERVAL   60
 
 bool SerialBLEInterface::isWriteBusy() const {
-  return millis() < _last_write + BLE_WRITE_MIN_INTERVAL;   // still too soon to start another write?
+  return (unsigned long)(millis() - _last_write) < BLE_WRITE_MIN_INTERVAL;   // still too soon (wrap-safe)?
 }
 
 size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
   if (send_queue_len > 0   // first, check send queue
-    && millis() >= _last_write + BLE_WRITE_MIN_INTERVAL    // space the writes apart
+    && (unsigned long)(millis() - _last_write) >= BLE_WRITE_MIN_INTERVAL    // space the writes apart (wrap-safe)
   ) {
     _last_write = millis();
     pTxCharacteristic->setValue(send_queue[0].buf, send_queue[0].len);
@@ -224,7 +224,7 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
       //pServer->getAdvertising()->setMinInterval(500);
       //pServer->getAdvertising()->setMaxInterval(1000);
 
-      adv_restart_time = millis() + ADVERT_RESTART_DELAY;
+      if (_isEnabled) adv_restart_time = millis() + ADVERT_RESTART_DELAY;   // disable() must stay invisible
     } else {
       BLE_DEBUG_PRINTLN("SerialBLEInterface -> stopping advertising");
       BLE_DEBUG_PRINTLN("SerialBLEInterface -> connecting...");
@@ -236,12 +236,18 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
     oldDeviceConnected = deviceConnected;
   }
 
-  if (adv_restart_time && millis() >= adv_restart_time) {
-    if (pServer->getConnectedCount() == 0) {
+  if (adv_restart_time && (long)(millis() - adv_restart_time) >= 0) {   // wrap-safe
+    if (!_isEnabled) {
+      adv_restart_time = 0;
+    } else if (pServer->getConnectedCount() == 0) {
       BLE_DEBUG_PRINTLN("SerialBLEInterface -> re-starting advertising");
       pServer->getAdvertising()->start();  // re-Start advertising
+      adv_restart_time = 0;
+    } else if (deviceConnected) {
+      adv_restart_time = 0;   // a real (authenticated) link: no advertising wanted
+    } else {
+      adv_restart_time = millis() + ADVERT_RESTART_DELAY;   // a failed-auth peer has not dropped yet: try again
     }
-    adv_restart_time = 0;
   }
   return 0;
 }

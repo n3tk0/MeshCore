@@ -1456,6 +1456,7 @@ void MyMesh::begin() {
   _prefs.adc_multiplier = constrain(_prefs.adc_multiplier, 0.0f, 10.0f);
   if (!board.setAdcMultiplier(_prefs.adc_multiplier)) _prefs.adc_multiplier = 0.0f;
 
+  if (_prefs.ble_pin != 0 && (_prefs.ble_pin < 100000 || _prefs.ble_pin > 999999)) _prefs.ble_pin = 0;   // unusable stored PIN
   _active_ble_pin = _prefs.ble_pin;
 
   resetContacts();
@@ -2718,9 +2719,16 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
 #endif
 
   if (memcmp(command, "set pin ", 8) == 0) {
-    _prefs.ble_pin = atoi(&command[8]);
-    savePrefs();
-    sprintf(reply, "> pin is now %06d", _prefs.ble_pin);
+    // as CMD_SET_DEVICE_PIN: 0 (default/random) or exactly 6 digits without a leading zero. The BLE stack
+    // needs a 6-character PIN; "012345" would become 12345 and lock every phone out until a USB reset.
+    long pin = atol(&command[8]);
+    if (pin == 0 || (pin >= 100000 && pin <= 999999)) {
+      _prefs.ble_pin = (uint32_t)pin;
+      savePrefs();
+      sprintf(reply, "> pin is now %06lu", (unsigned long)_prefs.ble_pin);
+    } else {
+      strcpy(reply, "Error: pin must be 0 or 100000..999999");
+    }
     return true;
   }
   if (strcmp(command, "set ble.name") == 0) {
