@@ -218,7 +218,8 @@ class ThreadScreen : public UIScreen {
 public:
   ThreadScreen(UITask* task) : _task(task) { memset(&_key, 0, sizeof(_key)); }
   // open the conversation of message 'seq', with 'seq' selected and in view
-  void open(uint32_t seq) {
+  // (noinline: GCC copied these 1.4 KB into ConversationsScreen::onEnter as well, which the flash of the L1 cannot spare)
+  __attribute__((noinline)) void open(uint32_t seq) {
     UIMsgEntry* m = _task->historyAt(_task->historyIndexOf(seq));
     if (!m) return;
     _key = *m;

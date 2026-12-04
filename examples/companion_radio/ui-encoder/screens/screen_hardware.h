@@ -90,7 +90,7 @@ class HardwareScreen : public ListScreen {
   enum { H_FIRST_INFO };
   char _lines[8][40];
   int _n = 0;
-  void build() {
+  __attribute__((noinline)) void build() {   // else GCC copies it into render() as well (900 bytes)
     _n = 0;
     uint16_t mv = _task->battMilliVolts();
     snprintf(_lines[_n++], 40, T(S_BATT_FMT), mv / 1000, (mv % 1000) / 10, battPercent(mv));

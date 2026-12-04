@@ -20,7 +20,7 @@
 #define VIBRATION_TIMEOUT 5000 // 5 seconds default
 #endif
 
-#define VIBRATION_MAX_STEPS 8
+#define VIBRATION_MAX_STEPS 10   // 5 pulses with their gaps (the range test buzz)
 
 class GenericVibration {
 public:

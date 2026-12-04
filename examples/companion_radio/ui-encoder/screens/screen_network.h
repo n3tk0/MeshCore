@@ -96,7 +96,14 @@ static struct {
   RangeResult res[RANGE_RESULTS];   // newest at head
   uint8_t head, count;
   uint16_t sent, ok;
+  bool buzz;   // RAM only: each answer buzzes as many times as the weaker direction has link bars
 } range_test;
+
+// n pulses, 60 ms on and 120 ms off; also with vibration off in Settings (it was switched on in the Range list)
+static void rangeBuzz(UITask* task, int n) {
+  static const uint16_t PULSES[] = { 60, 120, 60, 120, 60, 120, 60, 120, 60 };   // 5 at most (linkBars)
+  task->hapticPattern(PULSES, 2 * n - 1, true);
+}
 
 static void rangeRecord(UITask* task, bool ok, int8_t out4, int8_t back4) {
   range_test.waiting = false;
@@ -108,7 +115,9 @@ static void rangeRecord(UITask* task, bool ok, int8_t out4, int8_t back4) {
   r.out4 = out4;
   r.back4 = back4;
   if (ok) range_test.ok++;
-  if (!task->hapticBusy()) {   // a message alert that is playing wins
+  if (range_test.buzz) {   // a miss is silent here: two pulses would read as a weak answer
+    if (ok && !task->hapticBusy()) rangeBuzz(task, ui::rangePulses(out4, back4));
+  } else if (!task->hapticBusy()) {   // a message alert that is playing wins
     if (ok) task->haptic(UI_HAPTIC_ACK_MS);
     else task->hapticPattern(HAPTIC_RANGE_MISS, sizeof(HAPTIC_RANGE_MISS) / sizeof(HAPTIC_RANGE_MISS[0]));
   }
@@ -312,10 +321,11 @@ static void traceContact(UITask* task, const ContactInfo& c) {
 
 class RangeScreen;
 static RangeScreen* range_screen;
+static UIScreen* range_graph;
 static void openTargetPick(UITask* task);
 
 class RangeScreen : public ListScreen {
-  enum { R_TARGET, R_RUN, R_EVERY, R_STATS, R_FIRST_RESULT };
+  enum { R_TARGET, R_RUN, R_EVERY, R_STATS, R_GRAPH, R_BUZZ, R_FIRST_RESULT };
 protected:
   bool isContent() override { return true; }
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_RANGE)); }
@@ -328,6 +338,8 @@ protected:
       case R_RUN: snprintf(buf, n, "%s", T(range_test.running ? S_STOP : S_START)); break;
       case R_EVERY: snprintf(buf, n, T(S_EVERY_FMT), RANGE_INTERVALS[range_test.interval_idx % 4]); break;
       case R_STATS: snprintf(buf, n, T(S_OK_OF_FMT), range_test.ok, range_test.sent); break;
+      case R_GRAPH: snprintf(buf, n, "%s", T(S_GRAPH)); break;
+      case R_BUZZ: snprintf(buf, n, "%s", T(range_test.buzz ? S_BUZZ_YES : S_BUZZ_NO)); break;
       default: {
         const RangeResult& r = range_test.res[(range_test.head - (i - R_FIRST_RESULT) + RANGE_RESULTS) % RANGE_RESULTS];
         char when[8] = "";
@@ -351,6 +363,8 @@ protected:
         _task->haptic(UI_HAPTIC_ACK_MS);
         break;
       case R_EVERY: range_test.interval_idx = (range_test.interval_idx + 1) % 4; break;
+      case R_GRAPH: _task->push(range_graph); break;
+      case R_BUZZ: range_test.buzz = !range_test.buzz; break;
       default: break;
     }
     return true;
@@ -360,6 +374,55 @@ public:
   int render(DisplayDriver& d) override {
     int next = ListScreen::render(d);
     return range_test.running && next > 1000 ? 1000 : next;
+  }
+};
+
+// one direction: s = 0 up (out, solid), 1 down (back, dotted). noipa: GCC unrolled the two passes inside render() or
+// cloned this for s = 0 and 1, and doubled it.
+static __attribute__((noipa)) void rangeGraphSide(DisplayDriver& d, int s, int gt, int gh) {
+  const int STEP = 18;   // 8 results span the width
+  const RangeResult* last = range_test.count ? &range_test.res[range_test.head] : NULL;
+  char buf[8] = "--";
+  if (last && last->ok) fmtSnr(buf, sizeof(buf), s ? last->back4 : last->out4);
+  drawArrow(d, s * 64 + 1, ROW_TOP + 5, s == 0);
+  drawBigNumber(d, s * 64 + 7, ROW_TOP, buf, BIG_LEFT);
+  int px = -1, py = 0;
+  for (int k = 0; k < range_test.count; k++) {
+    const RangeResult& r = range_test.res[(range_test.head - (range_test.count - 1) + k + RANGE_RESULTS) % RANGE_RESULTS];
+    int x = 1 + k * STEP;
+    if (!r.ok) {
+      if (s == 0) d.fillRect(x, d.height() - 3, 1, 3);
+      px = -1;
+      continue;
+    }
+    int y = ui::graphY(s ? r.back4 : r.out4, gt, gh);
+    for (int xx = px; px >= 0 && xx <= x; xx++) {
+      if (s == 0 || xx % 2 == 0) d.fillRect(xx, py + (y - py) * (xx - px) / STEP, 1, 1);
+    }
+    d.fillRect(x - 1 + s, y - 1 + s, 3 - 2 * s, 3 - 2 * s);   // a dot on each result: 3x3 up, 1x1 down
+    px = x;
+    py = y;
+  }
+}
+
+// the last answer in big numbers (arrows as everywhere: up = how it hears us, down = how we hear it), and below
+// the last results as lines on a -20..+15 dB scale: up = solid, down = dotted, a miss = a tick at the bottom.
+// A new answer redraws it (rangeRecord); the test runs on while it is open.
+class RangeGraphScreen : public UIScreen {
+  UITask* _task;
+public:
+  RangeGraphScreen(UITask* task) : _task(task) { }
+  int render(DisplayDriver& d) override {
+    big(d);
+    d.setColor(UIColor::title_txt);
+    drawMarquee(d, 0, TEXT_DY, range_test.target.name, d.width() / CW, 0, false);
+    drawTitleRule(d);
+    d.setColor(UIColor::primary_txt);
+    const int GT = ROW_TOP + BIGDIG_H + 2, GH = d.height() - GT;
+    for (int x = 0; x < d.width(); x += 4) d.fillRect(x, ui::graphY(0, GT, GH), 1, 1);   // 0 dB
+    rangeGraphSide(d, 0, GT, GH);
+    rangeGraphSide(d, 1, GT, GH);
+    return 1000;
   }
 };
 
@@ -532,7 +595,7 @@ bool NearbyScreen::onEnter(int i) {
 class AirtimeScreen : public ListScreen {
   char _lines[11][40];
   int _n = 0;
-  void build() {
+  __attribute__((noinline)) void build() {   // else GCC inlines it into render() and open() alike: two 900 byte copies
     _n = 0;
     uint32_t win = _task->airtimeWindowSecs();
     uint32_t tx = _task->txAirtimeLastHour();

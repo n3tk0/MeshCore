@@ -119,4 +119,65 @@ inline bool quietNow(uint32_t local, uint8_t preset) {
 // glyph row the font draws on common letters (the 6x12 font only puts ` Ё Й on its row 0).
 constexpr int sepRow(int dy, int ink_top) { return dy + ink_top > 0 ? 0 : -1; }
 
+// ---- range test
+
+// the app's link bars (LinkQuality.bars), 1..5, from the SNR x 4: 5 from 10 dB, 4 from 5, 3 from 0, 2 from -7.5
+inline int linkBars(int8_t snr4) {
+  return snr4 >= 40 ? 5 : snr4 >= 20 ? 4 : snr4 >= 0 ? 3 : snr4 >= -30 ? 2 : 1;
+}
+
+// buzzes for a range test answer: the weaker of the two directions decides, so a better antenna position gives more
+inline int rangePulses(int8_t out4, int8_t back4) { return linkBars(out4 < back4 ? out4 : back4); }
+
+// graph rows: -20 dB (bottom) .. +15 dB (top) spread over h pixel rows starting at 'top'; outside values stick to the edge
+#define RANGE_GRAPH_MIN4 (-80)
+#define RANGE_GRAPH_MAX4 60
+inline int graphY(int snr4, int top, int h) {
+  if (snr4 < RANGE_GRAPH_MIN4) snr4 = RANGE_GRAPH_MIN4;
+  if (snr4 > RANGE_GRAPH_MAX4) snr4 = RANGE_GRAPH_MAX4;
+  return top + (RANGE_GRAPH_MAX4 - snr4) * (h - 1) / (RANGE_GRAPH_MAX4 - RANGE_GRAPH_MIN4);
+}
+
+// ---- profiles (Quick menu)
+
+enum { PROF_NORMAL, PROF_QUIET, PROF_STEALTH, PROF_EMERGENCY, PROF_COUNT };
+
+// the settings a profile touches; 0 / 1 flags, bright = brightness level
+struct ProfState { uint8_t vibe_quiet, buzzer_quiet, bright, tx, repeat; };
+
+// What a profile sets. Always computed from the snapshot taken when Normal was left, so Quiet -> Stealth -> Normal
+// ends exactly where it started.
+inline ProfState profileTarget(const ProfState& snap, uint8_t prof, uint8_t lowest_bright) {
+  ProfState t = snap;
+  if (prof == PROF_QUIET || prof == PROF_STEALTH) {
+    t.vibe_quiet = t.buzzer_quiet = 1;
+    t.bright = lowest_bright;
+    if (prof == PROF_STEALTH) t.tx = 0;   // receive only
+  } else if (prof == PROF_EMERGENCY) {
+    t.repeat = 1;
+    t.tx = 1;
+  }
+  return t;
+}
+
+// the /ui_prof file: version, current profile, snapshot (5 flags and levels), xor of the first 7 bytes
+#define PROF_FILE_LEN 8
+inline void profEncode(uint8_t cur, const ProfState& snap, uint8_t* buf) {
+  const uint8_t b[7] = { 1, cur, snap.vibe_quiet, snap.buzzer_quiet, snap.bright, snap.tx, snap.repeat };
+  uint8_t x = 0;
+  for (int i = 0; i < 7; i++) { buf[i] = b[i]; x ^= b[i]; }
+  buf[7] = x;
+}
+
+// false = missing or damaged: the caller stays in Normal
+inline bool profDecode(const uint8_t* buf, int n, uint8_t max_bright, uint8_t& cur, ProfState& snap) {
+  if (n != PROF_FILE_LEN || buf[0] != 1) return false;
+  uint8_t x = 0;
+  for (int i = 0; i < 7; i++) x ^= buf[i];
+  if (x != buf[7] || buf[1] >= PROF_COUNT || buf[2] > 1 || buf[3] > 1 || buf[4] < 1 || buf[4] > max_bright || buf[5] > 1 || buf[6] > 1) return false;
+  cur = buf[1];
+  snap = { buf[2], buf[3], buf[4], buf[5], buf[6] };
+  return true;
+}
+
 }  // namespace ui

@@ -236,6 +236,7 @@ public:
 
   // transmit gate (e.g. until the user confirms an antenna is fitted); receiving is unaffected
   void resetContactPath(ContactInfo& contact);   // next message floods and learns a new path
+  void setContactFav(ContactInfo& contact, bool fav);   // flags bit 0, as the app sets it; saved lazily
   void setTxPower(int8_t dbm);                    // applied at once and saved
   bool setRadioParams(float freq, float bw, uint8_t sf, uint8_t cr);   // checked, applied and saved
   bool setRepeat(bool on);                        // false: not allowed on this frequency

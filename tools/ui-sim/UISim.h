@@ -114,6 +114,7 @@ public:
   void saveHistoryNow() { }
   void enterCLIRescue() { }
   void resetContactPath(ContactInfo& c) { c.out_path_len = OUT_PATH_UNKNOWN; }
+  void setContactFav(ContactInfo& c, bool fav) { c.flags = (c.flags & ~0x01) | (fav ? 1 : 0); }
   // block list: the real filter class, kept in RAM only
   CompanionFilter cfilter;
   CompanionFilter& filter() { return cfilter; }

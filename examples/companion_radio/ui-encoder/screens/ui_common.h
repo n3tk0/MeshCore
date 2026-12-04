@@ -123,7 +123,7 @@ static inline bool timeReached(unsigned long t) { return (long)(millis() - t) >=
 
 // 8x8 icons, MSB first rows (Adafruit drawBitmap format)
 static const uint8_t icon_mail[]    = { 0xFF, 0xC3, 0xA5, 0x99, 0x81, 0x81, 0xFF, 0x00 };
-static const uint8_t icon_bt[]      = { 0x20, 0x30, 0xA8, 0x70, 0xA8, 0x30, 0x20, 0x00 };
+static const uint8_t icon_bt[]      = { 0x10, 0x18, 0x54, 0x38, 0x38, 0x54, 0x18, 0x10 };
 static const uint8_t icon_hash[]    = { 0x24, 0x24, 0x7E, 0x24, 0x7E, 0x24, 0x24, 0x00 };
 static const uint8_t icon_person[]  = { 0x18, 0x3C, 0x3C, 0x18, 0x00, 0x3C, 0x7E, 0x00 };
 static const uint8_t icon_unread[]  = { 0x00, 0x00, 0x18, 0x3C, 0x3C, 0x18, 0x00, 0x00 };
@@ -146,6 +146,7 @@ static const uint8_t icon_shift[]   = { 0x10, 0x38, 0x7C, 0xFE, 0x38, 0x38, 0x38
 static const uint8_t icon_shift_o[] = { 0x10, 0x28, 0x44, 0xEE, 0x28, 0x28, 0x38, 0x00 };   // shift off (outline)
 static const uint8_t icon_moon[]    = { 0x38, 0x60, 0xC0, 0xC0, 0xC0, 0x66, 0x3E, 0x00 };   // quiet hours
 static const uint8_t icon_at[]      = { 0x7C, 0xC6, 0xBA, 0xA2, 0xAA, 0xA2, 0xBE, 0xC6 };   // a mention: a badge with the @ (the font's 5x7) cut out
+static const uint8_t icon_star[]    = { 0x18, 0x18, 0xFF, 0x7E, 0x3C, 0x3C, 0x66, 0x42 };   // favourite contact
 #include "ui_icons16.h"
 
 static const unsigned long AUTO_OFF_TABLE[] = { 15000, 30000, 60000, 300000 };
@@ -247,6 +248,8 @@ enum StrId {
   // 5-way input (Faketec)
   S_FIVE_WAY, S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_DIR_UP, S_DIR_DOWN, S_DIR_LEFT, S_DIR_RIGHT, S_DIR_BACK,
   S_SET_HOME_SZ, S_SYNC, S_SET_CLOCK, S_TIME_SET,
+  // favourites, range graph, profiles
+  S_FAV_YES, S_FAV_NO, S_GRAPH, S_BUZZ_YES, S_BUZZ_NO, S_PROFILE, S_PROF_NORMAL, S_PROF_QUIET, S_PROF_STEALTH, S_PROF_EMERG,
   S_COUNT
 };
 
@@ -547,6 +550,18 @@ static const char* const STRINGS[S_COUNT][2] = {
   // Settings > Time
   { "Ръчно въвеждане", "Set by hand" },
   { "Часът е сменен", "Time set" },
+  // favourite contact (Contact actions), range test: graph and buzz per answer
+  { "Любим: да", "Fav: yes" },
+  { "Любим: не", "Fav: no" },
+  { "Графика", "Graph" },
+  { "Вибро: да", "Buzz: yes" },
+  { "Вибро: не", "Buzz: no" },
+  // Quick menu: profiles ("SOS" fits the 8 characters next to the check mark)
+  { "Профил", "Profile" },
+  { "Нормален", "Normal" },
+  { "Тих", "Quiet" },
+  { "Невидим", "Stealth" },
+  { "Авариен", "SOS" },
 };
 
 // built-in quick replies, used until the user edits one in Settings
@@ -735,13 +750,6 @@ static void drawBattery(DisplayDriver& d, int x, int y, int pct) {   // 24x12
   d.fillRect(x + 3, y + 3, (pct * 15) / 100, 6);
 }
 
-// 4 bars by the SNR of the last packet received, 16x14
-// the app's link bars (LinkQuality.bars): 5 from 10 dB, 4 from 5, 3 from 0, 2 from -7.5, 1 below
-static int linkBars(int8_t snr4) {
-  float snr = snr4 / 4.0f;
-  return snr >= 10 ? 5 : snr >= 5 ? 4 : snr >= 0 ? 3 : snr >= -7.5f ? 2 : 1;
-}
-
 // a 3 px wide arrow from y + 2 to y + 14: up = how a repeater hears us, down = how we hear it
 static void drawArrow(DisplayDriver& d, int x, int y, bool up) {
   d.fillRect(x + 1, up ? y + 2 : y + 14, 1, 1);
@@ -753,7 +761,7 @@ static void drawArrow(DisplayDriver& d, int x, int y, bool up) {
 #define LINK_W 18
 static void drawLink(DisplayDriver& d, int x, int y, bool up, bool known, int8_t snr4) {
   drawArrow(d, x, y, up);
-  int bars = known ? linkBars(snr4) : 0;
+  int bars = known ? ui::linkBars(snr4) : 0;
   for (int i = 0; i < 5; i++) {
     int h = 4 + i * 2, bx = x + 4 + i * 3;
     if (i < bars) d.fillRect(bx, y + 15 - h, 2, h);

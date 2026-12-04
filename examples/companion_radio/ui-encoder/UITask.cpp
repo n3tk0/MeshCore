@@ -143,11 +143,13 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   send_undo = new SendUndoScreen(this);
   quick_edit = new QuickEditScreen(this);
   network_menu = new NetworkMenuScreen(this);
+  profile_screen = new ProfileScreen(this);
   nearby_screen = new NearbyScreen(this);
   node_screen = new NodeScreen(this);
   airtime_screen = new AirtimeScreen(this);
   trace_screen = new TraceScreen(this);
   range_screen = new RangeScreen(this);
+  range_graph = new RangeGraphScreen(this);
   target_pick = new TargetPickScreen(this);
   hardware_screen = new HardwareScreen(this);
   encoder_test = new EncoderTestScreen(this);
@@ -404,9 +406,9 @@ bool UITask::hapticBusy() {
 #endif
 }
 
-void UITask::hapticPattern(const uint16_t* pattern, int n) {
+void UITask::hapticPattern(const uint16_t* pattern, int n, bool even_if_quiet) {
 #ifdef PIN_VIBRATION
-  if (!_node_prefs->vibe_quiet) vibration.playPattern(pattern, n);
+  if (even_if_quiet || !_node_prefs->vibe_quiet) vibration.playPattern(pattern, n);
 #endif
 }
 

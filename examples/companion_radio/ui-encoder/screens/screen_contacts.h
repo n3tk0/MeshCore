@@ -53,8 +53,9 @@ static ContactInfoScreen* contact_info;
 
 static void traceContact(UITask* task, const ContactInfo& c);
 
+static void refreshContactsScreen(const uint8_t* keep_prefix = NULL);
+
 #ifdef UI_FILTER
-static void refreshContactsScreen();
 static void doBlockContact(UITask* task) {
   ContactInfo* c = the_mesh.lookupContactByPubKey(confirm_key, PUB_KEY_SIZE);
   if (c == NULL) { task->showAlert(T(S_NO_TARGET), 1200); return; }
@@ -75,20 +76,25 @@ static void doBlockContact(UITask* task) {
 }
 #endif
 
-// pop-up on a contact: write, trace, details, reset path, block
+// pop-up on a contact: write, trace, details, favourite, reset path, block
 class ContactActionsScreen : public ListScreen {
   uint8_t _key[PUB_KEY_SIZE];
   char _name[32];
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", _name); }
 #ifdef UI_FILTER
-  int count() override { return 5; }
+  int count() override { return 6; }
 #else
-  int count() override { return 4; }
+  int count() override { return 5; }
 #endif
   void label(int i, char* buf, size_t n) override {
-    static const StrId L[] = { S_WRITE, S_TRACE, S_INFO, S_RESET_PATH, S_BLOCK };
-    snprintf(buf, n, "%s", T(L[i]));
+    static const StrId L[] = { S_WRITE, S_TRACE, S_INFO, S_FAV_NO, S_RESET_PATH, S_BLOCK };
+    if (i == 3) {
+      ContactInfo* c = the_mesh.lookupContactByPubKey(_key, PUB_KEY_SIZE);
+      snprintf(buf, n, "%s", T(c && c->isFav() ? S_FAV_YES : S_FAV_NO));
+    } else {
+      snprintf(buf, n, "%s", T(L[i]));
+    }
   }
   bool onEnter(int i) override {
     _task->pop();
@@ -103,7 +109,13 @@ protected:
     } else if (i == 2) {
       contact_info->open(c->id.pub_key);
       _task->push(contact_info);
-    } else if (i == 3) {
+    } else if (i == 3) {   // favourite on / off: the app shows it too (flags bit 0)
+      bool fav = !c->isFav();
+      the_mesh.setContactFav(*c, fav);
+      _task->haptic(UI_HAPTIC_ACK_MS);
+      _task->showAlert(T(fav ? S_FAV_YES : S_FAV_NO), 1000);
+      refreshContactsScreen(_key);   // it moves to or from the top
+    } else if (i == 4) {
       the_mesh.resetContactPath(*c);
       _task->haptic(UI_HAPTIC_ACK_MS);
       _task->showAlert(T(S_PATH_RESET), 1000);
@@ -132,12 +144,13 @@ static ContactActionsScreen* contact_actions;
 // letters on top: turn left from the first entry to reach it, press to pick a letter, press again
 // to jump to the first name with that letter. Press = write, hold = more.
 class ContactsScreen : public ListScreen {
-  struct Entry { uint8_t pub_prefix[6]; uint32_t lastmod; char key[14]; };   // by key: the table can change while open
-  struct Group { char label[3]; uint16_t first; };
+  struct Entry { uint8_t pub_prefix[6]; uint32_t lastmod; char key[14]; bool fav; };   // by key: the table can change while open
+  struct Group { char label[3]; uint16_t first; };   // label "\x01" = the favourites, drawn as a star
+  int _num_favs = 0;
   enum { BAR_OFF, BAR_FOCUS, BAR_ACTIVE };
   Entry* _contacts;
   int _num_contacts = 0;
-  Group _groups[64];   // A..Z, А..Я, '*'
+  Group _groups[64];   // favourites, A..Z, А..Я, '*'
   int _num_groups = 0;
   uint8_t _bar = BAR_OFF;
   int _bar_sel = 0;
@@ -169,6 +182,7 @@ class ContactsScreen : public ListScreen {
     return l[0] != '*';
   }
   bool before(const Entry& a, const Entry& b) const {
+    if (a.fav != b.fav) return a.fav;   // favourites first, each part sorted as usual
     if (!byName()) return a.lastmod > b.lastmod;
     bool la = isLetterKey(a.key), lb = isLetterKey(b.key);
     if (la != lb) return la;   // names starting with a symbol go last
@@ -189,6 +203,10 @@ protected:
   int count() override { return _num_contacts; }
   const char* emptyText() override { return T(S_NO_CONTACTS); }
   bool listFocused() override { return _bar == BAR_OFF; }
+  // the star column exists only while there are favourites (they are the first rows), so names keep
+  // all 10 characters otherwise
+  bool hasIcons() override { return _num_favs > 0; }
+  const uint8_t* icon(int i) override { return _contacts[i].fav ? icon_star : NULL; }
   void label(int i, char* buf, size_t n) override {
     ContactInfo* c = contact(i);
     if (c) snprintf(buf, n, "%s", c->name);
@@ -218,8 +236,12 @@ protected:
       } else if (i == cur) {
         d.fillRect(x + 1, ROW_TOP - 2, CELL_W - 2, 2);
       }
-      d.setCursor(x + 1, TEXT_DY);
-      d.print(_groups[i].label);
+      if (_groups[i].label[0] == 1) {
+        d.drawXbm(x + (CELL_W - 8) / 2, (ROW_TOP - 1 - 8) / 2, icon_star, 8, 8);
+      } else {
+        d.setCursor(x + 1, TEXT_DY);
+        d.print(_groups[i].label);
+      }
       d.setColor(UIColor::title_txt);
     }
     return true;
@@ -244,11 +266,13 @@ protected:
 public:
   ContactsScreen(UITask* task) : ListScreen(task), _contacts(NULL) { }
 
-  // the table changed under an open list (a contact was blocked): rebuild it and stay near the same row
-  void refresh() {
+  // the table changed under an open list (a contact was blocked or made a favourite): rebuild it and
+  // stay near the same row, or on the contact with this key prefix
+  void refresh(const uint8_t* keep_prefix) {
     int s = _sel;
     open();
     select(s);
+    for (int i = 0; keep_prefix && i < _num_contacts; i++) if (memcmp(_contacts[i].pub_prefix, keep_prefix, 6) == 0) select(i);
   }
 
   bool handleInput(char c) override {
@@ -280,7 +304,7 @@ public:
     return ListScreen::handleInput(c);
   }
 
-  void open() {
+  __attribute__((noinline)) void open() {   // noinline: else GCC also copies it into MainMenuScreen::onEnter (+1.3 KB flash)
     _num_contacts = 0;
     if (_contacts == NULL) _contacts = new Entry[MAX_CONTACTS];   // kept once the list was used
     ContactInfo c;
@@ -291,6 +315,7 @@ public:
         Entry& e = _contacts[_num_contacts++];
         memcpy(e.pub_prefix, c.id.pub_key, sizeof(e.pub_prefix));
         e.lastmod = c.lastmod;
+        e.fav = c.isFav();
         foldName(c.name, e.key, sizeof(e.key));
       }
     }
@@ -302,9 +327,11 @@ public:
       _contacts[j + 1] = e;
     }
     _num_groups = 0;
+    _num_favs = 0;
     for (int i = 0; i < _num_contacts && _num_groups < (int)(sizeof(_groups) / sizeof(_groups[0])); i++) {
       char l[3];
-      groupLabel(_contacts[i].key, l);
+      if (_contacts[i].fav) { l[0] = 1; l[1] = 0; _num_favs++; }
+      else groupLabel(_contacts[i].key, l);
       if (_num_groups > 0 && strcmp(_groups[_num_groups - 1].label, l) == 0) continue;
       snprintf(_groups[_num_groups].label, sizeof(_groups[_num_groups].label), "%s", l);
       _groups[_num_groups].first = i;
@@ -316,7 +343,7 @@ public:
 };
 
 static ContactsScreen* contacts_screen;
-static void refreshContactsScreen() { if (contacts_screen) contacts_screen->refresh(); }
+static void refreshContactsScreen(const uint8_t* keep_prefix) { if (contacts_screen) contacts_screen->refresh(keep_prefix); }
 
 // Channels: press = the channel's conversation, hold = write / mute / delete. The last row adds a
 // hashtag channel (its key comes from its name, like in the app).
