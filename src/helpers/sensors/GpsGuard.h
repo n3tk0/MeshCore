@@ -83,6 +83,7 @@ class GpsGuard {
     double dlat = (lat2 - lat1) * D2R, dlon = (lon2 - lon1) * D2R;
     double a = sin(dlat / 2) * sin(dlat / 2) +
                cos(lat1 * D2R) * cos(lat2 * D2R) * sin(dlon / 2) * sin(dlon / 2);
+    if (a > 1.0) a = 1.0;   // rounding near antipodal points would make sqrt(1 - a) NaN and bypass the checks
     return 2 * R * atan2(sqrt(a), sqrt(1 - a));
   }
 

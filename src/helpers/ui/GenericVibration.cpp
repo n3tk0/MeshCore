@@ -51,6 +51,7 @@ void GenericVibration::trigger() {
   pulse_until = 0;
   step_count = 0;
   duration = millis();
+  if (duration == 0) duration = 1;   // 0 means 'not vibrating'
   pattern_on = true;
   drive(true);
 }

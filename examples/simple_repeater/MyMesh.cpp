@@ -1744,6 +1744,15 @@ void MyMesh::clearStats() {
 }
 
 void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply) {
+  char *reply0 = reply;
+  // optional prefix (for companion radio CLI). Strip it before the 'region load' check, otherwise the
+  // terminating blank line arrives as "XX|" and could never end the load. (len 3 only counts while loading)
+  if (!region_load_active) { while (*command == ' ') command++; }   // (indent is significant while loading)
+  if (command[0] && command[1] && command[2] == '|' && (strlen(command) > 4 || region_load_active)) {
+    memcpy(reply, command, 3);                    // reflect the prefix back
+    reply += 3;
+    command += 3;
+  }
   if (region_load_active) {
     if (StrHelper::isBlank(command)) {  // empty/blank line, signal to terminate 'load' operation
       region_map = temp_map;  // copy over the temp instance as new current map
@@ -1773,18 +1782,12 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
           }
         }
       }
-      reply[0] = 0;
+      reply0[0] = 0;   // no reply per line (nor the reflected prefix)
     }
     return;
   }
 
   while (*command == ' ') command++; // skip leading spaces
-
-  if (strlen(command) > 4 && command[2] == '|') { // optional prefix (for companion radio CLI)
-    memcpy(reply, command, 3);                    // reflect the prefix back
-    reply += 3;
-    command += 3;
-  }
 
   // handle ACL related commands
   if (memcmp(command, "setperm ", 8) == 0) {   // format:  setperm {pubkey-hex} {permissions-int8}
@@ -1797,7 +1800,9 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
 
       uint8_t pubkey[PUB_KEY_SIZE];
       int hex_len = min(sp - hex, PUB_KEY_SIZE*2);
-      if (mesh::Utils::fromHex(pubkey, hex_len / 2, hex)) {
+      if (hex_len < 2 || (hex_len & 1)) {   // an empty prefix would match (and delete) the first ACL entry
+        strcpy(reply, "Err - bad pubkey");
+      } else if (mesh::Utils::fromHex(pubkey, hex_len / 2, hex)) {
         uint8_t perms = atoi(sp);
         if (acl.applyPermissions(self_id, pubkey, hex_len / 2, perms)) {
           dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);   // trigger acl.save()

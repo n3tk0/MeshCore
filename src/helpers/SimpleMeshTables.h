@@ -24,6 +24,7 @@ public:
   void restoreFrom(File f) {
     f.read(_hashes, sizeof(_hashes));
     f.read((uint8_t *) &_next_idx, sizeof(_next_idx));
+    if (_next_idx < 0 || _next_idx >= MAX_PACKET_HASHES) _next_idx = 0;   // corrupt file: keep within _hashes[]
   }
   void saveTo(File f) {
     f.write(_hashes, sizeof(_hashes));

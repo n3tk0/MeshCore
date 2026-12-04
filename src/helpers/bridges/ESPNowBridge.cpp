@@ -95,6 +95,7 @@ void ESPNowBridge::loop() {
 
 void ESPNowBridge::xorCrypt(uint8_t *data, size_t len) {
   size_t keyLen = strlen(_prefs->bridge_secret);
+  if (keyLen == 0) return;   // no secret set: nothing to XOR with (and avoid i % 0)
   for (size_t i = 0; i < len; i++) {
     data[i] ^= _prefs->bridge_secret[i % keyLen];
   }
@@ -170,7 +171,8 @@ void ESPNowBridge::sendPacket(mesh::Packet *packet) {
   if (!_seen_packets.wasSeen(packet)) {
     _seen_packets.markSeen(packet);
     // Create a temporary buffer just for size calculation and reuse for actual writing
-    uint8_t sizingBuffer[MAX_PAYLOAD_SIZE];
+    // (sized for the largest possible serialised packet: writeTo() can emit up to 254 bytes)
+    uint8_t sizingBuffer[MAX_TRANS_UNIT + 1];
     uint16_t meshPacketLen = packet->writeTo(sizingBuffer);
 
     // Check if packet fits within our maximum payload size

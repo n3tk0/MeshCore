@@ -27,7 +27,7 @@ void DRV2605Vibration::trigger(bool force) {
   if (!force && _last_trigger != 0 && now - _last_trigger < VIBRATION_TIMEOUT) return;
   _last_trigger = now;
   drv.setWaveform(0, DRV2605_EFFECT);
-  drv.setWaveform(1, 0);   // pause
+  drv.setWaveform(1, 0x80 | 8);   // pause (bit7 = delay, 10 ms units); 0 would end the sequence
   drv.setWaveform(2, DRV2605_EFFECT);
   drv.setWaveform(3, 0);   // end of sequence
   drv.go();

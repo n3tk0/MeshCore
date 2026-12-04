@@ -33,7 +33,7 @@ protected:
 
   public:
     bool success = true;
-    Context(Stream* f, OP op) : _f(f), _op(op) { rd_buf[rd_len = 0] = 0; rd_mode = 0; pending = 0; }
+    Context(Stream* f, OP op) : _f(f), _op(op) { rd_buf[rd_len = 0] = 0; rd_mode = 0; pending = 0; memset(_keys, 0, sizeof(_keys)); }
     OP op() const { return _op; }
     Stream* file() const { return _f; }
     int readNext();

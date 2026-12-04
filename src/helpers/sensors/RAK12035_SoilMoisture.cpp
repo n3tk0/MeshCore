@@ -97,7 +97,7 @@ bool RAK12035_SoilMoisture::begin(uint8_t addr)
     uint16_t _dry_cal = 200;
     uint16_t _wet_cal = 600;
     uint8_t _version = 0;
-    uint8_t _addr;                   // The I2C address to be used (passed in parameter)
+    _addr = addr;                    // The I2C address to be used (passed in parameter); was a shadowing local
 
 /*------------------------------------------------------------------------------------------
  * Set Calibration values -  This is done with custom a firmware version
@@ -314,6 +314,8 @@ uint8_t RAK12035_SoilMoisture::get_sensor_moisture()                    //Comman
 
         MESH_DEBUG_PRINTLN("get_moisture Case 1() Calculated = %d%%", (uint8_t)pct);
         return (uint8_t)pct;
+    } else if (_dry_cal == _wet_cal) {
+        return 0;   // invalid calibration, avoid divide by zero
     } else {
         if (cap >= _dry_cal) cap = _dry_cal;
         if (cap <= _wet_cal) cap = _wet_cal;
@@ -442,6 +444,7 @@ bool RAK12035_SoilMoisture::sensor_on()
 			delay(10);                           //delay 10mS
         }
     }
+    return true;
 }
 
 bool RAK12035_SoilMoisture::reset()

@@ -18,6 +18,7 @@ static void OnDataSent(const uint8_t *mac_addr, esp_now_send_status_t status) {
 
 static void OnDataRecv(const uint8_t *mac, const uint8_t *data, int len) {
   ESPNOW_DEBUG_PRINTLN("Recv: len = %d", len);
+  if (len <= 0 || len > (int)sizeof(rx_buf)) return;  // bounds check
   memcpy(rx_buf, data, len);
   last_rx_len = len;
 }
@@ -104,6 +105,10 @@ float ESPNOWRadio::getLastSNR() const { return 0; }
 
 int ESPNOWRadio::recvRaw(uint8_t* bytes, int sz) {
   int len = last_rx_len;
+  if (len > sz) {   // caller's buffer too small, drop frame
+    last_rx_len = 0;
+    return 0;
+  }
   if (last_rx_len > 0) {
     memcpy(bytes, rx_buf, last_rx_len);
     last_rx_len = 0;

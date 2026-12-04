@@ -47,11 +47,12 @@ static int _internal_flash_prog(const struct lfs_config *c, lfs_block_t block, l
      
     if (HAL_FLASH_Unlock() != HAL_OK) return LFS_ERR_IO;
     for (uint32_t i = 0; i < size/8; i++) {
-        if ((addr < LFS_FLASH_ADDR_BASE) || (addr > FLASH_END_ADDR)) {
+        if ((addr < LFS_FLASH_ADDR_BASE) || (addr + 7 > FLASH_END_ADDR)) {
             HAL_FLASH_Lock();
             return LFS_ERR_INVAL;
         }
         hal_rc = HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, addr, *bufp);
+        if (hal_rc != HAL_OK) break;  // don't ignore flash program errors
         addr += 8;
         bufp += 1;
     }
