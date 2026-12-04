@@ -7,8 +7,13 @@ static uint8_t broadcastAddress[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 static esp_now_peer_info_t peerInfo;
 static volatile bool is_send_complete = false;
 static esp_err_t last_send_result;
-static uint8_t rx_buf[256];
-static uint8_t last_rx_len = 0;
+// Received frames go through a FreeRTOS queue: the ESP-NOW callback runs in the WiFi task (other core),
+// recvRaw() in the main loop. The queue does the locking and also keeps back-to-back frames.
+struct EspNowRxFrame {
+  uint16_t len;
+  uint8_t buf[ESP_NOW_MAX_DATA_LEN];
+};
+static QueueHandle_t rx_queue = NULL;
 
 // callback when data is sent
 static void OnDataSent(const uint8_t *mac_addr, esp_now_send_status_t status) {
@@ -18,9 +23,11 @@ static void OnDataSent(const uint8_t *mac_addr, esp_now_send_status_t status) {
 
 static void OnDataRecv(const uint8_t *mac, const uint8_t *data, int len) {
   ESPNOW_DEBUG_PRINTLN("Recv: len = %d", len);
-  if (len <= 0 || len > (int)sizeof(rx_buf)) return;  // bounds check
-  memcpy(rx_buf, data, len);
-  last_rx_len = len;
+  if (rx_queue == NULL || len <= 0 || len > ESP_NOW_MAX_DATA_LEN) return;  // bounds check
+  EspNowRxFrame f;
+  f.len = len;
+  memcpy(f.buf, data, len);
+  xQueueSend(rx_queue, &f, 0);   // never block the WiFi task; a full queue drops the frame
 }
 
 void ESPNOWRadio::init() {
@@ -37,6 +44,7 @@ void ESPNOWRadio::init() {
 
   esp_wifi_set_max_tx_power(80);  // should be 20dBm
 
+  if (rx_queue == NULL) rx_queue = xQueueCreate(4, sizeof(EspNowRxFrame));
   esp_now_register_send_cb(OnDataSent);
   esp_now_register_recv_cb(OnDataRecv);
 
@@ -104,17 +112,12 @@ float ESPNOWRadio::getLastRSSI() const { return 0; }
 float ESPNOWRadio::getLastSNR() const { return 0; }
 
 int ESPNOWRadio::recvRaw(uint8_t* bytes, int sz) {
-  int len = last_rx_len;
-  if (len > sz) {   // caller's buffer too small, drop frame
-    last_rx_len = 0;
-    return 0;
-  }
-  if (last_rx_len > 0) {
-    memcpy(bytes, rx_buf, last_rx_len);
-    last_rx_len = 0;
-    n_recv++;
-  }
-  return len;
+  EspNowRxFrame f;
+  if (rx_queue == NULL || xQueueReceive(rx_queue, &f, 0) != pdTRUE) return 0;
+  if (f.len > sz) return 0;   // caller's buffer too small, drop frame
+  memcpy(bytes, f.buf, f.len);
+  n_recv++;
+  return f.len;
 }
 
 uint32_t ESPNOWRadio::getEstAirtimeFor(int len_bytes) {
