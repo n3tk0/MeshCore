@@ -1164,7 +1164,8 @@ void UITask::loop() {
   if (ev == BUTTON_EVENT_CLICK) {
     c = checkDisplayOn(KEY_ENTER);
   } else if (ev == BUTTON_EVENT_LONG_PRESS) {
-    display.turnOff(true);
+    if (millis() - ui_started_at < 8000) c = handleLongPress(KEY_ENTER);   // CLI rescue, as on the other boards
+    else display.turnOff(true);
   } else if (ev == BUTTON_EVENT_DOUBLE_CLICK) {
     c = handleDoubleClick(KEY_SELECT);
   } else if (ev == BUTTON_EVENT_TRIPLE_CLICK) {

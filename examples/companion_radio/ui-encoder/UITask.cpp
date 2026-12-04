@@ -3305,7 +3305,7 @@ static void setOpt(UITask* task, uint8_t id, int v) {
     case ST_VIBE: p->vibe_quiet = v ? 0 : 1;
 #ifdef PIN_BUZZER
       p->buzzer_quiet = p->vibe_quiet;
-      buzzer.quiet(p->buzzer_quiet);   // the driver's own flag: set at boot only, it kept a quiet start silent
+      task->applyBuzzerQuiet();
 #endif
       break;
     case ST_ENC: p->ui_enc_rev = v; task->applyEncoderPrefs(); break;

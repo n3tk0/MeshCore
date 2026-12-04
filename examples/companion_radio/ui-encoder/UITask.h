@@ -199,6 +199,11 @@ public:
   bool hapticBusy();   // a pattern or pulse is running (a message alert must not be cut short)
   unsigned long autoOffMillis() const;
   void applyContrast();
+  void applyBuzzerQuiet() {   // the driver's own flag: set at boot only, it kept a quiet start silent
+#ifdef PIN_BUZZER
+    buzzer.quiet(_node_prefs->buzzer_quiet);
+#endif
+  }
   void drawPowerOffCountdown(unsigned long held);
 
   // state used by screens
