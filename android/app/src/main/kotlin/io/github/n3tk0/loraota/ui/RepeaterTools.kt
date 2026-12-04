@@ -460,6 +460,9 @@ private val CORE_SETTING_SPECS = listOf(
     SettingFieldSpec("flood.advert.interval", R.string.rset_flood_advert_int, keyboard = KeyboardType.Number),
     SettingFieldSpec("lat", R.string.rset_lat, keyboard = KeyboardType.Decimal),
     SettingFieldSpec("lon", R.string.rset_lon, keyboard = KeyboardType.Decimal),
+    // our firmware only (the companion's tz.offset register); hidden on a stock repeater, which does not answer them
+    SettingFieldSpec("tz.offset", R.string.rset_tz, keyboard = KeyboardType.Decimal),
+    SettingFieldSpec("tz.dst", R.string.rset_tz_dst, isBool = true),
     SettingFieldSpec("guest.password", R.string.rset_guest_pw),
     SettingFieldSpec("allow.read.only", R.string.rset_allow_ro, isBool = true),
     SettingFieldSpec("multi.acks", R.string.rset_multi_acks, isBool = true),

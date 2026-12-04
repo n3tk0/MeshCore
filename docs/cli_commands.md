@@ -57,9 +57,21 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 ---
 
-### Display current time in UTC
+### Display current time
 **Usage:**
 - `clock`
+
+Shows UTC, or the local time with its offset (`14:30 - 4/12/2026 UTC+2`) when `tz.offset` / `tz.dst` are set (this fork).
+
+---
+
+### Time zone (this fork; the same register as the companion's)
+**Usage:**
+- `get tz.offset` / `set tz.offset <hours>`: -12..+14, half hours allowed (`5.5`)
+- `get tz.dst` / `set tz.dst <on|off>`: EU summer time on top of the offset
+
+Only the shown time changes (`clock`, the replies of `clock sync` and `time`); the clock itself stays UTC. The LoRa OTA
+app shows both on the repeater's Settings page.
 
 ---
 

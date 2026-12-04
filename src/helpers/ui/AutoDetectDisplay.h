@@ -18,9 +18,12 @@ public:
   bool isOn() override { return _impl->isOn(); }
   void turnOn() override { _impl->turnOn(); }
   void turnOff() override { _impl->turnOff(); }
+  void setContrast(uint8_t level) override { _impl->setContrast(level); }
+  void setDim(uint8_t level) override { _impl->setDim(level); }
   void clear() override { _impl->clear(); }
   void startFrame(ColorVal bkg = UIColor::window_bkg) override { _impl->startFrame(bkg); }
   void setTextSize(int sz) override { _impl->setTextSize(sz); }
+  void setTextFont(const TextFont* font) override { _impl->setTextFont(font); }
   void setColor(ColorVal c) override { _impl->setColor(c); }
   void setCursor(int x, int y) override { _impl->setCursor(x, y); }
   void print(const char* str) override { _impl->print(str); }
@@ -28,5 +31,6 @@ public:
   void drawRect(int x, int y, int w, int h) override { _impl->drawRect(x, y, w, h); }
   void drawXbm(int x, int y, const uint8_t* bits, int w, int h) override { _impl->drawXbm(x, y, bits, w, h); }
   uint16_t getTextWidth(const char* str) override { return _impl->getTextWidth(str); }
+  void translateUTF8ToBlocks(char* dest, const char* src, size_t dest_size) override { _impl->translateUTF8ToBlocks(dest, src, dest_size); }
   void endFrame() override { _impl->endFrame(); }
 };

@@ -749,7 +749,7 @@
     <string name="cli_confirm_run">Run</string>
     <!-- Quick actions & Neighbors -->
     <string name="qa_title">Quick actions</string>
-    <string name="qa_clock_sync">Sync clock</string>
+    <string name="qa_clock_sync">Sync</string>
     <string name="qa_clock_sent">Clock sync request sent.</string>
     <string name="qa_clock_already_ahead">Repeater clock is already in sync or ahead.</string>
     <string name="qa_advert">Send Advert</string>
@@ -784,6 +784,8 @@
     <string name="rset_flood_advert_int">Flood advert interval (h)</string>
     <string name="rset_lat">Latitude (lat)</string>
     <string name="rset_lon">Longitude (lon)</string>
+    <string name="rset_tz">Time zone (hours from UTC)</string>
+    <string name="rset_tz_dst">Summer time (EU)</string>
     <string name="rset_guest_pw">Guest password</string>
     <string name="rset_allow_ro">Read-only guests</string>
     <string name="rset_multi_acks">Multi-ACKs</string>
@@ -1233,7 +1235,7 @@
     <string name="companion_backup_short">Backup</string>
     <string name="q_open_short">Update several</string>
     <string name="releases_refresh_desc">Refresh the list</string>
-    <string name="qa_clock_short">Clock</string>
+    <string name="qa_clock_short">Sync</string>
     <string name="qa_advert_short">Advert</string>
     <string name="qa_ping_short">Ping ×5</string>
     <string name="qa_status_short">Status</string>

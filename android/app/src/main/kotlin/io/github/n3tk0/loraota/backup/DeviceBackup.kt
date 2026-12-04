@@ -130,7 +130,7 @@ object RepeaterBackup {
         "name", "radio", "tx", "af", "lat", "lon", "repeat", "advert.interval", "flood.advert.interval",
         "guest.password", "owner.info", "flood.max", "flood.max.unscoped", "flood.max.advert", "loop.detect",
         "allow.read.only", "int.thresh", "cad", "radio.rxgain", "rxdelay", "txdelay", "direct.txdelay",
-        "agc.reset.interval", "path.hash.mode", "multi.acks",
+        "agc.reset.interval", "path.hash.mode", "multi.acks", "tz.offset", "tz.dst",
     )
     const val OTA = "ota"
 

@@ -241,6 +241,7 @@ public:
   // a sent message's ACK: the app gets PUSH_CODE_SEND_CONFIRMED and the ACK is not flooded on
   void expectAck(uint32_t ack, ContactInfo* contact);
   bool isClockApprox() const { return _clock_approx; }   // time taken from an advert, not the phone
+  void allowClockResync() { _clock_approx = true; }      // the next time from the phone is taken even if it is earlier
   bool isTxAllowed() const { return _tx_allowed; }
   // the strongest repeater heard directly in the last max_age_ms (its 1-byte hash); false = none
   bool bestNeighbour(uint8_t& hash, unsigned long max_age_ms) const;

@@ -613,11 +613,11 @@ static void scenario(uint8_t lang) {
   }
   turn(1); press();
   shot("settings", bg ? "Настройки: групи" : "Settings: groups");
-  for (int g = 0; g < 5; g++) {
+  for (int g = 0; g < 6; g++) {
     press();
     char name[24]; snprintf(name, sizeof(name), "settings_%d", g);
-    static const char* GB[] = { "Настройки: екран", "Настройки: хардуер", "Настройки: съобщения", "Настройки: радио", "Настройки: система" };
-    static const char* GE[] = { "Settings: display", "Settings: hardware", "Settings: messages", "Settings: radio", "Settings: system" };
+    static const char* GB[] = { "Настройки: екран", "Настройки: хардуер", "Настройки: съобщения", "Настройки: радио", "Настройки: време", "Настройки: система" };
+    static const char* GE[] = { "Settings: display", "Settings: hardware", "Settings: messages", "Settings: radio", "Settings: time", "Settings: system" };
     shot(name, bg ? GB[g] : GE[g]);
     if (g == 0) {
       press(); turn(2); shot("edit_menu_size", bg ? "Размер на менютата (стойността е в този размер)" : "Menu size (the value is shown in that size)"); back();
@@ -661,15 +661,19 @@ static void scenario(uint8_t lang) {
     }
     if (g == 3) {
       turn(2); press(); turn(-1); press(); shot("antenna_never", bg ? "Антена: никога иска потвърждение" : "Antenna: never asks first"); back(); back();
-      turn(1); press(); turn(1); shot("edit_preset", bg ? "Радио пресет" : "Radio preset"); back();
+      turn(2); press(); turn(1); shot("edit_preset", bg ? "Радио пресет" : "Radio preset"); back();   // past Signal
       turn(1); press(); turn(1); press();
       shot("repeat_q", bg ? "Репийтър: само при авария" : "Repeat: emergencies only"); back(); back();
     }
-    if (g == 4) {
-      turn(2); press(); shot("edit_tz", bg ? "Часова зона" : "Time zone"); back();
+    if (g == 4) {   // Time: the time itself, set by hand, sync, zone, summer time
+      press(); shot("edit_datetime", bg ? "Ръчно въвеждане на дата и час" : "Setting the date and time by hand");
+      press(); press(); turn(1); shot("edit_datetime_year", bg ? "Ръчно въвеждане: годината" : "Set by hand: the year"); back();
+      turn(3); press(); shot("edit_tz", bg ? "Часова зона" : "Time zone"); back();
+    }
+    if (g == 5) {
       turn(2); press(); turn(3); shot("edit_battery", bg ? "Калибрация: въведи волтажа от мултиметъра" : "Calibration: enter the multimeter reading"); back();
-      turn(1); press(); shot("about", bg ? "За устройството" : "About"); back();
-      turn(1); shot("settings_update", bg ? "Ъпдейт на фърмуера от менюто" : "Firmware update from the menu");
+      turn(3); press(); shot("about", bg ? "За устройството" : "About"); back();   // past the power save steps
+      turn(2); shot("settings_update", bg ? "Ъпдейт на фърмуера от менюто" : "Firmware update from the menu");
       press(); shot("update_usb_q", bg ? "Рестарт в bootloader-а (USB диск за UF2)" : "Restart into the bootloader (USB drive for a UF2)"); back();
     }
     back();
@@ -689,6 +693,7 @@ static void scenario(uint8_t lang) {
   shot("quick_menu", bg ? "Бързо меню: BT с PIN" : "Quick menu: BT with PIN");
   turn(-1); press();
   shot("hibernate_confirm", bg ? "Хибернация?" : "Hibernate?");
+  turn(-1);   // the marker starts on no
   encoder_btn.push(BUTTON_EVENT_CLICK);
   ui->loop();   // runs hibernate(): draws, waits, "powers off"
   display.turnOn();
@@ -754,6 +759,22 @@ static void scenario(uint8_t lang) {
   press();
   shot("conversations_mixed", bg ? "Меню голям, текст малък: разговори" : "Menu large, text small: conversations");
   prefs.ui_text_sz = 0;
+  holdBack();
+
+  // the standby cards in the other home font sizes (the status row stays large)
+  for (int t = 1; t <= 3; t++) {
+    static const char* TAGS[] = { "", "medium", "small", "tiny" };
+    prefs.ui_home_sz = t;
+    holdBack();
+    char name[32];
+    for (int card = 0; card < 4; card++) {
+      static const char* CN[] = { "summary", "recent", "radio", "battery" };
+      snprintf(name, sizeof(name), "home_%s_%s", CN[card], TAGS[t]);
+      shot(name, bg ? "Начален екран: друг шрифт" : "Home screen: other font size");
+      turn(1);
+    }
+  }
+  prefs.ui_home_sz = 0;
   holdBack();
 
   // rescue screen

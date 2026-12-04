@@ -231,7 +231,7 @@ enum StrId {
   // antenna / transmit
   S_ANT_Q, S_TX_FMT, S_TX_IS_OFF, S_ANT_NEVER_Q,
   // settings
-  S_SETTINGS, S_GRP_DISPLAY, S_GRP_INPUT, S_GRP_MSGS, S_GRP_RADIO, S_GRP_SYSTEM, S_SET_OFF,
+  S_SETTINGS, S_GRP_DISPLAY, S_GRP_INPUT, S_GRP_MSGS, S_GRP_RADIO, S_GRP_TIME, S_GRP_SYSTEM, S_SET_OFF,
   S_SET_BRIGHT, S_SET_DOTS, S_SET_MENU_SZ, S_SET_TEXT_SZ, S_SET_VIBE, S_SET_ENC, S_SET_STEPS, S_SET_SKIP, S_SET_NOTIFY,
   S_SET_DELCONF, S_SET_CSORT, S_SET_WAKE, S_SET_LOCK, S_SET_TXPOW, S_SET_ANT, S_SET_PRESET, S_SET_BATT, S_SET_NAME, S_SET_LANG, S_SET_TZ, S_SET_DST,
   S_ABOUT, S_RESCUE, S_RESCUE_Q, S_SET_DFU_USB, S_SET_DFU_BLE, S_DFU_USB_Q, S_DFU_BLE_Q, S_DFU_USB_L, S_DFU_BLE_L, S_DFU_FAIL, S_EDIT_HINT, S_OFF_15S, S_OFF_30S, S_OFF_1M, S_OFF_5M, S_NIGHT_FMT,
@@ -255,6 +255,7 @@ enum StrId {
   S_SET_PS1, S_SET_PS2, S_HOURS_FMT,
   // 5-way input (Faketec)
   S_FIVE_WAY, S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_DIR_UP, S_DIR_DOWN, S_DIR_LEFT, S_DIR_RIGHT, S_DIR_BACK,
+  S_SET_HOME_SZ, S_SYNC, S_SET_CLOCK, S_TIME_SET,
   S_COUNT
 };
 
@@ -369,6 +370,7 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Хардуер", "Hardware" },
   { "Съобщения", "Messages" },
   { "Радио", "Radio" },
+  { "Време", "Time" },
   { "Система", "System" },
   { "Изгасване", "Screen off" },
   { "Яркост", "Brightness" },
@@ -547,6 +549,13 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Ляво", "Left" },
   { "Дясно", "Right" },
   { "Назад", "Back" },
+  // standby cards text size
+  { "Шрифт начален", "Home font" },
+  // quick menu: the clock from the phone again
+  { "Синхронизация", "Sync" },
+  // Settings > Time
+  { "Ръчно въвеждане", "Set by hand" },
+  { "Часът е сменен", "Time set" },
 };
 
 // built-in quick replies, used until the user edits one in Settings
@@ -923,32 +932,71 @@ public:
   }
 };
 
-// Yes/no dialog: Enter = yes, Back = no (handled by the stack pop). The question names its object
-// ("Delete conversation with Ivan?") and wraps over two lines.
+// the bottom row of a yes/no screen: both answers side by side, the chosen one inverted (sel < 0: none yet)
+static void drawYesNo(DisplayDriver& d, int y, int sel) {
+  const char* ans[2] = { T(S_YES), T(S_NO) };
+  for (int i = 0; i < 2; i++) {
+    int cx = d.width() * (1 + 2 * i) / 4;
+    int w = d.getTextWidth(ans[i]) + 8;
+    if (i == sel) {
+      d.fillRect(cx - w / 2, y, w, LH);
+      d.setColor(COLOR_BLACK);
+    }
+    d.drawTextCentered(cx, y + TEXT_DY, ans[i]);
+    d.setColor(UIColor::primary_txt);
+  }
+}
+
+// A choice side by side, so the joystick works across: left / right (or turning, or up / down on the
+// buttons) move between the answers, Enter or joystick up / down answers with the chosen one.
+static bool isAcross(char c) { return c == KEY_LEFT || c == KEY_RIGHT || c == KEY_PREV || c == KEY_NEXT; }
+static bool isAnswer(char c) { return c == KEY_ENTER || c == KEY_UP || c == KEY_DOWN; }
+// the answer a move across picks: left / Prev = yes, right / Next = no. One button sends only Next (a click), so
+// there a click flips between the two (from none yet: no first).
+static int pickAcross(char c, int sel) {
+#if defined(UI_INPUT_BUTTONS) && !UI_HAS_JOYSTICK
+  if (c == KEY_NEXT) return sel == 1 ? 0 : 1;
+#endif
+  return (c == KEY_LEFT || c == KEY_PREV) ? 0 : 1;
+}
+
+// Yes/no dialog: the marker starts on no; Enter (joystick up / down) answers with the marked one, Back = no.
+// The question names its object ("Delete conversation with Ivan?") and wraps over two lines.
 class ConfirmScreen : public UIScreen {
   UITask* _task;
   char _question[96];
   void (*_action)(UITask*);
+  int _sel = 1;   // 0 = yes, 1 = no: starts on no, the safe answer
+  unsigned long _opened = 0;
 public:
   ConfirmScreen(UITask* task) : _task(task), _action(NULL) { _question[0] = 0; }
   void setup(const char* question, void (*action)(UITask*)) {
     StrHelper::strncpy(_question, question, sizeof(_question));
     _action = action;
+    _sel = 1;
+    _opened = millis();
   }
   int render(DisplayDriver& d) override {
     big(d);
     d.setColor(UIColor::primary_txt);
     drawLines(d, 0, 3, _question, 3);
-    drawHint(d, 3 * LH, T(S_YES), T(S_NO));
+    drawYesNo(d, 3 * LH, _sel);
     return 1000;
   }
   bool handleInput(char c) override {
-    if (c == KEY_ENTER) {
-      _task->pop();
-      if (_action) _action(_task);
+    if (isAcross(c)) {
+      _sel = pickAcross(c, _sel);
+      _opened = 0;   // moved on purpose: up / down answer at once from now on
       return true;
     }
-    return c == KEY_NEXT || c == KEY_PREV;   // turning does nothing here
+    if (isAnswer(c)) {
+      // a joystick up / down still held from the screen before (it repeats) does not answer
+      if (c != KEY_ENTER && _opened && millis() - _opened < 600) return true;
+      _task->pop();
+      if (_sel == 0 && _action) _action(_task);
+      return true;
+    }
+    return false;   // Back: no (the stack pops)
   }
 };
 
@@ -960,8 +1008,8 @@ static void askConfirm(UITask* task, const char* question, void (*action)(UITask
 }
 
 // Asked before the first transmit (UI_ASK_ANTENNA): sending into a missing antenna can damage the
-// SX1262 PA, and the chip cannot detect it. Turn or press up/down to pick yes or no, Enter answers;
-// Back = no (receive only).
+// SX1262 PA, and the chip cannot detect it. Turn, press up/down (buttons) or left/right (joystick) to pick
+// yes or no; Enter (joystick: also up / down) answers; Back = no (receive only).
 class AntennaScreen : public UIScreen {
   UITask* _task;
   int _sel = -1;                    // nothing chosen yet: 0 = yes, 1 = no
@@ -980,31 +1028,21 @@ public:
     _nudge_until = 0;
     // no answer is preselected: the first turn or button press picks one, and it also shows
     // whether an encoder or two buttons are fitted
-    const char* ans[2] = { T(S_YES), T(S_NO) };
-    for (int i = 0; i < 2; i++) {
-      int cx = d.width() * (1 + 2 * i) / 4;
-      int w = d.getTextWidth(ans[i]) + 8;
-      if (i == _sel) {
-        d.fillRect(cx - w / 2, 3 * LH, w, LH);
-        d.setColor(COLOR_BLACK);
-      }
-      d.drawTextCentered(cx, 3 * LH + TEXT_DY, ans[i]);
-      d.setColor(UIColor::primary_txt);
-    }
+    drawYesNo(d, 3 * LH, _sel);
     return 1000;
   }
   bool handleInput(char c) override {
-    if (c == KEY_PREV || c == KEY_NEXT) {
-      _sel = (c == KEY_PREV) ? 0 : 1;
+    if (isAcross(c)) {   // joystick: left / right pick, up / down answer
+      _sel = pickAcross(c, _sel);
       _nudge_until = 0;
       return true;
     }
-    if (c == KEY_ENTER && _sel < 0) {
+    if (isAnswer(c) && _sel < 0) {
       _nudge_until = millis() + 1500;
       return true;
     }
-    if (c != KEY_ENTER && c != KEY_CANCEL) return false;
-    bool fitted = (c == KEY_ENTER && _sel == 0);   // Back: no, receive only
+    if (!isAnswer(c) && c != KEY_CANCEL) return false;
+    bool fitted = (c != KEY_CANCEL && _sel == 0);   // Back: no, receive only
     _sel = -1;
     _task->answerAntenna(fitted);
     return true;
@@ -3106,6 +3144,8 @@ enum SettingId : uint8_t {
   ST_WORDS, ST_HW, ST_REPEAT, ST_TEST_INPUT, ST_TEST_VIBE, ST_TEST_SCREEN,
   ST_QUIET, ST_BLOCKED, ST_SIG, ST_PS1, ST_PS2,
   ST_UD, ST_LR, ST_SWAP,   // 5-way: flip up/down, flip left/right, swap the axes
+  ST_HOME_SZ,              // text size of the standby cards
+  ST_NOW, ST_CLOCK, ST_SYNC,   // Time: the time and date (live), set by hand, from the phone again
 };
 
 // the EU/UK radio presets of the MeshCore app (api.meshcore.nz/api/v1/config, 2026-10-12):
@@ -3144,7 +3184,8 @@ static StrId settingName(uint8_t id) {
     S_SET_NAME, S_SET_LANG, S_SET_TZ, S_SET_DST, S_SET_BATT, S_ABOUT, S_RESCUE, S_SET_DFU_USB, S_SET_DFU_BLE,
     S_WORDS, S_HARDWARE, S_SET_REPEAT, S_TEST_INPUT, S_TEST_VIBE, S_TEST_SCREEN,
     S_SET_QUIET, S_BLOCKED, S_SET_SIG, S_SET_PS1, S_SET_PS2,
-    S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP,
+    S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_SET_HOME_SZ,
+    S_EMPTY, S_SET_CLOCK, S_SYNC,   // ST_NOW shows the time itself (SettingsGroupScreen::label)
   };
   return N[id];
 }
@@ -3157,7 +3198,7 @@ static int optCount(uint8_t id) {
     case ST_DOTS: case ST_NOTIFY: case ST_ANT: case ST_WAKE: return 3;
     case ST_PRESET: return NUM_PRESETS + 1;
     case ST_BATT: return BATT_CAL_STEPS;
-    case ST_MENU_SZ: case ST_TEXT_SZ: case ST_SIG: case ST_PS1: case ST_PS2: return 4;
+    case ST_MENU_SZ: case ST_TEXT_SZ: case ST_HOME_SZ: case ST_SIG: case ST_PS1: case ST_PS2: return 4;
     case ST_VIBE: case ST_ENC: case ST_STEPS: case ST_SKIP: case ST_DELCONF: case ST_CSORT: case ST_LOCK:
     case ST_TX: case ST_LANG: case ST_DST: case ST_REPEAT: case ST_UD: case ST_LR: case ST_SWAP: return 2;
     case ST_TXPOW: return MAX_LORA_TX_POWER - TXPOW_MIN + 1;
@@ -3175,6 +3216,7 @@ static int getOpt(UITask* task, uint8_t id) {
     case ST_DOTS: return p->ui_dots % 3;
     case ST_MENU_SZ: return p->ui_menu_sz % 4;
     case ST_TEXT_SZ: return p->ui_text_sz % 4;
+    case ST_HOME_SZ: return p->ui_home_sz % 4;
     case ST_VIBE: return p->vibe_quiet ? 0 : 1;
     case ST_ENC: return p->ui_enc_rev ? 1 : 0;
     case ST_STEPS: return encoderSteps(p) == 2 ? 0 : 1;
@@ -3214,7 +3256,7 @@ static void optText(uint8_t id, int v, char* buf, size_t n) {
       else snprintf(buf, n, "%d/%d", v + 1 - NIGHT_LEVELS, BRIGHT_LEVELS - NIGHT_LEVELS);
       break;
     case ST_DOTS: snprintf(buf, n, "%s", T((StrId)(S_DOTS_BOTTOM + v))); break;
-    case ST_MENU_SZ: case ST_TEXT_SZ: snprintf(buf, n, "%s", T((StrId)(S_SIZE_LARGE + v))); break;
+    case ST_MENU_SZ: case ST_TEXT_SZ: case ST_HOME_SZ: snprintf(buf, n, "%s", T((StrId)(S_SIZE_LARGE + v))); break;
     case ST_ENC: snprintf(buf, n, "%s", T(v ? S_ENC_REVERSED : S_ENC_NORMAL)); break;
     case ST_STEPS: snprintf(buf, n, T(S_STEPS_FMT), v ? 4 : 2); break;
     case ST_NOTIFY: snprintf(buf, n, "%s", T((StrId)(S_NOTIFY_NO_PHONE + v))); break;
@@ -3255,6 +3297,7 @@ static void setOpt(UITask* task, uint8_t id, int v) {
     case ST_DOTS: p->ui_dots = v; break;
     case ST_MENU_SZ: p->ui_menu_sz = v; break;
     case ST_TEXT_SZ: p->ui_text_sz = v; break;
+    case ST_HOME_SZ: p->ui_home_sz = v; break;
     case ST_VIBE: p->vibe_quiet = v ? 0 : 1;
 #ifdef PIN_BUZZER
       p->buzzer_quiet = p->vibe_quiet;
@@ -3346,7 +3389,7 @@ public:
     d.setColor(UIColor::primary_txt);
     char val[24];
     optText(_id, _val, val, sizeof(val));
-    if (_id == ST_MENU_SZ || _id == ST_TEXT_SZ) {   // the value in its own size
+    if (_id == ST_MENU_SZ || _id == ST_TEXT_SZ || _id == ST_HOME_SZ) {   // the value in its own size
       d.setCursor(0, LH + 8 + TEXT_DY); d.print("<");
       d.drawTextRightAlign(d.width(), LH + 8 + TEXT_DY, ">");
       useSize(d, SIZE_LARGE - _val);
@@ -3373,8 +3416,10 @@ public:
   }
   bool handleInput(char c) override {
     int n = optCount(_id);
+    // a value runs across: joystick left / right change it, up / down save it like Enter
     if (c == KEY_LEFT) c = KEY_PREV;
     else if (c == KEY_RIGHT) c = KEY_NEXT;
+    else if (c == KEY_UP || c == KEY_DOWN) c = KEY_ENTER;
     if ((c == KEY_NEXT || c == KEY_PREV) && n > 0) {
       int v = _val + (c == KEY_NEXT ? 1 : -1);
       if (n <= 4) v = (v + n) % n;            // short lists wrap around
@@ -3411,6 +3456,102 @@ public:
 };
 
 static ValueEditScreen* value_edit;
+
+// the clock from the phone again, even when it is behind ours (the companion takes only a later time otherwise):
+// marked unsure, and a connected phone is dropped for a moment so the app reconnects and sends its time at once;
+// without a phone the next connection does it
+static void doClockSync(UITask* task) {
+  the_mesh.allowClockResync();
+  if (task->hasConnection() && task->isBluetoothEnabled()) {
+    task->disableBluetooth();
+    task->enableBluetooth();
+  }
+  task->notify(UIEventType::ack);
+  task->showAlert(T(S_SYNC), 1000);
+}
+
+static int daysInMonth(int32_t y, uint32_t m) {
+  return ui::daysFromCivil(m == 12 ? y + 1 : y, m == 12 ? 1 : m + 1, 1) - ui::daysFromCivil(y, m, 1);
+}
+
+// Settings > Time > Set by hand: the local date and time, one field at a time (day, month, year, hour, minute).
+// Turning or up / down change the marked field, Enter or right go to the next one (Enter on the minutes sets
+// the clock), left goes back a field, Back leaves without a change. Like the phone's time it stays marked
+// unsure, so the next phone connection replaces it even when it is earlier.
+class DateTimeEditScreen : public UIScreen {
+  UITask* _task;
+  int _f = 0;
+  int _v[5];   // day, month, year, hour, minute
+public:
+  DateTimeEditScreen(UITask* task) : _task(task) { }
+  void open() {
+    NodePrefs* p = _task->prefs();
+    uint32_t now = rtc_clock.getCurrentTime();
+    if (now < VALID_EPOCH) now = VALID_EPOCH + 335 * 86400UL + 12 * 3600UL;   // no clock yet: 2025-12-02 12:00
+    uint32_t local = ui::localTime(now, p->tz_offset, p->ui_dst);
+    int32_t y; uint32_t m, d;
+    ui::civilFromDays((int32_t)(local / 86400UL), y, m, d);
+    _v[0] = d; _v[1] = m; _v[2] = y; _v[3] = (local / 3600) % 24; _v[4] = (local / 60) % 60;
+    _f = 0;
+  }
+  int render(DisplayDriver& d) override {
+    big(d);
+    d.setColor(UIColor::title_txt);
+    drawMarquee(d, 0, TEXT_DY, T(S_SET_CLOCK), d.width() / CW, 0, false);
+    drawTitleRule(d);
+    d.setColor(UIColor::primary_txt);
+    // "DD.MM.YYYY" on the first row, "HH:MM" on the second; each field drawn on its own, the marked one inverted
+    static const uint8_t COL[5] = { 0, 3, 6, 0, 3 }, LEN[5] = { 2, 2, 4, 2, 2 };
+    for (int row = 0; row < 2; row++) {
+      int chars = row == 0 ? 10 : 5;
+      int x0 = (d.width() - chars * CW) / 2, y = ROW_TOP + 4 + row * (LH + 6);
+      d.setCursor(x0 + 2 * CW, y + TEXT_DY); d.print(row == 0 ? "." : ":");
+      if (row == 0) { d.setCursor(x0 + 5 * CW, y + TEXT_DY); d.print("."); }
+      for (int f = row == 0 ? 0 : 3; f < (row == 0 ? 3 : 5); f++) {
+        char buf[6];
+        snprintf(buf, sizeof(buf), LEN[f] == 4 ? "%04d" : "%02d", _v[f]);
+        int x = x0 + COL[f] * CW;
+        if (f == _f) {
+          d.fillRect(x - 1, y, LEN[f] * CW + 2, LH);
+          d.setColor(COLOR_BLACK);
+        }
+        d.setCursor(x, y + TEXT_DY); d.print(buf);
+        d.setColor(UIColor::primary_txt);
+      }
+    }
+    return 1000;
+  }
+  bool handleInput(char c) override {
+    static const int LO[5] = { 1, 1, 2025, 0, 0 }, HI[5] = { 31, 12, 2099, 23, 59 };
+    int step = (c == KEY_NEXT || c == KEY_UP) ? 1 : (c == KEY_PREV || c == KEY_DOWN) ? -1 : 0;
+    if (step) {
+      int hi = _f == 0 ? daysInMonth(_v[2], _v[1]) : HI[_f];
+      int v = _v[_f] + step;
+      _v[_f] = v > hi ? LO[_f] : v < LO[_f] ? hi : v;   // wraps around
+      int dim = daysInMonth(_v[2], _v[1]);
+      if (_v[0] > dim) _v[0] = dim;   // 31 -> 30 when the month or the year changes
+      return true;
+    }
+    if (c == KEY_LEFT) { if (_f > 0) _f--; return true; }
+    if (c == KEY_RIGHT || (c == KEY_ENTER && _f < 4)) { if (_f < 4) _f++; return true; }
+    if (c == KEY_ENTER) {
+      NodePrefs* p = _task->prefs();
+      // 64 bits in between: the years go to 2099, past the int32 end in 2038 (uint32 lasts to 2106)
+      int64_t local = (int64_t)ui::daysFromCivil(_v[2], _v[1], _v[0]) * 86400 + _v[3] * 3600L + _v[4] * 60L;
+      int64_t utc = local - lroundf(p->tz_offset * 3600.0f);
+      if (p->ui_dst && ui::euSummerTime((uint32_t)(utc - 3600))) utc -= 3600;
+      rtc_clock.setCurrentTime((uint32_t)utc);
+      the_mesh.allowClockResync();   // the phone's time still wins on its next connection
+      _task->pop();
+      _task->notify(UIEventType::ack);
+      _task->showAlert(T(S_TIME_SET), 1000);
+      return true;
+    }
+    return false;   // Back: no change (the stack pops)
+  }
+};
+
+static DateTimeEditScreen* datetime_edit;
 
 // read-only device facts
 class AboutScreen : public ListScreen {
@@ -3580,6 +3721,17 @@ protected:
   // names only (a value does not fit beside them at this font size); press opens the value
   void label(int i, char* buf, size_t n) override {
     uint8_t id = item(i);
+    if (id == ST_NOW) {   // the time and date themselves, local
+      uint32_t now = rtc_clock.getCurrentTime();
+      if (now < VALID_EPOCH) { snprintf(buf, n, "--:--"); return; }
+      NodePrefs* p = _task->prefs();
+      uint32_t local = ui::localTime(now, p->tz_offset, p->ui_dst);
+      int32_t y; uint32_t m, d;
+      ui::civilFromDays((int32_t)(local / 86400UL), y, m, d);
+      snprintf(buf, n, "%02lu:%02lu %02lu.%02lu.%02ld", (unsigned long)((local / 3600) % 24), (unsigned long)((local / 60) % 60),
+               (unsigned long)d, (unsigned long)m, (long)(y % 100));
+      return;
+    }
     snprintf(buf, n, "%s", id == ST_TX ? "TX" : T(settingName(id)));
   }
   bool onEnter(int i) override {
@@ -3588,6 +3740,11 @@ protected:
     if (n >= 2) {
       value_edit->open(id);
       _task->push(value_edit);
+    } else if (id == ST_NOW || id == ST_CLOCK) {
+      datetime_edit->open();
+      _task->push(datetime_edit);
+    } else if (id == ST_SYNC) {
+      doClockSync(_task);
     } else if (id == ST_QUICK) {
       quick_edit->reset();
       _task->push(quick_edit);
@@ -3637,7 +3794,7 @@ public:
 
 static SettingsGroupScreen* settings_group;
 
-static const uint8_t GROUP_DISPLAY[] = { ST_MENU_SZ, ST_TEXT_SZ, ST_OFF, ST_BRIGHT, ST_DOTS };
+static const uint8_t GROUP_DISPLAY[] = { ST_MENU_SZ, ST_TEXT_SZ, ST_HOME_SZ, ST_OFF, ST_BRIGHT, ST_DOTS };
 // controls and hardware in one place: the input settings, the tests, then the readings
 static const uint8_t GROUP_INPUT[]   = {
 #ifdef UI_INPUT_ENCODER
@@ -3660,7 +3817,8 @@ static const uint8_t GROUP_MSGS[]    = { ST_NOTIFY, ST_WAKE, ST_QUIET, ST_DELCON
 #endif
 };
 static const uint8_t GROUP_RADIO[]   = { ST_TX, ST_TXPOW, ST_ANT, ST_SIG, ST_PRESET, ST_REPEAT };
-static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG, ST_TZ, ST_DST,
+static const uint8_t GROUP_TIME[]    = { ST_NOW, ST_CLOCK, ST_SYNC, ST_TZ, ST_DST };
+static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG,
 #if defined(FAKETEC_V5) || defined(UI_SIM)
   ST_BATT,   // calibration of the Faketec's battery divider
 #endif
@@ -3673,7 +3831,7 @@ static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG, ST_TZ, ST_DST,
 class SettingsScreen : public ListScreen {
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_SETTINGS)); }
-  int count() override { return 5; }
+  int count() override { return 6; }
   void label(int i, char* buf, size_t n) override { snprintf(buf, n, "%s", T((StrId)(S_GRP_DISPLAY + i))); }
   bool onEnter(int i) override {
     switch (i) {
@@ -3681,6 +3839,7 @@ protected:
       case 1: settings_group->open(S_GRP_INPUT, GROUP_INPUT, sizeof(GROUP_INPUT)); break;
       case 2: settings_group->open(S_GRP_MSGS, GROUP_MSGS, sizeof(GROUP_MSGS)); break;
       case 3: settings_group->open(S_GRP_RADIO, GROUP_RADIO, sizeof(GROUP_RADIO)); break;
+      case 4: settings_group->open(S_GRP_TIME, GROUP_TIME, sizeof(GROUP_TIME)); break;
       default: settings_group->open(S_GRP_SYSTEM, GROUP_SYSTEM, sizeof(GROUP_SYSTEM)); break;
     }
     _task->push(settings_group);
@@ -3719,7 +3878,7 @@ public:
 static void doHibernate(UITask* task) { task->hibernate(false); }
 
 class QuickMenuScreen : public ListScreen {
-  enum { ADVERT, ADVERT_ALL, TRANSMIT, BLUETOOTH,
+  enum { ADVERT, ADVERT_ALL, TRANSMIT, BLUETOOTH, SYNC,
 #if ENV_INCLUDE_GPS == 1
     GPS,
 #endif
@@ -3743,6 +3902,7 @@ protected:
           snprintf(buf, n, "BT: %s", _task->isBluetoothEnabled() ? T(S_ON) : T(S_OFF));
         }
         break;
+      case SYNC: snprintf(buf, n, "%s", T(S_SYNC)); break;
 #if ENV_INCLUDE_GPS == 1
       case GPS: snprintf(buf, n, "GPS: %s", _task->getGPSState() ? T(S_ON) : T(S_OFF)); break;
 #endif
@@ -3775,6 +3935,9 @@ protected:
         if (_task->isBluetoothEnabled()) _task->disableBluetooth();
         else _task->enableBluetooth();
         _task->notify(UIEventType::ack);
+        break;
+      case SYNC:
+        doClockSync(_task);
         break;
 #if ENV_INCLUDE_GPS == 1
       case GPS:
@@ -3888,7 +4051,7 @@ class StandbyScreen : public UIScreen {
     if (_prefs->ui_dots == DOTS_NONE) return;
     for (int i = 0; i < CARDS; i++) {
       if (_prefs->ui_dots == DOTS_RIGHT) {
-        int x = d.width() - 3, y = LH + (3 * LH - CARDS * 8) / 2 + i * 8;
+        int x = d.width() - 3, y = HOME_TOP + (ui_height - HOME_TOP - CARDS * 8) / 2 + i * 8;
         if (i == _card) d.fillRect(x, y, 3, 5); else d.fillRect(x + 1, y + 1, 1, 3);
       } else {
         int x = d.width() / 2 - CARDS * 5 + i * 10;
@@ -3898,7 +4061,11 @@ class StandbyScreen : public UIScreen {
   }
 
   // the bottom row, above the page dots
-  int bottomY() const { return _prefs->ui_dots == DOTS_BOTTOM ? 3 * LH - 4 : 3 * LH; }
+  // the status row keeps the large size (16 px); the cards below it follow Settings > Display > Home font
+  static const int HOME_TOP = 16;
+  int bottomY() const { return ui_height - LH - (_prefs->ui_dots == DOTS_BOTTOM ? 4 : 0); }
+  int contentRows() const { return (bottomY() + LH - HOME_TOP) / LH; }
+  void homeSize(DisplayDriver& d) const { useSize(d, SIZE_LARGE - _prefs->ui_home_sz % 4); }
   int cols(DisplayDriver& d) const { return (_prefs->ui_dots == DOTS_RIGHT ? d.width() - 5 : d.width()) / CW; }
 
   bool renderSummary(DisplayDriver& d) {
@@ -3917,8 +4084,8 @@ class StandbyScreen : public UIScreen {
       snprintf(buf, sizeof(buf), "--:--");
     }
     d.setTextSize(4);
-    d.drawTextCentered(w / 2, LH, buf);
-    big(d);
+    d.drawTextCentered(w / 2, HOME_TOP, buf);
+    homeSize(d);
     int max_chars = w / CW;
     if (now >= VALID_EPOCH && the_mesh.isClockApprox()) {
       d.drawTextRightAlign(w, by + TEXT_DY, "~");
@@ -3960,7 +4127,7 @@ class StandbyScreen : public UIScreen {
   }
 
   // three rows below the status row
-  int rowY(int r) const { return LH + r * (bottomY() - LH) / 2; }
+  int rowY(int r) const { return HOME_TOP + r * (bottomY() - HOME_TOP) / 2; }
 
   void renderRecent(DisplayDriver& d) {
     int w = cols(d) * CW;
@@ -3975,7 +4142,7 @@ class StandbyScreen : public UIScreen {
       drawMarquee(d, 0, y, _recent[i].name, w / CW - (age_chars ? age_chars + 1 : 0), 0, false);
       d.drawTextRightAlign(w, y, age);
     }
-    if (row == 0) drawLines(d, LH, 3, T(S_NOBODY), 2);
+    if (row == 0) drawLines(d, HOME_TOP, contentRows(), T(S_NOBODY), 2);
   }
 
   void renderRadio(DisplayDriver& d) {
@@ -3986,12 +4153,13 @@ class StandbyScreen : public UIScreen {
     d.setCursor(0, rowY(1) + TEXT_DY); d.print(buf);
     int8_t out4, in4;
     if (the_mesh.signalReading(out4, in4)) {   // the trace to a repeater next to us, as in the app
-      int x = 0, y = rowY(2);
-      drawArrow(d, x, y, true);
+      // the arrows are 16 px tall: bottom-aligned with the text row, so they stay on screen in the smaller home fonts
+      int x = 0, y = rowY(2), ya = y + LH - 16;
+      drawArrow(d, x, ya, true);
       fmtSnr(buf, sizeof(buf), out4);
       d.setCursor(x + 5, y + TEXT_DY); d.print(buf);
       x = 5 + 4 * CW + 6;
-      drawArrow(d, x, y, false);
+      drawArrow(d, x, ya, false);
       fmtSnr(buf, sizeof(buf), in4);
       d.setCursor(x + 5, y + TEXT_DY); d.print(buf);
       return;
@@ -4007,8 +4175,8 @@ class StandbyScreen : public UIScreen {
     uint16_t mv = _task->battMilliVolts();
     snprintf(buf, sizeof(buf), "%d%%", battPercent(mv));
     d.setTextSize(4);
-    d.drawTextCentered(w / 2, LH, buf);
-    big(d);
+    d.drawTextCentered(w / 2, HOME_TOP, buf);
+    homeSize(d);
 #ifdef TELEMETRY_HISTORY
     // how long it lasts at the rate it fell over the last hours (none while charging); the row
     // holds 10 characters, so the voltage loses a digit then
@@ -4028,7 +4196,7 @@ class StandbyScreen : public UIScreen {
   void renderBatteryGraph(DisplayDriver& d) {
     const TelemetryHistory& h = the_mesh.getHistory();
     int w = cols(d) * CW;
-    int top = LH + 2, bottom = bottomY() - 2;
+    int top = HOME_TOP + 2, bottom = bottomY() - 2;
     int n = h.count(0);
     int lo = 101, hi = -1, px = -1, py = -1;
     for (int i = 0; i < n; i++) {
@@ -4050,8 +4218,10 @@ class StandbyScreen : public UIScreen {
     }
     for (int x = 0; x < w; x += 4) d.fillRect(x, bottom, 1, 1);   // the 0 % line, dotted
     d.setColor(UIColor::title_txt);
+    big(d);   // the status row is always large
     d.setCursor(18, TEXT_DY);   // next to the card icon in the status row
     d.print(T(S_HIST_24H));
+    homeSize(d);
     d.setColor(UIColor::primary_txt);
     char buf[24];
     if (hi < 0) snprintf(buf, sizeof(buf), "%s", T(S_NO_HISTORY));
@@ -4066,7 +4236,7 @@ class StandbyScreen : public UIScreen {
     char buf[40];
     LocationProvider* nmea = sensors.getLocationProvider();
     if (nmea == NULL || !_task->getGPSState()) {
-      drawLines(d, LH, 3, nmea == NULL ? T(S_NO_GPS) : T(S_GPS_OFF), 2);
+      drawLines(d, HOME_TOP, contentRows(), nmea == NULL ? T(S_NO_GPS) : T(S_GPS_OFF), 2);
       return;
     }
     snprintf(buf, sizeof(buf), T(S_SAT_FMT), (int)nmea->satellitesCount());
@@ -4087,6 +4257,7 @@ public:
   int render(DisplayDriver& d) override {
     big(d);
     renderHeader(d);
+    homeSize(d);
     d.setColor(UIColor::primary_txt);
     bool scrolling = false;
     switch (_card) {
@@ -4994,6 +5165,7 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
 #endif
   settings_group = new SettingsGroupScreen(this);
   value_edit = new ValueEditScreen(this);
+  datetime_edit = new DateTimeEditScreen(this);
   about_screen = new AboutScreen(this);
   confirm_screen = new ConfirmScreen(this);
   antenna_screen = new AntennaScreen(this);
