@@ -7,7 +7,7 @@ name: Build Firmware for Boards
 # - light by default: each part is left out unless its box is ticked (mailbox and LoRa OTA stay unless
 #   unticked); files then get "-lite" after the board name and the run summary lists what was left out
 # - `ui` (on by default): our UI (the Faketec menu, examples/companion_radio/ui-encoder) in place of companion-new, on
-#   companion boards with a 128x64 OLED (tools/ui_select.py; a companion keeps its screen then); unticked: the
+#   companion boards with a 128x64 OLED and a joystick (tools/ui_select.py; a companion keeps its screen then); unticked: the
 #   board's own UI (companion-new, as upstream); other boards build as usual
 # - the files are attached to the run (Actions > run > Artifacts); with `release` also a GitHub pre-release.
 #   A run that builds a repeater (*_repeater) always publishes the pre-release: the app needs its .bin as the

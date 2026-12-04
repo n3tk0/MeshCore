@@ -1,6 +1,6 @@
 # PlatformIO pre-script: our own UI (the Faketec menu, examples/companion_radio/ui-encoder) is the DEFAULT UI of
-# every companion build with a 128x64 OLED (SSD1306Display, SH1106Display, AutoDetectDisplay) and no encoder UI of
-# its own (the rule: tools/ui_eligible.py). Every other env builds exactly as before.
+# every companion build with a 128x64 OLED (SSD1306Display, SH1106Display, AutoDetectDisplay), a joystick
+# (UI_HAS_JOYSTICK) and no encoder UI of its own (the rule: tools/ui_eligible.py); one-button boards keep their own UI. Every other env builds exactly as before.
 #
 # Choose per build with MESHCORE_UI (the "ui" box of the build-boards workflow sets it) or `custom_ui` in the env:
 #   encoder (default)          our UI where the env can take it

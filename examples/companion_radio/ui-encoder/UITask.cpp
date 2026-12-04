@@ -951,6 +951,14 @@ static void drawYesNo(DisplayDriver& d, int y, int sel) {
 // buttons) move between the answers, Enter or joystick up / down answers with the chosen one.
 static bool isAcross(char c) { return c == KEY_LEFT || c == KEY_RIGHT || c == KEY_PREV || c == KEY_NEXT; }
 static bool isAnswer(char c) { return c == KEY_ENTER || c == KEY_UP || c == KEY_DOWN; }
+// the answer a move across picks: left / Prev = yes, right / Next = no. One button sends only Next (a click), so
+// there a click flips between the two (from none yet: no first).
+static int pickAcross(char c, int sel) {
+#if defined(UI_INPUT_BUTTONS) && !UI_HAS_JOYSTICK
+  if (c == KEY_NEXT) return sel == 1 ? 0 : 1;
+#endif
+  return (c == KEY_LEFT || c == KEY_PREV) ? 0 : 1;
+}
 
 // Yes/no dialog: the marker starts on no; Enter (joystick up / down) answers with the marked one, Back = no.
 // The question names its object ("Delete conversation with Ivan?") and wraps over two lines.
@@ -977,12 +985,13 @@ public:
   }
   bool handleInput(char c) override {
     if (isAcross(c)) {
-      _sel = (c == KEY_LEFT || c == KEY_PREV) ? 0 : 1;
+      _sel = pickAcross(c, _sel);
+      _opened = 0;   // moved on purpose: up / down answer at once from now on
       return true;
     }
     if (isAnswer(c)) {
       // a joystick up / down still held from the screen before (it repeats) does not answer
-      if (c != KEY_ENTER && millis() - _opened < 600) return true;
+      if (c != KEY_ENTER && _opened && millis() - _opened < 600) return true;
       _task->pop();
       if (_sel == 0 && _action) _action(_task);
       return true;
@@ -1024,7 +1033,7 @@ public:
   }
   bool handleInput(char c) override {
     if (isAcross(c)) {   // joystick: left / right pick, up / down answer
-      _sel = (c == KEY_LEFT || c == KEY_PREV) ? 0 : 1;
+      _sel = pickAcross(c, _sel);
       _nudge_until = 0;
       return true;
     }
@@ -4041,7 +4050,7 @@ class StandbyScreen : public UIScreen {
     if (_prefs->ui_dots == DOTS_NONE) return;
     for (int i = 0; i < CARDS; i++) {
       if (_prefs->ui_dots == DOTS_RIGHT) {
-        int x = d.width() - 3, y = HOME_TOP + (3 * HOME_TOP - CARDS * 8) / 2 + i * 8;
+        int x = d.width() - 3, y = HOME_TOP + (ui_height - HOME_TOP - CARDS * 8) / 2 + i * 8;
         if (i == _card) d.fillRect(x, y, 3, 5); else d.fillRect(x + 1, y + 1, 1, 3);
       } else {
         int x = d.width() / 2 - CARDS * 5 + i * 10;
@@ -4143,12 +4152,13 @@ class StandbyScreen : public UIScreen {
     d.setCursor(0, rowY(1) + TEXT_DY); d.print(buf);
     int8_t out4, in4;
     if (the_mesh.signalReading(out4, in4)) {   // the trace to a repeater next to us, as in the app
-      int x = 0, y = rowY(2);
-      drawArrow(d, x, y, true);
+      // the arrows are 16 px tall: bottom-aligned with the text row, so they stay on screen in the smaller home fonts
+      int x = 0, y = rowY(2), ya = y + LH - 16;
+      drawArrow(d, x, ya, true);
       fmtSnr(buf, sizeof(buf), out4);
       d.setCursor(x + 5, y + TEXT_DY); d.print(buf);
       x = 5 + 4 * CW + 6;
-      drawArrow(d, x, y, false);
+      drawArrow(d, x, ya, false);
       fmtSnr(buf, sizeof(buf), in4);
       d.setCursor(x + 5, y + TEXT_DY); d.print(buf);
       return;

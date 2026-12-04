@@ -16,5 +16,8 @@ def ui_reason(flags, src):
         return "built without the display"
     if re.search(r"-D\s*UI_HAS_ROTARY_INPUT", flags):
         return "board has an encoder UI of its own"
+    # one button is too little for the menu (yes/no, values, the keyboard): only boards with a joystick (Petko 2026-12-04)
+    if not re.search(r"-D\s*UI_HAS_JOYSTICK(=1)?\b", flags):
+        return "one button only (no joystick)"
     return ""
 
