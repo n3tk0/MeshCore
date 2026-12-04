@@ -1255,6 +1255,6 @@
     <string name="upd_show">Виж</string>
     <string name="upd_badge">Нов: %1$s</string>
     <string name="upd_sheet_hint">Обнови влиза в рипитъра и отваря Firmware с новата версия избрана. Ъпдейтът започва чак с бутона там.</string>
-    <string name="upd_companion_title">Нов firmware за companion-а</string>
-    <string name="upd_companion_stock">Stock %1$s → нашето %2$s</string>
+    <string name="upd_companion_short">Нов firmware: %1$s</string>
+    <string name="upd_companion_stock_short">Нашият firmware: %1$s</string>
 </resources>

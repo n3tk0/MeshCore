@@ -18,6 +18,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -144,7 +145,7 @@ internal fun UpdateBadge(u: RepeaterUpdate) {
 
 /**
  * The companion's newer firmware, at the top of its own card (the list's folded Companion card, the start
- * screen's last companion): an amber strip, the same words and buttons as the repeaters' card.
+ * screen's last companion): one amber line, "Update" at its end and a clock icon to hide it for 7 days.
  */
 @Composable
 fun CompanionUpdateStrip(vm: AppViewModel, modifier: Modifier = Modifier) {
@@ -155,31 +156,30 @@ fun CompanionUpdateStrip(vm: AppViewModel, modifier: Modifier = Modifier) {
         color = amber.container, contentColor = amber.onContainer, shape = MaterialTheme.shapes.medium,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.clickable(enabled = !vm.busy, role = Role.Button) { vm.startCompanionUpdate() }
-            .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 2.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                Icon(AppIcons.Upgrade, null, tint = amber.accent, modifier = Modifier.size(24.dp))
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(stringResource(R.string.upd_companion_title), style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        if (u.stock) stringResource(R.string.upd_companion_stock, u.current, u.targetLabel)
-                        else stringResource(R.string.upd_from_to, u.current, u.targetLabel),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                val textColors = ButtonDefaults.textButtonColors(
+        Row(
+            Modifier.clickable(enabled = !vm.busy, role = Role.Button) { vm.startCompanionUpdate() }
+                .padding(start = 10.dp, end = 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(AppIcons.Upgrade, null, tint = amber.accent, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (u.stock) stringResource(R.string.upd_companion_stock_short, u.targetLabel)
+                else stringResource(R.string.upd_companion_short, u.targetLabel),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = { vm.startCompanionUpdate() }, enabled = !vm.busy,
+                colors = ButtonDefaults.textButtonColors(
                     contentColor = amber.onContainer,
                     disabledContentColor = amber.onContainer.copy(alpha = 0.38f),
-                )
-                TextButton(onClick = { vm.snoozeCompanionUpdate() }, colors = textColors) {
-                    Text(stringResource(R.string.upd_snooze))
-                }
-                TextButton(onClick = { vm.startCompanionUpdate() }, enabled = !vm.busy, colors = textColors) {
-                    Text(stringResource(R.string.upd_update))
-                }
+                ),
+            ) { Text(stringResource(R.string.upd_update)) }
+            IconButton(onClick = { vm.snoozeCompanionUpdate() }) {
+                Icon(AppIcons.Schedule, stringResource(R.string.upd_snooze), tint = amber.onContainer, modifier = Modifier.size(20.dp))
             }
         }
     }
