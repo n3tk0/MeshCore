@@ -2,6 +2,7 @@ package io.github.n3tk0.loraota.tools
 
 import io.github.n3tk0.loraota.backup.Backup
 import io.github.n3tk0.loraota.backup.DeviceKind
+import io.github.n3tk0.loraota.flash.BoardCheck
 import io.github.n3tk0.loraota.ota.FirmwareFile
 import io.github.n3tk0.loraota.ota.OtaProtocol
 import org.json.JSONObject
@@ -58,7 +59,8 @@ object RepeaterUpdates {
     /** A build newer by less than this than the release is taken as the same day's build of it. */
     private const val DAY_MS = 24 * 60 * 60 * 1000L
 
-    private val BUILD_DATE = Regex("""\b(\d{1,2}-[A-Za-z]{3}-\d{4})\b""")
+    // "03-Dec-2026" (build.sh), also "3 Dec 2026"
+    private val BUILD_DATE = Regex("""\b(\d{1,2})[- ]([A-Za-z]{3})[- ](\d{4})\b""")
     private val COMMIT = Regex("^[0-9a-f]{7,40}$")
     private val DATE_FMT = DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ENGLISH)
 
@@ -69,7 +71,7 @@ object RepeaterUpdates {
         return if (dash > 0) tag.substring(dash + 1) else tag.ifEmpty { f.version }
     }
 
-    fun buildDateMs(text: String): Long = BUILD_DATE.find(text)?.groupValues?.get(1)?.let {
+    fun buildDateMs(text: String): Long = BUILD_DATE.find(text)?.groupValues?.let { g -> "${g[1]}-${g[2].lowercase().replaceFirstChar { it.uppercase() }}-${g[3]}" }?.let {
         runCatching { LocalDate.parse(it, DATE_FMT).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli() }
             .getOrNull()
     } ?: 0L
@@ -91,7 +93,8 @@ object RepeaterUpdates {
         if (b.kind != DeviceKind.REPEATER || b.firmware.isBlank()) return null
         val words = b.firmware.trim().split(Regex("\\s+"))
         val env = words.firstOrNull { w -> envs.any { it.equals(w, ignoreCase = true) } } ?: return null
-        val commit = words.firstOrNull { COMMIT.matches(it) }.orEmpty()
+        // a commit word, else the end of the version ("<name>-<commit>", older idents)
+        val commit = words.firstOrNull { COMMIT.matches(it) } ?: versionCommit(words.first())
         return RunningFirmware(env, commit, "", buildDateMs(b.firmware), words.first(), b.time)
     }
 
@@ -102,9 +105,12 @@ object RepeaterUpdates {
         else -> if (b.seenMs > a.seenMs) b else a
     }
 
-    /** Full releases of our fork for [env] that can go on over LoRa: no pre-release, no "boards-N", no app build. */
-    fun releasesFor(env: String, releases: List<FirmwareFile>): List<FirmwareFile> = releases.filter {
-        it.hasLoraOta && !it.prerelease && !it.isBuild && !it.release.startsWith("boards-") &&
+    /**
+     * Full releases of our fork for [env]: no pre-release, no "boards-N", no app build. A repeater needs the
+     * LoRa OTA .bin ([needOta]); a companion is written whole (Bluetooth DFU or its staged copy).
+     */
+    fun releasesFor(env: String, releases: List<FirmwareFile>, needOta: Boolean = true): List<FirmwareFile> = releases.filter {
+        (if (needOta) it.hasLoraOta else it.hasDfu || it.hasLoraOta) && !it.prerelease && !it.isBuild && !it.release.startsWith("boards-") &&
             it.env.equals(env, ignoreCase = true)
     }
 
@@ -118,8 +124,8 @@ object RepeaterUpdates {
      * came from a release is compared by the release dates; a build that is in no release (a test file) by its
      * build date against the release's day, so the same day's build of it does not count as older.
      */
-    fun newerFor(run: RunningFirmware, releases: List<FirmwareFile>): FirmwareFile? {
-        val mine = releasesFor(run.env, releases)
+    fun newerFor(run: RunningFirmware, releases: List<FirmwareFile>, needOta: Boolean = true): FirmwareFile? {
+        val mine = releasesFor(run.env, releases, needOta)
         val newest = mine.maxByOrNull { it.publishedMillis } ?: return null
         if (newest.publishedMillis == 0L || same(newest, run)) return null
         val from = mine.firstOrNull { same(it, run) }
@@ -131,8 +137,8 @@ object RepeaterUpdates {
     }
 
     /** What [run] is, for people: its release if one has it, else the ident's version. */
-    fun currentLabel(run: RunningFirmware, releases: List<FirmwareFile>): String =
-        releasesFor(run.env, releases).firstOrNull { same(it, run) }?.let { releaseLabel(it) } ?: run.head
+    fun currentLabel(run: RunningFirmware, releases: List<FirmwareFile>, needOta: Boolean = true): String =
+        releasesFor(run.env, releases, needOta).firstOrNull { same(it, run) }?.let { releaseLabel(it) } ?: run.head
 
     /**
      * Every known repeater with a newer release, in the order of [known] (pinned and recently checked first).
@@ -159,5 +165,86 @@ object RepeaterUpdates {
      * The card shows unless it was hidden less than 7 days ago.
      */
     fun cardVisible(updates: List<RepeaterUpdate>, snoozedAt: Long, now: Long): Boolean =
-        updates.isNotEmpty() && (snoozedAt == 0L || now - snoozedAt >= SNOOZE_MS || now < snoozedAt)
+        cardVisible(updates.isNotEmpty(), snoozedAt, now)
+
+    fun cardVisible(has: Boolean, snoozedAt: Long, now: Long): Boolean =
+        has && (snoozedAt == 0L || now - snoozedAt >= SNOOZE_MS || now < snoozedAt)
+
+    // ---- the companion ----
+
+    private val VERSION_COMMIT = Regex("-([0-9a-f]{7,40})$")
+
+    /** "v1.18.0-c5-011bc81" -> "011bc81"; "" for a version without one (stock firmware). */
+    fun versionCommit(version: String): String = VERSION_COMMIT.find(version.trim())?.groupValues?.get(1).orEmpty()
+
+    /**
+     * The companion's build env: the one the app wrote to it ([written]) when a release names it, else the one
+     * Bluetooth companion env whose board its model names ("RAK WisMesh Tag"); null when none or several do.
+     */
+    fun companionEnv(model: String, written: String?, releases: List<FirmwareFile>): String? {
+        val envs = releases.filter { !it.prerelease && !it.isBuild && (it.hasDfu || it.hasLoraOta) }.map { it.env }.toSet()
+        written?.let { w -> envs.firstOrNull { it.equals(w, ignoreCase = true) && BoardCheck.fitsCompanion(it) }?.let { return it } }
+        if (model.isBlank()) return null
+        val hits = envs.filter { BoardCheck.fitsCompanion(it) && BoardCheck.matches(it, model) == true }
+        return hits.singleOrNull()
+    }
+
+    /**
+     * The release to suggest to a companion: ours runs -> as a repeater (newer release of its board); stock
+     * firmware ([CompanionRunning.stock]) -> our newest release for its board (moving it to the fork).
+     */
+    fun companionNewer(c: CompanionRunning, releases: List<FirmwareFile>): FirmwareFile? {
+        if (c.stock) return releasesFor(c.env, releases, needOta = false).maxByOrNull { it.publishedMillis }
+            ?.takeIf { it.publishedMillis > 0 }
+        return newerFor(c.asRunning(), releases, needOta = false)
+    }
+
+    fun companionUpdate(saved: CompanionRunning?, releases: List<FirmwareFile>): CompanionUpdate? {
+        if (saved == null || releases.isEmpty()) return null
+        val env = companionEnv(saved.model, saved.env.ifEmpty { null }, releases) ?: return null
+        val c = saved.copy(env = env)
+        val t = companionNewer(c, releases) ?: return null
+        val current = if (c.stock) c.head else currentLabel(c.asRunning(), releases, needOta = false)
+        return CompanionUpdate(c.address, c.name, current, c.stock, t)
+    }
+}
+
+/** What the companion at [address] ran when the app last connected to it. */
+data class CompanionRunning(
+    val address: String,
+    val name: String,
+    /** The env the app wrote to it ("" when unknown); the board is then read from [model]. */
+    val env: String,
+    /** Its manufacturer / model name ("RAK WisMesh Tag"). */
+    val model: String,
+    val commit: String,
+    val builtMs: Long,
+    /** Its version as it says it ("v1.18.0-c5-011bc81", "v1.18.0"). */
+    val head: String,
+    /** Upstream firmware (no `tempradio`): it is offered our release for its board. */
+    val stock: Boolean,
+    val seenMs: Long,
+) {
+    fun asRunning() = RunningFirmware(env, commit, "", builtMs, head, seenMs)
+
+    fun toJson(): JSONObject = JSONObject().put("address", address).put("name", name).put("env", env).put("model", model)
+        .put("commit", commit).put("built", builtMs).put("head", head).put("stock", stock).put("seen", seenMs)
+
+    companion object {
+        fun fromJson(o: JSONObject) = CompanionRunning(
+            o.optString("address"), o.optString("name"), o.optString("env"), o.optString("model"), o.optString("commit"),
+            o.optLong("built"), o.optString("head"), o.optBoolean("stock"), o.optLong("seen"),
+        )
+    }
+}
+
+/** The companion's newer firmware: what it runs and the release to write. */
+data class CompanionUpdate(
+    val address: String,
+    val name: String,
+    val current: String,
+    val stock: Boolean,
+    val target: FirmwareFile,
+) {
+    val targetLabel get() = RepeaterUpdates.releaseLabel(target)
 }

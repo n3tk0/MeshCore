@@ -114,10 +114,10 @@ object AppIcons {
     /** "schedule": a clock (sync the time). */
     val Schedule: ImageVector by lazy { svg("Schedule", "M11.99,2C6.47,2 2,6.48 2,12s4.47,10 9.99,10C17.52,22 22,17.52 22,12S17.52,2 11.99,2zM12,20c-4.42,0 -8,-3.58 -8,-8s3.58,-8 8,-8 8,3.58 8,8 -3.58,8 -8,8zM12.5,7H11v6l5.25,3.15 0.75,-1.23 -4.5,-2.67z") }
 
-    /** "signal_cellular_4_bar": the signal triangle (a ping). */
     /** Material "upgrade": an arrow up over a bar (newer firmware, ↑ = to the repeater). */
     val Upgrade: ImageVector by lazy { svg("Upgrade", "M16,18v2H8v-2H16zM11,7.99V16h2V7.99h3L12,4L8,7.99H11z") }
 
+    /** "signal_cellular_4_bar": the signal triangle (a ping). */
     val Signal: ImageVector by lazy { svg("Signal", "M2,22h20V2z") }
 
     /** "restart_alt": a circular arrow (restart). */

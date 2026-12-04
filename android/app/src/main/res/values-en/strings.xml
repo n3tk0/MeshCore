@@ -1255,4 +1255,6 @@
     <string name="upd_show">Show</string>
     <string name="upd_badge">New: %1$s</string>
     <string name="upd_sheet_hint">Update logs in to the repeater and opens Firmware with the new version picked. The update starts only with the button there.</string>
+    <string name="upd_companion_title">New firmware for the companion</string>
+    <string name="upd_companion_stock">Stock %1$s → ours %2$s</string>
 </resources>

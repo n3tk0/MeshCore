@@ -102,4 +102,48 @@ class RepeaterUpdatesTest {
         assertTrue(RepeaterUpdates.cardVisible(u, 10 * day, 17 * day))
         assertFalse(RepeaterUpdates.cardVisible(emptyList(), 0L, 1L))
     }
+
+    // ---- companion ----
+    private val cEnv = "Faketec_v5_companion_radio_ble"
+    private fun cfw(tag: String, commit: String, published: String, e: String = cEnv) =
+        FirmwareFile(tag, e, tag.substringAfter("companions-"), "", 0, "", "", dfu = "$e-$commit.zip", dfuSize = 1,
+            dfuSha256 = "d$commit", dfuUrl = "u", published = published)
+    private val c4 = cfw("companions-v1.18.0-c4", "aaaaaaa", "2026-12-03T13:44:59Z")
+    private val c5 = cfw("companions-v1.18.0-c5", "011bc81", "2026-12-03T20:58:33Z")
+    private val cUsb = cfw("companions-v1.18.0-c5", "011bc81", "2026-12-03T20:58:33Z", e = "Faketec_v5_companion_radio_usb")
+    private val tag = cfw("companions-v1.18.0-c5", "011bc81", "2026-12-03T20:58:33Z", e = "RAK_WisMesh_Tag_companion_radio_ble")
+    private val cRel = listOf(c5, cUsb, tag, c4)
+
+    private fun comp(version: String, stock: Boolean, model: String = "Faketec v5", env: String = "") =
+        CompanionRunning("AA", "Comp", env, model, RepeaterUpdates.versionCommit(version), 0L, version, stock, 1L)
+
+    @Test fun companionCommitAndEnv() {
+        assertEquals("011bc81", RepeaterUpdates.versionCommit("v1.18.0-c5-011bc81"))
+        assertEquals("", RepeaterUpdates.versionCommit("v1.18.0"))
+        assertEquals(cEnv, RepeaterUpdates.companionEnv("Faketec v5", null, cRel))   // the USB build never fits Bluetooth
+        assertEquals("RAK_WisMesh_Tag_companion_radio_ble", RepeaterUpdates.companionEnv("RAK WisMesh Tag", null, cRel))
+        assertEquals(cEnv, RepeaterUpdates.companionEnv("", cEnv, cRel))
+        assertNull(RepeaterUpdates.companionEnv("Heltec V3", null, cRel))
+    }
+
+    @Test fun companionOursOlderNewestStock() {
+        val older = RepeaterUpdates.companionUpdate(comp("v1.18.0-c4-aaaaaaa", false), cRel)
+        assertEquals(c5, older!!.target)
+        assertEquals("v1.18.0-c4", older.current)
+        assertNull(RepeaterUpdates.companionUpdate(comp("v1.18.0-c5-011bc81", false), cRel))
+        val stock = RepeaterUpdates.companionUpdate(comp("v1.18.0", true, model = "RAK WisMesh Tag"), cRel)
+        assertTrue(stock!!.stock)
+        assertEquals("v1.18.0", stock.current)
+        assertEquals("v1.18.0-c5", stock.targetLabel)
+        assertEquals("RAK_WisMesh_Tag_companion_radio_ble", stock.target.env)
+    }
+
+    @Test fun backupVersionCommit() {
+        val b = Backup(DeviceKind.REPEATER, "k1", "V", 1L, false, "v1.18.0-aaaaaaa 29-Nov-2026 Xiao_nrf52_repeater", emptyList())
+        assertEquals("aaaaaaa", RepeaterUpdates.fromBackup(b, setOf(env))!!.commit)
+    }
+
+    @Test fun spacedBuildDate() {
+        assertEquals(RepeaterUpdates.buildDateMs("03-Dec-2026"), RepeaterUpdates.buildDateMs("3 DEC 2026"))
+    }
 }

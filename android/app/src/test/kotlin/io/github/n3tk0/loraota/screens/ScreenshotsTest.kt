@@ -503,9 +503,22 @@ class ScreenshotsTest {
         it.keyHex to io.github.n3tk0.loraota.tools.RunningFirmware(fwBoard, "aaaaaaa", "", 0L, "v1.18.0-aaaaaaa", hoursAgo(3)).toJson().toString()
     })
 
-    /** Builds the card's list from the demo data the way the app does (releases + kept OTA answers). */
+
+    // the companion's releases: c4 runs on it, c5 is newer
+    private fun compRel(tag: String, commit: String, published: String) = FirmwareFile(tag, "Faketec_v5_companion_radio_ble",
+        tag.substringAfter("companions-"), "", 0, "", "", dfu = "Faketec_v5_companion_radio_ble-${tag.substringAfter("companions-")}-$commit.zip",
+        dfuSize = 1, dfuSha256 = "d$commit", dfuUrl = "", published = published)
+
+    /** What the last companion said at its last connect (the prefs its strip reads). */
+    private val companionSeen = mapOf("companion_running" to mapOf("AA:BB:CC:DD:EE:01" to
+        io.github.n3tk0.loraota.tools.CompanionRunning("AA:BB:CC:DD:EE:01", "MeshCore-Companion", "", "Faketec v5",
+            "aaaaaaa", 0L, "v1.18.0-c4-aaaaaaa", false, hoursAgo(1)).toJson().toString()))
+
+    /** Builds the cards from the demo data the way the app does (releases + what the devices said). */
     private fun withUpdates(vm: AppViewModel) {
-        vm.releases = listOf(relR4, relR3)
+        vm.releases = listOf(relR4, relR3,
+            compRel("companions-v1.18.0-c5", "011bc81", "2026-12-03T20:58:33Z"),
+            compRel("companions-v1.18.0-c4", "aaaaaaa", "2026-12-03T13:44:59Z"))
         val m = AppViewModel::class.java.getDeclaredMethod("recomputeUpdates")
         m.isAccessible = true
         m.invoke(vm)
@@ -513,16 +526,16 @@ class ScreenshotsTest {
 
     /** The amber card for one repeater: under Connect, above "My repeaters"; the row has the same ↑ chip. */
     @Test fun startUpdateCard() {
-        phone(2400)
-        val vm = fleetVm(lastCompanion = true, more = running(r2))
+        phone(2700)
+        val vm = fleetVm(lastCompanion = true, more = running(r2) + companionSeen)
         withUpdates(vm)
         app(vm)
     }
 
     /** Several repeaters: the card counts them, the list after a companion. */
     @Test fun repeaterListUpdates() {
-        phone(2600)
-        val vm = fleetVm(more = running(r1, r2))
+        phone(2900)
+        val vm = fleetVm(lastCompanion = true, more = running(r1, r2) + companionSeen)
         vm.step = Step.REPEATER
         withUpdates(vm)
         app(vm)
@@ -530,7 +543,7 @@ class ScreenshotsTest {
 
     @Test fun repeaterListUpdatesDark() {
         phone(2600)
-        val vm = fleetVm(more = running(r1, r2))
+        val vm = fleetVm(lastCompanion = true, more = running(r1, r2) + companionSeen)
         vm.step = Step.REPEATER
         withUpdates(vm)
         app(vm, dark = true)

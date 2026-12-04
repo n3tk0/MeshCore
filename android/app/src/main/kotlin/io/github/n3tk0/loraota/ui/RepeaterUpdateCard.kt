@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -91,7 +93,8 @@ fun RepeaterUpdateCard(vm: AppViewModel) {
 private fun RepeaterUpdatesSheet(vm: AppViewModel, updates: List<RepeaterUpdate>) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = { vm.updatesSheetOpen = false }, sheetState = sheet) {
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+        // many repeaters, a small phone or a large font: the list scrolls
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
             Text(
                 pluralStringResource(R.plurals.upd_card_many, updates.size, updates.size),
                 style = MaterialTheme.typography.titleMedium,
@@ -135,6 +138,49 @@ internal fun UpdateBadge(u: RepeaterUpdate) {
                 style = MaterialTheme.typography.labelMedium,
                 color = amber.onContainer,
             )
+        }
+    }
+}
+
+/**
+ * The companion's newer firmware, at the top of its own card (the list's folded Companion card, the start
+ * screen's last companion): an amber strip, the same words and buttons as the repeaters' card.
+ */
+@Composable
+fun CompanionUpdateStrip(vm: AppViewModel, modifier: Modifier = Modifier) {
+    val u = vm.companionUpdate ?: return
+    if (!vm.companionUpdateVisible) return
+    val amber = amberColors()
+    Surface(
+        color = amber.container, contentColor = amber.onContainer, shape = MaterialTheme.shapes.medium,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.clickable(enabled = !vm.busy, role = Role.Button) { vm.startCompanionUpdate() }
+            .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 2.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Icon(AppIcons.Upgrade, null, tint = amber.accent, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(stringResource(R.string.upd_companion_title), style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (u.stock) stringResource(R.string.upd_companion_stock, u.current, u.targetLabel)
+                        else stringResource(R.string.upd_from_to, u.current, u.targetLabel),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                val textColors = ButtonDefaults.textButtonColors(
+                    contentColor = amber.onContainer,
+                    disabledContentColor = amber.onContainer.copy(alpha = 0.38f),
+                )
+                TextButton(onClick = { vm.snoozeCompanionUpdate() }, colors = textColors) {
+                    Text(stringResource(R.string.upd_snooze))
+                }
+                TextButton(onClick = { vm.startCompanionUpdate() }, enabled = !vm.busy, colors = textColors) {
+                    Text(stringResource(R.string.upd_update))
+                }
+            }
         }
     }
 }

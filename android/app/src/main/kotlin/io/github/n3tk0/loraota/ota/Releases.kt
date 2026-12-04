@@ -304,13 +304,13 @@ object Releases {
             if (!wanted(assets)) continue   // a search: this release cannot have the firmware
             val pre = rel.optBoolean("prerelease")
             val from = out.size
-            parseRelease(repo, rel, assets, urls, manifest, fetch, onFetchFailed, onFallback, out)
+            parseRelease(rel, assets, urls, manifest, fetch, onFetchFailed, onFallback, out)
             if (pre) for (k in from until out.size) out[k] = out[k].copy(prerelease = true)
         }
         return out
     }
 
-    private fun parseRelease(repo: String, rel: JSONObject, assets: JSONArray, urls: Map<String, String>, manifest: String,
+    private fun parseRelease(rel: JSONObject, assets: JSONArray, urls: Map<String, String>, manifest: String,
                              fetch: (String) -> ByteArray, onFetchFailed: (Throwable, Boolean) -> Unit,
                              onFallback: (String) -> Unit, out: MutableList<FirmwareFile>) {
         val published = rel.str("published_at").ifEmpty { rel.str("created_at") }

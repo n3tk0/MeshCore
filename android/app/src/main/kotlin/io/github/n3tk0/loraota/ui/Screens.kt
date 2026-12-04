@@ -576,6 +576,7 @@ private fun CompanionStep(vm: AppViewModel) {
             modifier = Modifier.fillMaxWidth().clickable(enabled = !vm.busy) { vm.connectByAddress(lastAddr) },
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
         ) {
+            CompanionUpdateStrip(vm, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp))
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.last_companion), style = MaterialTheme.typography.labelMedium,
@@ -767,7 +768,7 @@ private fun RepeaterStep(vm: AppViewModel) {
 
     vm.loginSheet?.let { c ->
         val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(onDismissRequest = { vm.loginSheet = null }, sheetState = sheet) {
+        ModalBottomSheet(onDismissRequest = { vm.loginSheet = null; vm.dropPendingUpdate() }, sheetState = sheet) {
             LoginSheet(vm, c)
         }
     }
@@ -873,7 +874,10 @@ internal fun LoginSheet(vm: AppViewModel, c: Contact) {
 /** The connected companion: folded to its name, its actions (a row of four) when opened. */
 @Composable
 private fun CompanionCollapsible(vm: AppViewModel, expanded: Boolean, onToggle: () -> Unit) {
-    CollapsibleCard(title = vm.companionName.ifEmpty { stringResource(R.string.companion) }, expanded = expanded, onToggle = onToggle) {
+    CollapsibleCard(
+        title = vm.companionName.ifEmpty { stringResource(R.string.companion) }, expanded = expanded, onToggle = onToggle,
+        top = { CompanionUpdateStrip(vm, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp)) },
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (vm.companionModel.isNotEmpty()) {
                 Text("${vm.companionModel} · ${vm.companionVersion}", style = MaterialTheme.typography.bodyMedium,

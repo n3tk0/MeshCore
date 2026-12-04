@@ -1004,10 +1004,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { companion.deviceInfo() }.onSuccess { (model, version) ->
                 companionModel = model
                 companionVersion = version
+                rememberCompanion(device.address)
             }
             loadRepeaters()
             step = Step.REPEATER
             schedulePendingOpen()
+            schedulePendingCompanionUpdate()
         } catch (e: Throwable) {
             // do not leave a half-open GATT link behind (the companion stops advertising while connected)
             withContext(NonCancellable) { link.closeAndRefresh() }
@@ -1076,6 +1078,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         loginSheet = null
+        pendingUpdate = null
+        pendingCompanionUpdate = false
         val rj = reconnectJob
         reconnectJob = null
         reconnecting = false
@@ -1275,7 +1279,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             null
         }
         info = i
-        if (i != null) rememberRunning(r, i)
+        if (i != null) rememberRunning(r, i) else pendingUpdate = null   // no OTA answer: nothing to pick
         otaChecked = true
         resumable = i?.state == OtaProtocol.STATE_PAUSED
         if (i != null) { if (i.state == OtaProtocol.STATE_PAUSED) markPaused(r) else clearPaused(r) }
@@ -1630,6 +1634,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun backToRepeaters() {
         val oldRepeater = repeater
+        pendingUpdate = null
         closeBle(sayStop = true)
         bleNote = null
         stopFollow()
@@ -4741,8 +4746,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The list of several repeaters to update (a bottom sheet). */
     var updatesSheetOpen by mutableStateOf(false)
 
-    /** The card's update, asked for until its repeater's Firmware tab has the release picked. */
-    private var pendingUpdate: io.github.n3tk0.loraota.tools.RepeaterUpdate? = null
+    /**
+     * The card's update, asked for until its repeater's Firmware tab has the release picked. It is dropped when
+     * that way ends any other way (the login sheet closed, a failed connect or OTA check, Back, a disconnect),
+     * and it holds 3 minutes at most, so a later plain login is never sent to the Firmware tab by it.
+     */
+    private var pendingUpdateValue: io.github.n3tk0.loraota.tools.RepeaterUpdate? = null
+    private var pendingUpdateAt = 0L
+    private var pendingUpdate: io.github.n3tk0.loraota.tools.RepeaterUpdate?
+        get() = pendingUpdateValue?.takeIf { System.currentTimeMillis() - pendingUpdateAt in 0..PENDING_UPDATE_MS }
+        set(v) { pendingUpdateValue = v; pendingUpdateAt = System.currentTimeMillis() }
+
+    fun dropPendingUpdate() { pendingUpdate = null }
 
     val updatesCardVisible: Boolean
         get() = io.github.n3tk0.loraota.tools.RepeaterUpdates.cardVisible(repeaterUpdates, updatesSnoozedAt, System.currentTimeMillis())
@@ -4769,6 +4784,87 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             knownRepeaters, runningAll(), fleetState.offlineBackups.toList(), releases,
         )
         if (repeaterUpdates.isEmpty()) updatesSheetOpen = false
+        val addr = companionDevice?.address ?: lastCompanionAddress
+        companionUpdate = addr?.let { a ->
+            io.github.n3tk0.loraota.tools.RepeaterUpdates.companionUpdate(companionRunning(a), releases)
+        }
+    }
+
+    // ---- the same for the companion (its card on the list, the last companion's card on the start screen) ----
+
+    private val companionRunningPrefs get() = ctx.getSharedPreferences("companion_running", Context.MODE_PRIVATE)
+
+    /** The newer release for the connected (else the last) companion; null when it runs the newest or we cannot tell. */
+    var companionUpdate by mutableStateOf<io.github.n3tk0.loraota.tools.CompanionUpdate?>(null)
+        private set
+
+    var companionSnoozedAt by mutableStateOf(0L)
+        private set
+
+    val companionUpdateVisible: Boolean
+        get() = io.github.n3tk0.loraota.tools.RepeaterUpdates.cardVisible(companionUpdate != null, companionSnoozedAt, System.currentTimeMillis())
+
+    /** The start screen's "Update": connect first, then the flash screen. */
+    private var pendingCompanionUpdate = false
+
+    private fun companionRunning(address: String): io.github.n3tk0.loraota.tools.CompanionRunning? = runCatching {
+        companionRunningPrefs.getString(address.uppercase(), null)
+            ?.let { io.github.n3tk0.loraota.tools.CompanionRunning.fromJson(org.json.JSONObject(it)) }
+    }.getOrNull()
+
+    /** What the companion just said it runs (model, version, build date; stock = no `tempradio`), kept per address. */
+    private fun rememberCompanion(address: String) {
+        if (companionModel.isEmpty() && companionVersion.isEmpty()) return
+        val raw = companion.deviceInfoRaw
+        val date = if (raw.size >= 20) String(raw, 8, 12, Charsets.UTF_8).substringBefore('\u0000') else ""
+        val u = io.github.n3tk0.loraota.tools.RepeaterUpdates
+        val c = io.github.n3tk0.loraota.tools.CompanionRunning(
+            address.uppercase(), companionName, flashedEnv(address).orEmpty(), companionModel,
+            u.versionCommit(companionVersion), u.buildDateMs(date), companionVersion.trim(), !companionOta,
+            System.currentTimeMillis(),
+        )
+        runCatching { companionRunningPrefs.edit().putString(c.address, c.toJson().toString()).apply() }
+        recomputeUpdates()
+    }
+
+    fun snoozeCompanionUpdate() {
+        val now = System.currentTimeMillis()
+        companionSnoozedAt = now
+        runCatching { updatePrefs.edit().putLong(KEY_COMPANION_SNOOZED, now).apply() }
+    }
+
+    /** "Update" on the companion's card: the flash screen of the companion with the release picked (it writes only on its button). */
+    fun startCompanionUpdate() {
+        val u = companionUpdate ?: return
+        if (busy || reconnecting) return
+        if (step == Step.COMPANION) {
+            val addr = lastCompanionAddress ?: return
+            pendingCompanionUpdate = true
+            connectByAddress(addr)
+            return
+        }
+        openFlash(FlashTarget.COMPANION)
+        viewModelScope.launch {
+            flashUpstream = false
+            flashSource = Source.RELEASES
+            loadReleases().join()
+            var waited = 0
+            while (busy && waited++ < 200) delay(50)
+            if (step != Step.FLASH || flashTarget != FlashTarget.COMPANION || busy) return@launch
+            val f = allFirmware.firstOrNull { it.env == u.target.env && it.release == u.target.release } ?: u.target
+            pickFlashRelease(f)
+        }
+    }
+
+    private fun schedulePendingCompanionUpdate() {
+        if (!pendingCompanionUpdate) return
+        viewModelScope.launch {
+            var waited = 0
+            while (busy && waited++ < 100) delay(50)
+            val go = pendingCompanionUpdate
+            pendingCompanionUpdate = false
+            if (go && step == Step.REPEATER && !busy) startCompanionUpdate()
+        }
     }
 
     /**
@@ -4776,8 +4872,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * older than 6 hours (no repeater, no companion needed).
      */
     fun checkRepeaterUpdatesIfDue() {
-        updatesSnoozedAt = runCatching { updatePrefs.getLong(KEY_SNOOZED, 0L) }.getOrDefault(0L)
         viewModelScope.launch {
+            val (snoozed, compSnoozed) = withContext(Dispatchers.IO) {
+                runCatching { updatePrefs.getLong(KEY_SNOOZED, 0L) to updatePrefs.getLong(KEY_COMPANION_SNOOZED, 0L) }
+                    .getOrDefault(0L to 0L)
+            }
+            updatesSnoozedAt = snoozed
+            companionSnoozedAt = compSnoozed
             if (releases.isEmpty()) {
                 val kept = withContext(Dispatchers.IO) { Releases.cached(repo, ctx.filesDir) }
                 if (releases.isEmpty()) releases = kept
@@ -4828,8 +4929,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val r = repeater
         if (r == null || hex(r.publicKey) != u.key) { if (r != null) pendingUpdate = null; return }
         pendingUpdate = null
-        val f = allFirmware.firstOrNull { it.sha256 == u.target.sha256 && it.env == u.target.env } ?: return
-        if (f.sha256 == oldImage?.sha) return
+        // what it runs now (the OTA answer of this login), not what the card was built from: another phone may
+        // have updated it, so only a release still newer than that is picked (never the same one, or a downgrade)
+        val i = info ?: return
+        val live = io.github.n3tk0.loraota.tools.RepeaterUpdates.fromIdent(i.ident, hex(i.imageSha), System.currentTimeMillis()) ?: return
+        val newer = io.github.n3tk0.loraota.tools.RepeaterUpdates.newerFor(live, releases) ?: return
+        val f = allFirmware.firstOrNull { it.sha256 == newer.sha256 && it.env == newer.env } ?: newer
+        if (f.sha256 == hex(i.imageSha) || f.sha256 == oldImage?.sha) return
         viewModelScope.launch {
             var waited = 0
             while (busy && waited++ < 200) delay(50)
@@ -4863,6 +4969,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         pendingOpenKey = null
         pendingOpenName = ""
         pendingUpdate = null
+        pendingCompanionUpdate = false
     }
 
     /** After a connect: when the work that did it has ended (a login cannot start inside it), the repeater's login. */
@@ -4875,9 +4982,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val name = pendingOpenName
             pendingOpenKey = null
             pendingOpenName = ""
-            if (step != Step.REPEATER || busy) return@launch
+            if (step != Step.REPEATER || busy) { pendingUpdate = null; return@launch }
             val c = repeaters.firstOrNull { hex(it.publicKey) == key }
             if (c == null) {
+                pendingUpdate = null
                 message = str(R.string.known_not_in_contacts, name)
                 messageIsError = true
                 return@launch
@@ -5403,6 +5511,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val KEY_SNOOZED = "card_snoozed_at"
+        private const val PENDING_UPDATE_MS = 3 * 60 * 1000L
+        private const val KEY_COMPANION_SNOOZED = "companion_snoozed_at"
         private const val KEY_RELEASES_CHECKED = "releases_checked_at"
         /** A save that wrote at most this many settings reads them back (`get`) instead of dropping the repeater's cache. */
         const val READ_BACK_MAX = 5
