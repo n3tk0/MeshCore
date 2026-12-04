@@ -32,7 +32,6 @@ class SH1106Display : public DisplayDriver
   uint8_t _dim = 0;
 
   bool i2c_probe(TwoWire &wire, uint8_t addr);
-  void applyDrive();
 
 public:
   SH1106Display() : DisplayDriver(128, 64), display(128, 64, &Wire, PIN_OLED_RESET) { _isOn = false; }
