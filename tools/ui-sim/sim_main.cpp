@@ -689,6 +689,7 @@ static void scenario(uint8_t lang) {
   shot("quick_menu", bg ? "Бързо меню: BT с PIN" : "Quick menu: BT with PIN");
   turn(-1); press();
   shot("hibernate_confirm", bg ? "Хибернация?" : "Hibernate?");
+  turn(-1);   // the marker starts on no
   encoder_btn.push(BUTTON_EVENT_CLICK);
   ui->loop();   // runs hibernate(): draws, waits, "powers off"
   display.turnOn();
@@ -754,6 +755,22 @@ static void scenario(uint8_t lang) {
   press();
   shot("conversations_mixed", bg ? "Меню голям, текст малък: разговори" : "Menu large, text small: conversations");
   prefs.ui_text_sz = 0;
+  holdBack();
+
+  // the standby cards in the other home font sizes (the status row stays large)
+  for (int t = 1; t <= 3; t++) {
+    static const char* TAGS[] = { "", "medium", "small", "tiny" };
+    prefs.ui_home_sz = t;
+    holdBack();
+    char name[32];
+    for (int card = 0; card < 4; card++) {
+      static const char* CN[] = { "summary", "recent", "radio", "battery" };
+      snprintf(name, sizeof(name), "home_%s_%s", CN[card], TAGS[t]);
+      shot(name, bg ? "Начален екран: друг шрифт" : "Home screen: other font size");
+      turn(1);
+    }
+  }
+  prefs.ui_home_sz = 0;
   holdBack();
 
   // rescue screen

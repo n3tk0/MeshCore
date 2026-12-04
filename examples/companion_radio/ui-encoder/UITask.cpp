@@ -255,6 +255,7 @@ enum StrId {
   S_SET_PS1, S_SET_PS2, S_HOURS_FMT,
   // 5-way input (Faketec)
   S_FIVE_WAY, S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_DIR_UP, S_DIR_DOWN, S_DIR_LEFT, S_DIR_RIGHT, S_DIR_BACK,
+  S_SET_HOME_SZ,
   S_COUNT
 };
 
@@ -547,6 +548,8 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Ляво", "Left" },
   { "Дясно", "Right" },
   { "Назад", "Back" },
+  // standby cards text size
+  { "Шрифт начален", "Home font" },
 };
 
 // built-in quick replies, used until the user edits one in Settings
@@ -923,32 +926,62 @@ public:
   }
 };
 
-// Yes/no dialog: Enter = yes, Back = no (handled by the stack pop). The question names its object
-// ("Delete conversation with Ivan?") and wraps over two lines.
+// the bottom row of a yes/no screen: both answers side by side, the chosen one inverted (sel < 0: none yet)
+static void drawYesNo(DisplayDriver& d, int y, int sel) {
+  const char* ans[2] = { T(S_YES), T(S_NO) };
+  for (int i = 0; i < 2; i++) {
+    int cx = d.width() * (1 + 2 * i) / 4;
+    int w = d.getTextWidth(ans[i]) + 8;
+    if (i == sel) {
+      d.fillRect(cx - w / 2, y, w, LH);
+      d.setColor(COLOR_BLACK);
+    }
+    d.drawTextCentered(cx, y + TEXT_DY, ans[i]);
+    d.setColor(UIColor::primary_txt);
+  }
+}
+
+// A choice side by side, so the joystick works across: left / right (or turning, or up / down on the
+// buttons) move between the answers, Enter or joystick up / down answers with the chosen one.
+static bool isAcross(char c) { return c == KEY_LEFT || c == KEY_RIGHT || c == KEY_PREV || c == KEY_NEXT; }
+static bool isAnswer(char c) { return c == KEY_ENTER || c == KEY_UP || c == KEY_DOWN; }
+
+// Yes/no dialog: the marker starts on no; Enter (joystick up / down) answers with the marked one, Back = no.
+// The question names its object ("Delete conversation with Ivan?") and wraps over two lines.
 class ConfirmScreen : public UIScreen {
   UITask* _task;
   char _question[96];
   void (*_action)(UITask*);
+  int _sel = 1;   // 0 = yes, 1 = no: starts on no, the safe answer
+  unsigned long _opened = 0;
 public:
   ConfirmScreen(UITask* task) : _task(task), _action(NULL) { _question[0] = 0; }
   void setup(const char* question, void (*action)(UITask*)) {
     StrHelper::strncpy(_question, question, sizeof(_question));
     _action = action;
+    _sel = 1;
+    _opened = millis();
   }
   int render(DisplayDriver& d) override {
     big(d);
     d.setColor(UIColor::primary_txt);
     drawLines(d, 0, 3, _question, 3);
-    drawHint(d, 3 * LH, T(S_YES), T(S_NO));
+    drawYesNo(d, 3 * LH, _sel);
     return 1000;
   }
   bool handleInput(char c) override {
-    if (c == KEY_ENTER) {
-      _task->pop();
-      if (_action) _action(_task);
+    if (isAcross(c)) {
+      _sel = (c == KEY_LEFT || c == KEY_PREV) ? 0 : 1;
       return true;
     }
-    return c == KEY_NEXT || c == KEY_PREV;   // turning does nothing here
+    if (isAnswer(c)) {
+      // a joystick up / down still held from the screen before (it repeats) does not answer
+      if (c != KEY_ENTER && millis() - _opened < 600) return true;
+      _task->pop();
+      if (_sel == 0 && _action) _action(_task);
+      return true;
+    }
+    return false;   // Back: no (the stack pops)
   }
 };
 
@@ -960,8 +993,8 @@ static void askConfirm(UITask* task, const char* question, void (*action)(UITask
 }
 
 // Asked before the first transmit (UI_ASK_ANTENNA): sending into a missing antenna can damage the
-// SX1262 PA, and the chip cannot detect it. Turn or press up/down to pick yes or no, Enter answers;
-// Back = no (receive only).
+// SX1262 PA, and the chip cannot detect it. Turn, press up/down (buttons) or left/right (joystick) to pick
+// yes or no; Enter (joystick: also up / down) answers; Back = no (receive only).
 class AntennaScreen : public UIScreen {
   UITask* _task;
   int _sel = -1;                    // nothing chosen yet: 0 = yes, 1 = no
@@ -980,31 +1013,21 @@ public:
     _nudge_until = 0;
     // no answer is preselected: the first turn or button press picks one, and it also shows
     // whether an encoder or two buttons are fitted
-    const char* ans[2] = { T(S_YES), T(S_NO) };
-    for (int i = 0; i < 2; i++) {
-      int cx = d.width() * (1 + 2 * i) / 4;
-      int w = d.getTextWidth(ans[i]) + 8;
-      if (i == _sel) {
-        d.fillRect(cx - w / 2, 3 * LH, w, LH);
-        d.setColor(COLOR_BLACK);
-      }
-      d.drawTextCentered(cx, 3 * LH + TEXT_DY, ans[i]);
-      d.setColor(UIColor::primary_txt);
-    }
+    drawYesNo(d, 3 * LH, _sel);
     return 1000;
   }
   bool handleInput(char c) override {
-    if (c == KEY_PREV || c == KEY_NEXT) {
-      _sel = (c == KEY_PREV) ? 0 : 1;
+    if (isAcross(c)) {   // joystick: left / right pick, up / down answer
+      _sel = (c == KEY_LEFT || c == KEY_PREV) ? 0 : 1;
       _nudge_until = 0;
       return true;
     }
-    if (c == KEY_ENTER && _sel < 0) {
+    if (isAnswer(c) && _sel < 0) {
       _nudge_until = millis() + 1500;
       return true;
     }
-    if (c != KEY_ENTER && c != KEY_CANCEL) return false;
-    bool fitted = (c == KEY_ENTER && _sel == 0);   // Back: no, receive only
+    if (!isAnswer(c) && c != KEY_CANCEL) return false;
+    bool fitted = (c != KEY_CANCEL && _sel == 0);   // Back: no, receive only
     _sel = -1;
     _task->answerAntenna(fitted);
     return true;
@@ -3106,6 +3129,7 @@ enum SettingId : uint8_t {
   ST_WORDS, ST_HW, ST_REPEAT, ST_TEST_INPUT, ST_TEST_VIBE, ST_TEST_SCREEN,
   ST_QUIET, ST_BLOCKED, ST_SIG, ST_PS1, ST_PS2,
   ST_UD, ST_LR, ST_SWAP,   // 5-way: flip up/down, flip left/right, swap the axes
+  ST_HOME_SZ,              // text size of the standby cards
 };
 
 // the EU/UK radio presets of the MeshCore app (api.meshcore.nz/api/v1/config, 2026-10-12):
@@ -3144,7 +3168,7 @@ static StrId settingName(uint8_t id) {
     S_SET_NAME, S_SET_LANG, S_SET_TZ, S_SET_DST, S_SET_BATT, S_ABOUT, S_RESCUE, S_SET_DFU_USB, S_SET_DFU_BLE,
     S_WORDS, S_HARDWARE, S_SET_REPEAT, S_TEST_INPUT, S_TEST_VIBE, S_TEST_SCREEN,
     S_SET_QUIET, S_BLOCKED, S_SET_SIG, S_SET_PS1, S_SET_PS2,
-    S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP,
+    S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_SET_HOME_SZ,
   };
   return N[id];
 }
@@ -3157,7 +3181,7 @@ static int optCount(uint8_t id) {
     case ST_DOTS: case ST_NOTIFY: case ST_ANT: case ST_WAKE: return 3;
     case ST_PRESET: return NUM_PRESETS + 1;
     case ST_BATT: return BATT_CAL_STEPS;
-    case ST_MENU_SZ: case ST_TEXT_SZ: case ST_SIG: case ST_PS1: case ST_PS2: return 4;
+    case ST_MENU_SZ: case ST_TEXT_SZ: case ST_HOME_SZ: case ST_SIG: case ST_PS1: case ST_PS2: return 4;
     case ST_VIBE: case ST_ENC: case ST_STEPS: case ST_SKIP: case ST_DELCONF: case ST_CSORT: case ST_LOCK:
     case ST_TX: case ST_LANG: case ST_DST: case ST_REPEAT: case ST_UD: case ST_LR: case ST_SWAP: return 2;
     case ST_TXPOW: return MAX_LORA_TX_POWER - TXPOW_MIN + 1;
@@ -3175,6 +3199,7 @@ static int getOpt(UITask* task, uint8_t id) {
     case ST_DOTS: return p->ui_dots % 3;
     case ST_MENU_SZ: return p->ui_menu_sz % 4;
     case ST_TEXT_SZ: return p->ui_text_sz % 4;
+    case ST_HOME_SZ: return p->ui_home_sz % 4;
     case ST_VIBE: return p->vibe_quiet ? 0 : 1;
     case ST_ENC: return p->ui_enc_rev ? 1 : 0;
     case ST_STEPS: return encoderSteps(p) == 2 ? 0 : 1;
@@ -3214,7 +3239,7 @@ static void optText(uint8_t id, int v, char* buf, size_t n) {
       else snprintf(buf, n, "%d/%d", v + 1 - NIGHT_LEVELS, BRIGHT_LEVELS - NIGHT_LEVELS);
       break;
     case ST_DOTS: snprintf(buf, n, "%s", T((StrId)(S_DOTS_BOTTOM + v))); break;
-    case ST_MENU_SZ: case ST_TEXT_SZ: snprintf(buf, n, "%s", T((StrId)(S_SIZE_LARGE + v))); break;
+    case ST_MENU_SZ: case ST_TEXT_SZ: case ST_HOME_SZ: snprintf(buf, n, "%s", T((StrId)(S_SIZE_LARGE + v))); break;
     case ST_ENC: snprintf(buf, n, "%s", T(v ? S_ENC_REVERSED : S_ENC_NORMAL)); break;
     case ST_STEPS: snprintf(buf, n, T(S_STEPS_FMT), v ? 4 : 2); break;
     case ST_NOTIFY: snprintf(buf, n, "%s", T((StrId)(S_NOTIFY_NO_PHONE + v))); break;
@@ -3255,6 +3280,7 @@ static void setOpt(UITask* task, uint8_t id, int v) {
     case ST_DOTS: p->ui_dots = v; break;
     case ST_MENU_SZ: p->ui_menu_sz = v; break;
     case ST_TEXT_SZ: p->ui_text_sz = v; break;
+    case ST_HOME_SZ: p->ui_home_sz = v; break;
     case ST_VIBE: p->vibe_quiet = v ? 0 : 1;
 #ifdef PIN_BUZZER
       p->buzzer_quiet = p->vibe_quiet;
@@ -3346,7 +3372,7 @@ public:
     d.setColor(UIColor::primary_txt);
     char val[24];
     optText(_id, _val, val, sizeof(val));
-    if (_id == ST_MENU_SZ || _id == ST_TEXT_SZ) {   // the value in its own size
+    if (_id == ST_MENU_SZ || _id == ST_TEXT_SZ || _id == ST_HOME_SZ) {   // the value in its own size
       d.setCursor(0, LH + 8 + TEXT_DY); d.print("<");
       d.drawTextRightAlign(d.width(), LH + 8 + TEXT_DY, ">");
       useSize(d, SIZE_LARGE - _val);
@@ -3373,8 +3399,10 @@ public:
   }
   bool handleInput(char c) override {
     int n = optCount(_id);
+    // a value runs across: joystick left / right change it, up / down save it like Enter
     if (c == KEY_LEFT) c = KEY_PREV;
     else if (c == KEY_RIGHT) c = KEY_NEXT;
+    else if (c == KEY_UP || c == KEY_DOWN) c = KEY_ENTER;
     if ((c == KEY_NEXT || c == KEY_PREV) && n > 0) {
       int v = _val + (c == KEY_NEXT ? 1 : -1);
       if (n <= 4) v = (v + n) % n;            // short lists wrap around
@@ -3637,7 +3665,7 @@ public:
 
 static SettingsGroupScreen* settings_group;
 
-static const uint8_t GROUP_DISPLAY[] = { ST_MENU_SZ, ST_TEXT_SZ, ST_OFF, ST_BRIGHT, ST_DOTS };
+static const uint8_t GROUP_DISPLAY[] = { ST_MENU_SZ, ST_TEXT_SZ, ST_HOME_SZ, ST_OFF, ST_BRIGHT, ST_DOTS };
 // controls and hardware in one place: the input settings, the tests, then the readings
 static const uint8_t GROUP_INPUT[]   = {
 #ifdef UI_INPUT_ENCODER
@@ -3888,7 +3916,7 @@ class StandbyScreen : public UIScreen {
     if (_prefs->ui_dots == DOTS_NONE) return;
     for (int i = 0; i < CARDS; i++) {
       if (_prefs->ui_dots == DOTS_RIGHT) {
-        int x = d.width() - 3, y = LH + (3 * LH - CARDS * 8) / 2 + i * 8;
+        int x = d.width() - 3, y = HOME_TOP + (3 * HOME_TOP - CARDS * 8) / 2 + i * 8;
         if (i == _card) d.fillRect(x, y, 3, 5); else d.fillRect(x + 1, y + 1, 1, 3);
       } else {
         int x = d.width() / 2 - CARDS * 5 + i * 10;
@@ -3898,7 +3926,11 @@ class StandbyScreen : public UIScreen {
   }
 
   // the bottom row, above the page dots
-  int bottomY() const { return _prefs->ui_dots == DOTS_BOTTOM ? 3 * LH - 4 : 3 * LH; }
+  // the status row keeps the large size (16 px); the cards below it follow Settings > Display > Home font
+  static const int HOME_TOP = 16;
+  int bottomY() const { return ui_height - LH - (_prefs->ui_dots == DOTS_BOTTOM ? 4 : 0); }
+  int contentRows() const { return (bottomY() + LH - HOME_TOP) / LH; }
+  void homeSize(DisplayDriver& d) const { useSize(d, SIZE_LARGE - _prefs->ui_home_sz % 4); }
   int cols(DisplayDriver& d) const { return (_prefs->ui_dots == DOTS_RIGHT ? d.width() - 5 : d.width()) / CW; }
 
   bool renderSummary(DisplayDriver& d) {
@@ -3917,8 +3949,8 @@ class StandbyScreen : public UIScreen {
       snprintf(buf, sizeof(buf), "--:--");
     }
     d.setTextSize(4);
-    d.drawTextCentered(w / 2, LH, buf);
-    big(d);
+    d.drawTextCentered(w / 2, HOME_TOP, buf);
+    homeSize(d);
     int max_chars = w / CW;
     if (now >= VALID_EPOCH && the_mesh.isClockApprox()) {
       d.drawTextRightAlign(w, by + TEXT_DY, "~");
@@ -3960,7 +3992,7 @@ class StandbyScreen : public UIScreen {
   }
 
   // three rows below the status row
-  int rowY(int r) const { return LH + r * (bottomY() - LH) / 2; }
+  int rowY(int r) const { return HOME_TOP + r * (bottomY() - HOME_TOP) / 2; }
 
   void renderRecent(DisplayDriver& d) {
     int w = cols(d) * CW;
@@ -3975,7 +4007,7 @@ class StandbyScreen : public UIScreen {
       drawMarquee(d, 0, y, _recent[i].name, w / CW - (age_chars ? age_chars + 1 : 0), 0, false);
       d.drawTextRightAlign(w, y, age);
     }
-    if (row == 0) drawLines(d, LH, 3, T(S_NOBODY), 2);
+    if (row == 0) drawLines(d, HOME_TOP, contentRows(), T(S_NOBODY), 2);
   }
 
   void renderRadio(DisplayDriver& d) {
@@ -4007,8 +4039,8 @@ class StandbyScreen : public UIScreen {
     uint16_t mv = _task->battMilliVolts();
     snprintf(buf, sizeof(buf), "%d%%", battPercent(mv));
     d.setTextSize(4);
-    d.drawTextCentered(w / 2, LH, buf);
-    big(d);
+    d.drawTextCentered(w / 2, HOME_TOP, buf);
+    homeSize(d);
 #ifdef TELEMETRY_HISTORY
     // how long it lasts at the rate it fell over the last hours (none while charging); the row
     // holds 10 characters, so the voltage loses a digit then
@@ -4028,7 +4060,7 @@ class StandbyScreen : public UIScreen {
   void renderBatteryGraph(DisplayDriver& d) {
     const TelemetryHistory& h = the_mesh.getHistory();
     int w = cols(d) * CW;
-    int top = LH + 2, bottom = bottomY() - 2;
+    int top = HOME_TOP + 2, bottom = bottomY() - 2;
     int n = h.count(0);
     int lo = 101, hi = -1, px = -1, py = -1;
     for (int i = 0; i < n; i++) {
@@ -4050,8 +4082,10 @@ class StandbyScreen : public UIScreen {
     }
     for (int x = 0; x < w; x += 4) d.fillRect(x, bottom, 1, 1);   // the 0 % line, dotted
     d.setColor(UIColor::title_txt);
+    big(d);   // the status row is always large
     d.setCursor(18, TEXT_DY);   // next to the card icon in the status row
     d.print(T(S_HIST_24H));
+    homeSize(d);
     d.setColor(UIColor::primary_txt);
     char buf[24];
     if (hi < 0) snprintf(buf, sizeof(buf), "%s", T(S_NO_HISTORY));
@@ -4066,7 +4100,7 @@ class StandbyScreen : public UIScreen {
     char buf[40];
     LocationProvider* nmea = sensors.getLocationProvider();
     if (nmea == NULL || !_task->getGPSState()) {
-      drawLines(d, LH, 3, nmea == NULL ? T(S_NO_GPS) : T(S_GPS_OFF), 2);
+      drawLines(d, HOME_TOP, contentRows(), nmea == NULL ? T(S_NO_GPS) : T(S_GPS_OFF), 2);
       return;
     }
     snprintf(buf, sizeof(buf), T(S_SAT_FMT), (int)nmea->satellitesCount());
@@ -4087,6 +4121,7 @@ public:
   int render(DisplayDriver& d) override {
     big(d);
     renderHeader(d);
+    homeSize(d);
     d.setColor(UIColor::primary_txt);
     bool scrolling = false;
     switch (_card) {
