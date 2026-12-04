@@ -2850,7 +2850,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   }
   if (memcmp(command, "set tz.offset ", 14) == 0) {
     float tz = atof(&command[14]);
-    if (tz < -12 || tz > 14) {
+    if (!(tz >= -12 && tz <= 14)) {   // also catches nan
       strcpy(reply, "Error, must be from -12 to +14");
     } else {
       _prefs.tz_offset = tz;

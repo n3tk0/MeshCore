@@ -682,7 +682,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
 #endif
   } else if (memcmp(config, "tz.offset ", 10) == 0) {   // the companion's register: hours, -12..+14
     float tz = atof(&config[10]);
-    if (tz < -12 || tz > 14) {
+    if (!(tz >= -12 && tz <= 14)) {   // also catches nan
       strcpy(reply, "Error, must be from -12 to +14");
     } else {
       _prefs->tz_offset = tz;

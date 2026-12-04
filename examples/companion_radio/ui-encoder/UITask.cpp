@@ -3536,8 +3536,9 @@ public:
     if (c == KEY_RIGHT || (c == KEY_ENTER && _f < 4)) { if (_f < 4) _f++; return true; }
     if (c == KEY_ENTER) {
       NodePrefs* p = _task->prefs();
-      int32_t local = ui::daysFromCivil(_v[2], _v[1], _v[0]) * 86400L + _v[3] * 3600L + _v[4] * 60L;
-      int32_t utc = local - (int32_t)lroundf(p->tz_offset * 3600.0f);
+      // 64 bits in between: the years go to 2099, past the int32 end in 2038 (uint32 lasts to 2106)
+      int64_t local = (int64_t)ui::daysFromCivil(_v[2], _v[1], _v[0]) * 86400 + _v[3] * 3600L + _v[4] * 60L;
+      int64_t utc = local - lroundf(p->tz_offset * 3600.0f);
       if (p->ui_dst && ui::euSummerTime((uint32_t)(utc - 3600))) utc -= 3600;
       rtc_clock.setCurrentTime((uint32_t)utc);
       the_mesh.allowClockResync();   // the phone's time still wins on its next connection
