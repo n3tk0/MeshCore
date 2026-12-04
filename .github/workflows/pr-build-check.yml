@@ -36,6 +36,9 @@ jobs:
           - RAK_4631_repeater_ethernet
           - RAK_4631_room_server
           - RAK_4631_room_server_ethernet
+          # nRF52 with our UI (examples/companion_radio/ui-encoder); the UI simulator runs in Run Unit Tests
+          - Faketec_v5_companion_radio_ble
+          - WioTrackerL1_companion_radio_ble
           # RP2040
           - PicoW_repeater
           # STM32
