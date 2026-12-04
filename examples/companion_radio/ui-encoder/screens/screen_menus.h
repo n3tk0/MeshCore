@@ -57,8 +57,12 @@ static bool profApply(UITask* task, uint8_t prof) {
   ui::ProfState snap = prof_cur == ui::PROF_NORMAL ? profCapture(task) : prof_snap;
   ui::ProfState t = ui::profileTarget(snap, prof, 1);
   if (t.repeat != (p->isRepeatEn() ? 1 : 0) && !the_mesh.setRepeat(t.repeat != 0)) {   // the one step that can be refused
-    task->showAlert(T(S_REPEAT_FREQ), 1500);
-    return false;
+    if (prof == ui::PROF_EMERGENCY) {
+      task->showAlert(T(S_REPEAT_FREQ), 1500);
+      return false;
+    }
+    // back to a snapshot with repeat on, on a frequency changed since (by the app): leaving the profile must not fail
+    snap.repeat = 0;
   }
   p->vibe_quiet = t.vibe_quiet;
   p->buzzer_quiet = t.buzzer_quiet;
@@ -67,8 +71,8 @@ static bool profApply(UITask* task, uint8_t prof) {
   task->applyContrast();
   the_mesh.savePrefs();
   if (t.tx != (the_mesh.isTxAllowed() ? 1 : 0)) {
-    if (t.tx && prof == ui::PROF_EMERGENCY) turnTransmitOn(task);   // asks about the antenna like the Quick menu does
-    else task->setTransmit(t.tx != 0);
+    if (t.tx) turnTransmitOn(task);   // asks about the antenna like the Quick menu does (it may have been forced off at boot)
+    else task->setTransmit(false);
   }
   prof_cur = prof;
   prof_snap = snap;
