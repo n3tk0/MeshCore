@@ -6093,8 +6093,12 @@ void UITask::loop() {
     ev_main = user_btn.check();
 #endif
 #if UI_HAS_JOYSTICK
-    ev_l = joystick_left.check();
-    ev_r = joystick_right.check();
+    // left / right repeat while held, like up / down (Petko 2026-12-04); check() only keeps their debounce state
+    static JoyRepeat joy_left_rep, joy_right_rep;
+    joystick_left.check();
+    joystick_right.check();
+    if (joy_left_rep.step(joystick_left.isPressed())) ev_l = BUTTON_EVENT_CLICK;
+    if (joy_right_rep.step(joystick_right.isPressed())) ev_r = BUTTON_EVENT_CLICK;
     ev_back = back_btn.check();
 #ifdef UI_JOY4
     if (joy_up_rep.step(joy_up.isPressed())) ev_u = BUTTON_EVENT_CLICK;
