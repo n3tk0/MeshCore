@@ -48,8 +48,10 @@ bool SH1106Display::begin()
 void SH1106Display::setContrast(uint8_t level)
 {
   _contrast = level;
-  display.oled_command(SH110X_SETCONTRAST);
-  display.oled_command(level);
+  // Two-byte commands go in ONE I2C transaction (as the Adafruit init does): oled_command() per byte puts a
+  // STOP + new control byte between opcode and operand, which SH1106 panels may not take.
+  uint8_t cmd[] = { SH110X_SETCONTRAST, level };
+  display.oled_commandList(cmd, sizeof(cmd));
 }
 
 // Night dimming beyond contrast, as SSD1306Display does: VCOM deselect (0xDB) down from the init 0x40 to
@@ -57,16 +59,17 @@ void SH1106Display::setContrast(uint8_t level)
 // clocks instead of the init 0x1F).
 void SH1106Display::setDim(uint8_t level)
 {
-  _dim = level > 2 ? 2 : level;
+  uint8_t d = level > 2 ? 2 : level;
+  if (d == _dim) return;   // normal boot/wake (dim 0) never touches pre-charge/VCOM: the init values stay
+  _dim = d;
   applyDrive();
 }
 
 void SH1106Display::applyDrive()
 {
-  display.oled_command(SH110X_SETPRECHARGE);
-  display.oled_command(_dim >= 2 ? 0x11 : 0x1F);
-  display.oled_command(SH110X_SETVCOMDETECT);
-  display.oled_command(_dim >= 1 ? 0x00 : 0x40);
+  uint8_t cmd[] = { SH110X_SETPRECHARGE, (uint8_t)(_dim >= 2 ? 0x11 : 0x1F),
+                    SH110X_SETVCOMDETECT, (uint8_t)(_dim >= 1 ? 0x00 : 0x40) };
+  display.oled_commandList(cmd, sizeof(cmd));
 }
 
 void SH1106Display::turnOn()
