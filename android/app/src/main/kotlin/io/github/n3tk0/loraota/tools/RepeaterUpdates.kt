@@ -110,7 +110,7 @@ object RepeaterUpdates {
      * LoRa OTA .bin ([needOta]); a companion is written whole (Bluetooth DFU or its staged copy).
      */
     fun releasesFor(env: String, releases: List<FirmwareFile>, needOta: Boolean = true): List<FirmwareFile> = releases.filter {
-        (if (needOta) it.hasLoraOta else it.hasDfu || it.hasLoraOta) && !it.prerelease && !it.isBuild && !it.release.startsWith("boards-") &&
+        (if (needOta) it.hasLoraOta else it.hasDfu) && !it.prerelease && !it.isBuild && !it.release.startsWith("boards-") &&
             it.env.equals(env, ignoreCase = true)
     }
 
@@ -182,7 +182,9 @@ object RepeaterUpdates {
      * Bluetooth companion env whose board its model names ("RAK WisMesh Tag"); null when none or several do.
      */
     fun companionEnv(model: String, written: String?, releases: List<FirmwareFile>): String? {
-        val envs = releases.filter { !it.prerelease && !it.isBuild && (it.hasDfu || it.hasLoraOta) }.map { it.env }.toSet()
+        // the releases a companion can be given: full ones with a file the flash screen writes (DFU / ESP32 image)
+        val envs = releases.filter { it.hasDfu && !it.prerelease && !it.isBuild && !it.release.startsWith("boards-") }
+            .map { it.env }.toSet()
         written?.let { w -> envs.firstOrNull { it.equals(w, ignoreCase = true) && BoardCheck.fitsCompanion(it) }?.let { return it } }
         if (model.isBlank()) return null
         val hits = envs.filter { BoardCheck.fitsCompanion(it) && BoardCheck.matches(it, model) == true }

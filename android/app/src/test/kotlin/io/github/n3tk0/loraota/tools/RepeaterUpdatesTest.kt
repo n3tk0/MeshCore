@@ -124,6 +124,9 @@ class RepeaterUpdatesTest {
         assertEquals("RAK_WisMesh_Tag_companion_radio_ble", RepeaterUpdates.companionEnv("RAK WisMesh Tag", null, cRel))
         assertEquals(cEnv, RepeaterUpdates.companionEnv("", cEnv, cRel))
         assertNull(RepeaterUpdates.companionEnv("Heltec V3", null, cRel))
+        // an old cache's boards-N build of a second env does not make the board ambiguous
+        val boards = cfw("boards-90", "fffffff", "2026-12-04T00:00:00Z", e = "Faketec_v5_eink_companion_radio_ble")
+        assertEquals(cEnv, RepeaterUpdates.companionEnv("Faketec v5", null, cRel + boards))
     }
 
     @Test fun companionOursOlderNewestStock() {

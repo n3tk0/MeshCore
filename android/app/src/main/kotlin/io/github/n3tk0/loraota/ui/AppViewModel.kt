@@ -4804,8 +4804,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val companionUpdateVisible: Boolean
         get() = io.github.n3tk0.loraota.tools.RepeaterUpdates.cardVisible(companionUpdate != null, companionSnoozedAt, System.currentTimeMillis())
 
-    /** The start screen's "Update": connect first, then the flash screen. */
-    private var pendingCompanionUpdate = false
+    /**
+     * The start screen's "Update": connect first, then the flash screen. Only for that companion's address and
+     * for 2 minutes; a failed connect drops it ([cancelPendingOpen]).
+     */
+    private var pendingCompanionAddr: String? = null
+    private var pendingCompanionAt = 0L
+    private var pendingCompanionUpdate: Boolean
+        get() = pendingCompanionAddr != null && System.currentTimeMillis() - pendingCompanionAt in 0..PENDING_COMPANION_MS
+        set(v) { if (!v) pendingCompanionAddr = null }
 
     private fun companionRunning(address: String): io.github.n3tk0.loraota.tools.CompanionRunning? = runCatching {
         companionRunningPrefs.getString(address.uppercase(), null)
@@ -4839,14 +4846,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (busy || reconnecting) return
         if (step == Step.COMPANION) {
             val addr = lastCompanionAddress ?: return
-            pendingCompanionUpdate = true
+            pendingCompanionAddr = addr.uppercase()
+            pendingCompanionAt = System.currentTimeMillis()
             connectByAddress(addr)
             return
         }
+        // our releases before the screen opens: no needless fetch of the upstream list
+        flashUpstream = false
+        flashSource = Source.RELEASES
         openFlash(FlashTarget.COMPANION)
         viewModelScope.launch {
-            flashUpstream = false
-            flashSource = Source.RELEASES
             loadReleases().join()
             var waited = 0
             while (busy && waited++ < 200) delay(50)
@@ -4861,7 +4870,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             var waited = 0
             while (busy && waited++ < 100) delay(50)
-            val go = pendingCompanionUpdate
+            // the companion the card asked for, not another one picked from the list after a failed try
+            val go = pendingCompanionUpdate && companionDevice?.address?.uppercase() == pendingCompanionAddr
             pendingCompanionUpdate = false
             if (go && step == Step.REPEATER && !busy) startCompanionUpdate()
         }
@@ -5512,6 +5522,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         private const val KEY_SNOOZED = "card_snoozed_at"
         private const val PENDING_UPDATE_MS = 3 * 60 * 1000L
+        private const val PENDING_COMPANION_MS = 2 * 60 * 1000L
         private const val KEY_COMPANION_SNOOZED = "companion_snoozed_at"
         private const val KEY_RELEASES_CHECKED = "releases_checked_at"
         /** A save that wrote at most this many settings reads them back (`get`) instead of dropping the repeater's cache. */
