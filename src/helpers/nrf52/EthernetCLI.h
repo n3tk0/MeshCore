@@ -135,8 +135,11 @@ static bool ethernet_read_line(char* ethernet_command, size_t buf_size) {
     ethernet_command[elen++] = c;
     ethernet_command[elen] = 0;
   }
-  if (elen == (int)buf_size - 1) {
-    ethernet_command[buf_size - 1] = '\r';
+  if (elen == (int)buf_size - 1 && ethernet_command[elen - 1] != '\r') {
+    // buffer full without EOL: process truncated line (keep NUL terminator intact)
+    ethernet_command[elen] = 0;
+    ethernet_client.println();
+    return true;
   }
 
   if (elen > 0 && ethernet_command[elen - 1] == '\r') {

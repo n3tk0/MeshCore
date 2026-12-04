@@ -122,33 +122,29 @@ size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
         int available = client.available();
         int frame_type = received_frame_header.type;
         int frame_length = received_frame_header.length;
+        // skip frames that are larger than MAX_FRAME_SIZE, or not the expected type ('<' is 0x3c,
+        // a frame sent from app to radio). Discard incrementally (whatever has arrived so far), so a
+        // huge claimed length can't stall the interface and a failed read can't loop forever.
+        if(frame_length > MAX_FRAME_SIZE || frame_type != '<'){
+          WIFI_DEBUG_PRINTLN("Skipping frame: type=0x%x length=%d", frame_type, frame_length);
+          int to_skip = frame_length < available ? frame_length : available;
+          while(to_skip > 0){
+            uint8_t skip[1];
+            int skipped = client.read(skip, 1);
+            if(skipped <= 0) break;
+            to_skip -= skipped;
+            frame_length -= skipped;
+          }
+          if(frame_length <= 0){
+            resetReceivedFrameHeader();
+          } else {
+            received_frame_header.length = frame_length;
+          }
+          return 0;
+        }
+
         if(frame_length > available){
           WIFI_DEBUG_PRINTLN("Waiting for %d more bytes", frame_length - available);
-          return 0;
-        }
-
-        // skip frames that are larger than MAX_FRAME_SIZE
-        if(frame_length > MAX_FRAME_SIZE){
-          WIFI_DEBUG_PRINTLN("Skipping frame: length=%d is larger than MAX_FRAME_SIZE=%d", frame_length, MAX_FRAME_SIZE);
-          while(frame_length > 0){
-            uint8_t skip[1];
-            int skipped = client.read(skip, 1);
-            frame_length -= skipped;
-          }
-          resetReceivedFrameHeader();
-          return 0;
-        }
-
-        // skip frames that are not expected type
-        // '<' is 0x3c which indicates a frame sent from app to radio
-        if(frame_type != '<'){
-          WIFI_DEBUG_PRINTLN("Skipping frame: type=0x%x is unexpected", frame_type);
-          while(frame_length > 0){
-            uint8_t skip[1];
-            int skipped = client.read(skip, 1);
-            frame_length -= skipped;
-          }
-          resetReceivedFrameHeader();
           return 0;
         }
 

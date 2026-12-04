@@ -132,6 +132,7 @@ public:
   int  getRecentlyHeard(AdvertPath dest[], int max_num);
 
   void enterCLIRescue() override;
+  void saveBeforePowerOff() override { flushPendingWrites(); saveOfflineQueue(); }
   void savePrefs() override {
     _prefs.node_lat = sensors.node_lat;
     _prefs.node_lon = sensors.node_lon;

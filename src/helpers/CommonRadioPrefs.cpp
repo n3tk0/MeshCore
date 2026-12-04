@@ -54,14 +54,16 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
   }
   if (memcmp(command, "set radio ", 10) == 0) {
     char tmp[132];
-    strcpy(tmp, &command[10]);
+    strncpy(tmp, &command[10], sizeof(tmp) - 1);   // BLE/serial commands can be longer than tmp
+    tmp[sizeof(tmp) - 1] = 0;
     const char *parts[4];
     int num = mesh::Utils::parseTextParts(tmp, parts, 4);
     float freq  = num > 0 ? strtof(parts[0], nullptr) : 0.0f;
     float bw    = num > 1 ? strtof(parts[1], nullptr) : 0.0f;
     uint8_t sf  = num > 2 ? atoi(parts[2]) : 0;
     uint8_t cr  = num > 3 ? atoi(parts[3]) : 0;
-    if (freq >= 150.0f && freq <= 2500.0f && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f) {
+    if (num > 1 && looksLikeANumber(parts[0]) && looksLikeANumber(parts[1]) &&
+        freq >= 150.0f && freq <= 2500.0f && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f) {
       setSpreadFactor(sf);
       setCodingRate(cr);
       setFreq(freq);
@@ -155,9 +157,14 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set tx ", 7) == 0) {
-    setTxPower(atoi(&command[7]));
-    radio_driver.setTxPower(getTxPower());
-    strcpy(reply, "OK");
+    int dbm = atoi(&command[7]);   // checked as int: 200 would wrap to -56 in an int8_t
+    if (!looksLikeANumber(&command[7]) || dbm < -9 || dbm > 30) {
+      strcpy(reply, "Error, tx must be -9..30 dBm");
+    } else {
+      setTxPower((int8_t)dbm);
+      radio_driver.setTxPower(getTxPower());
+      strcpy(reply, "OK");
+    }
     return true;
   }
 

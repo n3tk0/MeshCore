@@ -62,6 +62,7 @@ void MomentaryButton::begin() {
 }
 
 bool  MomentaryButton::isPressed() const {
+  if (_pin < 0) return false;
   int btn = _threshold > 0 ? (analogRead(_pin) < _threshold) : digitalRead(_pin);
   return isPressed(btn);
 }
@@ -113,7 +114,7 @@ int MomentaryButton::check(bool repeat_click) {
           _last_click_time = millis();
           _pending_click = true;
       }
-      if (event == BUTTON_EVENT_CLICK && cancel) {
+      if (cancel) {   // cancelClick() while held: this release is not a click
         event = BUTTON_EVENT_NONE;
         _click_count = 0;
         _last_click_time = 0;

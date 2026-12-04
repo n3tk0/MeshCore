@@ -9,10 +9,21 @@
 ESPNowBridge *ESPNowBridge::_instance = nullptr;
 
 // Static callback wrappers
+// The callback runs in the WiFi task (other core): it only copies the frame into a queue, and loop()
+// (main core) does the decrypt, packet allocation and mesh handling, so the packet pool and mesh
+// tables are only ever touched from one core.
+struct EspNowBridgeFrame {
+  uint16_t len;
+  uint8_t data[250];   // ESP-NOW maximum (MAX_ESPNOW_PACKET_SIZE)
+};
+static QueueHandle_t bridge_rx_queue = NULL;
+
 void ESPNowBridge::recv_cb(const uint8_t *mac, const uint8_t *data, int32_t len) {
-  if (_instance) {
-    _instance->onDataRecv(mac, data, len);
-  }
+  if (bridge_rx_queue == NULL || len <= 0 || len > (int32_t)sizeof(EspNowBridgeFrame::data)) return;
+  EspNowBridgeFrame f;
+  f.len = len;
+  memcpy(f.data, data, len);
+  xQueueSend(bridge_rx_queue, &f, 0);   // never block the WiFi task; a full queue drops the frame
 }
 
 void ESPNowBridge::send_cb(const uint8_t *mac, esp_now_send_status_t status) {
@@ -45,6 +56,7 @@ void ESPNowBridge::begin() {
   }
 
   // Register callbacks
+  if (bridge_rx_queue == NULL) bridge_rx_queue = xQueueCreate(8, sizeof(EspNowBridgeFrame));
   esp_now_register_recv_cb(recv_cb);
   esp_now_register_send_cb(send_cb);
 
@@ -90,11 +102,16 @@ void ESPNowBridge::end() {
 }
 
 void ESPNowBridge::loop() {
-  // Nothing to do here - ESP-NOW is callback based
+  // frames queued by recv_cb() in the WiFi task are handled here, on the main loop's core
+  EspNowBridgeFrame f;
+  while (_initialized && bridge_rx_queue != NULL && xQueueReceive(bridge_rx_queue, &f, 0) == pdTRUE) {
+    onDataRecv(nullptr, f.data, f.len);
+  }
 }
 
 void ESPNowBridge::xorCrypt(uint8_t *data, size_t len) {
   size_t keyLen = strlen(_prefs->bridge_secret);
+  if (keyLen == 0) return;   // no secret set: nothing to XOR with (and avoid i % 0)
   for (size_t i = 0; i < len; i++) {
     data[i] ^= _prefs->bridge_secret[i % keyLen];
   }
@@ -170,7 +187,8 @@ void ESPNowBridge::sendPacket(mesh::Packet *packet) {
   if (!_seen_packets.wasSeen(packet)) {
     _seen_packets.markSeen(packet);
     // Create a temporary buffer just for size calculation and reuse for actual writing
-    uint8_t sizingBuffer[MAX_PAYLOAD_SIZE];
+    // (sized for the largest possible serialised packet: writeTo() can emit up to 254 bytes)
+    uint8_t sizingBuffer[MAX_TRANS_UNIT + 1];
     uint16_t meshPacketLen = packet->writeTo(sizingBuffer);
 
     // Check if packet fits within our maximum payload size

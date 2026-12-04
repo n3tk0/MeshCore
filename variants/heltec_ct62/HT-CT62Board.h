@@ -45,7 +45,7 @@ public:
     }
     raw = raw / 8;
 
-    return ((6.52 * raw) / 1024.0) * 1000;
+    return ((6.52 * raw) / 4096.0) * 1000;   // 12-bit counts (6.52 = 2:1 divider x 3.26 V full scale)
   #else
     return 0;  // not supported
   #endif

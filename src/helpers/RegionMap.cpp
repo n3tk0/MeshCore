@@ -159,7 +159,7 @@ RegionEntry* RegionMap::putRegion(const char* name, uint16_t parent_id, uint16_t
 
     region->parent = parent_id;   // re-parent / move this region in the hierarchy
   } else {
-    if (id == 0 && num_regions >= MAX_REGION_ENTRIES) return NULL;  // full!
+    if (num_regions >= MAX_REGION_ENTRIES) return NULL;  // full! (also when a specific id is given, else regions[] overflows)
 
     region = &regions[num_regions++];   // alloc new RegionEntry
     region->flags = REGION_DENY_FLOOD;     // DENY by default
@@ -224,7 +224,7 @@ RegionEntry* RegionMap::findByNamePrefix(const char* prefix) {
   for (int i = 0; i < num_regions; i++) {
     auto region = &regions[i];
     if (strcmp(prefix, skip_hash(region->name)) == 0) return region;  // is a complete match, preference this one
-    if (memcmp(prefix, skip_hash(region->name), strlen(prefix)) == 0) {
+    if (strncmp(prefix, skip_hash(region->name), strlen(prefix)) == 0) {   // (strncmp: stop at the name's terminator)
       partial = region;
     }
   }

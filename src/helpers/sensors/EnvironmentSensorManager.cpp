@@ -675,15 +675,16 @@ static void bsec_load_state() {
   using namespace Adafruit_LittleFS_Namespace;
   File f = InternalFS.open(BSEC_STATE_FILE, FILE_O_READ);
   if (!f) return;
-  uint8_t state[BSEC_MAX_STATE_BLOB_SIZE];
-  f.read(state, BSEC_MAX_STATE_BLOB_SIZE);
+  uint8_t state[BSEC_MAX_STATE_BLOB_SIZE] = {0};
+  int n = f.read(state, BSEC_MAX_STATE_BLOB_SIZE);
   f.close();
+  if (n != BSEC_MAX_STATE_BLOB_SIZE) return;   // short/corrupt file: don't feed garbage to BSEC
   bsec_iaq.setState(state);
 }
 
 static void bsec_save_state() {
   using namespace Adafruit_LittleFS_Namespace;
-  uint8_t state[BSEC_MAX_STATE_BLOB_SIZE];
+  uint8_t state[BSEC_MAX_STATE_BLOB_SIZE] = {0};
   bsec_iaq.getState(state);
   InternalFS.remove(BSEC_STATE_FILE);
   File f = InternalFS.open(BSEC_STATE_FILE, FILE_O_WRITE);

@@ -88,7 +88,6 @@ public:
       case LPP_TEMPERATURE:
       case LPP_CONCENTRATION:
       case LPP_BAROMETRIC_PRESSURE:
-      case LPP_RELATIVE_HUMIDITY:
       case LPP_ALTITUDE:
       case LPP_VOLTAGE:
       case LPP_CURRENT:
@@ -111,8 +110,9 @@ public:
         return 100;
       case LPP_TEMPERATURE:
       case LPP_BAROMETRIC_PRESSURE:
-      case LPP_RELATIVE_HUMIDITY:
         return 10;
+      case LPP_RELATIVE_HUMIDITY:   // 1 byte, 0.5 % steps (as CayenneLPP and readRelativeHumidity)
+        return 2;
     }
     return 1;
   }
@@ -186,43 +186,59 @@ public:
     return false;  // end-of-buffer
   }
 
+  // true if n more bytes can be read; otherwise parks _pos at the end (stops callers' loops)
+  bool has(uint8_t n) {
+    if ((uint16_t)_pos + n <= _len) return true;
+    _pos = _len;
+    return false;
+  }
+
   bool readGPS(float& lat, float& lon, float& alt) {
+    if (!has(9)) return false;
     lat = LPPData::getFloat(&_buf[_pos], 3, 10000, true); _pos += 3;
     lon = LPPData::getFloat(&_buf[_pos], 3, 10000, true); _pos += 3;
     alt = LPPData::getFloat(&_buf[_pos], 3, 100, true); _pos += 3;
     return _pos <= _len;
   }
   bool readVoltage(float& voltage) {
+    if (!has(2)) return false;
     voltage = LPPData::getFloat(&_buf[_pos], 2, 100, false); _pos += 2;
     return _pos <= _len;
   }
   bool readCurrent(float& amps) {
+    if (!has(2)) return false;
     amps = LPPData::getFloat(&_buf[_pos], 2, 1000, true); _pos += 2;
     return _pos <= _len;
   }
   bool readPower(float& watts) {
+    if (!has(2)) return false;
     watts = LPPData::getFloat(&_buf[_pos], 2, 1, false); _pos += 2;
     return _pos <= _len;
   }
   bool readTemperature(float& degrees_c) {
+    if (!has(2)) return false;
     degrees_c = LPPData::getFloat(&_buf[_pos], 2, 10, true); _pos += 2;
     return _pos <= _len;
   }
   bool readPressure(float& pa) {
+    if (!has(2)) return false;
     pa = LPPData::getFloat(&_buf[_pos], 2, 10, false); _pos += 2;
     return _pos <= _len;
   }
   bool readRelativeHumidity(float& pct) {
+    if (!has(1)) return false;
     pct = LPPData::getFloat(&_buf[_pos], 1, 2, false); _pos += 1;
     return _pos <= _len;
   }
   bool readAltitude(float& m) {
+    if (!has(2)) return false;
     m = LPPData::getFloat(&_buf[_pos], 2, 1, true); _pos += 2;
     return _pos <= _len;
   }
 
   void skipData(uint8_t type) {
-    _pos += LPPData::getDataSize(type);
+    uint8_t sz = LPPData::getDataSize(type);
+    _pos = ((uint16_t)_pos + sz > _len) ? _len : _pos + sz;   // clamp: uint8_t _pos must not wrap
   }
 };
 

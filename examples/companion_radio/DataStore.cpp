@@ -103,10 +103,10 @@ void DataStore::begin() {
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
   _ContactsChannelsTotalBlocks = _getContactsChannelsFS()->_getFS()->cfg->block_count;
-  checkAdvBlobFile();
   #if defined(EXTRAFS) || defined(QSPIFLASH)
-  migrateToSecondaryFS();
+  migrateToSecondaryFS();   // first: an empty /adv_blobs made there would stop the old one moving over
   #endif
+  checkAdvBlobFile();
 #else
   // init 'blob store' support
   _fs->mkdir("/bl");
@@ -237,7 +237,7 @@ bool DataStore::removeFile(const char* filename) {
 }
 
 bool DataStore::removeFile(FILESYSTEM* fs, const char* filename) {
-  return fs->remove(filename);
+  return fs != nullptr && fs->remove(filename);   // no ExtraFS on this board
 }
 
 bool DataStore::formatFileSystem() {

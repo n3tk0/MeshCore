@@ -88,6 +88,7 @@ void TechoCardBoard::turnOffLeds() {
 }
 
 void TechoCardBoard::shutdownPeripherals() {
+  nrf52WaitPinReleased(BUTTON_PIN, NRF_GPIO_PIN_PULLUP);
   nrf_gpio_cfg_sense_input(BUTTON_PIN, NRF_GPIO_PIN_PULLUP, NRF_GPIO_PIN_SENSE_LOW);
   turnOffLeds();
   digitalWrite(PIN_PWR_EN, LOW);

@@ -116,7 +116,7 @@ void SH1107Display::drawRect(int x, int y, int w, int h)
 
 void SH1107Display::drawXbm(int x, int y, const uint8_t *bits, int w, int h)
 {
-  display.drawBitmap(x, y, bits, w, h, SH110X_WHITE);
+  display.drawBitmap(x, y, bits, w, h, _color);   // as SSD1306/SH1106: inverted icons on a selected row
 }
 
 uint16_t SH1107Display::getTextWidth(const char *str)

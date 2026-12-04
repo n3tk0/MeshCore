@@ -11,7 +11,7 @@ GAT56MeshWatch13Board board;
 
 #ifdef DISPLAY_CLASS
   DISPLAY_CLASS display;
-  MomentaryButton user_btn(PIN_USER_BTN, 1000, true, false, true);
+  MomentaryButton user_btn(PIN_USER_BTN, 1000, true, true, true);
   UITask ui_task(&board, &display);
 #endif
 

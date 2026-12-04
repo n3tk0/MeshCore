@@ -863,6 +863,7 @@ uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_tim
 #ifdef WITH_PACKET_FILTER
   if (_cfilter.isBlocked(contact.id.pub_key)) return 0;   // a blocked contact: no telemetry, no answer
 #endif
+  if (len < 1) return 0;
   if (data[0] == REQ_TYPE_GET_TELEMETRY_DATA) {
     uint8_t permissions = 0;
     uint8_t cp = contact.flags >> 1; // LSB used as 'favourite' bit (so only use upper bits)
@@ -885,7 +886,7 @@ uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_tim
       permissions |= cp & TELEM_PERM_ENVIRONMENT;
     }
 
-    uint8_t perm_mask = ~(data[1]);    // NEW: first reserved byte (of 4), is now inverse mask to apply to permissions
+    uint8_t perm_mask = len >= 2 ? ~(data[1]) : 0xFF;    // NEW: first reserved byte (of 4), is now inverse mask to apply to permissions
     permissions &= perm_mask;
 
     if (permissions & TELEM_PERM_BASE) { // only respond if base permission bit is set
@@ -916,6 +917,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
   // largest header below is 8 bytes (status response) + (len - 4) payload bytes; a max-size
   // decrypted response (176 bytes, incl. zero padding) would otherwise run past out_frame
   if (len > MAX_FRAME_SIZE - 4) len = MAX_FRAME_SIZE - 4;
+  if (len < 4) return;   // not even a tag
   uint32_t tag;
   memcpy(&tag, data, 4);
 
@@ -924,12 +926,12 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
     pending_login = 0;
 
     int i = 0;
-    if (memcmp(&data[4], "OK", 2) == 0) { // legacy Repeater login OK response
+    if (len >= 6 && memcmp(&data[4], "OK", 2) == 0) { // legacy Repeater login OK response
       out_frame[i++] = PUSH_CODE_LOGIN_SUCCESS;
       out_frame[i++] = 0; // legacy: is_admin = false
       memcpy(&out_frame[i], contact.id.pub_key, 6);
       i += 6;                                     // pub_key_prefix
-    } else if (data[4] == RESP_SERVER_LOGIN_OK) { // new login response
+    } else if (len >= 13 && data[4] == RESP_SERVER_LOGIN_OK) { // new login response (to FIRMWARE_VER_LEVEL)
       uint16_t keep_alive_secs = ((uint16_t)data[5]) * 16;
       if (keep_alive_secs > 0) {
         startConnection(contact, keep_alive_secs);
@@ -1454,6 +1456,7 @@ void MyMesh::begin() {
   _prefs.adc_multiplier = constrain(_prefs.adc_multiplier, 0.0f, 10.0f);
   if (!board.setAdcMultiplier(_prefs.adc_multiplier)) _prefs.adc_multiplier = 0.0f;
 
+  if (_prefs.ble_pin != 0 && (_prefs.ble_pin < 100000 || _prefs.ble_pin > 999999)) _prefs.ble_pin = 0;   // unusable stored PIN
   _active_ble_pin = _prefs.ble_pin;
 
   resetContacts();
@@ -2075,7 +2078,8 @@ void MyMesh::handleCmdFrame(size_t len) {
         if (_store->saveMainIdentity(identity)) {
           self_id = identity;
           writeOKFrame();
-          // re-load contacts, to invalidate ecdh shared_secrets
+          // re-load contacts, to invalidate ecdh shared_secrets (first save changes still waiting to be written)
+          flushPendingWrites();
           resetContacts();
           _store->loadContacts(this);
         } else {
@@ -2287,7 +2291,8 @@ void MyMesh::handleCmdFrame(size_t len) {
       int i = 0;
       out_frame[i++] = RESP_CODE_CHANNEL_INFO;
       out_frame[i++] = channel_idx;
-      strcpy((char *)&out_frame[i], channel.name);
+      memset(&out_frame[i], 0, 32);   // zero-pad: don't leak stale out_frame bytes
+      StrHelper::strncpy((char *)&out_frame[i], channel.name, 32);
       i += 32;
       memcpy(&out_frame[i], channel.channel.secret, 16);
       i += 16; // NOTE: only 128-bit supported
@@ -2310,17 +2315,20 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeErrFrame(ERR_CODE_NOT_FOUND); // bad channel_idx
     }
   } else if (cmd_frame[0] == CMD_SIGN_START) {
-    out_frame[0] = RESP_CODE_SIGN_START;
-    out_frame[1] = 0; // reserved
-    uint32_t len = MAX_SIGN_DATA_LEN;
-    memcpy(&out_frame[2], &len, 4);
-    _serial->writeFrame(out_frame, 6);
-
     if (sign_data) {
       free(sign_data);
     }
     sign_data = (uint8_t *)malloc(MAX_SIGN_DATA_LEN);
     sign_data_len = 0;
+    if (sign_data == NULL) {
+      writeErrFrame(ERR_CODE_BAD_STATE);   // out of memory: don't claim success
+    } else {
+      out_frame[0] = RESP_CODE_SIGN_START;
+      out_frame[1] = 0; // reserved
+      uint32_t len = MAX_SIGN_DATA_LEN;
+      memcpy(&out_frame[2], &len, 4);
+      _serial->writeFrame(out_frame, 6);
+    }
   } else if (cmd_frame[0] == CMD_SIGN_DATA && len > 1) {
     if (sign_data == NULL || sign_data_len + (len - 1) > MAX_SIGN_DATA_LEN) {
       writeErrFrame(sign_data == NULL ? ERR_CODE_BAD_STATE : ERR_CODE_TABLE_FULL); // error: too long
@@ -2715,9 +2723,16 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
 #endif
 
   if (memcmp(command, "set pin ", 8) == 0) {
-    _prefs.ble_pin = atoi(&command[8]);
-    savePrefs();
-    sprintf(reply, "> pin is now %06d", _prefs.ble_pin);
+    // as CMD_SET_DEVICE_PIN: 0 (default/random) or exactly 6 digits without a leading zero. The BLE stack
+    // needs a 6-character PIN; "012345" would become 12345 and lock every phone out until a USB reset.
+    long pin = atol(&command[8]);
+    if (pin == 0 || (pin >= 100000 && pin <= 999999)) {
+      _prefs.ble_pin = (uint32_t)pin;
+      savePrefs();
+      sprintf(reply, "> pin is now %06lu", (unsigned long)_prefs.ble_pin);
+    } else {
+      strcpy(reply, "Error: pin must be 0 or 100000..999999");
+    }
     return true;
   }
   if (strcmp(command, "set ble.name") == 0) {
@@ -3080,11 +3095,11 @@ void MyMesh::checkCLIRescueCmd() {
       bool is_fs2 = false;
       if (memcmp(path, "UserData/", 9) == 0) {
         path += 8; // skip "UserData"
-      } else if (memcmp(path, "ExtraFS/", 8) == 0) {
+      } else if (memcmp(path, "ExtraFS/", 8) == 0 && _store->getSecondaryFS() != nullptr) {
         path += 7; // skip "ExtraFS"
         is_fs2 = true;
       } else {
-        Serial.println("Invalid path provided, must start with UserData/ or ExtraFS/");
+        Serial.println("Invalid path provided, must start with UserData/ or ExtraFS/ (when there is one)");
         cli_command[0] = 0;
         return;
       }

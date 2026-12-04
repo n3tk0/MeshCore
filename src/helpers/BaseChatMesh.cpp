@@ -630,6 +630,7 @@ uint8_t BaseChatMesh::exportContact(const ContactInfo& contact, uint8_t dest_buf
 }
 
 bool BaseChatMesh::importContact(const uint8_t src_buf[], uint8_t len) {
+  if (_pendingLoopback) return false;   // previous import not processed yet (would be overwritten and leaked)
   auto pkt = obtainNewPacket();
   if (pkt) {
     if (pkt->readFrom(src_buf, len) && pkt->getPayloadType() == PAYLOAD_TYPE_ADVERT) {
@@ -682,6 +683,7 @@ int BaseChatMesh::sendLogin(const ContactInfo& recipient, const char* password, 
 int BaseChatMesh::sendAnonReq(const ContactInfo& recipient, const uint8_t* data, uint8_t len, uint32_t& tag, uint32_t& est_timeout) {
   mesh::Packet* pkt;
   {
+    if (len > MAX_PACKET_PAYLOAD - 4) return MSG_SEND_FAILED;   // would overflow temp[]
     uint8_t temp[MAX_PACKET_PAYLOAD];
     tag = getRTCClock()->getCurrentTimeUnique();
     memcpy(temp, &tag, 4);   // tag to match later (also extra blob to help make packet_hash unique)
@@ -956,6 +958,7 @@ bool BaseChatMesh::removeContact(ContactInfo& contact) {
 
 ChannelDetails* BaseChatMesh::addChannel(const char* name, const char* psk_base64) {
   if (num_channels < MAX_GROUP_CHANNELS) {
+    if (strlen(psk_base64) > 44) return NULL;   // longest valid PSK (32 bytes) is 44 base64 chars; more would overflow secret[]
     auto dest = &channels[num_channels];
 
     memset(dest->channel.secret, 0, sizeof(dest->channel.secret));

@@ -23,7 +23,7 @@ bool DynamicConfigSerializer::setByKeyPrv(const char* key, const char* value) {
   int keylen = strlen(key);
   for (int i = 0; i < n; i++) {
     const char* item = parts[i];
-    if (item[keylen] == KEY_SEP_CHAR && memcmp(item, key, keylen) == 0) {
+    if (strlen(item) > keylen && item[keylen] == KEY_SEP_CHAR && memcmp(item, key, keylen) == 0) {
       // key exists, so omit old value from this pass (will append new value at end)
     } else {
       if (new_config[0]) {
@@ -66,9 +66,9 @@ bool DynamicConfigSerializer::getByKey(const char* key, char* value, size_t max_
   int keylen = strlen(key);
   for (int i = 0; i < n; i++) {
     const char* item = parts[i];
-    if (item[keylen] == KEY_SEP_CHAR && memcmp(item, key, keylen) == 0) {
+    if (strlen(item) > keylen && item[keylen] == KEY_SEP_CHAR && memcmp(item, key, keylen) == 0) {
       strncpy(value, &item[keylen+1], max_len);
-      value[max_len] = 0;
+      value[max_len] = 0;   // max_len = max chars: every caller passes sizeof(buf) - 1
       return true;
     }
   }

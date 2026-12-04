@@ -33,8 +33,17 @@ class InstallResultReceiver : BroadcastReceiver() {
             // the user declined the system dialog: not an error worth showing
             PackageInstaller.STATUS_FAILURE_ABORTED ->
                 AppUpdater.reportInstallResult(AppUpdater.InstallResult(true, null))
-            else ->
-                AppUpdater.reportInstallResult(AppUpdater.InstallResult(false, message ?: "install failed ($status)"))
+            else -> {
+                // An installed copy signed with another key (a local test build) cannot be updated in place:
+                // Android refuses with INSTALL_FAILED_UPDATE_INCOMPATIBLE. Say what to do instead of the raw text.
+                val text = if (message?.contains("signatures do not match", ignoreCase = true) == true ||
+                    message?.contains("UPDATE_INCOMPATIBLE", ignoreCase = true) == true) {
+                    context.getString(io.github.n3tk0.loraota.R.string.settings_update_signature)
+                } else {
+                    message ?: "install failed ($status)"
+                }
+                AppUpdater.reportInstallResult(AppUpdater.InstallResult(false, text))
+            }
         }
     }
 }

@@ -99,7 +99,7 @@ void LGFXDisplay::endFrame() {
 
 bool LGFXDisplay::getTouch(int *x, int *y) {
   lgfx::v1::touch_point_t point;
-  display->getTouch(&point);
+  if (display->getTouch(&point) == 0) return false;   // no touch: point holds nothing
   if (UI_ZOOM != 1) {
     *x = point.x / UI_ZOOM;
     *y = point.y / UI_ZOOM;

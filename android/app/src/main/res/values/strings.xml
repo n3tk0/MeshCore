@@ -607,6 +607,7 @@
     <string name="settings_check_update">Провери за нова версия</string>
     <string name="settings_checking_update">Проверявам…</string>
     <string name="settings_update_failed">Проверката/свалянето не успя: %1$s</string>
+    <string name="settings_update_signature">Инсталираното приложение е тестова версия с друг подпис и не може да се обнови направо. Запази backup-ите във файл (Backup и възстановяване → Запази като файл), деинсталирай го и инсталирай новия APK.</string>
     <string name="settings_update_available">Налична е нова версия: v%1$s</string>
     <string name="settings_downloading_apk">Свалям APK: %1$d%%</string>
     <string name="settings_download_install">Свали и инсталирай</string>

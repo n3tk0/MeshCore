@@ -44,6 +44,7 @@ public:
     digitalWrite(ADC_EN, LOW);
 
     #ifdef PIN_BUTTON1 // Use BTN to go out of sleep
+    nrf52WaitPinReleased(PIN_BUTTON1, NRF_GPIO_PIN_PULLUP);
     nrf_gpio_cfg_sense_input(PIN_BUTTON1, NRF_GPIO_PIN_PULLUP, NRF_GPIO_PIN_SENSE_LOW);
     #endif
   }

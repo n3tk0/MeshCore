@@ -17,6 +17,7 @@ public:
   }
 
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
+    idle();   // the chip ends up in STANDBY (SX127x always, SX126x on image calibration): next recvRaw() restarts RX
     ((CustomSX1262 *)_radio)->setFrequency(freq);
     ((CustomSX1262 *)_radio)->setSpreadingFactor(sf);
     ((CustomSX1262 *)_radio)->setBandwidth(bw);

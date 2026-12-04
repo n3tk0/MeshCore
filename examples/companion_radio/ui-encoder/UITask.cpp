@@ -43,8 +43,8 @@
   // the buttons are made here, so the stock companion-new builds are not touched.
   #if UI_HAS_JOYSTICK && defined(JOYSTICK_UP) && defined(JOYSTICK_DOWN)
     #define UI_JOY4
-    static MomentaryButton joy_up(JOYSTICK_UP, 1000, true, false, false);
-    static MomentaryButton joy_down(JOYSTICK_DOWN, 1000, true, false, false);
+    static MomentaryButton joy_up(JOYSTICK_UP, 1000, true, true, false);
+    static MomentaryButton joy_down(JOYSTICK_DOWN, 1000, true, true, false);
   #endif
   // The screens ask only for this: an input that delivers KEY_UP / KEY_DOWN / KEY_LEFT / KEY_RIGHT (with hold repeat for
   // up / down). The joystick above is one source; another (e.g. a Faketec 5-way) defines UI_FOUR_WAY and sends the same keys.
@@ -351,7 +351,7 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "+ Back", "+ Back" },
   { "GPS: вкл", "GPS: on" },
   { "GPS: изкл", "GPS: off" },
-#ifdef UI_INPUT_ENCODER
+#if defined(UI_INPUT_ENCODER) || UI_HAS_JOYSTICK   // joystick: hold Back unlocks too
   { "Заключено. Задръж Back", "Locked. Hold Back" },
 #else
   { "Заключено. Задръж бутона", "Locked. Hold the button" },
@@ -2841,6 +2841,9 @@ public:
 
   bool handleInput(char c) override {
     if (_bar == BAR_ACTIVE) {
+      if (c == KEY_RIGHT) c = KEY_NEXT;   // 4-way: along the letter row
+      else if (c == KEY_LEFT) c = KEY_PREV;
+      else if (c == KEY_UP || c == KEY_DOWN) return false;   // falls back to Prev / Next
       if (c == KEY_NEXT) { _bar_sel = (_bar_sel + 1) % _num_groups; return true; }
       if (c == KEY_PREV) { _bar_sel = (_bar_sel + _num_groups - 1) % _num_groups; return true; }
       if (c == KEY_ENTER) {
@@ -2858,6 +2861,7 @@ public:
       if (c == KEY_ENTER) { _bar = BAR_ACTIVE; _bar_sel = groupOf(_sel); return true; }
       if (c == KEY_NEXT) { _bar = BAR_OFF; return true; }
       if (c == KEY_CANCEL) return false;   // leave
+      if (c >= KEY_LEFT && c <= KEY_RIGHT) return false;   // 4-way: falls back (down = list, right = open the row, left = Back)
       return true;
     }
     if (c == KEY_PREV && _sel == 0 && byName() && _num_groups > 0) { _bar = BAR_FOCUS; return true; }
@@ -3301,6 +3305,7 @@ static void setOpt(UITask* task, uint8_t id, int v) {
     case ST_VIBE: p->vibe_quiet = v ? 0 : 1;
 #ifdef PIN_BUZZER
       p->buzzer_quiet = p->vibe_quiet;
+      task->applyBuzzerQuiet();
 #endif
       break;
     case ST_ENC: p->ui_enc_rev = v; task->applyEncoderPrefs(); break;
@@ -5003,8 +5008,8 @@ public:
     return 5000;
   }
   bool handleInput(char c) override {
-    if (c == KEY_UP) c = KEY_PREV; else if (c == KEY_DOWN || c == KEY_RIGHT) c = KEY_NEXT; else if (c == KEY_LEFT) c = KEY_CANCEL;
-    if (c == KEY_NEXT || c == KEY_PREV) _hint_until = 0;
+    if (c == KEY_UP) c = KEY_PREV; else if (c == KEY_DOWN || c == KEY_RIGHT || c == KEY_ENTER) c = KEY_NEXT; else if (c == KEY_LEFT) c = KEY_CANCEL;
+    if (c == KEY_NEXT || c == KEY_PREV) _hint_until = 0;   // Enter too: the hint says "press"
     if (c == KEY_NEXT) _pattern = (_pattern + 1) % 3;
     else if (c == KEY_PREV) _pattern = (_pattern + 2) % 3;
     else if (c == KEY_CANCEL) return false;
@@ -5109,6 +5114,22 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   joystick_left.begin();
   joystick_right.begin();
   back_btn.begin();
+  // this UI reads clicks and holds only: no 280 ms wait for a double click (a quick second press was lost)
+  user_btn.setMultiClick(false);
+  joystick_left.setMultiClick(false);
+  joystick_right.setMultiClick(false);
+  back_btn.setMultiClick(false);
+  // as the user button: the loop sleeps until an interrupt, and contact bounce is not a second press
+  joystick_left.setDebounce(15, true);
+  joystick_right.setDebounce(15, true);
+  back_btn.setDebounce(15, true);
+  joystick_left.wakeOnChange();
+  joystick_right.wakeOnChange();
+  back_btn.wakeOnChange();
+  #endif
+  #ifdef UI_JOY4
+  joy_up.wakeOnChange();
+  joy_down.wakeOnChange();
   #endif
   #ifdef PIN_USER_BTN_ANA
   analog_btn.begin();
@@ -5780,8 +5801,10 @@ void UITask::hibernate(bool low_battery) {
       big(*_display);
       _display->setColor(UIColor::primary_txt);
       drawLines(*_display, 0, 3, T(S_CHARGE), 3);
-      // how to switch on again: hold Back + encoder push ~1.5s (120ms buzz confirms)
+#ifdef UI_INPUT_ENCODER
+      // how to switch on again: hold Back + encoder push ~1.5s (120ms buzz confirms); Faketec only
       drawHint(*_display, 3 * LH, T(S_WAKE_HINT), NULL);
+#endif
       _display->endFrame();
     }
     unsigned long shown = millis();
@@ -6028,6 +6051,12 @@ void UITask::loop() {
     user_btn.check();
     encoder_btn.cancelClick();
     user_btn.cancelClick();
+#ifdef PIN_VIBRATION
+    vibration.loop();   // a buzz that was on when the combo started still ends on time
+#endif
+#ifdef PIN_BUZZER
+    if (buzzer.isPlaying()) buzzer.loop();
+#endif
     return;
   } else if (combo_sleep_at != 0) {
     // Both were held but released before the end: cancelled; no clicks from an uneven release
@@ -6064,8 +6093,12 @@ void UITask::loop() {
     ev_main = user_btn.check();
 #endif
 #if UI_HAS_JOYSTICK
-    ev_l = joystick_left.check();
-    ev_r = joystick_right.check();
+    // left / right repeat while held, like up / down (Petko 2026-12-04); check() only keeps their debounce state
+    static JoyRepeat joy_left_rep, joy_right_rep;
+    joystick_left.check();
+    joystick_right.check();
+    if (joy_left_rep.step(joystick_left.isPressed())) ev_l = BUTTON_EVENT_CLICK;
+    if (joy_right_rep.step(joystick_right.isPressed())) ev_r = BUTTON_EVENT_CLICK;
     ev_back = back_btn.check();
 #ifdef UI_JOY4
     if (joy_up_rep.step(joy_up.isPressed())) ev_u = BUTTON_EVENT_CLICK;
@@ -6135,6 +6168,7 @@ void UITask::loop() {
     while (rotary_input.poll() != RotaryInputEvent::None) { }
     int e1 = encoder_btn.check(), e2 = user_btn.check();
     if (e2 == BUTTON_EVENT_LONG_PRESS) {
+      noteInput();   // power save step 2: radio and Bluetooth wake with the screen
       _locked = false;
       if (_display != NULL && !_display->isOn()) wakeDisplay();
       haptic(UI_HAPTIC_CLICK_MS);
@@ -6292,8 +6326,8 @@ void UITask::loop() {
       int delay_millis = current()->render(*_display);
       if (_alert_expiry != 0 && !timeReached(_alert_expiry)) {
         renderAlert();
-        unsigned long now = millis();
-        unsigned long alert_left = _alert_expiry > now ? _alert_expiry - now : 0;
+        long rem = (long)(_alert_expiry - millis());   // signed: it may have expired while rendering
+        unsigned long alert_left = rem > 0 ? (unsigned long)rem : 0;
         if ((unsigned long)delay_millis > alert_left) delay_millis = alert_left;
       }
       _next_refresh = millis() + delay_millis;

@@ -67,20 +67,22 @@ void AutoDiscoverRTCClock::begin(TwoWire& wire) {
   }
 }
 
+static uint32_t readRV3028() {
+  return DateTime(rtc_rv3028.getYear(), rtc_rv3028.getMonth(), rtc_rv3028.getDate(),
+                  rtc_rv3028.getHour(), rtc_rv3028.getMinute(), rtc_rv3028.getSecond()).unixtime();
+}
+
 uint32_t AutoDiscoverRTCClock::getCurrentTime() {
   if (ds3231_success) {
     return rtc_3231.now().unixtime();
   }
 
   if (rv3028_success) {
-    return DateTime(
-        rtc_rv3028.getYear(),
-        rtc_rv3028.getMonth(),
-        rtc_rv3028.getDate(),
-        rtc_rv3028.getHour(),
-        rtc_rv3028.getMinute(),
-        rtc_rv3028.getSecond()
-    ).unixtime();
+    // the Melopero driver reads each field with its own I2C transfer, so a read across a minute/hour/day
+    // change can be torn (12:00:59 -> 12:00:00). Two reads that agree (or are 1 s apart) are whole.
+    uint32_t a = readRV3028();
+    uint32_t b = readRV3028();
+    return (b == a || b == a + 1) ? b : readRV3028();
   }
 
   if (rtc_8563_success) {
@@ -89,7 +91,8 @@ uint32_t AutoDiscoverRTCClock::getCurrentTime() {
 
   if (rtc_8130_success) {
     MESH_DEBUG_PRINTLN("RX8130CE: Reading time");
-    return rtc_8130.now().unixtime();
+    uint32_t t = rtc_8130.unixtime();   // 0 = I2C read failed
+    if (t != 0) return t;
   }
 
   return _fallback->getCurrentTime();
@@ -100,7 +103,7 @@ void AutoDiscoverRTCClock::setCurrentTime(uint32_t time) {
     rtc_3231.adjust(DateTime(time));
   } else if (rv3028_success) {
     auto dt = DateTime(time);
-	  uint8_t weekday = (dt.day() + (uint16_t)((2.6 * dt.month()) - 0.2) - (2 * (dt.year() / 100)) + dt.year() + (uint16_t)(dt.year() / 4) + (uint16_t)(dt.year() / 400)) % 7;
+    uint8_t weekday = dt.dayOfTheWeek();   // 0 = Sunday
     rtc_rv3028.setTime(dt.year(), dt.month(), weekday, dt.day(), dt.hour(), dt.minute(), dt.second());
   } else if (rtc_8563_success) {
     rtc_8563.adjust(DateTime(time));
