@@ -1244,4 +1244,17 @@
     <string name="health_refresh_companion">Refresh the charts</string>
     <string name="health_not_checked">This repeater has not been checked yet</string>
     <string name="dfu_intro_short">Whole firmware over Bluetooth to a device in DFU mode near by.</string>
+    <string name="upd_card_one">New firmware for %1$s</string>
+    <plurals name="upd_card_many">
+        <item quantity="one">New firmware for %1$d repeater</item>
+        <item quantity="other">New firmware for %1$d repeaters</item>
+    </plurals>
+    <string name="upd_from_to">%1$s → %2$s</string>
+    <string name="upd_snooze">Hide for 7 days</string>
+    <string name="upd_update">Update</string>
+    <string name="upd_show">Show</string>
+    <string name="upd_badge">New: %1$s</string>
+    <string name="upd_sheet_hint">Update logs in to the repeater and opens Firmware with the new version picked. The update starts only with the button there.</string>
+    <string name="upd_companion_short">New firmware: %1$s</string>
+    <string name="upd_companion_stock_short">Our firmware: %1$s</string>
 </resources>

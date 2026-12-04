@@ -450,9 +450,9 @@ class ScreenshotsTest {
     // ---- design review 2026-12: the screens of the second round (start, lists, tabs, flash, DFU, ...) ----
 
     /** The demo fleet as the screen after a companion connects shows it: contacts, health checks, backups, pins. */
-    private fun fleetVm(): AppViewModel {
+    private fun fleetVm(lastCompanion: Boolean = false, more: Map<String, Map<String, Any?>> = emptyMap()): AppViewModel {
         val vm = newVm(
-            extraPrefs = mapOf(
+            extraPrefs = more + (if (lastCompanion) mapOf("companion" to mapOf("address" to "AA:BB:CC:DD:EE:01", "name" to "MeshCore-Companion")) else emptyMap()) + mapOf(
                 "pins" to mapOf(r1.keyHex to true),
                 "device_names" to fleet.associate { it.keyHex to it.name },
                 "passwords" to mapOf(r1.keyHex to "demo", r2.keyHex to "demo", r3.keyHex to "demo"),
@@ -492,6 +492,61 @@ class ScreenshotsTest {
             ),
         )
         return vm
+    }
+
+    // two full releases for the demo board: r3 (what the repeaters run) and r4 (the newer one)
+    private val relR3 = firmware("v1.18.0-aaaaaaa", "2026-11-29T01:17:52Z").copy(release = "repeaters-v1.18.0-r3", sha256 = "c3".repeat(32))
+    private val relR4 = firmware("v1.18.0-bbbbbbb", "2026-12-03T13:47:08Z").copy(release = "repeaters-v1.18.0-r4", sha256 = "c4".repeat(32))
+
+    /** What the OTA answers said, kept per repeater (the prefs the card reads). */
+    private fun running(vararg ds: Demo) = mapOf("repeater_running" to ds.associate {
+        it.keyHex to io.github.n3tk0.loraota.tools.RunningFirmware(fwBoard, "aaaaaaa", "", 0L, "v1.18.0-aaaaaaa", hoursAgo(3)).toJson().toString()
+    })
+
+
+    // the companion's releases: c4 runs on it, c5 is newer
+    private fun compRel(tag: String, commit: String, published: String) = FirmwareFile(tag, "Faketec_v5_companion_radio_ble",
+        tag.substringAfter("companions-"), "", 0, "", "", dfu = "Faketec_v5_companion_radio_ble-${tag.substringAfter("companions-")}-$commit.zip",
+        dfuSize = 1, dfuSha256 = "d$commit", dfuUrl = "", published = published)
+
+    /** What the last companion said at its last connect (the prefs its strip reads). */
+    private val companionSeen = mapOf("companion_running" to mapOf("AA:BB:CC:DD:EE:01" to
+        io.github.n3tk0.loraota.tools.CompanionRunning("AA:BB:CC:DD:EE:01", "MeshCore-Companion", "", "Faketec v5",
+            "aaaaaaa", 0L, "v1.18.0-c4-aaaaaaa", false, hoursAgo(1)).toJson().toString()))
+
+    /** Builds the cards from the demo data the way the app does (releases + what the devices said). */
+    private fun withUpdates(vm: AppViewModel) {
+        vm.releases = listOf(relR4, relR3,
+            compRel("companions-v1.18.0-c5", "011bc81", "2026-12-03T20:58:33Z"),
+            compRel("companions-v1.18.0-c4", "aaaaaaa", "2026-12-03T13:44:59Z"))
+        val m = AppViewModel::class.java.getDeclaredMethod("recomputeUpdates")
+        m.isAccessible = true
+        m.invoke(vm)
+    }
+
+    /** The amber card for one repeater: under Connect, above "My repeaters"; the row has the same ↑ chip. */
+    @Test fun startUpdateCard() {
+        phone(2700)
+        val vm = fleetVm(lastCompanion = true, more = running(r2) + companionSeen)
+        withUpdates(vm)
+        app(vm)
+    }
+
+    /** Several repeaters: the card counts them, the list after a companion. */
+    @Test fun repeaterListUpdates() {
+        phone(2900)
+        val vm = fleetVm(lastCompanion = true, more = running(r1, r2) + companionSeen)
+        vm.step = Step.REPEATER
+        withUpdates(vm)
+        app(vm)
+    }
+
+    @Test fun repeaterListUpdatesDark() {
+        phone(2600)
+        val vm = fleetVm(lastCompanion = true, more = running(r1, r2) + companionSeen)
+        vm.step = Step.REPEATER
+        withUpdates(vm)
+        app(vm, dark = true)
     }
 
     /** The start screen: only "Connect" (the last companion) is filled, no "none found" before the first scan. */

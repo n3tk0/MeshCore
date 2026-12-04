@@ -552,6 +552,7 @@ private fun CompanionStep(vm: AppViewModel) {
     LaunchedEffect(Unit) {
         if (vm.devices.isEmpty() && !vm.scanning && !vm.busy) vm.scan()
         vm.loadKnownRepeaters()
+        vm.checkRepeaterUpdatesIfDue()
     }
     // a Bluetooth flash that broke off, also in an earlier run of the app: the device may still wait in DFU
     vm.flashRetry?.let { retry ->
@@ -575,6 +576,7 @@ private fun CompanionStep(vm: AppViewModel) {
             modifier = Modifier.fillMaxWidth().clickable(enabled = !vm.busy) { vm.connectByAddress(lastAddr) },
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
         ) {
+            CompanionUpdateStrip(vm, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp))
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.last_companion), style = MaterialTheme.typography.labelMedium,
@@ -588,6 +590,8 @@ private fun CompanionStep(vm: AppViewModel) {
             }
         }
     }
+    // newer firmware for a known repeater: under Connect (that stays the first thing), above the list it is about
+    RepeaterUpdateCard(vm)
     KnownRepeatersSection(vm)
     // the filled button is the last companion's "Connect"; looking for another one is a quieter outlined button
     OutlinedButton(onClick = { vm.scan() }, enabled = !vm.scanning && !vm.busy) {
@@ -646,7 +650,10 @@ private fun RepeaterStep(vm: AppViewModel) {
     var filter by rememberSaveable { mutableStateOf(FleetFilter.ALL) }
     var companionOpen by rememberSaveable { mutableStateOf(false) }   // folded: the list is what this screen is for
     // the rows show what the phone knows of each repeater (firmware, battery) next to what the connection says
-    LaunchedEffect(Unit) { vm.loadKnownRepeaters() }
+    LaunchedEffect(Unit) {
+        vm.loadKnownRepeaters()
+        vm.checkRepeaterUpdatesIfDue()
+    }
 
     CompanionCollapsible(vm, companionOpen) { companionOpen = !companionOpen }
     // a queue cut short: it goes on from where it was
@@ -674,6 +681,7 @@ private fun RepeaterStep(vm: AppViewModel) {
             }
         }
     }
+    RepeaterUpdateCard(vm)
     // the actions on the whole fleet: one row of chips that scrolls sideways
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AssistChip(onClick = { vm.openNearby() }, enabled = !vm.busy, label = { Text(stringResource(R.string.nearby_open)) })
@@ -760,7 +768,7 @@ private fun RepeaterStep(vm: AppViewModel) {
 
     vm.loginSheet?.let { c ->
         val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(onDismissRequest = { vm.loginSheet = null }, sheetState = sheet) {
+        ModalBottomSheet(onDismissRequest = { vm.loginSheet = null; vm.dropPendingUpdate() }, sheetState = sheet) {
             LoginSheet(vm, c)
         }
     }
@@ -802,7 +810,7 @@ private fun RepeaterRow(vm: AppViewModel, c: Contact, onClick: () -> Unit, onEdi
         pinned = vm.isPinned(c),
         onTogglePin = { vm.togglePin(c) },
         badges = {
-            if (vm.isUpdatePaused(c)) PausedBadge()
+            if (vm.isUpdatePaused(c)) PausedBadge() else vm.updateFor(hex(c.publicKey))?.let { UpdateBadge(it) }
             vm.mailboxSummaries[hex(c.publicKey)]?.let { MailboxBadge(it, vm.badgeSelfKey) }
         },
         extra = {
@@ -866,7 +874,10 @@ internal fun LoginSheet(vm: AppViewModel, c: Contact) {
 /** The connected companion: folded to its name, its actions (a row of four) when opened. */
 @Composable
 private fun CompanionCollapsible(vm: AppViewModel, expanded: Boolean, onToggle: () -> Unit) {
-    CollapsibleCard(title = vm.companionName.ifEmpty { stringResource(R.string.companion) }, expanded = expanded, onToggle = onToggle) {
+    CollapsibleCard(
+        title = vm.companionName.ifEmpty { stringResource(R.string.companion) }, expanded = expanded, onToggle = onToggle,
+        top = { CompanionUpdateStrip(vm, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp)) },
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (vm.companionModel.isNotEmpty()) {
                 Text("${vm.companionModel} · ${vm.companionVersion}", style = MaterialTheme.typography.bodyMedium,

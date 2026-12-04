@@ -402,10 +402,13 @@ internal fun CollapsibleCard(
     expanded: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Shown above the title, also while folded (the companion's newer firmware). */
+    top: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     Card(modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth()) {
+            top()
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 12.dp, vertical = 12.dp),
