@@ -607,6 +607,7 @@
     <string name="settings_check_update">Check for updates</string>
     <string name="settings_checking_update">Checking…</string>
     <string name="settings_update_failed">Update check/download failed: %1$s</string>
+    <string name="settings_update_signature">The installed app is a test build signed with a different key and cannot be updated in place. Save your backups to a file (Backup &amp; Restore → Save as a file), uninstall it and install the new APK.</string>
     <string name="settings_update_available">Update available: v%1$s</string>
     <string name="settings_downloading_apk">Downloading APK: %1$d%%</string>
     <string name="settings_download_install">Download and install</string>
