@@ -1664,7 +1664,7 @@ void MyMesh::formatNeighborsReply(char *reply) {
     // add next neighbour, on a new line if not the first, only when it fits whole
     char entry[40];
     uint32_t secs_ago = getRTCClock()->getCurrentTime() - neighbour->heard_timestamp;
-    int n = snprintf(entry, sizeof(entry), "%s%s:%lu:%d", i > 0 ? "\n" : "", hex, (unsigned long)secs_ago, neighbour->snr);
+    int n = snprintf(entry, sizeof(entry), "%s%s:%d:%d", i > 0 ? "\n" : "", hex, (int)secs_ago, neighbour->snr);   // %d as before
     if (n <= 0 || (dp - reply) + n > 155) break;
     memcpy(dp, entry, n + 1);
     dp += n;
