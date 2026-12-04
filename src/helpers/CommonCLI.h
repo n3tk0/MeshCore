@@ -350,6 +350,7 @@ class CommonCLI {
   mesh::RTCClock* getRTCClock() { return _rtc; }
   void savePrefs();
   void loadPrefsInt(FILESYSTEM* _fs, const char* filename);
+  void sanitisePrefs();
   void formatClock(char* reply);   // the time for clock / clock sync / time replies, local when tz.offset is set
 
   void handleRegionCmd(char* command, char* reply);

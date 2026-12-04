@@ -9,7 +9,7 @@ void ThinkNodeM7Board::enterDeepSleep(uint32_t secs, int pin_wake_btn) {
 }
 
 void ThinkNodeM7Board::powerOff()  {
-  enterDeepSleep(0);
+  ESP32Board::powerOff();   // display, LoRa, GPS off first
 }
 
 const char* ThinkNodeM7Board::getManufacturerName() const {

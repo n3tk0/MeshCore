@@ -44,9 +44,9 @@ public:
 
   bool begin() {
     // Wire must already be initialised by board.begin() before this is called
+    _u8g2.setI2CAddress(DISPLAY_ADDRESS * 2);  // U8g2 uses 8-bit address; before begin(), which sends the init
     bool ok = _u8g2.begin();
     if (ok) {
-      _u8g2.setI2CAddress(DISPLAY_ADDRESS * 2);  // U8g2 uses 8-bit address
       _u8g2.setFontPosTop();     // y coordinate = top of text, not baseline
       _u8g2.setFontMode(1);      // transparent background
       applyFont(1);              // default to compact font

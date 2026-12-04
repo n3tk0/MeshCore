@@ -49,9 +49,9 @@ void HeltecV4R8Board::enterDeepSleep(uint32_t secs, int pin_wake_btn) {
   loRaFEMControl.setRxModeEnableWhenMCUSleep();
 
   if (pin_wake_btn < 0) {
-    esp_sleep_enable_ext1_wakeup((1L << P_LORA_DIO_1), ESP_EXT1_WAKEUP_ANY_HIGH);
+    esp_sleep_enable_ext1_wakeup((1ULL << P_LORA_DIO_1), ESP_EXT1_WAKEUP_ANY_HIGH);
   } else {
-    esp_sleep_enable_ext1_wakeup((1L << P_LORA_DIO_1) | (1L << pin_wake_btn), ESP_EXT1_WAKEUP_ANY_HIGH);
+    esp_sleep_enable_ext1_wakeup((1ULL << P_LORA_DIO_1) | (1ULL << pin_wake_btn), ESP_EXT1_WAKEUP_ANY_HIGH);
   }
 
   if (secs > 0) {
@@ -62,7 +62,11 @@ void HeltecV4R8Board::enterDeepSleep(uint32_t secs, int pin_wake_btn) {
 }
 
 void HeltecV4R8Board::powerOff() {
-  enterDeepSleep(0);
+  // off for good: FEM and PA off, then the common path (display, LoRa, GPS off; no LoRa wake)
+  loRaFEMControl.setSleepModeEnable();
+  digitalWrite(P_LORA_PA_POWER, LOW);
+  rtc_gpio_hold_en((gpio_num_t)P_LORA_PA_POWER);
+  ESP32Board::powerOff();
 }
 
 uint16_t HeltecV4R8Board::getBattMilliVolts() {

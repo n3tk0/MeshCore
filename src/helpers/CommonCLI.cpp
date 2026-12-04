@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "CommonCLI.h"
+#include <ctype.h>
 #include "TxtDataHelpers.h"
 #include "AdvertDataHelpers.h"
 #include "TxtDataHelpers.h"
@@ -58,6 +59,7 @@ void CommonCLI::loadPrefs(FILESYSTEM* fs) {
     if (file) {
       _prefs->loadSerial(file);   // new Serial prefs
       file.close();
+      sanitisePrefs();            // a hand-edited or old /prefs.json gets the same limits as /com_prefs
     }
   } else if (fs->exists("/com_prefs")) {
     loadPrefsInt(fs, "/com_prefs");
@@ -125,40 +127,43 @@ void CommonCLI::loadPrefsInt(FILESYSTEM* fs, const char* filename) {  // Legacy 
     file.read((uint8_t *)&_prefs->cad_enabled, sizeof(_prefs->cad_enabled));                       // 294
     // next: 295
 
-    // sanitise bad pref values
-    _prefs->rx_delay_base = constrain(_prefs->rx_delay_base, 0, 20.0f);
-    _prefs->tx_delay_factor = constrain(_prefs->tx_delay_factor, 0, 2.0f);
-    _prefs->direct_tx_delay_factor = constrain(_prefs->direct_tx_delay_factor, 0, 2.0f);
-    _prefs->airtime_factor = constrain(_prefs->airtime_factor, 0, 9.0f);
-    _prefs->freq = constrain(_prefs->freq, 150.0f, 2500.0f);
-    _prefs->bw = constrain(_prefs->bw, 7.8f, 500.0f);
-    _prefs->sf = constrain(_prefs->sf, 5, 12);
-    _prefs->cr = constrain(_prefs->cr, 5, 8);
-    _prefs->tx_power_dbm = constrain(_prefs->tx_power_dbm, -9, 30);
-    _prefs->multi_acks = constrain(_prefs->multi_acks, 0, 1);
-    _prefs->adc_multiplier = constrain(_prefs->adc_multiplier, 0.0f, 10.0f);
-    _prefs->path_hash_mode = constrain(_prefs->path_hash_mode, 0, 2);   // NOTE: mode 3 reserved for future
-
-    // sanitise bad bridge pref values
-    _prefs->bridge_enabled = constrain(_prefs->bridge_enabled, 0, 1);
-    _prefs->bridge_delay = constrain(_prefs->bridge_delay, 0, 10000);
-    _prefs->bridge_pkt_src = constrain(_prefs->bridge_pkt_src, 0, 1);
-    _prefs->bridge_baud = constrain(_prefs->bridge_baud, 9600, BRIDGE_MAX_BAUD);
-    _prefs->bridge_channel = constrain(_prefs->bridge_channel, 0, 14);
-
-    _prefs->powersaving_enabled = constrain(_prefs->powersaving_enabled, 0, 1);
-
-    _prefs->gps_enabled = constrain(_prefs->gps_enabled, 0, 1);
-    _prefs->advert_loc_policy = constrain(_prefs->advert_loc_policy, 0, 2);
-
-    // sanitise settings
-    _prefs->rx_boosted_gain = constrain(_prefs->rx_boosted_gain, 0, 1); // boolean
-    _prefs->radio_fem_rxgain = constrain(_prefs->radio_fem_rxgain, 0, 1); // boolean
-    _prefs->radio_fem_txgain = constrain(_prefs->radio_fem_txgain, 0, 1); // boolean
-    _prefs->cad_enabled = constrain(_prefs->cad_enabled, 0, 1); // boolean
-
     file.close();
+    sanitisePrefs();
   }
+}
+
+void CommonCLI::sanitisePrefs() {
+  // sanitise bad pref values
+  _prefs->rx_delay_base = constrain(_prefs->rx_delay_base, 0, 20.0f);
+  _prefs->tx_delay_factor = constrain(_prefs->tx_delay_factor, 0, 2.0f);
+  _prefs->direct_tx_delay_factor = constrain(_prefs->direct_tx_delay_factor, 0, 2.0f);
+  _prefs->airtime_factor = constrain(_prefs->airtime_factor, 0, 9.0f);
+  _prefs->freq = constrain(_prefs->freq, 150.0f, 2500.0f);
+  _prefs->bw = constrain(_prefs->bw, 7.8f, 500.0f);
+  _prefs->sf = constrain(_prefs->sf, 5, 12);
+  _prefs->cr = constrain(_prefs->cr, 5, 8);
+  _prefs->tx_power_dbm = constrain(_prefs->tx_power_dbm, -9, 30);
+  _prefs->multi_acks = constrain(_prefs->multi_acks, 0, 1);
+  _prefs->adc_multiplier = constrain(_prefs->adc_multiplier, 0.0f, 10.0f);
+  _prefs->path_hash_mode = constrain(_prefs->path_hash_mode, 0, 2);   // NOTE: mode 3 reserved for future
+
+  // sanitise bad bridge pref values
+  _prefs->bridge_enabled = constrain(_prefs->bridge_enabled, 0, 1);
+  _prefs->bridge_delay = constrain(_prefs->bridge_delay, 0, 10000);
+  _prefs->bridge_pkt_src = constrain(_prefs->bridge_pkt_src, 0, 1);
+  _prefs->bridge_baud = constrain(_prefs->bridge_baud, 9600, BRIDGE_MAX_BAUD);
+  _prefs->bridge_channel = constrain(_prefs->bridge_channel, 0, 14);
+
+  _prefs->powersaving_enabled = constrain(_prefs->powersaving_enabled, 0, 1);
+
+  _prefs->gps_enabled = constrain(_prefs->gps_enabled, 0, 1);
+  _prefs->advert_loc_policy = constrain(_prefs->advert_loc_policy, 0, 2);
+
+  // sanitise settings
+  _prefs->rx_boosted_gain = constrain(_prefs->rx_boosted_gain, 0, 1); // boolean
+  _prefs->radio_fem_rxgain = constrain(_prefs->radio_fem_rxgain, 0, 1); // boolean
+  _prefs->radio_fem_txgain = constrain(_prefs->radio_fem_txgain, 0, 1); // boolean
+  _prefs->cad_enabled = constrain(_prefs->cad_enabled, 0, 1); // boolean
 }
 
 bool CommonCLI::savePrefs(FILESYSTEM* fs) {
@@ -295,7 +300,8 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       uint8_t sf  = num > 2 ? atoi(parts[2]) : 0;
       uint8_t cr  = num > 3 ? atoi(parts[3]) : 0;
       int temp_timeout_mins  = num > 4 ? atoi(parts[4]) : 0;
-      if (freq >= 150.0f && freq <= 2500.0f && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f && temp_timeout_mins > 0) {
+      if (freq >= 150.0f && freq <= 2500.0f && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f && temp_timeout_mins > 0
+          && temp_timeout_mins <= 28800) {   // 20 days: minutes * 60000 must fit the signed millis() compare
         _callbacks->applyTempRadioParams(freq, bw, sf, cr, temp_timeout_mins);
         sprintf(reply, "OK - temp params for %d mins", temp_timeout_mins);
       } else {
@@ -628,9 +634,16 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
       strcpy(reply, "OK");
     }
   } else if (sender_timestamp == 0 && memcmp(config, "freq ", 5) == 0) {
-    _prefs->freq = atof(&config[5]);
-    savePrefs();
-    strcpy(reply, "OK - reboot to apply");
+    const char* f = &config[5];
+    while (*f == ' ') f++;
+    float freq = atof(f);
+    if (!isdigit((unsigned char)*f) || !(freq >= 150.0f && freq <= 2500.0f)) {   // "abc" would save 0.0
+      strcpy(reply, "Error, freq must be 150-2500 MHz");
+    } else {
+      _prefs->freq = freq;
+      savePrefs();
+      strcpy(reply, "OK - reboot to apply");
+    }
 #ifdef WITH_BRIDGE
   } else if (memcmp(config, "bridge.enabled ", 15) == 0) {
     _prefs->bridge_enabled = memcmp(&config[15], "on", 2) == 0;

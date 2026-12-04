@@ -863,6 +863,7 @@ uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_tim
 #ifdef WITH_PACKET_FILTER
   if (_cfilter.isBlocked(contact.id.pub_key)) return 0;   // a blocked contact: no telemetry, no answer
 #endif
+  if (len < 1) return 0;
   if (data[0] == REQ_TYPE_GET_TELEMETRY_DATA) {
     uint8_t permissions = 0;
     uint8_t cp = contact.flags >> 1; // LSB used as 'favourite' bit (so only use upper bits)
@@ -885,7 +886,7 @@ uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_tim
       permissions |= cp & TELEM_PERM_ENVIRONMENT;
     }
 
-    uint8_t perm_mask = ~(data[1]);    // NEW: first reserved byte (of 4), is now inverse mask to apply to permissions
+    uint8_t perm_mask = len >= 2 ? ~(data[1]) : 0xFF;    // NEW: first reserved byte (of 4), is now inverse mask to apply to permissions
     permissions &= perm_mask;
 
     if (permissions & TELEM_PERM_BASE) { // only respond if base permission bit is set
@@ -916,6 +917,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
   // largest header below is 8 bytes (status response) + (len - 4) payload bytes; a max-size
   // decrypted response (176 bytes, incl. zero padding) would otherwise run past out_frame
   if (len > MAX_FRAME_SIZE - 4) len = MAX_FRAME_SIZE - 4;
+  if (len < 4) return;   // not even a tag
   uint32_t tag;
   memcpy(&tag, data, 4);
 
@@ -924,12 +926,12 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
     pending_login = 0;
 
     int i = 0;
-    if (memcmp(&data[4], "OK", 2) == 0) { // legacy Repeater login OK response
+    if (len >= 6 && memcmp(&data[4], "OK", 2) == 0) { // legacy Repeater login OK response
       out_frame[i++] = PUSH_CODE_LOGIN_SUCCESS;
       out_frame[i++] = 0; // legacy: is_admin = false
       memcpy(&out_frame[i], contact.id.pub_key, 6);
       i += 6;                                     // pub_key_prefix
-    } else if (data[4] == RESP_SERVER_LOGIN_OK) { // new login response
+    } else if (len >= 13 && data[4] == RESP_SERVER_LOGIN_OK) { // new login response (to FIRMWARE_VER_LEVEL)
       uint16_t keep_alive_secs = ((uint16_t)data[5]) * 16;
       if (keep_alive_secs > 0) {
         startConnection(contact, keep_alive_secs);
@@ -2075,7 +2077,8 @@ void MyMesh::handleCmdFrame(size_t len) {
         if (_store->saveMainIdentity(identity)) {
           self_id = identity;
           writeOKFrame();
-          // re-load contacts, to invalidate ecdh shared_secrets
+          // re-load contacts, to invalidate ecdh shared_secrets (first save changes still waiting to be written)
+          flushPendingWrites();
           resetContacts();
           _store->loadContacts(this);
         } else {
@@ -3080,11 +3083,11 @@ void MyMesh::checkCLIRescueCmd() {
       bool is_fs2 = false;
       if (memcmp(path, "UserData/", 9) == 0) {
         path += 8; // skip "UserData"
-      } else if (memcmp(path, "ExtraFS/", 8) == 0) {
+      } else if (memcmp(path, "ExtraFS/", 8) == 0 && _store->getSecondaryFS() != nullptr) {
         path += 7; // skip "ExtraFS"
         is_fs2 = true;
       } else {
-        Serial.println("Invalid path provided, must start with UserData/ or ExtraFS/");
+        Serial.println("Invalid path provided, must start with UserData/ or ExtraFS/ (when there is one)");
         cli_command[0] = 0;
         return;
       }

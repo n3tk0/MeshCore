@@ -38,6 +38,9 @@ bool SH1106Display::begin()
   // spi_dev NULL, and UITask::begin() calls turnOn() regardless of our
   // return value, which then dereferences the null spi_dev.
   bool ok = display.begin(addr ? addr : DISPLAY_ADDRESS, true);
+#ifdef DISPLAY_ROTATION
+  display.setRotation(DISPLAY_ROTATION);   // as SSD1306Display
+#endif
   if (_dim || _contrast != 0xFF) { applyDrive(); setContrast(_contrast); }   // the brightness from before a re-init
   return addr != 0 && ok;
 }

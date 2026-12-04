@@ -432,7 +432,8 @@ public:
     uint32_t tail = staging() + pageUp(patch_size);
     if (tail >= flashEnd()) return false;
     uint32_t head = size > flashEnd() - tail ? pageUp(size - (flashEnd() - tail)) : 0;
-    if (head == 0 || head > NRF52_OTA_MAX_HEAD || head >= size) return false;
+    if (head == 0) head = NRF52_OTA_PAGE;   // all of it fits after the delta: still keep one page in RAM (_head 0 = not in place)
+    if ( head > NRF52_OTA_MAX_HEAD || head >= size) return false;
     if (tail < appStart() + head + NRF52_OTA_PAGE) return false;   // the copy down would erase what it reads
     void* trial = malloc(head + NRF52_OTA_PAGE);   // is there RAM for it now (checked again at commit)
     if (trial == NULL) return false;

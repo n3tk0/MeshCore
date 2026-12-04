@@ -75,6 +75,7 @@ public:
 #endif
 
 #ifdef NRF52_POWER_MANAGEMENT
+    shutdownPeripherals();   // display, LoRa, GPS off: initiateShutdown() only arms the wake and goes off
     initiateShutdown(SHUTDOWN_REASON_USER);
 #else
     NRF52Board::powerOff();

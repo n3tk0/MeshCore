@@ -49,9 +49,7 @@ uint32_t RadioLibWrapper::getRngSeed() {
 
 void RadioLibWrapper::setTxPower(int8_t dbm) {
   _tx_dbm = dbm;
-#if defined(USE_LR2021)
-  idle();
-#endif
+  idle();   // configure in STANDBY (some chips go there anyway); the next recvRaw() restarts RX
   _radio->setOutputPower(dbm);
 }
 
@@ -275,7 +273,7 @@ PacketMillis RadioLibWrapper::calcMaxPacketMillis(uint8_t sf, float bw, uint8_t 
   // airtime for max packet at current radio settings
   uint32_t total_us   = _radio->getTimeOnAir(MAX_TRANS_UNIT);
   // airtime for payload only (no preamble, header or SOF)
-  uint32_t payload_us = total_us > preamble_us ? total_us - preamble_us : 4000 - preamble_us; // fallback to 4 secs at worst case
+  uint32_t payload_us = total_us > preamble_us ? total_us - preamble_us : 4000000; // fallback to 4 secs at worst case (in us)
   // rescale payload_us for max possible CR
   if (cr >= 5 && cr < 8) { payload_us = (payload_us * 8) / cr; }
 

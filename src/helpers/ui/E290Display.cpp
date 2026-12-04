@@ -160,6 +160,7 @@ uint16_t E290Display::getTextWidth(const char *str) {
 }
 
 void E290Display::endFrame() {
+  if (!_isOn) return;   // the panel has no power: no SPI to it (the CRC is not kept, so turnOn redraws)
   uint32_t crc = display_crc.finalize();
   if (crc != last_display_crc_value) {
     display.update();

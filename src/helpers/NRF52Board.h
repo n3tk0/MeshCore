@@ -6,6 +6,18 @@
 
 #if defined(NRF52_PLATFORM)
 
+#include <nrf_gpio.h>
+
+// SYSTEMOFF wakes at once when a SENSE_LOW pin is already low (the finger still on the power-off
+// button): wait for it to be let go, 5 s at most, before arming the wake. nrf_pin as for nrf_gpio_*.
+static inline void nrf52WaitPinReleased(uint32_t nrf_pin, nrf_gpio_pin_pull_t pull) {
+  nrf_gpio_cfg_input(nrf_pin, pull);
+  delay(2);
+  uint32_t start = millis();
+  while (nrf_gpio_pin_read(nrf_pin) == 0 && millis() - start < 5000) delay(10);
+  delay(30);   // contact bounce
+}
+
 #ifdef NRF52_POWER_MANAGEMENT
 // Shutdown Reason Codes (stored in GPREGRET before SYSTEMOFF)
 #define SHUTDOWN_REASON_NONE          0x00

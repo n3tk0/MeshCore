@@ -184,6 +184,7 @@ public:
 
   virtual void savePrefs() { }
   virtual void enterCLIRescue() { }
+  virtual void saveBeforePowerOff() { }   // contacts and queued messages still waiting for a lazy write
   // companion signal bars (MyMesh): out/in SNR x 4 of a one-hop trace; true = fresh reading
   virtual bool signalReading(int8_t& out4, int8_t& in4) const { return false; }
   virtual bool signalShown() const { return false; }

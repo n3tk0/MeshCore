@@ -530,7 +530,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
     return 4 + sizeof(stats); //  reply_len
   }
   if (payload[0] == REQ_TYPE_GET_TELEMETRY_DATA) {
-    uint8_t perm_mask = ~(payload[1]); // NEW: first reserved byte (of 4), is now inverse mask to apply to permissions
+    uint8_t perm_mask = payload_len >= 2 ? ~(payload[1]) : 0xFF; // NEW: first reserved byte (of 4), is now inverse mask to apply to permissions
 
     telemetry.reset();
     telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)battMilliVolts() / 1000.0f);
@@ -558,7 +558,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
     return n > 0 ? 4 + n : 0;
   }
 #endif
-  if (payload[0] == REQ_TYPE_GET_ACCESS_LIST && sender->isAdmin()) {
+  if (payload[0] == REQ_TYPE_GET_ACCESS_LIST && sender->isAdmin() && payload_len >= 3) {
     uint8_t res1 = payload[1];   // reserved for future  (extra query params)
     uint8_t res2 = payload[2];
     if (res1 == 0 && res2 == 0) {
@@ -572,7 +572,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
       return ofs;
     }
   }
-  if (payload[0] == REQ_TYPE_GET_NEIGHBOURS) {
+  if (payload[0] == REQ_TYPE_GET_NEIGHBOURS && payload_len >= 7) {
     uint8_t request_version = payload[1];
     if (request_version == 0) {
 
@@ -692,7 +692,8 @@ int MyMesh::handleRequest(ClientInfo *from, uint32_t sender_timestamp, uint8_t r
       r = region_map.getDefaultRegion();
     }
     uint8_t reply_len;
-    if (r && min_deltas_len >= 3 && min_deltas_len <= sizeof(from->extra.sensor.min_deltas)) {
+    if (r && min_deltas_len >= 3 && min_deltas_len <= sizeof(from->extra.sensor.min_deltas)
+        && payload_len >= 8u + min_deltas_len) {   // the deltas must be inside the request
       if (timeout_secs > TELEM_SUBSCRIBE_MAX_SECS) timeout_secs = TELEM_SUBSCRIBE_MAX_SECS;  // impose max
       from->extra.sensor.scope_region_id = r->id;
       from->extra.sensor.expiry_timestamp = getRTCClock()->getCurrentTime() + timeout_secs;
@@ -955,6 +956,7 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
 #ifdef WITH_PACKET_FILTER
     if (filter.isBlocked(sender.pub_key)) return;   // a blocked key: no login, no answer
 #endif
+    if (len < 5) return;   // timestamp + request type at least
     uint32_t timestamp;
     memcpy(&timestamp, data, 4);
 
@@ -962,13 +964,15 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
     uint8_t reply_len;
 
     reply_path_len = 0xFF;
+    // the anon requests below carry {reply-path-len}{reply-path}: the path must be inside the packet
+    bool path_fits = len >= 6 && len >= 6 + (size_t)(data[5] & 63) * ((data[5] >> 6) + 1);
     if (data[4] == 0 || data[4] >= ' ') {   // is password, ie. a login request
       reply_len = handleLoginReq(sender, secret, timestamp, &data[4], packet->isRouteFlood());
-    } else if (data[4] == ANON_REQ_TYPE_REGIONS && packet->isRouteDirect()) {
+    } else if (data[4] == ANON_REQ_TYPE_REGIONS && packet->isRouteDirect() && path_fits) {
       reply_len = handleAnonRegionsReq(sender, timestamp, &data[5]);
-    } else if (data[4] == ANON_REQ_TYPE_OWNER && packet->isRouteDirect()) {
+    } else if (data[4] == ANON_REQ_TYPE_OWNER && packet->isRouteDirect() && path_fits) {
       reply_len = handleAnonOwnerReq(sender, timestamp, &data[5]);
-    } else if (data[4] == ANON_REQ_TYPE_BASIC && packet->isRouteDirect()) {
+    } else if (data[4] == ANON_REQ_TYPE_BASIC && packet->isRouteDirect() && path_fits) {
       reply_len = handleAnonClockReq(sender, timestamp, &data[5]);
     } else {
       reply_len = 0;  // unknown/invalid request type
@@ -1552,7 +1556,7 @@ void MyMesh::applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, 
   pending_sf = sf;
   pending_cr = cr;
 
-  revert_radio_at = futureMillis(2000 + timeout_mins * 60 * 1000); // schedule when to revert radio params
+  revert_radio_at = futureMillis(2000 + (uint32_t)timeout_mins * 60000UL); // schedule when to revert radio params
 }
 
 bool MyMesh::formatFileSystem() {
@@ -1649,21 +1653,21 @@ void MyMesh::formatNeighborsReply(char *reply) {
     return a->heard_timestamp > b->heard_timestamp; // desc
   });
 
-  for (int i = 0; i < neighbours_count && dp - reply < 134; i++) {
+  // the reply buffer is 160 bytes and may already hold a 3-byte "xx|" tag: 155 + the null at most
+  for (int i = 0; i < neighbours_count; i++) {
     NeighbourInfo *neighbour = sorted_neighbours[i];
-
-    // add new line if not first item
-    if (i > 0) *dp++ = '\n';
 
     char hex[10];
     // get 4 bytes of neighbour id as hex
     mesh::Utils::toHex(hex, neighbour->id.pub_key, 4);
 
-    // add next neighbour
+    // add next neighbour, on a new line if not the first, only when it fits whole
+    char entry[40];
     uint32_t secs_ago = getRTCClock()->getCurrentTime() - neighbour->heard_timestamp;
-    sprintf(dp, "%s:%d:%d", hex, secs_ago, neighbour->snr);
-    while (*dp)
-      dp++; // find end of string
+    int n = snprintf(entry, sizeof(entry), "%s%s:%lu:%d", i > 0 ? "\n" : "", hex, (unsigned long)secs_ago, neighbour->snr);
+    if (n <= 0 || (dp - reply) + n > 155) break;
+    memcpy(dp, entry, n + 1);
+    dp += n;
   }
 #endif
   if (dp == reply) { // no neighbours, need empty response
@@ -1943,6 +1947,7 @@ void MyMesh::bleCli(char* command, char* reply) {
 int MyMesh::bleRequest(const uint8_t* req, size_t len, uint8_t* out, size_t max) {
   if (len == 0 || len > sizeof(reply_data) - 4) return 0;
   uint8_t payload[MAX_PACKET_PAYLOAD];
+  memset(payload, 0, sizeof(payload));   // short requests read zeros, not old stack bytes
   memcpy(payload, req, len);
   uint32_t ts = getRTCClock()->getCurrentTime();
   int n = handleRequest(&ble_client, ts, payload, len);   // reply_data: [timestamp][reply]
@@ -2047,7 +2052,7 @@ void MyMesh::loop() {
   }
 
   uint32_t curr = getRTCClock()->getCurrentTime();
-  bool read_due = curr >= last_read_time + SENSOR_READ_INTERVAL_SECS;
+  bool read_due = curr < last_read_time || curr - last_read_time >= SENSOR_READ_INTERVAL_SECS;   // clock set back: read now
   if (read_due) last_read_time = curr;
   if (read_due && hasTelemSubscriber(curr)) {   // our own: no sensor reads (I2C, power) without a subscriber
     telemetry.reset();
@@ -2261,6 +2266,8 @@ void MyMesh::saveMailbox() {
   if (mf.ok) {
     _fs->remove(MAILBOX_FILE);
     _fs->rename(MAILBOX_TMP, MAILBOX_FILE);
+  } else {
+    _fs->remove(MAILBOX_TMP);   // flash full: do not leave a partial file taking room
   }
 }
 
@@ -2507,6 +2514,9 @@ bool MyMesh::hasPendingWork() const {
 #ifdef WITH_LORA_OTA
   if (lora_ota.isActive()) return true;
 #endif
+  // short timers a 30 s sleep would hold up: tempradio start, ACL save, and a radio revert that is due soon
+  if (set_radio_at || dirty_contacts_expiry) return true;
+  if (revert_radio_at && (long)(revert_radio_at - millis()) < 30000) return true;
   return _mgr->getOutboundTotal() > 0;
 }
 
@@ -2774,6 +2784,7 @@ void MyMesh::applyPowerStage(uint8_t old_stage) {
 #if defined(ESP32)
 RTC_DATA_ATTR static uint16_t psave_sleep_off_mv = 0;   // kept over the deep sleep of the 'off' step: its limit
 RTC_DATA_ATTR static uint8_t psave_sleep_sensor = 0;    // ... and whether a sensor (INA219) gave the battery
+RTC_DATA_ATTR static float psave_sleep_adc_mult = 0;    // ... and the calibrated ADC multiplier (prefs load later)
 
 // A wake from the 'off' step's sleep with the battery still under off + 150 mV (and no external power)
 // goes back to sleep at once, so an empty cell is not pulled down every 30 min by a full boot, 3 battery
@@ -2785,6 +2796,7 @@ void MyMesh::powerOffAtBoot(bool sensors_ready) {
   if (off == 0 || (psave_sleep_sensor != 0) != sensors_ready) return;
   psave_sleep_off_mv = 0;
   if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_TIMER) return;
+  if (!sensors_ready) board.setAdcMultiplier(psave_sleep_adc_mult);   // 0 = board default, as in begin()
   uint16_t mv = sensors_ready ? sensors.getBatteryMilliVolts() : board.getBattMilliVolts();
   bool ext = (sensors_ready && sensors.externalPower() >= 0) ? sensors.externalPower() > 0 : board.isExternalPowered();
   if (ext || mv < 2500 || mv > 4600 || mv >= off + PSAVE_OFF_WAKE_MV) return;
@@ -2805,6 +2817,7 @@ void MyMesh::powerOffLoop() {
   // powerOffAtBoot): with the board's reading before the radio starts, with an INA219's after the sensors
   psave_sleep_sensor = sensors.getBatteryMilliVolts() != 0;
   psave_sleep_off_mv = psave.config().enabled ? psave.config().off_mv : 0;
+  psave_sleep_adc_mult = _prefs.adc_multiplier;
   esp_sleep_enable_timer_wakeup((uint64_t)PSAVE_OFF_CHECK_EVERY * 3 * 1000ULL);   // 30 min, then a boot
   esp_deep_sleep_start();
 #else
@@ -3520,6 +3533,8 @@ void MyMesh::saveHistory() {
   if (w.ok) {
     _fs->remove(HISTORY_FILE);
     _fs->rename(HISTORY_TMP, HISTORY_FILE);
+  } else {
+    _fs->remove(HISTORY_TMP);   // flash full: do not leave a partial file taking room
   }
 }
 

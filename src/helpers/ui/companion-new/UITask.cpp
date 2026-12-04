@@ -780,6 +780,7 @@ class MsgPreviewScreen : public UIScreen {
 
 public:
   MsgPreviewScreen(UITask* task, mesh::RTCClock* rtc) : _task(task), _rtc(rtc) { num_unread = 0; }
+  void clearUnread() { num_unread = 0; }
 
   void addPreview(uint8_t path_count, const char* from_name, const char* msg) {
     head = (head + 1) % MAX_UNREAD_MSGS;
@@ -984,8 +985,11 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
       _display->turnOn(_node_prefs->ui_max_partial);
     }
     if (_display->isOn()) {
-    _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;  // extend the auto-off timer
-    _next_refresh = 100;  // trigger refresh
+      _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;  // extend the auto-off timer
+      _next_refresh = 100;  // trigger refresh
+      if (_node_prefs->ui_backlight_on_msgs) {   // as for direct messages
+        _backlight_off = millis() + _node_prefs->ui_backlight_delay * 1000;
+      }
     }
   }
 
@@ -997,6 +1001,7 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
 void UITask::onQueueSizeChanged(int msgcount) {
   _msgcount = msgcount;
   if (msgcount == 0) {
+    ((MsgPreviewScreen *) msg_preview)->clearUnread();   // the app read them all: no old count on the next one
     gotoHomeScreen();
   }
 }
@@ -1019,8 +1024,8 @@ void UITask::onControlDataRecv(const mesh::Packet* packet) {
 
 void UITask::userLedHandler() {
 #ifdef PIN_STATUS_LED
-  int cur_time = millis();
-  if (cur_time > next_led_change) {
+  unsigned long cur_time = millis();
+  if ((long)(cur_time - next_led_change) >= 0) {   // an int millis() went negative after 24.8 days
     if (led_state == 0) {
       led_state = 1;
       if (_msgcount > 0) {
@@ -1056,10 +1061,12 @@ void UITask::shutdown(bool restart){
   */
   buzzer.shutdown();
   uint32_t buzzer_timer = millis(); // fail-safe shutdown
-  while (buzzer.isPlaying() && (millis() - 2500) < buzzer_timer)
+  while (buzzer.isPlaying() && (millis() - buzzer_timer) < 2500)   // (millis() - 2500) wrapped in the first 2.5 s
     buzzer.loop();
 
   #endif // PIN_BUZZER
+
+  if (the_mesh != NULL) the_mesh->saveBeforePowerOff();   // contacts / offline queue not yet on flash
 
   if (restart) {
     _board->reboot();
@@ -1215,7 +1222,7 @@ void UITask::loop() {
 #if defined(DISP_BACKLIGHT) || defined(EXP_PIN_BACKLIGHT)
 #if defined(BACKLIGHT_BTN)
   if (timeReached(next_backlight_btn_check)) {
-    if (backlight_btn.isPressed()) {
+    if (backlight_btn.isPressed() && _display != NULL) {
       noteInput();
       if (!_display->isOn()) {
         _display->turnOn(_node_prefs->ui_max_partial);
@@ -1227,7 +1234,9 @@ void UITask::loop() {
     next_backlight_btn_check = millis() + 100;
   }
   int bev = backlight_btn.check();
-  if (bev == BUTTON_EVENT_DOUBLE_CLICK) {
+  if (_display == NULL) {
+    // no screen: nothing to light or refresh
+  } else if (bev == BUTTON_EVENT_DOUBLE_CLICK) {
     _display->forceFullRefresh();
   } else if (bev == BUTTON_EVENT_TRIPLE_CLICK) {
     _display->turnOff(true);
@@ -1246,7 +1255,7 @@ void UITask::loop() {
       backlight_state = backlight_btn.isPressed();
     #endif
   } else {
-    backlight_state = (millis() < _backlight_off);
+    backlight_state = (long)(millis() - _backlight_off) < 0;   // wrap-safe
   }
 
 #if defined(DISP_BACKLIGHT)
@@ -1366,15 +1375,14 @@ char UITask::handleLongPress(char c) {
   noteInput();
   if (millis() - ui_started_at < 8000) {   // long press in first 8 seconds since startup -> CLI/rescue
     the_mesh->enterCLIRescue();
-    c = 0;   // consume event
+    return 0;   // consume event
   }
-  return c;
+  return checkDisplayOn(c);   // screen off: the press only wakes it (no Hibernate/Advert in the dark)
 }
 
 char UITask::handleDoubleClick(char c) {
   MESH_DEBUG_PRINTLN("UITask: double-click triggered");
-  checkDisplayOn(c);
-  return c;
+  return checkDisplayOn(c);   // wakes the screen without also changing the page
 }
 
 char UITask::handleTripleClick(char c) {
