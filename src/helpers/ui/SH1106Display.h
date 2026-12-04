@@ -29,7 +29,7 @@ class SH1106Display : public DisplayDriver
   bool _isOn;
   uint8_t _color;
   uint8_t _contrast = 0xFF;   // the Adafruit init values, applied again after a re-init
-  uint8_t _dim = 0;
+  bool _dim = false;   // night level: SH1106 uses the lowest contrast (no drive change)
 
   bool i2c_probe(TwoWire &wire, uint8_t addr);
 

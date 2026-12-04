@@ -60,10 +60,9 @@ void SH1106Display::setDim(uint8_t level)
   // No pre-charge/VCOM night drive on SH1106: tested on the Wio Tracker L1, the night values (0xD9 0x11,
   // 0xDB 0x00) left the panel completely black, and it did not come back live. The night levels are the
   // lowest contrast instead (setContrast); the drive keeps the Adafruit init values.
-  uint8_t d = level > 2 ? 2 : level;
-  if (d == _dim) return;
-  _dim = d;
-  setContrast(_contrast);
+  // Only remembered: UITask::applyContrast() calls setContrast() right after, so no I2C write here
+  // (and no stale contrast sent on a jump between levels).
+  _dim = level != 0;
 }
 
 void SH1106Display::turnOn()
