@@ -777,6 +777,75 @@ static void scenario(uint8_t lang) {
   prefs.ui_home_sz = 0;
   holdBack();
 
+  // big digits (home clock, battery), the @ badge, outgoing and incoming messages in a chat at the four sizes, quiet hours
+  prefs.ui_menu_sz = prefs.ui_text_sz = prefs.ui_home_sz = 0;
+  holdBack();
+  run(1000);
+  shot("home_clock", bg ? "Началният екран: големият часовник (цифри 14x26)" : "Home screen: the big clock (14x26 digits)");
+  turn(3);
+  shot("home_battery_big", bg ? "Карта батерия: процентът с големите цифри" : "Battery card: the percent in the big digits");
+  turn(2);
+  receive(*ui, true, 1, NULL, "#bg-mesh", bg ? "Добри: @Petko-Z7 чуваш ли ме от Лозен?" : "Dobri: @Petko-Z7 can you hear me from Lozen?");
+  ContactInfo* nina = the_mesh.addContact(bg ? "Нина" : "Nina", ADV_TYPE_CHAT, 0x90, now0 - 60, 1);
+  receive(*ui, false, 0, nina, NULL, bg ? "Идваш ли довечера в хижата?" : "Are you coming to the hut tonight?");
+  run(3500);
+  shot("home_mention", bg ? "Непрочетено с @ за нас: значка след броя на съобщенията" : "An unread message names us: the @ badge after the count");
+  press();
+  back();
+  shot("conv_mention", bg ? "Разговори: каналът с непрочетено @ има @ вместо плика" : "Conversations: the channel with an unread @ shows @ instead of the envelope");
+  holdBack();
+  const uint8_t* nk = nina->id.pub_key;
+  uint32_t nts = rtc_clock.getCurrentTime();
+  ui->addSent(nina->name, MSG_SRC_CONTACT, 0, nk, bg ? "Да, тръгвам в шест." : "Yes, I leave at six.", nts, 0, 0);
+  receive(*ui, false, 0, nina, NULL, bg ? "Супер, вземи картата и фенер, ако имаш." : "Great, bring the map and a torch if you have one.");
+  ui->addSent(nina->name, MSG_SRC_CONTACT, 0, nk, bg ? "Ок" : "Ok", nts, 0x7777, 8000);
+  uint8_t ack7[4] = { 0x77, 0x77, 0, 0 };
+  ui->ackReceived(ack7);
+  ui->addSent(nina->name, MSG_SRC_CONTACT, 0, nk, bg ? "Ще се обадя от пътя." : "I will call from the road.", nts, 0x8888, 8000);
+  run(3500);
+  for (int t = 2; t <= 3; t++) {   // the 8x8 @ in the lists of the small sizes
+    prefs.ui_menu_sz = prefs.ui_text_sz = t;
+    if (t == 3) {   // the first pass read them: again, the mention in the channel, a plain one from Nina
+      receive(*ui, true, 1, NULL, "#bg-mesh", bg ? "Добри: @Petko-Z7 там ли си?" : "Dobri: @Petko-Z7 are you there?");
+      receive(*ui, false, 0, nina, NULL, bg ? "Чакам те" : "Waiting for you");
+      run(3500);
+    }
+    holdBack();
+    press(); back();   // the newest unread, then up to the conversations
+    shot(t == 2 ? "conv_mention_small" : "conv_mention_tiny", bg ? "Разговори с непрочетено @ при малък шрифт (икона 8x8)" : "Conversations with an unread @ at the small sizes (8x8 icon)");
+  }
+  ui->markAllRead();   // so a press on standby opens the menu, not the newest unread
+  for (int t = 0; t <= 3; t++) {
+    static const char* TAGS[] = { "large", "medium", "small", "tiny" };
+    static const char* TB[] = { "голям размер", "среден размер", "малък размер", "мини размер" };
+    static const char* TE[] = { "large size", "medium size", "small size", "tiny size" };
+    prefs.ui_menu_sz = prefs.ui_text_sz = t;
+    holdBack();
+    press(); press(); press();   // menu, conversations (newest first: Nina), her chat
+    turn(-1);
+    char name[32], cap[112];
+    snprintf(name, sizeof(name), "chat_mix_%s", TAGS[t]);
+    snprintf(cap, sizeof(cap), "%s: %s", bg ? "Чат: мои (точкова линия вляво) и техни, разделител между тях" : "Chat: mine (dotted line on the left) and theirs, a separator between", bg ? TB[t] : TE[t]);
+    shot(name, cap);
+    if (t == 0 || t == 1) {
+      turn(-2);
+      snprintf(name, sizeof(name), "chat_mix_top_%s", TAGS[t]);
+      snprintf(cap, sizeof(cap), "%s: %s", bg ? "Чат, по-нагоре" : "Chat, further up", bg ? TB[t] : TE[t]);
+      shot(name, cap);
+    }
+  }
+  prefs.ui_menu_sz = prefs.ui_text_sz = 0;
+  holdBack();
+  // quiet hours: 23:40 local time is inside preset 1 (22:00-07:00)
+  prefs.ui_quiet = 1;
+  rtc_clock.setCurrentTime(now0 + 14 * 3600);
+  ui->refresh();
+  run(1000);
+  shot("home_quiet", bg ? "Тихи часове (22-07): луна в лентата" : "Quiet hours (22-07): a moon in the status bar");
+  prefs.ui_quiet = 0;
+  rtc_clock.setCurrentTime(now0 + 3600);
+  holdBack();
+
   // rescue screen
   ui->enterRescue();
   run(100);

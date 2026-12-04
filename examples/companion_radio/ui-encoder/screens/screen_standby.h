@@ -46,9 +46,15 @@ class StandbyScreen : public UIScreen {
     // fit is left out, the less important ones (range test, repeat, signal bars) first
     int min_x = 18;
     char cnt[8] = "";
+    bool mention = false;   // an unread message names this node: the @ badge after the count
     if (_card == SUMMARY && unread > 0) {
       snprintf(cnt, sizeof(cnt), unread > 99 ? "99+" : "%d", unread);
       min_x += d.getTextWidth(cnt) + 2;
+      for (int i = 0; i < _task->historyCount() && !mention; i++) {
+        UIMsgEntry* e = _task->historyAt(i);
+        mention = e->unread && e->mention;
+      }
+      if (mention) min_x += 18;
     }
     int x = d.width() - 24;
     drawBattery(d, x, 2, battPercent(_task->battMilliVolts()));
@@ -68,10 +74,16 @@ class StandbyScreen : public UIScreen {
     }
     if (rangeRunning() && x - 16 >= min_x) { x -= 16; drawIcon2(d, x, 0, icon_range); }
     if (_prefs->isRepeatEn() && x - 16 >= min_x) { x -= 16; drawIcon2(d, x, 0, icon_tower); }   // repeat on (emergencies)
+    if (_task->isQuietNow() && x - 16 >= min_x) { x -= 16; drawIcon2(d, x, 0, icon_moon); }   // quiet hours now
     if (_card == SUMMARY) {
       if (unread > 0) {
         drawIcon2(d, 0, 0, icon_mail);
-        if (18 + d.getTextWidth(cnt) <= x - 2) { d.setCursor(18, TEXT_DY); d.print(cnt); }
+        int cw = d.getTextWidth(cnt);
+        if (18 + cw <= x - 2) {
+          d.setCursor(18, TEXT_DY);
+          d.print(cnt);
+          if (mention && 18 + cw + 2 + 16 <= x - 2) drawIcon2(d, 18 + cw + 2, 0, icon_at);
+        }
       }
     } else {
       static const uint8_t* const ICONS[] = { NULL, icon_person, icon_radio, icon_batt,
@@ -122,9 +134,7 @@ class StandbyScreen : public UIScreen {
     } else {
       snprintf(buf, sizeof(buf), "--:--");
     }
-    d.setTextSize(4);
-    d.drawTextCentered(w / 2, HOME_TOP, buf);
-    homeSize(d);
+    drawHomeBig(d, w / 2, HOME_TOP, by, buf);
     int max_chars = w / CW;
     if (now >= VALID_EPOCH && the_mesh.isClockApprox()) {
       d.drawTextRightAlign(w, by + TEXT_DY, "~");
@@ -213,9 +223,7 @@ class StandbyScreen : public UIScreen {
     int w = cols(d) * CW;
     uint16_t mv = _task->battMilliVolts();
     snprintf(buf, sizeof(buf), "%d%%", battPercent(mv));
-    d.setTextSize(4);
-    d.drawTextCentered(w / 2, HOME_TOP, buf);
-    homeSize(d);
+    drawHomeBig(d, w / 2, HOME_TOP, bottomY(), buf);
 #ifdef TELEMETRY_HISTORY
     // how long it lasts at the rate it fell over the last hours (none while charging); the row
     // holds 10 characters, so the voltage loses a digit then

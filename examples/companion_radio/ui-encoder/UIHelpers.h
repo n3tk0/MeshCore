@@ -113,4 +113,10 @@ inline bool quietNow(uint32_t local, uint8_t preset) {
   return from <= to ? (h >= from && h < to) : (h >= from || h < to);
 }
 
+// Chat separator: the dotted line between two messages goes in the pixel row at the top of the next message's
+// first line when no glyph reaches it, else in the last row of the line above (-1; the built-in font's row 7
+// is only the descenders of g p q y). dy = the row where the glyphs start in their cell; ink_top = the first
+// glyph row the font draws on common letters (the 6x12 font only puts ` Ё Й on its row 0).
+constexpr int sepRow(int dy, int ink_top) { return dy + ink_top > 0 ? 0 : -1; }
+
 }  // namespace ui

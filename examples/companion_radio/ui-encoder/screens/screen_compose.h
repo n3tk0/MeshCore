@@ -192,9 +192,6 @@ static void utf8Lower(char* dest, const char* ch, int bytes) {
   }
 }
 
-static const uint8_t icon_shift[]   = { 0x10, 0x38, 0x7C, 0xFE, 0x38, 0x38, 0x38, 0x00 };
-static const uint8_t icon_shift_o[] = { 0x10, 0x28, 0x44, 0xEE, 0x28, 0x28, 0x38, 0x00 };
-
 static bool addHashtagChannel(UITask* task, const char* typed);
 
 // Jog-dial keyboard: turn = move over the keys, press = type, Back = delete, hold = menu.

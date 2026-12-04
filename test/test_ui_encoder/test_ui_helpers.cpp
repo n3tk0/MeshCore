@@ -138,3 +138,12 @@ int main(int argc, char **argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
 }
+
+// ---- chat separator row
+
+TEST(UIHelpers, SeparatorRowIsTheTopRowWhenTheGlyphsStartBelowIt) {
+  EXPECT_EQ(0, ui::sepRow(1, 0));   // large / medium: glyphs start on row 1 of their cell, row 0 is blank
+  EXPECT_EQ(0, ui::sepRow(1, 1));
+  EXPECT_EQ(0, ui::sepRow(0, 1));   // small: the 6x12 font leaves its row 0 to ` Ё Й
+  EXPECT_EQ(-1, ui::sepRow(0, 0));  // tiny: glyphs reach row 0, so the last row of the line above
+}

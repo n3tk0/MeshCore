@@ -142,6 +142,11 @@ static const uint8_t icon_up[]     = { 0x10, 0x38, 0x7C, 0xFE, 0x38, 0x38, 0x38,
 static const uint8_t icon_down[]   = { 0x38, 0x38, 0x38, 0xFE, 0x7C, 0x38, 0x10, 0x00 };   // we hear them
 static const uint8_t icon_range[]  = { 0x00, 0x42, 0x99, 0xA5, 0xA5, 0x99, 0x42, 0x00 };   // range test runs
 static const uint8_t icon_tower[]   = { 0x10, 0x38, 0x10, 0x28, 0x28, 0x44, 0x44, 0x00 };
+static const uint8_t icon_shift[]   = { 0x10, 0x38, 0x7C, 0xFE, 0x38, 0x38, 0x38, 0x00 };   // keyboard: shift on
+static const uint8_t icon_shift_o[] = { 0x10, 0x28, 0x44, 0xEE, 0x28, 0x28, 0x38, 0x00 };   // shift off (outline)
+static const uint8_t icon_moon[]    = { 0x38, 0x60, 0xC0, 0xC0, 0xC0, 0x66, 0x3E, 0x00 };   // quiet hours
+static const uint8_t icon_at[]      = { 0x7C, 0xC6, 0xBA, 0xA2, 0xAA, 0xA2, 0xBE, 0xC6 };   // a mention: a badge with the @ (the font's 5x7) cut out
+#include "ui_icons16.h"
 
 static const unsigned long AUTO_OFF_TABLE[] = { 15000, 30000, 60000, 300000 };
 // brightness levels 1..13. The first NIGHT_LEVELS also lower the panel drive (DisplayDriver::setDim),
@@ -619,13 +624,14 @@ struct UISize {
   uint8_t icon_scale;
   uint8_t gfx_size;         // built-in 5x8 font at this scale, when font is NULL
   const TextFont* font;
+  int8_t sep;               // pixel row of the dotted line between two chat messages, from the top of the next one
 };
 enum { SIZE_TINY, SIZE_SMALL, SIZE_MEDIUM, SIZE_LARGE };
 static const UISize UI_SIZES[4] = {
-  {  6,  8, 0,  9,  8, 1, 1, NULL },         // 21 chars, title + 6 rows, built-in font
-  {  6, 12, 0, 13, 12, 1, 0, &font_6x12 },   // 21 chars, title + 4 rows
-  {  8, 16, 1, 16, 15, 2, 0, &font_8x14 },   // 16 chars, title + 3 rows
-  { 12, 16, 1, 16, 15, 2, 2, NULL },         // 10 chars, title + 3 rows, built-in font at 2x
+  {  6,  8, 0,  9,  8, 1, 1, NULL,      ui::sepRow(0, 0) },   // 21 chars, title + 6 rows, built-in font
+  {  6, 12, 0, 13, 12, 1, 0, &font_6x12, ui::sepRow(0, 1) },  // 21 chars, title + 4 rows
+  {  8, 16, 1, 16, 15, 2, 0, &font_8x14, ui::sepRow(1, 1) },  // 16 chars, title + 3 rows
+  { 12, 16, 1, 16, 15, 2, 2, NULL,      ui::sepRow(1, 0) },   // 10 chars, title + 3 rows, built-in font at 2x
 };
 static const UISize* ui_sz = &UI_SIZES[SIZE_LARGE];   // size of the screen being drawn
 static int ui_width = 128, ui_height = 64;
@@ -658,9 +664,38 @@ static int sizeLevel(bool content) {
 static void drawIcon2(DisplayDriver& d, int x, int y, const uint8_t* bits) {
   int s = ui_sz->icon_scale;
   y += (LH - 8 * s) / 2;   // centered in its row
+  if (s == 2) {   // the hand-drawn 16x16 twin
+    static const IconTwin TWINS[] = { ICON_TWINS };
+    for (const IconTwin& t : TWINS) if (t.i8 == bits) { d.drawXbm(x, y, t.i16, 16, 16); return; }
+  }
   for (int r = 0; r < 8; r++) {
     for (int c = 0; c < 8; c++) if (bits[r] & (0x80 >> c)) d.fillRect(x + c * s, y + r * s, s, s);
   }
+}
+
+#include "ui_bigdigits.h"
+
+enum { BIG_LEFT, BIG_CENTER, BIG_RIGHT };
+
+// The big digit font (14x26) for "0123456789:%-+. "; other characters are skipped. x is the left edge, the
+// middle or the right edge of the text, by 'align'; y is the top of the digits.
+static void drawBigNumber(DisplayDriver& d, int x, int y, const char* text, int align) {
+  int w = -BIGDIG_GAP;
+  for (const char* p = text; *p; p++) if (strchr(BIGDIG_CHARS, *p)) w += BIGDIG_W[strchr(BIGDIG_CHARS, *p) - BIGDIG_CHARS] + BIGDIG_GAP;
+  if (align == BIG_CENTER) x -= w / 2;
+  else if (align == BIG_RIGHT) x -= w;
+  for (const char* p = text; *p; p++) {
+    const char* c = strchr(BIGDIG_CHARS, *p);
+    if (!c || !*p) continue;
+    int i = c - BIGDIG_CHARS;
+    if (BIGDIG_NR[i]) d.drawXbm(x, y + BIGDIG_Y0[i], BIGDIG_BITS + BIGDIG_OFF[i], BIGDIG_W[i], BIGDIG_NR[i]);
+    x += BIGDIG_W[i] + BIGDIG_GAP;
+  }
+}
+
+// the home clock and battery percent: the digits centered between the status row and the bottom text row
+static void drawHomeBig(DisplayDriver& d, int cx, int top, int bottom, const char* text) {
+  drawBigNumber(d, cx, top + (bottom - top - BIGDIG_H) / 2, text, BIG_CENTER);
 }
 
 // up to max_lines centered lines broken at spaces, vertically centered in rows [y, y + rows * LH)
