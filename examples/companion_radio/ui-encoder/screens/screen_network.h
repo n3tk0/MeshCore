@@ -1,0 +1,606 @@
+// Part of UITask.cpp, included there in one translation unit: trace, range test, nearby, airtime.
+// Not a standalone header: it relies on the includes, macros and statics above its
+// #include line in UITask.cpp, and has no include guard.
+// ---------------------------------------------------------------- network tools: trace, nearby, airtime, range test
+
+// a short name for a 1-byte repeater hash: the one repeater contact whose key starts with it, else hex
+static void hopName(uint8_t hash, char* buf, size_t n) {
+  ContactInfo c;
+  char name[32];
+  int hits = 0;
+  int total = the_mesh.getNumContacts() + MAX_ANON_CONTACTS;   // indices include the anonymous slots
+  for (int i = MAX_ANON_CONTACTS; i < total && hits < 2; i++) {
+    if (the_mesh.getContactByIdx(i, c) && c.type == ADV_TYPE_REPEATER && c.id.pub_key[0] == hash) {
+      if (++hits == 1) StrHelper::strncpy(name, c.name, sizeof(name));
+    }
+  }
+  if (hits == 1) snprintf(buf, n, "%s", name);
+  else snprintf(buf, n, "%02X", hash);
+}
+
+struct TraceTarget {
+  char name[32];
+  uint8_t hashes[MAX_PATH_SIZE];   // 1-byte repeater hashes, there and back
+  uint8_t n;
+};
+
+// The round trip to a contact through the repeaters on its path. A TRACE is only passed on by
+// repeaters, so it goes to the repeater itself (or the last repeater before a chat contact) and
+// back the same way. false = nothing to trace: a chat contact heard directly, or no path known.
+static bool traceTargetFor(const ContactInfo& c, TraceTarget& t) {
+  memset(&t, 0, sizeof(t));
+  if (the_mesh.isContactBlocked(c)) return false;   // blocked: stored but hidden, not offered for Trace/Range
+  StrHelper::strncpy(t.name, c.name, sizeof(t.name));
+  bool known = c.out_path_len != OUT_PATH_UNKNOWN;
+  int k = known ? (c.out_path_len & 63) : 0;
+  int sz = known ? (c.out_path_len >> 6) + 1 : 1;
+  int n = 0;
+  if (c.type == ADV_TYPE_REPEATER) {   // no known path: try it as a neighbour
+    if (2 * k + 1 > MAX_PATH_SIZE) return false;
+    for (int i = 0; i < k; i++) t.hashes[n++] = c.out_path[i * sz];
+    t.hashes[n++] = c.id.pub_key[0];
+    for (int i = k - 1; i >= 0; i--) t.hashes[n++] = c.out_path[i * sz];
+  } else {
+    if (k == 0 || 2 * k - 1 > MAX_PATH_SIZE) return false;
+    for (int i = 0; i < k; i++) t.hashes[n++] = c.out_path[i * sz];
+    for (int i = k - 2; i >= 0; i--) t.hashes[n++] = c.out_path[i * sz];
+  }
+  t.n = n;
+  return true;
+}
+
+static void traceTargetForNode(const uint8_t* prefix, const char* name, TraceTarget& t) {   // a neighbour
+  memset(&t, 0, sizeof(t));
+  StrHelper::strncpy(t.name, name, sizeof(t.name));
+  t.hashes[0] = prefix[0];
+  t.n = 1;
+}
+
+#define TRACE_MIN_WAIT_MILLIS 4000
+
+// one trace at a time, shown by TraceScreen
+static struct {
+  TraceTarget target;
+  uint32_t tag;
+  unsigned long sent_at, deadline, rtt;
+  bool waiting, done, ok;
+  int8_t snrs[MAX_PATH_SIZE];   // x 4, as each hop heard the one before
+  int8_t final_snr;             // x 4, as this device heard the last hop
+  uint8_t n;
+} trace_run;
+
+static bool startTrace(const TraceTarget& t) {
+  trace_run.target = t;
+  trace_run.waiting = trace_run.done = trace_run.ok = false;
+  uint32_t timeout = 0;
+  if (!the_mesh.sendTrace(t.hashes, t.n, trace_run.tag, timeout)) return false;
+  trace_run.sent_at = millis();
+  trace_run.deadline = millis() + (timeout < TRACE_MIN_WAIT_MILLIS ? TRACE_MIN_WAIT_MILLIS : timeout) + 2000;
+  trace_run.waiting = true;
+  return true;
+}
+
+// range test: a trace every few seconds, a buzz for each answer; it runs on with the screen off
+#define RANGE_RESULTS 8
+static const uint16_t RANGE_INTERVALS[] = { 15, 30, 60, 120 };
+static const uint16_t HAPTIC_RANGE_MISS[] = { 60, 120, 60 };
+
+struct RangeResult { uint32_t ts; bool ok; int8_t out4, back4; };
+
+static struct {
+  TraceTarget target;
+  bool has_target, running, waiting;
+  uint8_t interval_idx;
+  unsigned long next_at, deadline;
+  uint32_t tag;
+  RangeResult res[RANGE_RESULTS];   // newest at head
+  uint8_t head, count;
+  uint16_t sent, ok;
+} range_test;
+
+static void rangeRecord(UITask* task, bool ok, int8_t out4, int8_t back4) {
+  range_test.waiting = false;
+  range_test.head = (range_test.head + 1) % RANGE_RESULTS;
+  if (range_test.count < RANGE_RESULTS) range_test.count++;
+  RangeResult& r = range_test.res[range_test.head];
+  r.ts = rtc_clock.getCurrentTime();
+  r.ok = ok;
+  r.out4 = out4;
+  r.back4 = back4;
+  if (ok) range_test.ok++;
+  if (!task->hapticBusy()) {   // a message alert that is playing wins
+    if (ok) task->haptic(UI_HAPTIC_ACK_MS);
+    else task->hapticPattern(HAPTIC_RANGE_MISS, sizeof(HAPTIC_RANGE_MISS) / sizeof(HAPTIC_RANGE_MISS[0]));
+  }
+  task->refresh();
+}
+
+static bool rangeRunning() { return range_test.running; }
+
+static void rangeStart() {
+  range_test.running = true;
+  range_test.waiting = false;
+  range_test.head = range_test.count = 0;
+  range_test.sent = range_test.ok = 0;
+  range_test.next_at = millis();
+}
+
+static void rangePoll(UITask* task) {
+  if (!range_test.running) return;
+  if (!the_mesh.isTxAllowed()) {   // TX switched off (Settings, antenna): nothing would go out
+    range_test.running = range_test.waiting = false;
+    task->showAlert(T(S_TX_IS_OFF), 1500);
+    task->refresh();
+    return;
+  }
+  if (range_test.waiting && timeReached(range_test.deadline)) rangeRecord(task, false, 0, 0);
+  if (!range_test.waiting && timeReached(range_test.next_at)) {
+    unsigned long every = RANGE_INTERVALS[range_test.interval_idx % 4] * 1000UL;
+    range_test.next_at = millis() + every;
+    range_test.sent++;
+    uint32_t timeout = 0;
+    if (the_mesh.sendTrace(range_test.target.hashes, range_test.target.n, range_test.tag, timeout)) {
+      unsigned long wait = (timeout < TRACE_MIN_WAIT_MILLIS ? TRACE_MIN_WAIT_MILLIS : timeout) + 2000;
+      if (wait > every - 500) wait = every - 500;
+      range_test.deadline = millis() + wait;
+      range_test.waiting = true;
+    } else {
+      rangeRecord(task, false, 0, 0);   // nothing went out (TX off)
+    }
+  }
+}
+
+// nearby repeaters: a zero-hop discover request, the answers of the next seconds
+#define NEARBY_MAX 16
+#define NEARBY_LISTEN_MILLIS 10000
+
+struct NearbyNode { uint8_t prefix[8]; int8_t snr_in4, snr_out4; char name[32]; };
+
+static struct {
+  NearbyNode nodes[NEARBY_MAX];   // in arrival order while listening (rows stay put), then strongest first
+  int n;
+  bool sorted;
+  uint32_t tag;
+  unsigned long until;
+  bool sent;
+} nearby;
+
+static void nearbySearch() {
+  nearby.n = 0;
+  nearby.sorted = false;
+  nearby.sent = the_mesh.sendNodeDiscover(nearby.tag);
+  nearby.until = millis() + NEARBY_LISTEN_MILLIS;
+}
+
+static bool nearbyListening() { return nearby.sent && !timeReached(nearby.until); }
+
+static void nearbySortWhenDone() {   // strongest first, once no more answers come
+  if (nearby.sorted || nearbyListening()) return;
+  for (int i = 1; i < nearby.n; i++) {
+    NearbyNode t = nearby.nodes[i];
+    int j = i;
+    while (j > 0 && nearby.nodes[j - 1].snr_in4 < t.snr_in4) { nearby.nodes[j] = nearby.nodes[j - 1]; j--; }
+    nearby.nodes[j] = t;
+  }
+  nearby.sorted = true;
+}
+
+void UITask::onTraceRecv(mesh::Packet *pkt, uint32_t tag, uint32_t auth_code, uint8_t flags,
+                         const uint8_t *path_snrs, const uint8_t *path_hashes, uint8_t path_len) {
+  int hops = path_len >> (flags & 3);
+  _next_refresh = 0;   // a one-hop answer is also a signal reading (MyMesh)
+  if (trace_run.waiting && tag == trace_run.tag) {
+    trace_run.waiting = false;
+    trace_run.done = trace_run.ok = true;
+    trace_run.rtt = millis() - trace_run.sent_at;
+    trace_run.n = hops < MAX_PATH_SIZE ? hops : MAX_PATH_SIZE;
+    memcpy(trace_run.snrs, path_snrs, trace_run.n);
+    trace_run.final_snr = pkt->_snr;
+    haptic(UI_HAPTIC_ACK_MS);
+    _next_refresh = 0;
+  }
+  if (range_test.running && range_test.waiting && tag == range_test.tag) {
+    rangeRecord(this, true, hops > 0 ? (int8_t)path_snrs[0] : 0, pkt->_snr);
+  }
+}
+
+void UITask::onControlDataRecv(const mesh::Packet* pkt) {
+  if (pkt->payload_len < 14 || (pkt->payload[0] & 0xF0) != CTL_TYPE_NODE_DISCOVER_RESP) return;
+  uint32_t tag;
+  memcpy(&tag, &pkt->payload[2], 4);
+  if (!nearbyListening() || tag != nearby.tag) return;
+  const uint8_t* prefix = &pkt->payload[6];
+  if (the_mesh.isPrefixBlocked(prefix, 8)) return;   // a blocked node is not listed
+  for (int i = 0; i < nearby.n; i++) if (memcmp(nearby.nodes[i].prefix, prefix, 8) == 0) return;   // twice
+  NearbyNode node;
+  memcpy(node.prefix, prefix, 8);
+  node.snr_in4 = pkt->_snr;
+  node.snr_out4 = (int8_t)pkt->payload[1];
+  ContactInfo* c = the_mesh.lookupContactByPubKey(prefix, 8);
+  if (c) StrHelper::strncpy(node.name, c->name, sizeof(node.name));
+  else snprintf(node.name, sizeof(node.name), "%02X%02X", prefix[0], prefix[1]);   // short: the SNR must fit
+  int at = nearby.n;
+  if (at == NEARBY_MAX) {   // full: the weakest goes, unless this one is weaker still
+    at = 0;
+    for (int i = 1; i < NEARBY_MAX; i++) if (nearby.nodes[i].snr_in4 < nearby.nodes[at].snr_in4) at = i;
+    if (nearby.nodes[at].snr_in4 >= node.snr_in4) return;
+  } else {
+    nearby.n++;
+  }
+  nearby.nodes[at] = node;
+  _next_refresh = 0;
+}
+
+// ---- trace result: each hop and how well it heard the one before, then this device
+
+class TraceScreen : public ListScreen {
+  char _lines[MAX_PATH_SIZE + 2][40];
+  char _right[MAX_PATH_SIZE + 2][8];   // SNR of a hop, on the right so a long name cannot hide it
+  int _n = 0;
+  void build() {
+    _n = 0;
+    memset(_right, 0, sizeof(_right));
+    if (trace_run.waiting) {
+      snprintf(_lines[_n++], 40, T(S_TRACE_WAIT_FMT), (millis() - trace_run.sent_at) / 1000);
+      snprintf(_lines[_n++], 40, T(S_HOPS_FMT), trace_run.target.n);
+      return;
+    }
+    if (!trace_run.ok) {
+      snprintf(_lines[_n++], 40, "%s", trace_run.done ? T(S_TRACE_NONE) : failText(S_SEND_FAIL));
+      return;
+    }
+    char name[32];
+    for (int i = 0; i < trace_run.n && i < trace_run.target.n && _n < MAX_PATH_SIZE; i++) {
+      hopName(trace_run.target.hashes[i], name, sizeof(name));
+      snprintf(_right[_n], 8, "%+.1f", trace_run.snrs[i] / 4.0f);
+      snprintf(_lines[_n++], 40, "%s", name);
+    }
+    snprintf(_right[_n], 8, "%+.1f", trace_run.final_snr / 4.0f);
+    snprintf(_lines[_n++], 40, "%s", T(S_ME));
+    unsigned long tenths = (trace_run.rtt + 50) / 100;
+    snprintf(_lines[_n++], 40, T(S_MS_FMT), tenths / 10, tenths % 10);
+  }
+protected:
+  bool isContent() override { return true; }
+  void title(char* buf, size_t n) override { snprintf(buf, n, "%s", trace_run.target.name); }
+  int count() override { return _n; }
+  void label(int i, char* buf, size_t n) override { snprintf(buf, n, "%s", _lines[i]); }
+  void rightText(int i, char* buf, size_t n) override { snprintf(buf, n, "%s", _right[i]); }
+  bool rightFirst() override { return true; }
+  bool onEnter(int i) override {   // again
+    if (trace_run.waiting) return true;
+    if (!startTrace(trace_run.target)) _task->showAlert(failText(S_SEND_FAIL), 1500);
+    reset();
+    return true;
+  }
+public:
+  TraceScreen(UITask* task) : ListScreen(task) { }
+  int render(DisplayDriver& d) override {
+    build();
+    int next = ListScreen::render(d);
+    return trace_run.waiting && next > 1000 ? 1000 : next;
+  }
+};
+
+static TraceScreen* trace_screen;
+
+// the deadline also passes with the trace screen closed: a late answer then buzzes no more
+static void tracePoll(UITask* task) {
+  if (trace_run.waiting && timeReached(trace_run.deadline)) {
+    trace_run.waiting = false;
+    trace_run.done = true;
+    task->refresh();
+  }
+}
+
+static void openTrace(UITask* task, const TraceTarget& t) {
+  if (!startTrace(t)) {
+    task->showAlert(failText(S_SEND_FAIL), 1500);
+    return;
+  }
+  trace_screen->reset();
+  task->push(trace_screen);
+}
+
+static void traceContact(UITask* task, const ContactInfo& c) {
+  TraceTarget t;
+  if (!traceTargetFor(c, t)) { task->showAlert(T(S_TRACE_NO_PATH), 1500); return; }
+  openTrace(task, t);
+}
+
+// ---- range test
+
+class RangeScreen;
+static RangeScreen* range_screen;
+static void openTargetPick(UITask* task);
+
+class RangeScreen : public ListScreen {
+  enum { R_TARGET, R_RUN, R_EVERY, R_STATS, R_FIRST_RESULT };
+protected:
+  bool isContent() override { return true; }
+  void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_RANGE)); }
+  int count() override { return R_FIRST_RESULT + range_test.count; }
+  void label(int i, char* buf, size_t n) override {
+    switch (i) {
+      case R_TARGET:
+        snprintf(buf, n, "%s", range_test.has_target ? range_test.target.name : T(S_PICK_TARGET));
+        break;
+      case R_RUN: snprintf(buf, n, "%s", T(range_test.running ? S_STOP : S_START)); break;
+      case R_EVERY: snprintf(buf, n, T(S_EVERY_FMT), RANGE_INTERVALS[range_test.interval_idx % 4]); break;
+      case R_STATS: snprintf(buf, n, T(S_OK_OF_FMT), range_test.ok, range_test.sent); break;
+      default: {
+        const RangeResult& r = range_test.res[(range_test.head - (i - R_FIRST_RESULT) + RANGE_RESULTS) % RANGE_RESULTS];
+        char when[8] = "";
+        if (r.ts >= VALID_EPOCH) {
+          uint32_t local = ui::localTime(r.ts, _task->prefs()->tz_offset, _task->prefs()->ui_dst);
+          snprintf(when, sizeof(when), "%02lu:%02lu", (unsigned long)((local / 3600) % 24), (unsigned long)((local / 60) % 60));
+        }
+        if (r.ok) snprintf(buf, n, "%s %+d/%+d", when, (r.out4 + (r.out4 >= 0 ? 2 : -2)) / 4, (r.back4 + (r.back4 >= 0 ? 2 : -2)) / 4);
+        else snprintf(buf, n, "%s --", when);
+      }
+    }
+  }
+  bool onEnter(int i) override {
+    switch (i) {
+      case R_TARGET: openTargetPick(_task); break;
+      case R_RUN:
+        if (range_test.running) { range_test.running = false; range_test.waiting = false; }
+        else if (!range_test.has_target) openTargetPick(_task);
+        else if (!the_mesh.isTxAllowed()) _task->showAlert(T(S_TX_IS_OFF), 1500);
+        else rangeStart();
+        _task->haptic(UI_HAPTIC_ACK_MS);
+        break;
+      case R_EVERY: range_test.interval_idx = (range_test.interval_idx + 1) % 4; break;
+      default: break;
+    }
+    return true;
+  }
+public:
+  RangeScreen(UITask* task) : ListScreen(task) { }
+  int render(DisplayDriver& d) override {
+    int next = ListScreen::render(d);
+    return range_test.running && next > 1000 ? 1000 : next;
+  }
+};
+
+static void setRangeTarget(UITask* task, const TraceTarget& t) {
+  range_test.running = range_test.waiting = false;
+  range_test.target = t;
+  range_test.has_target = true;
+  range_test.head = range_test.count = 0;
+  range_test.sent = range_test.ok = 0;
+  if (task->current() != range_screen) { range_screen->reset(); task->push(range_screen); }
+}
+
+// what a trace or range test can go to: repeaters, then chat contacts reached through repeaters,
+// most recently heard first
+#define PICK_MAX 24
+
+class TargetPickScreen : public ListScreen {
+  struct Item { uint8_t prefix[6]; uint32_t lastmod; bool rpt; };
+  Item* _items = NULL;
+  int _n = 0;
+protected:
+  bool isContent() override { return true; }
+  void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_PICK_TARGET)); }
+  int count() override { return _n; }
+  const char* emptyText() override { return T(S_NO_TARGETS); }
+  bool hasIcons() override { return true; }
+  const uint8_t* icon(int i) override { return _items[i].rpt ? icon_tower : icon_person; }
+  void label(int i, char* buf, size_t n) override {
+    ContactInfo* c = the_mesh.lookupContactByPubKey(_items[i].prefix, 6);
+    snprintf(buf, n, "%s", c ? c->name : "?");
+  }
+  bool onEnter(int i) override {
+    ContactInfo* c = the_mesh.lookupContactByPubKey(_items[i].prefix, 6);
+    TraceTarget t;
+    if (!c || !traceTargetFor(*c, t)) return true;
+    _task->pop();
+    setRangeTarget(_task, t);
+    return true;
+  }
+public:
+  TargetPickScreen(UITask* task) : ListScreen(task) { }
+  void open() {
+    if (_items == NULL) _items = new Item[PICK_MAX];
+    _n = 0;
+    ContactInfo c;
+    TraceTarget t;
+    int total = the_mesh.getNumContacts() + MAX_ANON_CONTACTS;
+    for (int i = MAX_ANON_CONTACTS; i < total; i++) {
+      if (!the_mesh.getContactByIdx(i, c) || c.type == ADV_TYPE_NONE || !traceTargetFor(c, t)) continue;
+      Item it;
+      memcpy(it.prefix, c.id.pub_key, sizeof(it.prefix));
+      it.lastmod = c.lastmod;
+      it.rpt = c.type == ADV_TYPE_REPEATER;
+      // keep the PICK_MAX best: repeaters first, then the most recently heard
+      int at = _n < PICK_MAX ? _n++ : PICK_MAX;
+      while (at > 0 && (it.rpt > _items[at - 1].rpt || (it.rpt == _items[at - 1].rpt && it.lastmod > _items[at - 1].lastmod))) {
+        if (at < PICK_MAX) _items[at] = _items[at - 1];
+        at--;
+      }
+      if (at < PICK_MAX) _items[at] = it;
+    }
+    reset();
+  }
+};
+
+static TargetPickScreen* target_pick;
+
+static void openTargetPick(UITask* task) {
+  target_pick->open();
+  task->push(target_pick);
+}
+
+// ---- nearby repeaters
+
+class NodeScreen;
+static NodeScreen* node_screen;
+
+class NearbyScreen : public ListScreen {
+protected:
+  bool isContent() override { return true; }
+  void title(char* buf, size_t n) override {
+    if (nearby.n > 0) snprintf(buf, n, "%s %d", T(S_NEARBY), nearby.n);
+    else snprintf(buf, n, "%s", T(S_NEARBY));
+  }
+  int count() override { return nearby.n; }
+  const char* emptyText() override {
+    if (!nearby.sent) return T(S_TX_IS_OFF);
+    return nearbyListening() ? T(S_SEARCHING) : T(S_NO_ANSWER);
+  }
+  bool hasIcons() override { return true; }
+  const uint8_t* icon(int i) override { return icon_tower; }
+  void label(int i, char* buf, size_t n) override { snprintf(buf, n, "%s", nearby.nodes[i].name); }
+  void rightText(int i, char* buf, size_t n) override {
+    int v = nearby.nodes[i].snr_in4;
+    snprintf(buf, n, "%+d", (v + (v >= 0 ? 2 : -2)) / 4);
+  }
+  bool rightFirst() override { return true; }
+  bool onEnter(int i) override;
+  bool onContext(int i) override {   // hold: search again
+    if (nearbyListening()) return true;
+    nearbySearch();
+    reset();
+    return true;
+  }
+public:
+  NearbyScreen(UITask* task) : ListScreen(task) { }
+  void open() {
+    if (!nearbyListening()) nearbySearch();
+    reset();
+  }
+  int render(DisplayDriver& d) override {
+    if (!nearby.sorted && !nearbyListening() && _sel < nearby.n) {   // keep the cursor on its repeater
+      uint8_t prefix[8];
+      memcpy(prefix, nearby.nodes[_sel].prefix, sizeof(prefix));
+      nearbySortWhenDone();
+      for (int i = 0; i < nearby.n; i++) if (memcmp(nearby.nodes[i].prefix, prefix, sizeof(prefix)) == 0) select(i);
+    }
+    nearbySortWhenDone();
+    int next = ListScreen::render(d);
+    return nearbyListening() && next > 500 ? 500 : next;
+  }
+};
+
+static NearbyScreen* nearby_screen;
+
+// one nearby repeater: both directions of the link, then trace or range test
+class NodeScreen : public ListScreen {
+  NearbyNode _node;
+  char _lines[3][40];
+protected:
+  bool isContent() override { return true; }
+  void title(char* buf, size_t n) override { snprintf(buf, n, "%s", _node.name); }
+  int count() override { return 5; }
+  void label(int i, char* buf, size_t n) override {
+    if (i < 3) snprintf(buf, n, "%s", _lines[i]);
+    else snprintf(buf, n, "%s", T(i == 3 ? S_TRACE : S_RANGE));
+  }
+  bool hasIcons() override { return true; }
+  const uint8_t* icon(int i) override { return i == 0 ? icon_up : i == 1 ? icon_down : NULL; }
+  bool onEnter(int i) override {
+    if (i < 3) return true;
+    TraceTarget t;
+    traceTargetForNode(_node.prefix, _node.name, t);
+    if (i == 3) openTrace(_task, t);
+    else setRangeTarget(_task, t);
+    return true;
+  }
+public:
+  NodeScreen(UITask* task) : ListScreen(task) { }
+  void open(const NearbyNode& node) {
+    _node = node;
+    // arrows: up = how it hears us, down = how we hear it
+    snprintf(_lines[0], 40, "%+.1f", node.snr_out4 / 4.0f);
+    snprintf(_lines[1], 40, "%+.1f", node.snr_in4 / 4.0f);
+    char hex[20];
+    snprintf(hex, sizeof(hex), "%02X%02X%02X", node.prefix[0], node.prefix[1], node.prefix[2]);
+    snprintf(_lines[2], 40, T(S_ID_FMT), hex);
+    reset();
+  }
+};
+
+bool NearbyScreen::onEnter(int i) {
+  node_screen->open(nearby.nodes[i]);
+  _task->push(node_screen);
+  return true;
+}
+
+// ---- airtime and radio counters, live
+
+class AirtimeScreen : public ListScreen {
+  char _lines[11][40];
+  int _n = 0;
+  void build() {
+    _n = 0;
+    uint32_t win = _task->airtimeWindowSecs();
+    uint32_t tx = _task->txAirtimeLastHour();
+    uint32_t permille = win > 0 ? (uint32_t)((uint64_t)tx / win) : 0;   // ms per s = 1/1000
+    snprintf(_lines[_n++], 40, T(S_AIR_HOUR_FMT), (int)(permille / 10), (int)(permille % 10));
+    char total[12];
+    formatAge(total, sizeof(total), the_mesh.getTotalAirTime() / 1000);
+    snprintf(_lines[_n++], 40, T(S_AIR_TOTAL_FMT), total);
+    snprintf(_lines[_n++], 40, T(S_TXN_FMT), (unsigned long)radio_driver.getPacketsSent());
+    snprintf(_lines[_n++], 40, T(S_RX_FMT), (unsigned long)radio_driver.getPacketsRecv());
+    snprintf(_lines[_n++], 40, T(S_ERR_FMT), (unsigned long)radio_driver.getPacketsRecvErrors());
+    snprintf(_lines[_n++], 40, T(S_NOISE_FMT), radio_driver.getNoiseFloor());
+    // shown only when it happened: transmits whose PA settings had to be put back, radio errors
+    if (radio_driver.getTxRepairs() > 0) snprintf(_lines[_n++], 40, T(S_TX_FIX_FMT), (unsigned long)radio_driver.getTxRepairs());
+    if (radio_driver.getLastDeviceErrors()) snprintf(_lines[_n++], 40, T(S_RADIO_ERR_FMT), (unsigned)radio_driver.getLastDeviceErrors());
+    if (rx_any) {
+      snprintf(_lines[_n++], 40, T(S_SNR_FMT), rx_snr);
+      snprintf(_lines[_n++], 40, T(S_RSSI_FMT), (int)radio_driver.getLastRSSI());
+    }
+  }
+protected:
+  bool isContent() override { return true; }
+  void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_AIRTIME)); }
+  int count() override { return _n; }
+  void label(int i, char* buf, size_t n) override { snprintf(buf, n, "%s", _lines[i]); }
+public:
+  AirtimeScreen(UITask* task) : ListScreen(task) { }
+  int render(DisplayDriver& d) override { build(); return ListScreen::render(d); }
+  void open() { build(); reset(); }
+};
+
+static AirtimeScreen* airtime_screen;
+
+class NetworkMenuScreen : public ListScreen {
+protected:
+  void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_NETWORK)); }
+  int count() override { return 3; }
+  void label(int i, char* buf, size_t n) override {
+    static const StrId L[] = { S_NEARBY, S_AIRTIME, S_RANGE };
+    snprintf(buf, n, "%s", T(L[i]));
+  }
+  bool onEnter(int i) override {
+    if (i == 0) { nearby_screen->open(); _task->push(nearby_screen); }
+    else if (i == 1) { airtime_screen->open(); _task->push(airtime_screen); }
+    else { range_screen->reset(); _task->push(range_screen); }
+    return true;
+  }
+public:
+  NetworkMenuScreen(UITask* task) : ListScreen(task) { }
+};
+
+
+void UITask::sampleAirtime() {
+  _air_head = (_air_head + 1) % 61;
+  if (_air_count < 61) _air_count++;
+  _air_total[_air_head] = the_mesh.getTotalAirTime();
+  _air_at[_air_head] = millis();
+}
+
+uint32_t UITask::txAirtimeLastHour() {
+  if (_air_count == 0) return the_mesh.getTotalAirTime();
+  int oldest = (_air_head - (_air_count - 1) + 61) % 61;
+  return the_mesh.getTotalAirTime() - _air_total[oldest];
+}
+
+uint32_t UITask::airtimeWindowSecs() {
+  if (_air_count == 0) return millis() / 1000;
+  int oldest = (_air_head - (_air_count - 1) + 61) % 61;
+  return (millis() - _air_at[oldest]) / 1000;
+}
+
