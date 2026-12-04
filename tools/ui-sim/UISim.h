@@ -82,6 +82,7 @@ public:
   bool isTxAllowed() const { return tx_allowed; }
   void setTxAllowed(bool on) { tx_allowed = on; }
   bool isClockApprox() const { return clock_approx; }
+  void allowClockResync() { clock_approx = true; }
   bool getChannel(int idx, ChannelDetails& dest);
   int findChannelIdx(const mesh::GroupChannel& ch) {
     for (int i = 0; i < MAX_GROUP_CHANNELS; i++) if (memcmp(channels[i].channel.secret, ch.secret, sizeof(ch.secret)) == 0) return i;

@@ -42,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -381,12 +382,17 @@ internal fun IconActionRow(actions: List<IconAction>, modifier: Modifier = Modif
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(a.icon, null, modifier = Modifier.size(24.dp), tint = if (a.enabled) tint else tint.copy(alpha = 0.38f))
+                // a long label ("Синхронизация") shrinks to fit its fifth of the row instead of being cut
+                val base = MaterialTheme.typography.labelMedium
+                var scale by remember(a.label) { mutableStateOf(1f) }
                 Text(
                     a.label,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = base.copy(fontSize = base.fontSize * scale),
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
+                    onTextLayout = { r -> if (r.didOverflowWidth && scale > 0.7f) scale -= 0.05f },
                     color = (if (a.danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
                         .let { if (a.enabled) it else it.copy(alpha = 0.38f) },
                 )

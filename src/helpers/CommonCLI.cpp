@@ -5,6 +5,7 @@
 #include "TxtDataHelpers.h"
 #include <RTClib.h>
 #include "I2CHealth.h"
+#include "LocalTime.h"
 #if defined(NRF52_PLATFORM)
 #include "nrf52/BootloaderInfo.h"
 #endif
@@ -29,6 +30,22 @@ static bool isValidName(const char *n) {
     n++;
   }
   return true;
+}
+
+// "12:30 - 4/12/2026 UTC", or the local time with its offset when tz.offset / tz.dst are set: "14:30 - 4/12/2026 UTC+2"
+void CommonCLI::formatClock(char* reply) {
+  uint32_t utc = getRTCClock()->getCurrentTime();
+  bool dst = _prefs->tz_dst && ui::euSummerTime(utc);
+  uint32_t local = ui::localTime(utc, _prefs->tz_offset, _prefs->tz_dst);
+  DateTime dt = DateTime(local);
+  int n = sprintf(reply, "%02d:%02d - %d/%d/%d UTC", dt.hour(), dt.minute(), dt.day(), dt.month(), dt.year());
+  float off = _prefs->tz_offset + (dst ? 1 : 0);
+  if (off != 0) {
+    int mins = (int)lroundf(off * 60);
+    int a = mins < 0 ? -mins : mins;
+    if (a % 60) sprintf(&reply[n], "%c%d:%02d", mins < 0 ? '-' : '+', a / 60, a % 60);
+    else sprintf(&reply[n], "%+d", mins / 60);
+  }
 }
 
 void CommonCLI::loadPrefs(FILESYSTEM* fs) {
@@ -234,9 +251,8 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       if (sender_timestamp > curr) {
         getRTCClock()->setCurrentTime(sender_timestamp + 1);
         CommonGpsPrefs::onClockSetManually(*_sensors);
-        uint32_t now = getRTCClock()->getCurrentTime();
-        DateTime dt = DateTime(now);
-        sprintf(reply, "OK - clock set: %02d:%02d - %d/%d/%d UTC", dt.hour(), dt.minute(), dt.day(), dt.month(), dt.year());
+        strcpy(reply, "OK - clock set: ");
+        formatClock(&reply[16]);
       } else {
         strcpy(reply, "ERR: clock cannot go backwards");
       }
@@ -245,18 +261,15 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
         strcpy(reply, "Error");
       }
     } else if (memcmp(command, "clock", 5) == 0) {
-      uint32_t now = getRTCClock()->getCurrentTime();
-      DateTime dt = DateTime(now);
-      sprintf(reply, "%02d:%02d - %d/%d/%d UTC", dt.hour(), dt.minute(), dt.day(), dt.month(), dt.year());
+      formatClock(reply);
     } else if (memcmp(command, "time ", 5) == 0) {  // set time (to epoch seconds)
       uint32_t secs = _atoi(&command[5]);
       uint32_t curr = getRTCClock()->getCurrentTime();
       if (secs > curr) {
         getRTCClock()->setCurrentTime(secs);
         CommonGpsPrefs::onClockSetManually(*_sensors);
-        uint32_t now = getRTCClock()->getCurrentTime();
-        DateTime dt = DateTime(now);
-        sprintf(reply, "OK - clock set: %02d:%02d - %d/%d/%d UTC", dt.hour(), dt.minute(), dt.day(), dt.month(), dt.year());
+        strcpy(reply, "OK - clock set: ");
+        formatClock(&reply[16]);
       } else {
         strcpy(reply, "(ERR: clock cannot go backwards)");
       }
@@ -667,6 +680,22 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     savePrefs();
     strcpy(reply, "OK");
 #endif
+  } else if (memcmp(config, "tz.offset ", 10) == 0) {   // the companion's register: hours, -12..+14
+    float tz = atof(&config[10]);
+    if (tz < -12 || tz > 14) {
+      strcpy(reply, "Error, must be from -12 to +14");
+    } else {
+      _prefs->tz_offset = tz;
+      savePrefs();
+      strcpy(reply, "OK");
+    }
+  } else if (memcmp(config, "tz.dst ", 7) == 0) {   // EU summer time: on (or eu) / off
+    const char* v = &config[7];
+    if (strcmp(v, "eu") == 0 || strcmp(v, "on") == 0 || strcmp(v, "1") == 0) _prefs->tz_dst = 1;
+    else if (strcmp(v, "off") == 0 || strcmp(v, "0") == 0) _prefs->tz_dst = 0;
+    else { strcpy(reply, "Error, use on or off"); return; }
+    savePrefs();
+    strcpy(reply, "OK");
   } else if (memcmp(config, "adc.multiplier ", 15) == 0) {
     _prefs->adc_multiplier = atof(&config[15]);
     if (_board->setAdcMultiplier(_prefs->adc_multiplier)) {
@@ -712,6 +741,11 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
   const char* config = &command[4];
   if (memcmp(config, "allow.read.only", 15) == 0) {
     sprintf(reply, "> %s", _prefs->allow_read_only ? "on" : "off");
+  } else if (memcmp(config, "tz.offset", 9) == 0) {   // same format as the companion
+    float q = _prefs->tz_offset * 4;
+    sprintf(reply, (q == (int)q && ((int)q & 1)) ? "> %.2f" : "> %.1f", _prefs->tz_offset);
+  } else if (memcmp(config, "tz.dst", 6) == 0) {
+    sprintf(reply, "> %s", _prefs->tz_dst ? "on" : "off");
   } else if (memcmp(config, "flood.advert.interval", 21) == 0) {
     sprintf(reply, "> %d", ((uint32_t) _prefs->flood_advert_interval));
   } else if (memcmp(config, "advert.interval", 15) == 0) {

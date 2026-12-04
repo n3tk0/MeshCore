@@ -749,7 +749,7 @@
     <string name="cli_confirm_run">Изпълни</string>
     <!-- Quick actions & Neighbors -->
     <string name="qa_title">Бързи действия</string>
-    <string name="qa_clock_sync">Синхр. час</string>
+    <string name="qa_clock_sync">Синхронизация</string>
     <string name="qa_clock_sent">Заявката за синхронизация на часа е изпратена.</string>
     <string name="qa_clock_already_ahead">Часовникът на рипитъра вече е синхронизиран или е напред.</string>
     <string name="qa_advert">Изпрати Advert</string>
@@ -784,6 +784,8 @@
     <string name="rset_flood_advert_int">Flood advert (ч)</string>
     <string name="rset_lat">Географска ширина (lat)</string>
     <string name="rset_lon">Географска дължина (lon)</string>
+    <string name="rset_tz">Часова зона (часове от UTC)</string>
+    <string name="rset_tz_dst">Лятно време (ЕС)</string>
     <string name="rset_guest_pw">Парола за гости</string>
     <string name="rset_allow_ro">Гости само за четене</string>
     <string name="rset_multi_acks">Multi-ACKs</string>
@@ -1233,7 +1235,7 @@
     <string name="companion_backup_short">Backup</string>
     <string name="q_open_short">Обнови няколко</string>
     <string name="releases_refresh_desc">Опресни списъка</string>
-    <string name="qa_clock_short">Час</string>
+    <string name="qa_clock_short">Синхронизация</string>
     <string name="qa_advert_short">Advert</string>
     <string name="qa_ping_short">Ping ×5</string>
     <string name="qa_status_short">Статус</string>

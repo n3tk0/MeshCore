@@ -231,7 +231,7 @@ enum StrId {
   // antenna / transmit
   S_ANT_Q, S_TX_FMT, S_TX_IS_OFF, S_ANT_NEVER_Q,
   // settings
-  S_SETTINGS, S_GRP_DISPLAY, S_GRP_INPUT, S_GRP_MSGS, S_GRP_RADIO, S_GRP_SYSTEM, S_SET_OFF,
+  S_SETTINGS, S_GRP_DISPLAY, S_GRP_INPUT, S_GRP_MSGS, S_GRP_RADIO, S_GRP_TIME, S_GRP_SYSTEM, S_SET_OFF,
   S_SET_BRIGHT, S_SET_DOTS, S_SET_MENU_SZ, S_SET_TEXT_SZ, S_SET_VIBE, S_SET_ENC, S_SET_STEPS, S_SET_SKIP, S_SET_NOTIFY,
   S_SET_DELCONF, S_SET_CSORT, S_SET_WAKE, S_SET_LOCK, S_SET_TXPOW, S_SET_ANT, S_SET_PRESET, S_SET_BATT, S_SET_NAME, S_SET_LANG, S_SET_TZ, S_SET_DST,
   S_ABOUT, S_RESCUE, S_RESCUE_Q, S_SET_DFU_USB, S_SET_DFU_BLE, S_DFU_USB_Q, S_DFU_BLE_Q, S_DFU_USB_L, S_DFU_BLE_L, S_DFU_FAIL, S_EDIT_HINT, S_OFF_15S, S_OFF_30S, S_OFF_1M, S_OFF_5M, S_NIGHT_FMT,
@@ -255,7 +255,7 @@ enum StrId {
   S_SET_PS1, S_SET_PS2, S_HOURS_FMT,
   // 5-way input (Faketec)
   S_FIVE_WAY, S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_DIR_UP, S_DIR_DOWN, S_DIR_LEFT, S_DIR_RIGHT, S_DIR_BACK,
-  S_SET_HOME_SZ,
+  S_SET_HOME_SZ, S_SYNC, S_SET_CLOCK, S_TIME_SET,
   S_COUNT
 };
 
@@ -370,6 +370,7 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Хардуер", "Hardware" },
   { "Съобщения", "Messages" },
   { "Радио", "Radio" },
+  { "Време", "Time" },
   { "Система", "System" },
   { "Изгасване", "Screen off" },
   { "Яркост", "Brightness" },
@@ -550,6 +551,11 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Назад", "Back" },
   // standby cards text size
   { "Шрифт начален", "Home font" },
+  // quick menu: the clock from the phone again
+  { "Синхронизация", "Sync" },
+  // Settings > Time
+  { "Ръчно въвеждане", "Set by hand" },
+  { "Часът е сменен", "Time set" },
 };
 
 // built-in quick replies, used until the user edits one in Settings
@@ -3130,6 +3136,7 @@ enum SettingId : uint8_t {
   ST_QUIET, ST_BLOCKED, ST_SIG, ST_PS1, ST_PS2,
   ST_UD, ST_LR, ST_SWAP,   // 5-way: flip up/down, flip left/right, swap the axes
   ST_HOME_SZ,              // text size of the standby cards
+  ST_NOW, ST_CLOCK, ST_SYNC,   // Time: the time and date (live), set by hand, from the phone again
 };
 
 // the EU/UK radio presets of the MeshCore app (api.meshcore.nz/api/v1/config, 2026-10-12):
@@ -3169,6 +3176,7 @@ static StrId settingName(uint8_t id) {
     S_WORDS, S_HARDWARE, S_SET_REPEAT, S_TEST_INPUT, S_TEST_VIBE, S_TEST_SCREEN,
     S_SET_QUIET, S_BLOCKED, S_SET_SIG, S_SET_PS1, S_SET_PS2,
     S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_SET_HOME_SZ,
+    S_EMPTY, S_SET_CLOCK, S_SYNC,   // ST_NOW shows the time itself (SettingsGroupScreen::label)
   };
   return N[id];
 }
@@ -3440,6 +3448,101 @@ public:
 
 static ValueEditScreen* value_edit;
 
+// the clock from the phone again, even when it is behind ours (the companion takes only a later time otherwise):
+// marked unsure, and a connected phone is dropped for a moment so the app reconnects and sends its time at once;
+// without a phone the next connection does it
+static void doClockSync(UITask* task) {
+  the_mesh.allowClockResync();
+  if (task->hasConnection() && task->isBluetoothEnabled()) {
+    task->disableBluetooth();
+    task->enableBluetooth();
+  }
+  task->notify(UIEventType::ack);
+  task->showAlert(T(S_SYNC), 1000);
+}
+
+static int daysInMonth(int32_t y, uint32_t m) {
+  return ui::daysFromCivil(m == 12 ? y + 1 : y, m == 12 ? 1 : m + 1, 1) - ui::daysFromCivil(y, m, 1);
+}
+
+// Settings > Time > Set by hand: the local date and time, one field at a time (day, month, year, hour, minute).
+// Turning or up / down change the marked field, Enter or right go to the next one (Enter on the minutes sets
+// the clock), left goes back a field, Back leaves without a change. Like the phone's time it stays marked
+// unsure, so the next phone connection replaces it even when it is earlier.
+class DateTimeEditScreen : public UIScreen {
+  UITask* _task;
+  int _f = 0;
+  int _v[5];   // day, month, year, hour, minute
+public:
+  DateTimeEditScreen(UITask* task) : _task(task) { }
+  void open() {
+    NodePrefs* p = _task->prefs();
+    uint32_t now = rtc_clock.getCurrentTime();
+    if (now < VALID_EPOCH) now = VALID_EPOCH + 335 * 86400UL + 12 * 3600UL;   // no clock yet: 2025-12-02 12:00
+    uint32_t local = ui::localTime(now, p->tz_offset, p->ui_dst);
+    int32_t y; uint32_t m, d;
+    ui::civilFromDays((int32_t)(local / 86400UL), y, m, d);
+    _v[0] = d; _v[1] = m; _v[2] = y; _v[3] = (local / 3600) % 24; _v[4] = (local / 60) % 60;
+    _f = 0;
+  }
+  int render(DisplayDriver& d) override {
+    big(d);
+    d.setColor(UIColor::title_txt);
+    drawMarquee(d, 0, TEXT_DY, T(S_SET_CLOCK), d.width() / CW, 0, false);
+    drawTitleRule(d);
+    d.setColor(UIColor::primary_txt);
+    // "DD.MM.YYYY" on the first row, "HH:MM" on the second; each field drawn on its own, the marked one inverted
+    static const uint8_t COL[5] = { 0, 3, 6, 0, 3 }, LEN[5] = { 2, 2, 4, 2, 2 };
+    for (int row = 0; row < 2; row++) {
+      int chars = row == 0 ? 10 : 5;
+      int x0 = (d.width() - chars * CW) / 2, y = ROW_TOP + 4 + row * (LH + 6);
+      d.setCursor(x0 + 2 * CW, y + TEXT_DY); d.print(row == 0 ? "." : ":");
+      if (row == 0) { d.setCursor(x0 + 5 * CW, y + TEXT_DY); d.print("."); }
+      for (int f = row == 0 ? 0 : 3; f < (row == 0 ? 3 : 5); f++) {
+        char buf[6];
+        snprintf(buf, sizeof(buf), LEN[f] == 4 ? "%04d" : "%02d", _v[f]);
+        int x = x0 + COL[f] * CW;
+        if (f == _f) {
+          d.fillRect(x - 1, y, LEN[f] * CW + 2, LH);
+          d.setColor(COLOR_BLACK);
+        }
+        d.setCursor(x, y + TEXT_DY); d.print(buf);
+        d.setColor(UIColor::primary_txt);
+      }
+    }
+    return 1000;
+  }
+  bool handleInput(char c) override {
+    static const int LO[5] = { 1, 1, 2025, 0, 0 }, HI[5] = { 31, 12, 2099, 23, 59 };
+    int step = (c == KEY_NEXT || c == KEY_UP) ? 1 : (c == KEY_PREV || c == KEY_DOWN) ? -1 : 0;
+    if (step) {
+      int hi = _f == 0 ? daysInMonth(_v[2], _v[1]) : HI[_f];
+      int v = _v[_f] + step;
+      _v[_f] = v > hi ? LO[_f] : v < LO[_f] ? hi : v;   // wraps around
+      int dim = daysInMonth(_v[2], _v[1]);
+      if (_v[0] > dim) _v[0] = dim;   // 31 -> 30 when the month or the year changes
+      return true;
+    }
+    if (c == KEY_LEFT) { if (_f > 0) _f--; return true; }
+    if (c == KEY_RIGHT || (c == KEY_ENTER && _f < 4)) { if (_f < 4) _f++; return true; }
+    if (c == KEY_ENTER) {
+      NodePrefs* p = _task->prefs();
+      int32_t local = ui::daysFromCivil(_v[2], _v[1], _v[0]) * 86400L + _v[3] * 3600L + _v[4] * 60L;
+      int32_t utc = local - (int32_t)lroundf(p->tz_offset * 3600.0f);
+      if (p->ui_dst && ui::euSummerTime((uint32_t)(utc - 3600))) utc -= 3600;
+      rtc_clock.setCurrentTime((uint32_t)utc);
+      the_mesh.allowClockResync();   // the phone's time still wins on its next connection
+      _task->pop();
+      _task->notify(UIEventType::ack);
+      _task->showAlert(T(S_TIME_SET), 1000);
+      return true;
+    }
+    return false;   // Back: no change (the stack pops)
+  }
+};
+
+static DateTimeEditScreen* datetime_edit;
+
 // read-only device facts
 class AboutScreen : public ListScreen {
   char _lines[9][40];
@@ -3608,6 +3711,17 @@ protected:
   // names only (a value does not fit beside them at this font size); press opens the value
   void label(int i, char* buf, size_t n) override {
     uint8_t id = item(i);
+    if (id == ST_NOW) {   // the time and date themselves, local
+      uint32_t now = rtc_clock.getCurrentTime();
+      if (now < VALID_EPOCH) { snprintf(buf, n, "--:--"); return; }
+      NodePrefs* p = _task->prefs();
+      uint32_t local = ui::localTime(now, p->tz_offset, p->ui_dst);
+      int32_t y; uint32_t m, d;
+      ui::civilFromDays((int32_t)(local / 86400UL), y, m, d);
+      snprintf(buf, n, "%02lu:%02lu %02lu.%02lu.%02ld", (unsigned long)((local / 3600) % 24), (unsigned long)((local / 60) % 60),
+               (unsigned long)d, (unsigned long)m, (long)(y % 100));
+      return;
+    }
     snprintf(buf, n, "%s", id == ST_TX ? "TX" : T(settingName(id)));
   }
   bool onEnter(int i) override {
@@ -3616,6 +3730,11 @@ protected:
     if (n >= 2) {
       value_edit->open(id);
       _task->push(value_edit);
+    } else if (id == ST_NOW || id == ST_CLOCK) {
+      datetime_edit->open();
+      _task->push(datetime_edit);
+    } else if (id == ST_SYNC) {
+      doClockSync(_task);
     } else if (id == ST_QUICK) {
       quick_edit->reset();
       _task->push(quick_edit);
@@ -3688,7 +3807,8 @@ static const uint8_t GROUP_MSGS[]    = { ST_NOTIFY, ST_WAKE, ST_QUIET, ST_DELCON
 #endif
 };
 static const uint8_t GROUP_RADIO[]   = { ST_TX, ST_TXPOW, ST_ANT, ST_SIG, ST_PRESET, ST_REPEAT };
-static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG, ST_TZ, ST_DST,
+static const uint8_t GROUP_TIME[]    = { ST_NOW, ST_CLOCK, ST_SYNC, ST_TZ, ST_DST };
+static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG,
 #if defined(FAKETEC_V5) || defined(UI_SIM)
   ST_BATT,   // calibration of the Faketec's battery divider
 #endif
@@ -3701,7 +3821,7 @@ static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG, ST_TZ, ST_DST,
 class SettingsScreen : public ListScreen {
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_SETTINGS)); }
-  int count() override { return 5; }
+  int count() override { return 6; }
   void label(int i, char* buf, size_t n) override { snprintf(buf, n, "%s", T((StrId)(S_GRP_DISPLAY + i))); }
   bool onEnter(int i) override {
     switch (i) {
@@ -3709,6 +3829,7 @@ protected:
       case 1: settings_group->open(S_GRP_INPUT, GROUP_INPUT, sizeof(GROUP_INPUT)); break;
       case 2: settings_group->open(S_GRP_MSGS, GROUP_MSGS, sizeof(GROUP_MSGS)); break;
       case 3: settings_group->open(S_GRP_RADIO, GROUP_RADIO, sizeof(GROUP_RADIO)); break;
+      case 4: settings_group->open(S_GRP_TIME, GROUP_TIME, sizeof(GROUP_TIME)); break;
       default: settings_group->open(S_GRP_SYSTEM, GROUP_SYSTEM, sizeof(GROUP_SYSTEM)); break;
     }
     _task->push(settings_group);
@@ -3747,7 +3868,7 @@ public:
 static void doHibernate(UITask* task) { task->hibernate(false); }
 
 class QuickMenuScreen : public ListScreen {
-  enum { ADVERT, ADVERT_ALL, TRANSMIT, BLUETOOTH,
+  enum { ADVERT, ADVERT_ALL, TRANSMIT, BLUETOOTH, SYNC,
 #if ENV_INCLUDE_GPS == 1
     GPS,
 #endif
@@ -3771,6 +3892,7 @@ protected:
           snprintf(buf, n, "BT: %s", _task->isBluetoothEnabled() ? T(S_ON) : T(S_OFF));
         }
         break;
+      case SYNC: snprintf(buf, n, "%s", T(S_SYNC)); break;
 #if ENV_INCLUDE_GPS == 1
       case GPS: snprintf(buf, n, "GPS: %s", _task->getGPSState() ? T(S_ON) : T(S_OFF)); break;
 #endif
@@ -3803,6 +3925,9 @@ protected:
         if (_task->isBluetoothEnabled()) _task->disableBluetooth();
         else _task->enableBluetooth();
         _task->notify(UIEventType::ack);
+        break;
+      case SYNC:
+        doClockSync(_task);
         break;
 #if ENV_INCLUDE_GPS == 1
       case GPS:
@@ -5029,6 +5154,7 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
 #endif
   settings_group = new SettingsGroupScreen(this);
   value_edit = new ValueEditScreen(this);
+  datetime_edit = new DateTimeEditScreen(this);
   about_screen = new AboutScreen(this);
   confirm_screen = new ConfirmScreen(this);
   antenna_screen = new AntennaScreen(this);

@@ -77,6 +77,8 @@ public:
   uint8_t loop_detect = 0;
   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
   uint8_t extra_sf[4];
+  float tz_offset = 0;          // local time zone, hours (-12..+14, half hours allowed): the companion's tz.offset register
+  uint8_t tz_dst = 0;           // 1 = EU summer time on top of tz_offset
 
 private:
   class RadioPrefs : public CommonRadioPrefs {
@@ -258,6 +260,8 @@ protected:
     def("repeat", repeat);
     def("room", room);
     def("power", power);
+    def("tz", tz_offset);
+    def("tz_dst", tz_dst);
     def("custom", custom);
   }
 
@@ -346,6 +350,7 @@ class CommonCLI {
   mesh::RTCClock* getRTCClock() { return _rtc; }
   void savePrefs();
   void loadPrefsInt(FILESYSTEM* _fs, const char* filename);
+  void formatClock(char* reply);   // the time for clock / clock sync / time replies, local when tz.offset is set
 
   void handleRegionCmd(char* command, char* reply);
   void handleGetCmd(uint32_t sender_timestamp, char* command, char* reply);
