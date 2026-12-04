@@ -67,9 +67,15 @@ void SH1106Display::setDim(uint8_t level)
 
 void SH1106Display::applyDrive()
 {
-  uint8_t cmd[] = { SH110X_SETPRECHARGE, (uint8_t)(_dim >= 2 ? 0x11 : 0x1F),
-                    SH110X_SETVCOMDETECT, (uint8_t)(_dim >= 1 ? 0x00 : 0x40) };
-  display.oled_commandList(cmd, sizeof(cmd));
+  // The Wio Tracker L1 panel only takes new pre-charge/VCOM values at display-on (seen on hardware: after
+  // the darkest level the panel stayed dark until it was switched off and on). So when it is on, wrap
+  // the change in OFF/ON, as the Adafruit init sets them while off. Only happens when the night level changes.
+  uint8_t cmd[] = { SH110X_DISPLAYOFF,
+                    SH110X_SETPRECHARGE, (uint8_t)(_dim >= 2 ? 0x11 : 0x1F),
+                    SH110X_SETVCOMDETECT, (uint8_t)(_dim >= 1 ? 0x00 : 0x40),
+                    SH110X_DISPLAYON };
+  if (_isOn) display.oled_commandList(cmd, sizeof(cmd));
+  else display.oled_commandList(cmd + 1, sizeof(cmd) - 2);   // off: stays off, turnOn() applies them
 }
 
 void SH1106Display::turnOn()
