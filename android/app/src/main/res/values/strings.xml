@@ -351,6 +351,7 @@
     <string name="set_advert_interval">Advert интервал (мин)</string>
     <string name="set_flood_advert_interval">Flood advert интервал (ч)</string>
     <string name="set_guest_password">Гост парола</string>
+    <string name="set_ro_password">Парола само за четене</string>
     <string name="set_owner_info">Информация за собственика</string>
     <string name="set_flood_max">Flood макс. hop-ове</string>
     <string name="set_ota">LoRa OTA</string>
@@ -788,6 +789,7 @@
     <string name="rset_tz">Часова зона (часове от UTC)</string>
     <string name="rset_tz_dst">Лятно време (ЕС)</string>
     <string name="rset_guest_pw">Парола за гости</string>
+    <string name="rset_ro_pw">Парола само за четене</string>
     <string name="rset_allow_ro">Гости само за четене</string>
     <string name="rset_multi_acks">Multi-ACKs</string>
     <string name="rset_cad">CAD проверка на ефира</string>
@@ -870,6 +872,7 @@
     <string name="rset_err_advert">0 (изкл.) или между 60 и 240 мин.</string>
     <string name="rset_err_flood_advert">0 (изкл.) или между 3 и 168 часа.</string>
     <string name="rset_err_af">Стойност между 0.0 и 9.0.</string>
+    <string name="rset_err_pw_long">Най-много 15 байта (кирилицата е по 2 байта на буква).</string>
     <string name="rset_use_phone_gps">Вземи координати от телефона</string>
     <string name="rset_gps_filled">Координатите от телефона са попълнени.</string>
     <string name="rset_gps_unavailable">Няма налична GPS позиция на телефона. Включи местоположението.</string>

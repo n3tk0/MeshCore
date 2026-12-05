@@ -464,6 +464,8 @@ private val CORE_SETTING_SPECS = listOf(
     SettingFieldSpec("tz.offset", R.string.rset_tz, keyboard = KeyboardType.Decimal),
     SettingFieldSpec("tz.dst", R.string.rset_tz_dst, isBool = true),
     SettingFieldSpec("guest.password", R.string.rset_guest_pw),
+    // v1.19+ (`set ro.password`, blank turns read-only logins off); hidden on an older repeater, which does not answer it
+    SettingFieldSpec("ro.password", R.string.rset_ro_pw),
     SettingFieldSpec("allow.read.only", R.string.rset_allow_ro, isBool = true),
     SettingFieldSpec("multi.acks", R.string.rset_multi_acks, isBool = true),
     SettingFieldSpec("cad", R.string.rset_cad, isBool = true),
@@ -480,6 +482,7 @@ private fun validationMessage(err: SettingValidationError): String = when (err) 
     SettingValidationError.ADVERT_RANGE -> stringResource(R.string.rset_err_advert)
     SettingValidationError.FLOOD_ADVERT_RANGE -> stringResource(R.string.rset_err_flood_advert)
     SettingValidationError.AF_RANGE -> stringResource(R.string.rset_err_af)
+    SettingValidationError.PASSWORD_TOO_LONG -> stringResource(R.string.rset_err_pw_long)
 }
 
 @SuppressLint("MissingPermission")

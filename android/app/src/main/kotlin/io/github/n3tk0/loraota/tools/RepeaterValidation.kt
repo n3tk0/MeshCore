@@ -16,9 +16,12 @@ enum class SettingValidationError {
     ADVERT_RANGE,
     FLOOD_ADVERT_RANGE,
     AF_RANGE,
+    PASSWORD_TOO_LONG,
 }
 
 object RepeaterSettingsValidator {
+    const val MAX_PASSWORD_BYTES = 15
+
     private val FORBIDDEN_NAME_CHARS = setOf('[', ']', '\\', ':', ',', '?', '*')
 
     private val DECIMAL_KEYS = setOf("lat", "lon", "af")
@@ -41,6 +44,9 @@ object RepeaterSettingsValidator {
                 v.any { it in FORBIDDEN_NAME_CHARS } -> SettingValidationError.NAME_BAD_CHARS
                 else -> null
             }
+            // char[16] in the firmware: a longer one would be cut without a word
+            "guest.password", "ro.password" ->
+                if (v.toByteArray(Charsets.UTF_8).size > MAX_PASSWORD_BYTES) SettingValidationError.PASSWORD_TOO_LONG else null
             "tx" -> {
                 val n = v.toIntOrNull()
                 if (n == null || n !in -9..30) SettingValidationError.TX_RANGE else null

@@ -115,6 +115,10 @@ class ToolsLogicTest {
 
         assertTrue(CliHelper.isSecretWriteCommand("password foo bar"))
         assertTrue(CliHelper.isSecretWriteCommand("set guest.password 123"))
+        assertTrue(CliHelper.isSecretWriteCommand("set ro.password 123"))
+        assertTrue(CliHelper.isSecretReadCommand("get ro.password"))
+        assertTrue(CliHelper.isDangerous("set ro.password"))
+        assertFalse("roSecret" in CliHelper.redactSecrets("> set ro.password roSecret"))
         assertTrue(CliHelper.isSecretWriteCommand("set wifi.pwd abc"))
         assertTrue(CliHelper.isSecretWriteCommand("set mqtt.password hunter2"))
         assertTrue(CliHelper.isSecretWriteCommand("set mqtt.secret x"))

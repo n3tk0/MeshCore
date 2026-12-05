@@ -8,7 +8,7 @@ tmp=$(mktemp)
 cp "$WF" "$tmp"
 for kind in repeater companion room-server; do
   list=$(bash build.sh get-$kind-firmwares-to-build)
-  list=$(echo "$list" | LC_ALL=C sort -f)
+  list=$(echo "$list" | LC_ALL=C sort -f | uniq)
   if [ -z "$list" ]; then
     echo "no $kind boards from build.sh: is pio installed and platformio.ini fine?" >&2
     exit 1

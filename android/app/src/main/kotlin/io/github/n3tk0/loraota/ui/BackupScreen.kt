@@ -309,6 +309,7 @@ private fun itemLabel(i: BackupItem): String = when (i.group) {
         "advert.interval" -> stringResource(R.string.set_advert_interval)
         "flood.advert.interval" -> stringResource(R.string.set_flood_advert_interval)
         "guest.password" -> stringResource(R.string.set_guest_password)
+        "ro.password" -> stringResource(R.string.set_ro_password)
         RepeaterBackup.PASSWORD -> stringResource(R.string.set_admin_password)
         "owner.info" -> stringResource(R.string.set_owner_info)
         "flood.max" -> stringResource(R.string.set_flood_max)
@@ -335,7 +336,7 @@ private fun itemValue(i: BackupItem, v: String): String {
         i.id == "scope" -> if (v.isEmpty()) stringResource(R.string.none_value)
             else runCatching { String(ByteArray(minOf(31, v.length / 2)) { v.substring(it * 2, it * 2 + 2).toInt(16).toByte() }, Charsets.UTF_8).substringBefore('\u0000') }.getOrDefault(v)
         i.id == "pin" && v == "0" -> stringResource(R.string.none_value)
-        i.id == "guest.password" || i.id == RepeaterBackup.PASSWORD -> if (v.isEmpty()) stringResource(R.string.none_value) else "•".repeat(v.length.coerceAtMost(8))
+        i.id == "guest.password" || i.id == "ro.password" || i.id == RepeaterBackup.PASSWORD -> if (v.isEmpty()) stringResource(R.string.none_value) else "•".repeat(v.length.coerceAtMost(8))
         v.isEmpty() -> stringResource(R.string.none_value)
         else -> v
     }
