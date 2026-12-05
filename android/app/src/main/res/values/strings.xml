@@ -351,6 +351,7 @@
     <string name="set_advert_interval">Advert интервал (мин)</string>
     <string name="set_flood_advert_interval">Flood advert интервал (ч)</string>
     <string name="set_guest_password">Гост парола</string>
+    <string name="set_ro_password">Парола само за четене</string>
     <string name="set_owner_info">Информация за собственика</string>
     <string name="set_flood_max">Flood макс. hop-ове</string>
     <string name="set_ota">LoRa OTA</string>
@@ -788,6 +789,7 @@
     <string name="rset_tz">Часова зона (часове от UTC)</string>
     <string name="rset_tz_dst">Лятно време (ЕС)</string>
     <string name="rset_guest_pw">Парола за гости</string>
+    <string name="rset_ro_pw">Парола само за четене</string>
     <string name="rset_allow_ro">Гости само за четене</string>
     <string name="rset_multi_acks">Multi-ACKs</string>
     <string name="rset_cad">CAD проверка на ефира</string>

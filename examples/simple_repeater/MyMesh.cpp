@@ -560,7 +560,9 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
     return 4 + tlen; // reply_len
   }
 #ifdef WITH_TELEMETRY_HISTORY
-  if (payload[0] == REQ_TYPE_GET_TELEMETRY_HISTORY && payload_len >= 6) {
+  if (payload[0] == REQ_TYPE_GET_TELEMETRY_HISTORY && payload_len >= 6
+      && (sender->permissions & PERM_ACL_ROLE_MASK) >= PERM_ACL_READ_ONLY) {
+    // sensor history like the live sensor data: a guest gets only the base telemetry
     // values of one field for a stretch of the day or week ring (see TelemetryHistory.h)
     int n = history.formatReply(&payload[1], payload_len - 1, &reply_data[4], 140);
     return n > 0 ? 4 + n : 0;

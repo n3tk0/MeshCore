@@ -117,6 +117,7 @@ object CliHelper {
         if (c in DANGEROUS_EXACT) return true
         if (c.startsWith("password ") || c == "password") return true
         if (c.startsWith("set guest.password ") || c.startsWith("set wifi.clear")) return true
+        if (c.startsWith("set ro.password")) return true   // blank clears it, so no space needed
         if (c.startsWith("set prv.key ")) return true
         // radio changes can cut the repeater off the mesh; `tempradio off` only restores the saved ones
         if (c.startsWith("set radio ") || c.startsWith("set freq ") || c.startsWith("set tx ")) return true
@@ -175,6 +176,7 @@ object CliHelper {
         val c = normalizeCommand(command)
         return c.startsWith("password ") ||
             c.startsWith("set guest.password ") ||
+            c.startsWith("set ro.password ") ||
             c.startsWith("set wifi.pwd ") ||
             c.startsWith("set prv.key ") ||
             c.startsWith("set bridge.secret ") ||
@@ -189,6 +191,7 @@ object CliHelper {
     fun isSecretReadCommand(command: String): Boolean {
         val c = normalizeCommand(command)
         return c.startsWith("get guest.password") ||
+            c.startsWith("get ro.password") ||
             c.startsWith("get wifi.pwd") ||
             c.startsWith("get prv.key") ||
             c.startsWith("get bridge.secret")
@@ -199,6 +202,7 @@ object CliHelper {
         Regex("""(?i)(pin[ \t]+is[ \t]+now[ \t]+)[^\r\n]+""") to "$1[REDACTED]",
         Regex("""(?i)(\bpassword[ \t]+)[^\r\n]+""") to "$1[REDACTED]",
         Regex("""(?i)(\bguest\.password[ \t]+)[^\r\n]+""") to "$1[REDACTED]",
+        Regex("""(?i)(\bro\.password[ \t]+)[^\r\n]+""") to "$1[REDACTED]",
         Regex("""(?i)(\bwifi\.pwd[ \t]+)[^\r\n]+""") to "$1[REDACTED]",
         Regex("""(?i)(\bprv\.key[ \t]+)[^\r\n]+""") to "$1[REDACTED]",
         Regex("""(?i)(\bbridge\.secret[ \t]+)[^\r\n]+""") to "$1[REDACTED]",
@@ -220,7 +224,7 @@ object CliHelper {
 
     /**
      * Redacts both inline secrets and reply lines immediately following secret-reading commands
-     * (`get guest.password`, `get wifi.pwd`, `get prv.key`, `get bridge.secret`).
+     * (`get guest.password`, `get ro.password`, `get wifi.pwd`, `get prv.key`, `get bridge.secret`).
      * Each entry is `(isCommand, text)`.
      */
     fun redactCliEntries(entries: List<Pair<Boolean, String>>): List<String> {

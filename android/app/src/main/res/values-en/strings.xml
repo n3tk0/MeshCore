@@ -351,6 +351,7 @@
     <string name="set_advert_interval">Advert interval (min)</string>
     <string name="set_flood_advert_interval">Flood advert interval (h)</string>
     <string name="set_guest_password">Guest password</string>
+    <string name="set_ro_password">Read-only password</string>
     <string name="set_owner_info">Owner info</string>
     <string name="set_flood_max">Flood max hops</string>
     <string name="set_ota">LoRa OTA</string>
@@ -788,6 +789,7 @@
     <string name="rset_tz">Time zone (hours from UTC)</string>
     <string name="rset_tz_dst">Summer time (EU)</string>
     <string name="rset_guest_pw">Guest password</string>
+    <string name="rset_ro_pw">Read-only password</string>
     <string name="rset_allow_ro">Read-only guests</string>
     <string name="rset_multi_acks">Multi-ACKs</string>
     <string name="rset_cad">Channel activity detection (CAD)</string>

@@ -128,7 +128,7 @@ object RepeaterBackup {
     /** `get <key>` and `set <key> <value>`; the last one, `ota`, only on our firmware. */
     val KEYS = listOf(
         "name", "radio", "tx", "af", "lat", "lon", "repeat", "advert.interval", "flood.advert.interval",
-        "guest.password", "owner.info", "flood.max", "flood.max.unscoped", "flood.max.advert", "loop.detect",
+        "guest.password", "ro.password", "owner.info", "flood.max", "flood.max.unscoped", "flood.max.advert", "loop.detect",
         "allow.read.only", "int.thresh", "cad", "radio.rxgain", "rxdelay", "txdelay", "direct.txdelay",
         "agc.reset.interval", "path.hash.mode", "multi.acks", "tz.offset", "tz.dst",
     )

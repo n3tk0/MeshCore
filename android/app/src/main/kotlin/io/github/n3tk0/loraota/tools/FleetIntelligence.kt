@@ -130,6 +130,7 @@ object ConfigProfileLogic {
         "lon",
         "password",
         "guest.password",
+        "ro.password",
         "prv.key",
         "pin",
         "wifi.pwd",

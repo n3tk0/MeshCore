@@ -122,6 +122,8 @@ object CliCommands {
         CliCommandInfo("password <new_password>", "change the admin password"),
         CliCommandInfo("get guest.password", "guest password"),
         CliCommandInfo("set guest.password <password>", "set the guest password"),
+        CliCommandInfo("get ro.password", "read-only password (v1.19+)"),
+        CliCommandInfo("set ro.password <password>", "set the read-only password, blank turns it off"),
         CliCommandInfo("get acl", "show the access list"),
         CliCommandInfo("setperm <pubkey> <permissions>", "change a companion's permissions"),
         CliCommandInfo("region", "show the regions"),

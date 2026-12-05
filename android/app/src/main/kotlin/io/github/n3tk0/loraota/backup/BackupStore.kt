@@ -128,7 +128,7 @@ object PasswordBox {
     }
 
     /** Settings that are secrets: only in a file under a password. */
-    val SECRET_SETTINGS = setOf("guest.password", "password")
+    val SECRET_SETTINGS = setOf("guest.password", "ro.password", "password")
 
     fun export(b: Backup, password: String): String {
         if (password.isEmpty()) {
