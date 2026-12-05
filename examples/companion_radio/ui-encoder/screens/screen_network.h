@@ -379,7 +379,12 @@ public:
 
 // one direction: s = 0 up (out, solid), 1 down (back, dotted). noipa: GCC unrolled the two passes inside render() or
 // cloned this for s = 0 and 1, and doubled it.
-static __attribute__((noipa)) void rangeGraphSide(DisplayDriver& d, int s, int gt, int gh) {
+#if defined(__clang__)
+#define RANGE_NO_IPA __attribute__((noinline))   // clang has no noipa (the host simulator on macOS)
+#else
+#define RANGE_NO_IPA __attribute__((noipa))
+#endif
+static RANGE_NO_IPA void rangeGraphSide(DisplayDriver& d, int s, int gt, int gh) {
   const int STEP = 18;   // 8 results span the width
   const RangeResult* last = range_test.count ? &range_test.res[range_test.head] : NULL;
   char buf[8] = "--";

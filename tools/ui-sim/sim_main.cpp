@@ -942,6 +942,17 @@ static void scenario(uint8_t lang) {
   shot("profile_list_sos", bg ? "Профил Авариен: препредаване и предаване, звукът както преди" : "SOS profile: repeat and TX on, sound as before");
   turn(-3); press();   // Normal: the snapshot
   if (prefs.isRepeatEn() || prefs.vibe_quiet || prefs.buzzer_quiet || prefs.ui_bright_lvl != 9 || !the_mesh.tx_allowed) { fprintf(stderr, "profile Normal did not restore\n"); exit(1); }
+  // SOS from Stealth with "no" to the antenna: nothing changes (no repeat without TX)
+  press(); turn(2); press();   // Stealth
+  press(); turn(1); press();   // SOS asks first
+  turn(-1); press();           // yes: the antenna question
+  turn(1); press();            // no
+  run(1300);
+  if (prefs.isRepeatEn() || the_mesh.tx_allowed || !prefs.vibe_quiet) { fprintf(stderr, "profile SOS after antenna no changed something\n"); exit(1); }
+  press(); turn(-2); press();  // Normal: TX back on asks about the antenna
+  turn(-1); press();
+  run(1300);
+  if (prefs.vibe_quiet || !the_mesh.tx_allowed) { fprintf(stderr, "profile Normal after Stealth wrong\n"); exit(1); }
   prefs.freq = 869.525f;
   holdBack();
 

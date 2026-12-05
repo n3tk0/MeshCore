@@ -384,6 +384,11 @@ void UITask::answerAntenna(bool fitted) {
   snprintf(_alert, sizeof(_alert), T(S_TX_FMT), fitted ? T(S_ON) : T(S_OFF));
   _alert_expiry = millis() + 1200;
   _next_refresh = 0;
+  // a profile switch that needs TX waited for this answer: "no" keeps SOS from being set (no
+  // repeat without TX); the other profiles still apply, with TX left off
+  int8_t prof = prof_pending;
+  if (prof >= 0 && (fitted || prof != ui::PROF_EMERGENCY)) profApply(this, prof);
+  prof_pending = -1;
 }
 
 void UITask::showAlert(const char* text, int duration_millis) {

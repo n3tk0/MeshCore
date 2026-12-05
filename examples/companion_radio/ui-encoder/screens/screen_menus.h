@@ -50,12 +50,25 @@ static ui::ProfState profCapture(UITask* task) {
            (uint8_t)(the_mesh.isTxAllowed() ? 1 : 0), (uint8_t)(p->isRepeatEn() ? 1 : 0) };
 }
 
+// a profile that turns TX on waits for the antenna answer (UITask::answerAntenna applies it then)
+static int8_t prof_pending = -1;
+
 // false = repeat is not allowed on this frequency: nothing was changed
 static bool profApply(UITask* task, uint8_t prof) {
   profLoad();
   NodePrefs* p = task->prefs();
   ui::ProfState snap = prof_cur == ui::PROF_NORMAL ? profCapture(task) : prof_snap;
   ui::ProfState t = ui::profileTarget(snap, prof, 1);
+  if (t.repeat && !p->isRepeatEn() && prof == ui::PROF_EMERGENCY && !the_mesh.canRepeatHere()) {
+    task->showAlert(T(S_REPEAT_FREQ), 1500);   // before the antenna question: SOS cannot happen here anyway
+    return false;
+  }
+  if (t.tx && !the_mesh.isTxAllowed() && prof_pending < 0) {
+    // ask about the antenna first: a "no" must not leave SOS recorded with repeat on and TX off
+    prof_pending = prof;
+    turnTransmitOn(task);   // with "never ask" this answers (and applies) at once
+    return true;
+  }
   if (t.repeat != (p->isRepeatEn() ? 1 : 0) && !the_mesh.setRepeat(t.repeat != 0)) {   // the one step that can be refused
     if (prof == ui::PROF_EMERGENCY) {
       task->showAlert(T(S_REPEAT_FREQ), 1500);
@@ -71,8 +84,7 @@ static bool profApply(UITask* task, uint8_t prof) {
   task->applyContrast();
   the_mesh.savePrefs();
   if (t.tx != (the_mesh.isTxAllowed() ? 1 : 0)) {
-    if (t.tx) turnTransmitOn(task);   // asks about the antenna like the Quick menu does (it may have been forced off at boot)
-    else task->setTransmit(false);
+    if (!t.tx) task->setTransmit(false);   // on: only after the antenna answer above
   }
   prof_cur = prof;
   prof_snap = snap;
