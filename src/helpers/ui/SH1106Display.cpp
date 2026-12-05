@@ -41,35 +41,28 @@ bool SH1106Display::begin()
 #ifdef DISPLAY_ROTATION
   display.setRotation(DISPLAY_ROTATION);   // as SSD1306Display
 #endif
-  if (_dim || _contrast != 0xFF) { applyDrive(); setContrast(_contrast); }   // the brightness from before a re-init
+  if (_dim || _contrast != 0xFF) setContrast(_contrast);   // the brightness from before a re-init
   return addr != 0 && ok;
 }
 
 void SH1106Display::setContrast(uint8_t level)
 {
   _contrast = level;
+  if (_dim) level = 0;   // night levels: the lowest contrast (no drive change on SH1106, see setDim)
   // Two-byte commands go in ONE I2C transaction (as the Adafruit init does): oled_command() per byte puts a
   // STOP + new control byte between opcode and operand, which SH1106 panels may not take.
   uint8_t cmd[] = { SH110X_SETCONTRAST, level };
   display.oled_commandList(cmd, sizeof(cmd));
 }
 
-// Night dimming beyond contrast, as SSD1306Display does: VCOM deselect (0xDB) down from the init 0x40 to
-// 0x00 (~0.77 -> ~0.43 Vref), and for the dimmest level also the shortest pre-charge phases (0xD9, 1 + 1
-// clocks instead of the init 0x1F).
 void SH1106Display::setDim(uint8_t level)
 {
-  uint8_t d = level > 2 ? 2 : level;
-  if (d == _dim) return;   // normal boot/wake (dim 0) never touches pre-charge/VCOM: the init values stay
-  _dim = d;
-  applyDrive();
-}
-
-void SH1106Display::applyDrive()
-{
-  uint8_t cmd[] = { SH110X_SETPRECHARGE, (uint8_t)(_dim >= 2 ? 0x11 : 0x1F),
-                    SH110X_SETVCOMDETECT, (uint8_t)(_dim >= 1 ? 0x00 : 0x40) };
-  display.oled_commandList(cmd, sizeof(cmd));
+  // No pre-charge/VCOM night drive on SH1106: tested on the Wio Tracker L1, the night values (0xD9 0x11,
+  // 0xDB 0x00) left the panel completely black, and it did not come back live. The night levels are the
+  // lowest contrast instead (setContrast); the drive keeps the Adafruit init values.
+  // Only remembered: UITask::applyContrast() calls setContrast() right after, so no I2C write here
+  // (and no stale contrast sent on a jump between levels).
+  _dim = level != 0;
 }
 
 void SH1106Display::turnOn()
