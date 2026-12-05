@@ -17,6 +17,11 @@ class RepeaterValidationTest {
         assertEquals(SettingValidationError.NAME_BAD_CHARS, RepeaterSettingsValidator.validate("name", "Node[A]"))
         assertEquals(SettingValidationError.NAME_TOO_LONG, RepeaterSettingsValidator.validate("name", "a".repeat(32)))
 
+        assertNull(RepeaterSettingsValidator.validate("ro.password", "a".repeat(15)))
+        assertNull(RepeaterSettingsValidator.validate("guest.password", ""))
+        assertEquals(SettingValidationError.PASSWORD_TOO_LONG, RepeaterSettingsValidator.validate("ro.password", "a".repeat(16)))
+        assertEquals(SettingValidationError.PASSWORD_TOO_LONG, RepeaterSettingsValidator.validate("guest.password", "паролата12"))
+
         assertNull(RepeaterSettingsValidator.validate("tx", "22"))
         assertNull(RepeaterSettingsValidator.validate("tx", "-9"))
         assertEquals(SettingValidationError.TX_RANGE, RepeaterSettingsValidator.validate("tx", "31"))

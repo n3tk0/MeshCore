@@ -872,6 +872,7 @@
     <string name="rset_err_advert">0 (изкл.) или между 60 и 240 мин.</string>
     <string name="rset_err_flood_advert">0 (изкл.) или между 3 и 168 часа.</string>
     <string name="rset_err_af">Стойност между 0.0 и 9.0.</string>
+    <string name="rset_err_pw_long">Най-много 15 байта (кирилицата е по 2 байта на буква).</string>
     <string name="rset_use_phone_gps">Вземи координати от телефона</string>
     <string name="rset_gps_filled">Координатите от телефона са попълнени.</string>
     <string name="rset_gps_unavailable">Няма налична GPS позиция на телефона. Включи местоположението.</string>

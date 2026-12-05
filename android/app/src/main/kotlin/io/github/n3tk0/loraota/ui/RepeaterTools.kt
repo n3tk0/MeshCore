@@ -482,6 +482,7 @@ private fun validationMessage(err: SettingValidationError): String = when (err) 
     SettingValidationError.ADVERT_RANGE -> stringResource(R.string.rset_err_advert)
     SettingValidationError.FLOOD_ADVERT_RANGE -> stringResource(R.string.rset_err_flood_advert)
     SettingValidationError.AF_RANGE -> stringResource(R.string.rset_err_af)
+    SettingValidationError.PASSWORD_TOO_LONG -> stringResource(R.string.rset_err_pw_long)
 }
 
 @SuppressLint("MissingPermission")

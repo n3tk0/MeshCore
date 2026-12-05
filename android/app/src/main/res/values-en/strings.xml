@@ -872,6 +872,7 @@
     <string name="rset_err_advert">0 (off) or 60 to 240 minutes.</string>
     <string name="rset_err_flood_advert">0 (off) or 3 to 168 hours.</string>
     <string name="rset_err_af">Value must be between 0.0 and 9.0.</string>
+    <string name="rset_err_pw_long">At most 15 bytes (non-Latin letters take 2 or more each).</string>
     <string name="rset_use_phone_gps">Use phone GPS coordinates</string>
     <string name="rset_gps_filled">Filled coordinates from phone GPS.</string>
     <string name="rset_gps_unavailable">No GPS fix available on this phone. Turn on Location.</string>

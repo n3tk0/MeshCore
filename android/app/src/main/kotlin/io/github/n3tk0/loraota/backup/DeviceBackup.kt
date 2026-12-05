@@ -136,6 +136,8 @@ object RepeaterBackup {
 
     /** The admin password: not readable from the repeater, the app keeps the one it logs in with. */
     const val PASSWORD = "password"
+    const val GUEST_PASSWORD = "guest.password"
+    const val RO_PASSWORD = "ro.password"   // v1.19+: blank turns read-only logins off
 
     /** Settings the repeater takes only after a restart. */
     val NEEDS_RESTART = setOf("radio")
@@ -299,6 +301,11 @@ object RepeaterBackup {
             val ordered = items.filter { !RepeaterFilter.isBackupId(it.id) && it.id != PASSWORD } +
                 items.filter { RepeaterFilter.isBackupId(it.id) }.sortedBy { filterRank(it) } +
                 items.filter { it.id == PASSWORD }
+            // The firmware wants the admin, guest and read-only passwords all different, checked against the
+            // values it has NOW: swapping guest and ro in one go would refuse both. A blank ro password is always
+            // taken, so it goes first when both change (the new one is set right after).
+            if (items.any { it.id == GUEST_PASSWORD } && items.any { it.id == RO_PASSWORD }) ask(c, r, "set $RO_PASSWORD")
+            val differ = ArrayList<BackupItem>()   // refused only for clashing with a password not changed yet
             for ((i, item) in ordered.withIndex()) {
                 progress(i + 1, items.size)
                 if (item.id == RepeaterFilter.INCOMPLETE_ID) continue   // a note about the backup, nothing to write
@@ -312,8 +319,15 @@ object RepeaterBackup {
                 when {
                     reply == null -> failed.add(item to "")
                     reply.startsWith(if (pw) "password now" else "OK") -> done++
+                    reply.contains("must differ", ignoreCase = true) -> differ.add(item)
                     else -> failed.add(item to reply)
                 }
+            }
+            // once the others are in, a password that clashed with an old one may go now (e.g. admin and guest swapped)
+            for (item in differ) {
+                val pw = item.id == PASSWORD
+                val reply = ask(c, r, if (pw) "password ${item.value}" else "set ${item.id} ${item.value}")
+                if (reply != null && reply.startsWith(if (pw) "password now" else "OK")) done++ else failed.add(item to (reply ?: ""))
             }
         } finally {
             withContext(NonCancellable) { runCatching { c.captureCli(0) } }   // also after Stop
