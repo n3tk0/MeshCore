@@ -40,9 +40,12 @@ on:
           - Heltec_ct62_repeater
           - Heltec_E213_repeater
           - Heltec_E290_repeater
+          - heltec_meshpocket_v2_repeater
           - Heltec_mesh_solar_repeater
           - heltec_rc32_repeater
           - heltec_rc32_without_display_repeater
+          - heltec_rc52_repeater
+          - heltec_rc52_without_display_repeater
           - Heltec_t096_repeater
           - Heltec_t114_repeater
           - Heltec_t114_without_display_repeater
@@ -72,6 +75,7 @@ on:
           - LilyGo_T-Echo_repeater
           - LilyGo_T3S3_sx1262_repeater
           - LilyGo_T3S3_sx1276_repeater
+          - LilyGo_T3_STM32_repeater
           - LilyGo_TBeam_1W_repeater
           - LilyGo_TDeck_repeater
           - LilyGo_TETH_Elite_sx1262_repeater
@@ -87,6 +91,8 @@ on:
           - muzi_base_duo_repeater
           - muzi_base_uno_repeater
           - Nano_G2_Ultra_repeater
+          - nucleo_wl55jc_repeater
+          - Pico2W_repeater
           - PicoW_repeater
           - ProMicro_repeater
           - R1Neo_repeater
@@ -121,6 +127,7 @@ on:
           - wio-e5-mini_repeater
           - wio-e5_repeater
           - WioTrackerL1-1W_repeater
+          - WioTrackerL1Eink_repeater
           - WioTrackerL1_repeater
           - wio_wm1110_repeater
           - Xiao_C3_repeater
@@ -138,6 +145,7 @@ on:
         options:
           - '-'
           # companion boards begin
+          - DFRobot_LoRaWAN_ESP32S3_companion_radio_ble
           - Ebyte_EoRa-S3_companion_radio_ble
           - Ebyte_EoRa-S3_companion_radio_usb
           - Faketec_v5_companion_radio_ble
@@ -151,12 +159,18 @@ on:
           - Heltec_ct62_companion_radio_usb
           - Heltec_E213_companion_radio_ble
           - Heltec_E213_companion_radio_usb
+          - heltec_meshpocket_v2_companion_radio_ble
+          - heltec_meshpocket_v2_companion_radio_usb
           - Heltec_mesh_solar_companion_radio_ble
           - Heltec_mesh_solar_companion_radio_usb
           - heltec_rc32_companion_radio_ble
           - heltec_rc32_companion_radio_usb
           - heltec_rc32_without_display_companion_radio_ble
           - heltec_rc32_without_display_companion_radio_usb
+          - heltec_rc52_companion_radio_ble
+          - heltec_rc52_companion_radio_usb
+          - heltec_rc52_without_display_companion_radio_ble
+          - heltec_rc52_without_display_companion_radio_usb
           - Heltec_t096_companion_radio_ble
           - Heltec_t096_companion_radio_usb
           - Heltec_t114_companion_radio_ble
@@ -217,6 +231,7 @@ on:
           - LilyGo_T3S3_sx1262_companion_radio_usb
           - LilyGo_T3S3_sx1276_companion_radio_ble
           - LilyGo_T3S3_sx1276_companion_radio_usb
+          - LilyGo_T3_STM32_companion_radio_usb
           - LilyGo_TBeam_1W_companion_radio_ble
           - LilyGo_TBeam_1W_companion_radio_usb
           - LilyGo_TDeck_companion_radio_ble
@@ -250,6 +265,9 @@ on:
           - muzi_base_uno_superIO_companion_radio_ble
           - Nano_G2_Ultra_companion_radio_ble
           - Nano_G2_Ultra_companion_radio_usb
+          - nucleo_wl55jc_companion_radio_usb
+          - Pico2W_companion_radio_ble
+          - Pico2W_companion_radio_usb
           - PicoW_companion_radio_ble
           - PicoW_companion_radio_usb
           - ProMicro_companion_radio_ble
@@ -328,9 +346,12 @@ on:
           - GAT562_Mesh_Tracker_Pro_room_server
           - Heltec_E213_room_server
           - Heltec_E290_room_server
+          - heltec_meshpocket_v2_room_server
           - Heltec_mesh_solar_room_server
           - heltec_rc32_room_server
           - heltec_rc32_without_display_room_server
+          - heltec_rc52_room_server
+          - heltec_rc52_without_display_room_server
           - Heltec_t096_room_server
           - Heltec_t114_room_server
           - Heltec_t114_without_display_room_server
@@ -372,6 +393,8 @@ on:
           - muzi_base_duo_room_server
           - muzi_base_uno_room_server
           - Nano_G2_Ultra_room_server
+          - nucleo_wl55jc_room_server
+          - Pico2W_room_server
           - PicoW_room_server
           - ProMicro_room_server
           - R1Neo_room_server
