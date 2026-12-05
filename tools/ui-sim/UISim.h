@@ -114,6 +114,7 @@ public:
   void saveHistoryNow() { }
   void enterCLIRescue() { }
   void resetContactPath(ContactInfo& c) { c.out_path_len = OUT_PATH_UNKNOWN; }
+  void setContactFav(ContactInfo& c, bool fav) { c.flags = (c.flags & ~0x01) | (fav ? 1 : 0); }
   // block list: the real filter class, kept in RAM only
   CompanionFilter cfilter;
   CompanionFilter& filter() { return cfilter; }
@@ -137,8 +138,11 @@ public:
   bool unhideSlot(int slot) { return cfilter.unhideSlot(slot); }
   bool isPrefixBlocked(const uint8_t* p, size_t n) const { return cfilter.isPrefixBlocked(p, n); }
   void setTxPower(int8_t dbm) { if (prefs) prefs->tx_power_dbm = dbm; }
-  bool setRepeat(bool on) {   // the Faketec build allows 869.495 and 869.618 MHz
-    if (on && prefs && !(fabsf(prefs->freq - 869.495f) < 0.0005f || fabsf(prefs->freq - 869.618f) < 0.0005f)) return false;
+  bool canRepeatHere() const {   // the Faketec build allows 869.495 and 869.618 MHz
+    return !prefs || fabsf(prefs->freq - 869.495f) < 0.0005f || fabsf(prefs->freq - 869.618f) < 0.0005f;
+  }
+  bool setRepeat(bool on) {
+    if (on && !canRepeatHere()) return false;
     if (prefs) prefs->setRepeatEn(on);
     return true;
   }

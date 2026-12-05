@@ -134,7 +134,101 @@ TEST(UIHelpers, QuietHoursWrapPastMidnight) {
   EXPECT_FALSE(ui::quietNow(day + 2 * 3600, QUIET_PRESETS));   // a bad value is off
 }
 
+// ---- range test
+
+TEST(UIHelpers, LinkBarsFollowTheAppThresholds) {
+  EXPECT_EQ(5, ui::linkBars(40));    // 10 dB
+  EXPECT_EQ(4, ui::linkBars(39));
+  EXPECT_EQ(4, ui::linkBars(20));    // 5 dB
+  EXPECT_EQ(3, ui::linkBars(0));
+  EXPECT_EQ(2, ui::linkBars(-1));
+  EXPECT_EQ(2, ui::linkBars(-30));   // -7.5 dB
+  EXPECT_EQ(1, ui::linkBars(-31));
+}
+
+TEST(UIHelpers, RangePulsesFollowTheWeakerDirection) {
+  EXPECT_EQ(5, ui::rangePulses(60, 48));
+  EXPECT_EQ(2, ui::rangePulses(60, -20));    // one good direction does not help
+  EXPECT_EQ(2, ui::rangePulses(-20, 60));
+  EXPECT_EQ(1, ui::rangePulses(-60, -50));
+  EXPECT_EQ(3, ui::rangePulses(4, 4));
+}
+
+TEST(UIHelpers, GraphRowsSpanMinusTwentyToPlusFifteen) {
+  EXPECT_EQ(10, ui::graphY(60, 10, 20));     // +15 dB: top row
+  EXPECT_EQ(29, ui::graphY(-80, 10, 20));    // -20 dB: bottom row
+  EXPECT_EQ(10, ui::graphY(127, 10, 20));    // clamped
+  EXPECT_EQ(29, ui::graphY(-128, 10, 20));
+  int zero = ui::graphY(0, 10, 20);
+  EXPECT_GT(zero, 10);
+  EXPECT_LT(zero, 29);
+  EXPECT_LT(ui::graphY(20, 10, 20), ui::graphY(-20, 10, 20));   // better SNR is higher up
+}
+
+// ---- profiles
+
+TEST(UIHelpers, ProfilesStartFromTheSnapshot) {
+  const ui::ProfState snap = { 0, 0, 10, 1, 0 };
+  ui::ProfState q = ui::profileTarget(snap, ui::PROF_QUIET, 1);
+  EXPECT_EQ(1, q.vibe_quiet);
+  EXPECT_EQ(1, q.buzzer_quiet);
+  EXPECT_EQ(1, q.bright);
+  EXPECT_EQ(1, q.tx);                         // quiet still transmits
+  EXPECT_EQ(0, q.repeat);
+  ui::ProfState s = ui::profileTarget(snap, ui::PROF_STEALTH, 1);
+  EXPECT_EQ(1, s.vibe_quiet);
+  EXPECT_EQ(0, s.tx);                         // receive only
+  ui::ProfState e = ui::profileTarget(snap, ui::PROF_EMERGENCY, 1);
+  EXPECT_EQ(1, e.repeat);
+  EXPECT_EQ(1, e.tx);
+  EXPECT_EQ(0, e.vibe_quiet);                 // emergency keeps the sound settings
+  EXPECT_EQ(10, e.bright);
+  ui::ProfState n = ui::profileTarget(snap, ui::PROF_NORMAL, 1);
+  EXPECT_EQ(0, memcmp(&n, &snap, sizeof(n)));   // Normal restores it exactly
+}
+
+TEST(UIHelpers, EmergencyTurnsTransmitOnEvenIfTheSnapshotHadItOff) {
+  const ui::ProfState snap = { 1, 1, 3, 0, 0 };
+  ui::ProfState e = ui::profileTarget(snap, ui::PROF_EMERGENCY, 1);
+  EXPECT_EQ(1, e.tx);
+  EXPECT_EQ(1, e.vibe_quiet);                 // and does not undo what was already quiet
+  ui::ProfState n = ui::profileTarget(snap, ui::PROF_NORMAL, 1);
+  EXPECT_EQ(0, n.tx);
+}
+
+TEST(UIHelpers, ProfileFileRoundTripsAndRejectsDamage) {
+  const ui::ProfState snap = { 0, 1, 12, 1, 0 };
+  uint8_t buf[PROF_FILE_LEN];
+  ui::profEncode(ui::PROF_STEALTH, snap, buf);
+  uint8_t cur = 0;
+  ui::ProfState got = {};
+  ASSERT_TRUE(ui::profDecode(buf, sizeof(buf), 13, cur, got));
+  EXPECT_EQ(ui::PROF_STEALTH, cur);
+  EXPECT_EQ(0, memcmp(&got, &snap, sizeof(got)));
+
+  uint8_t bad[PROF_FILE_LEN];
+  memcpy(bad, buf, sizeof(bad));
+  bad[4] ^= 1;                                // checksum
+  EXPECT_FALSE(ui::profDecode(bad, sizeof(bad), 13, cur, got));
+  EXPECT_FALSE(ui::profDecode(buf, sizeof(buf) - 1, 13, cur, got));   // short
+  EXPECT_FALSE(ui::profDecode(buf, 0, 13, cur, got));                 // missing
+  ui::profEncode(9, snap, bad);               // unknown profile
+  EXPECT_FALSE(ui::profDecode(bad, sizeof(bad), 13, cur, got));
+  const ui::ProfState wild = { 0, 0, 14, 1, 0 };   // brightness out of range
+  ui::profEncode(ui::PROF_QUIET, wild, bad);
+  EXPECT_FALSE(ui::profDecode(bad, sizeof(bad), 13, cur, got));
+}
+
 int main(int argc, char **argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
+}
+
+// ---- chat separator row
+
+TEST(UIHelpers, SeparatorRowIsTheTopRowWhenTheGlyphsStartBelowIt) {
+  EXPECT_EQ(0, ui::sepRow(1, 0));   // large / medium: glyphs start on row 1 of their cell, row 0 is blank
+  EXPECT_EQ(0, ui::sepRow(1, 1));
+  EXPECT_EQ(0, ui::sepRow(0, 1));   // small: the 6x12 font leaves its row 0 to ` Ё Й
+  EXPECT_EQ(-1, ui::sepRow(0, 0));  // tiny: glyphs reach row 0, so the last row of the line above
 }

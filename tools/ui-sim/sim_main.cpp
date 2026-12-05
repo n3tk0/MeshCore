@@ -777,6 +777,185 @@ static void scenario(uint8_t lang) {
   prefs.ui_home_sz = 0;
   holdBack();
 
+  // big digits (home clock, battery), the @ badge, outgoing and incoming messages in a chat at the four sizes, quiet hours
+  prefs.ui_menu_sz = prefs.ui_text_sz = prefs.ui_home_sz = 0;
+  holdBack();
+  run(1000);
+  shot("home_clock", bg ? "Началният екран: големият часовник (цифри 14x26)" : "Home screen: the big clock (14x26 digits)");
+  turn(3);
+  shot("home_battery_big", bg ? "Карта батерия: процентът с големите цифри" : "Battery card: the percent in the big digits");
+  turn(2);
+  receive(*ui, true, 1, NULL, "#bg-mesh", bg ? "Добри: @Petko-Z7 чуваш ли ме от Лозен?" : "Dobri: @Petko-Z7 can you hear me from Lozen?");
+  ContactInfo* nina = the_mesh.addContact(bg ? "Нина" : "Nina", ADV_TYPE_CHAT, 0x90, now0 - 60, 1);
+  receive(*ui, false, 0, nina, NULL, bg ? "Идваш ли довечера в хижата?" : "Are you coming to the hut tonight?");
+  run(3500);
+  shot("home_mention", bg ? "Непрочетено с @ за нас: значка след броя на съобщенията" : "An unread message names us: the @ badge after the count");
+  press();
+  back();
+  shot("conv_mention", bg ? "Разговори: каналът с непрочетено @ има @ вместо плика" : "Conversations: the channel with an unread @ shows @ instead of the envelope");
+  holdBack();
+  const uint8_t* nk = nina->id.pub_key;
+  uint32_t nts = rtc_clock.getCurrentTime();
+  ui->addSent(nina->name, MSG_SRC_CONTACT, 0, nk, bg ? "Да, тръгвам в шест." : "Yes, I leave at six.", nts, 0, 0);
+  receive(*ui, false, 0, nina, NULL, bg ? "Супер, вземи картата и фенер, ако имаш." : "Great, bring the map and a torch if you have one.");
+  ui->addSent(nina->name, MSG_SRC_CONTACT, 0, nk, bg ? "Ок" : "Ok", nts, 0x7777, 8000);
+  uint8_t ack7[4] = { 0x77, 0x77, 0, 0 };
+  ui->ackReceived(ack7);
+  ui->addSent(nina->name, MSG_SRC_CONTACT, 0, nk, bg ? "Ще се обадя от пътя." : "I will call from the road.", nts, 0x8888, 8000);
+  run(3500);
+  for (int t = 2; t <= 3; t++) {   // the 8x8 @ in the lists of the small sizes
+    prefs.ui_menu_sz = prefs.ui_text_sz = t;
+    if (t == 3) {   // the first pass read them: again, the mention in the channel, a plain one from Nina
+      receive(*ui, true, 1, NULL, "#bg-mesh", bg ? "Добри: @Petko-Z7 там ли си?" : "Dobri: @Petko-Z7 are you there?");
+      receive(*ui, false, 0, nina, NULL, bg ? "Чакам те" : "Waiting for you");
+      run(3500);
+    }
+    holdBack();
+    press(); back();   // the newest unread, then up to the conversations
+    shot(t == 2 ? "conv_mention_small" : "conv_mention_tiny", bg ? "Разговори с непрочетено @ при малък шрифт (икона 8x8)" : "Conversations with an unread @ at the small sizes (8x8 icon)");
+  }
+  ui->markAllRead();   // so a press on standby opens the menu, not the newest unread
+  for (int t = 0; t <= 3; t++) {
+    static const char* TAGS[] = { "large", "medium", "small", "tiny" };
+    static const char* TB[] = { "голям размер", "среден размер", "малък размер", "мини размер" };
+    static const char* TE[] = { "large size", "medium size", "small size", "tiny size" };
+    prefs.ui_menu_sz = prefs.ui_text_sz = t;
+    holdBack();
+    press(); press(); press();   // menu, conversations (newest first: Nina), her chat
+    turn(-1);
+    char name[32], cap[112];
+    snprintf(name, sizeof(name), "chat_mix_%s", TAGS[t]);
+    snprintf(cap, sizeof(cap), "%s: %s", bg ? "Чат: мои (точкова линия вляво) и техни, разделител между тях" : "Chat: mine (dotted line on the left) and theirs, a separator between", bg ? TB[t] : TE[t]);
+    shot(name, cap);
+    if (t == 0 || t == 1) {
+      turn(-2);
+      snprintf(name, sizeof(name), "chat_mix_top_%s", TAGS[t]);
+      snprintf(cap, sizeof(cap), "%s: %s", bg ? "Чат, по-нагоре" : "Chat, further up", bg ? TB[t] : TE[t]);
+      shot(name, cap);
+    }
+  }
+  prefs.ui_menu_sz = prefs.ui_text_sz = 0;
+  holdBack();
+  // quiet hours: 23:40 local time is inside preset 1 (22:00-07:00)
+  prefs.ui_quiet = 1;
+  rtc_clock.setCurrentTime(now0 + 14 * 3600);
+  ui->refresh();
+  run(1000);
+  shot("home_quiet", bg ? "Тихи часове (22-07): луна в лентата" : "Quiet hours (22-07): a moon in the status bar");
+  prefs.ui_quiet = 0;
+  rtc_clock.setCurrentTime(now0 + 3600);
+  holdBack();
+
+  // favourite contacts: stars first, in both sorts; the letter row starts with a star
+  prefs.ui_menu_sz = prefs.ui_text_sz = 0;
+  prefs.ui_csort = 0;
+  holdBack();
+  ui->markAllRead();
+  { uint8_t k = 0x40; the_mesh.lookupContactByPubKey(&k, 1)->flags = 1; k = 0x70; the_mesh.lookupContactByPubKey(&k, 1)->flags = 1; }   // Alice, Dobri
+  press(); turn(1); press();   // Menu > Contacts
+  shot("contacts_fav", bg ? "Любими най-отгоре (звезда), после по име" : "Favourites on top (a star), then by name");
+  turn(-1);
+  shot("contacts_fav_letters", bg ? "Редът с букви започва със звезда: скача при любимите" : "The letter row starts with a star: it jumps to the favourites");
+  turn(1);
+  hold(); turn(3);
+  shot("contact_actions_fav", bg ? "Действия на контакт: Любим: да (натискане го сменя)" : "Contact actions: Fav: yes (a press toggles it)");
+  press();   // Alice is no favourite any more: she moves down, the cursor follows her
+  run(1200);
+  shot("contacts_fav_toggled", bg ? "Любим е махнат: контактът отиде при другите, курсорът го следва" : "Fav removed: the contact moved to the others, the cursor follows");
+  holdBack();
+  prefs.ui_csort = 1;
+  press(); turn(1); press();
+  shot("contacts_fav_recent", bg ? "Любими най-отгоре и по последно чут" : "Favourites on top, then most recently heard");
+  holdBack();
+  prefs.ui_csort = 0;
+
+  // range test: the graph, the new rows
+  the_mesh.tx_allowed = true;
+  press(); turn(3); press(); turn(2); press();   // Menu > Network > Range test
+  turn(1); press();   // start
+  {
+    static const int OUT[8] = { 40, 28, 12, -8, -50, 0, -68, 20 }, BACK[8] = { 32, 20, 8, -12, -60, 0, -52, 12 };
+    for (int i = 0; i < 8; i++) {
+      run(1500);
+      if (i != 5) {   // one miss
+        mesh::Packet pkt;
+        pkt._snr = BACK[i];
+        uint8_t snrs[1] = { (uint8_t)(int8_t)OUT[i] };
+        uint8_t hashes[1] = { 0x80 };
+        ui->onTraceRecv(&pkt, the_mesh.last_tag, 0, 0, snrs, hashes, 1);
+      }
+      run(28500);
+    }
+  }
+  turn(4);
+  shot("range_list_rows", bg ? "Тест на обхвата: Графика и Вибро" : "Range test: Graph and Buzz rows");
+  press();
+  shot("range_list_buzz", bg ? "Вибро: да (вибрации = чертички на по-слабата посока)" : "Buzz: yes (pulses = link bars of the weaker direction)");
+  turn(-1); press();
+  shot("range_graph", bg ? "Графика: последният отговор с големи цифри, линии за последните 8" : "Graph: the last answer in big digits, lines for the last 8");
+  run(1500);
+  {   // the next answer comes: the screen follows
+    mesh::Packet pkt;
+    pkt._snr = 30;
+    uint8_t snrs[1] = { (uint8_t)(int8_t)36 };
+    uint8_t hashes[1] = { 0x80 };
+    ui->onTraceRecv(&pkt, the_mesh.last_tag, 0, 0, snrs, hashes, 1);
+  }
+  run(100);
+  shot("range_graph_new", bg ? "Нов отговор: екранът се обновява сам" : "A new answer: the screen redraws by itself");
+  run(40000);
+  shot("range_graph_miss", bg ? "Без отговор: -- и чертичка долу" : "No answer: -- and a tick at the bottom");
+  back(); turn(1); press();   // buzz off again (it is kept in RAM)
+  turn(-4); press();          // stop
+  back(); back();
+
+  // profiles in the Quick menu: the list opens on the current one, turn = relative move
+  prefs.vibe_quiet = 0; prefs.buzzer_quiet = 0; prefs.ui_bright_lvl = 9;
+  the_mesh.tx_allowed = true;
+  holdBack(); run(1000);
+  hold(); turn(3);
+  shot("quick_profile", bg ? "Бързо меню: ред Профил" : "Quick menu: the Profile row");
+  press();
+  shot("profile_list", bg ? "Профили: текущият е с отметка" : "Profiles: the current one has a check mark");
+  turn(1); press();   // Quiet
+  if (!prefs.vibe_quiet || !prefs.buzzer_quiet || prefs.ui_bright_lvl != 1 || !the_mesh.tx_allowed) { fprintf(stderr, "profile Quiet wrong\n"); exit(1); }
+  press();
+  shot("profile_list_quiet", bg ? "Профил Тих: вибрация и звук изключени, най-ниска яркост" : "Quiet profile: vibration and sound off, lowest brightness");
+  turn(1); press();   // Stealth, from the snapshot: TX off
+  if (the_mesh.tx_allowed || !prefs.vibe_quiet) { fprintf(stderr, "profile Stealth wrong\n"); exit(1); }
+  press();
+  shot("profile_list_stealth", bg ? "Профил Невидим: като Тих, но без предаване" : "Stealth profile: like Quiet, receive only");
+  turn(1); press();   // SOS asks first
+  shot("profile_sos_confirm", bg ? "Авариен пита като Настройки > Радио > Препредаване" : "SOS asks like Settings > Radio > Repeat");
+  turn(-1); press();   // yes (the marker starts on no): 869.525 MHz does not allow repeat
+  shot("profile_sos_refused", bg ? "Честотата не позволява препредаване: профилът не се сменя" : "The frequency does not allow repeat: the profile stays");
+  if (prefs.isRepeatEn() || the_mesh.tx_allowed || !prefs.vibe_quiet) { fprintf(stderr, "profile SOS refusal changed something\n"); exit(1); }
+  run(1600);
+  prefs.freq = 869.495f;
+  press(); turn(1); press();   // SOS again, now allowed
+  turn(-1); press();           // yes: TX was off, so the antenna question comes
+  shot("profile_sos_antenna", bg ? "Авариен с изключено предаване: пак въпросът за антената" : "SOS with TX off: the antenna question again");
+  turn(-1); press();
+  run(1300);
+  if (!prefs.isRepeatEn() || !the_mesh.tx_allowed || prefs.vibe_quiet || prefs.ui_bright_lvl != 9) { fprintf(stderr, "profile SOS wrong\n"); exit(1); }
+  press();
+  shot("profile_list_sos", bg ? "Профил Авариен: препредаване и предаване, звукът както преди" : "SOS profile: repeat and TX on, sound as before");
+  turn(-3); press();   // Normal: the snapshot
+  if (prefs.isRepeatEn() || prefs.vibe_quiet || prefs.buzzer_quiet || prefs.ui_bright_lvl != 9 || !the_mesh.tx_allowed) { fprintf(stderr, "profile Normal did not restore\n"); exit(1); }
+  // SOS from Stealth with "no" to the antenna: nothing changes (no repeat without TX)
+  press(); turn(2); press();   // Stealth
+  press(); turn(1); press();   // SOS asks first
+  turn(-1); press();           // yes: the antenna question
+  turn(1); press();            // no
+  run(1300);
+  if (prefs.isRepeatEn() || the_mesh.tx_allowed || !prefs.vibe_quiet) { fprintf(stderr, "profile SOS after antenna no changed something\n"); exit(1); }
+  press(); turn(-2); press();  // Normal: TX back on asks about the antenna
+  turn(-1); press();
+  run(1300);
+  if (prefs.vibe_quiet || !the_mesh.tx_allowed) { fprintf(stderr, "profile Normal after Stealth wrong\n"); exit(1); }
+  prefs.freq = 869.525f;
+  holdBack();
+
   // rescue screen
   ui->enterRescue();
   run(100);

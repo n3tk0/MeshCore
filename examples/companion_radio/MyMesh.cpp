@@ -536,6 +536,11 @@ void MyMesh::resetContactPath(ContactInfo& contact) {
   dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
 }
 
+void MyMesh::setContactFav(ContactInfo& contact, bool fav) {
+  contact.flags = (contact.flags & ~0x01) | (fav ? 0x01 : 0);
+  dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
+}
+
 void MyMesh::expectAck(uint32_t ack, ContactInfo* contact) {
   expected_ack_table[next_ack_idx].msg_sent = _ms->getMillis(); // add to circular table
   expected_ack_table[next_ack_idx].ack = ack;

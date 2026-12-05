@@ -18,7 +18,7 @@ static void deleteConversationOf(UITask* task, uint32_t seq) {
 class ThreadScreen;
 static ThreadScreen* thread_screen;
 
-// one row per conversation, newest first: icon (# channel, person, envelope = unread), name,
+// one row per conversation, newest first: icon (# channel, person, envelope = unread, @ = unread mention), name,
 // unread count or age
 class ConversationsScreen : public ListScreen {
   uint32_t _conv[UI_MSG_HISTORY];   // seq of the newest message of each conversation
@@ -37,11 +37,12 @@ class ConversationsScreen : public ListScreen {
     }
   }
   UIMsgEntry* entry(int i) { return (i >= 0 && i < _n) ? _task->historyAt(_task->historyIndexOf(_conv[i])) : NULL; }
-  int unreadIn(const UIMsgEntry* key) {
+  int unreadIn(const UIMsgEntry* key, bool* mention = NULL) {
     int u = 0;
+    if (mention) *mention = false;
     for (int i = 0; i < _task->historyCount(); i++) {
       UIMsgEntry* m = _task->historyAt(i);
-      if (m->unread && sameConversation(m, key)) u++;
+      if (m->unread && sameConversation(m, key)) { u++; if (mention && m->mention) *mention = true; }
     }
     return u;
   }
@@ -57,7 +58,8 @@ protected:
   const uint8_t* icon(int i) override {
     UIMsgEntry* m = entry(i);
     if (!m) return NULL;
-    if (unreadIn(m) > 0) return icon_mail;
+    bool mention;
+    if (unreadIn(m, &mention) > 0) return mention ? icon_at : icon_mail;   // @ = someone named us
     return m->src == MSG_SRC_CHANNEL ? icon_hash : icon_person;
   }
   void label(int i, char* buf, size_t n) override {
@@ -216,7 +218,8 @@ class ThreadScreen : public UIScreen {
 public:
   ThreadScreen(UITask* task) : _task(task) { memset(&_key, 0, sizeof(_key)); }
   // open the conversation of message 'seq', with 'seq' selected and in view
-  void open(uint32_t seq) {
+  // (noinline: GCC copied these 1.4 KB into ConversationsScreen::onEnter as well, which the flash of the L1 cannot spare)
+  __attribute__((noinline)) void open(uint32_t seq) {
     UIMsgEntry* m = _task->historyAt(_task->historyIndexOf(seq));
     if (!m) return;
     _key = *m;
@@ -256,6 +259,13 @@ public:
       if (m->state == MSG_IN) m->unread = false;   // what is on screen counts as read
       int y = ROW_TOP + r * LH;
       if (L.msg == _sel) d.fillRect(0, y, 2, LH);
+      else if (m->state != MSG_IN) {   // mine: a dotted line, 1 px in 2
+        for (int yy = y; yy < y + LH; yy++) if (!(yy & 1)) d.fillRect(1, yy, 1, 1);
+      }
+      if (r > 0 && _first + r == _msg_first[L.msg]) {   // between two messages: a dotted line in a blank pixel row
+        int sy = y + UI_SIZES[level()].sep;
+        for (int sx = GUTTER; sx < d.width() - 4; sx += 2) d.fillRect(sx, sy, 1, 1);
+      }
       utf8Slice(line, sizeof(line), m->text + L.start, 0, L.len);
       d.translateUTF8ToBlocks(filtered, line, sizeof(filtered));
       d.setCursor(GUTTER, y + TEXT_DY);

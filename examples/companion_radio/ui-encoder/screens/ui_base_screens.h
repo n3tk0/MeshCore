@@ -105,7 +105,8 @@ public:
   void reset() { _sel = 0; _top = 0; _sel_since = millis(); }
   void selectLast() { _sel = 0; _top = 0; select(count() - 1); }
 
-  int render(DisplayDriver& d) override {
+  // noinline: the screens that call ListScreen::render() from their own render() would each get a 1.4 KB copy
+  __attribute__((noinline)) int render(DisplayDriver& d) override {
     char buf[200], right[16];
     int n = count();
     if (_sel >= n) select(n - 1);

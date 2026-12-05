@@ -143,11 +143,13 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   send_undo = new SendUndoScreen(this);
   quick_edit = new QuickEditScreen(this);
   network_menu = new NetworkMenuScreen(this);
+  profile_screen = new ProfileScreen(this);
   nearby_screen = new NearbyScreen(this);
   node_screen = new NodeScreen(this);
   airtime_screen = new AirtimeScreen(this);
   trace_screen = new TraceScreen(this);
   range_screen = new RangeScreen(this);
+  range_graph = new RangeGraphScreen(this);
   target_pick = new TargetPickScreen(this);
   hardware_screen = new HardwareScreen(this);
   encoder_test = new EncoderTestScreen(this);
@@ -382,6 +384,11 @@ void UITask::answerAntenna(bool fitted) {
   snprintf(_alert, sizeof(_alert), T(S_TX_FMT), fitted ? T(S_ON) : T(S_OFF));
   _alert_expiry = millis() + 1200;
   _next_refresh = 0;
+  // a profile switch that needs TX waited for this answer: "no" keeps SOS from being set (no
+  // repeat without TX); the other profiles still apply, with TX left off
+  int8_t prof = prof_pending;
+  if (prof >= 0 && (fitted || prof != ui::PROF_EMERGENCY)) profApply(this, prof);
+  prof_pending = -1;
 }
 
 void UITask::showAlert(const char* text, int duration_millis) {
@@ -404,9 +411,9 @@ bool UITask::hapticBusy() {
 #endif
 }
 
-void UITask::hapticPattern(const uint16_t* pattern, int n) {
+void UITask::hapticPattern(const uint16_t* pattern, int n, bool even_if_quiet) {
 #ifdef PIN_VIBRATION
-  if (!_node_prefs->vibe_quiet) vibration.playPattern(pattern, n);
+  if (even_if_quiet || !_node_prefs->vibe_quiet) vibration.playPattern(pattern, n);
 #endif
 }
 
