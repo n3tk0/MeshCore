@@ -598,6 +598,36 @@ class ScreenshotsTest {
     // not a docs image: the accent colour (blue)
     @Test fun settingsBlueAccent() { phone(3400); val vm = newVm(); vm.step = Step.SETTINGS; app(vm, accent = 0xFF1E6FD9.toInt()) }
 
+    /** The Route sheet (drawn by itself: a bottom sheet is a window, which the pictures do not take). */
+    private fun routeSheetShot(dark: Boolean, locked: Boolean, withTrace: Boolean) {
+        phone(2900)
+        val vm = newVm()
+        vm.repeaters.addAll(fleet.map(::contact))
+        // r3: the companion learned a path of its own (1 hop: r4); the phone remembers r4, r2 as set by hand
+        val c = Contact(contact(r3).frame.copyOf().also {
+            it[35] = 1
+            it[36] = r4.key[0]
+        })
+        vm.routeSheet = c
+        force(vm, "savedRoutes", mapOf(r3.keyHex to io.github.n3tk0.loraota.tools.ManualRoute(
+            1, listOf(byteArrayOf(r4.key[0]), byteArrayOf(r2.key[0])), locked)))
+        if (withTrace) {
+            vm.routeTrace = io.github.n3tk0.loraota.ui.RouteTraceView(
+                LinkState.OK, listOf(r4.name, r2.name, r3.name),
+                LinkTrace.Route(listOf(LinkTrace.Hop(8.0, 6.5), LinkTrace.Hop(4.5, -2.0), LinkTrace.Hop(-3.0, 1.5))),
+            )
+            vm.message = "Маршрутът е зададен."
+        }
+        shot(dark) {
+            androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                io.github.n3tk0.loraota.ui.RouteSheet(vm, c)
+            }
+        }
+    }
+
+    @Test fun routeSheet() = routeSheetShot(dark = false, locked = false, withTrace = false)
+    @Test fun routeSheetLockedTrace() = routeSheetShot(dark = true, locked = true, withTrace = true)
+
     @Test fun queue() {
         phone(2400)
         val vm = fleetVm()

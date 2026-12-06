@@ -96,6 +96,10 @@ import io.github.n3tk0.loraota.ota.SelfTest
 import io.github.n3tk0.loraota.ota.BootloaderInfo
 import io.github.n3tk0.loraota.security.PasswordStore
 import io.github.n3tk0.loraota.tools.CliHelper
+import io.github.n3tk0.loraota.tools.ManualRoute
+import io.github.n3tk0.loraota.tools.ManualRoutes
+import io.github.n3tk0.loraota.ble.NoAnswerError
+import kotlinx.coroutines.CompletableDeferred
 import io.github.n3tk0.loraota.tools.DiagnosticReport
 import io.github.n3tk0.loraota.tools.FilterConfig
 import io.github.n3tk0.loraota.tools.FilterList
@@ -123,6 +127,15 @@ enum class LinkState { NONE, MEASURING, OK, NO_REPLY, NOT_DIRECT, NO_BUDGET, FAI
 
 /** A traced route for the card: [names] are the nodes after us (the repeater last), [route] its links in the same order. */
 class LinkRouteView(val names: List<String>, val route: LinkTrace.Route)
+
+/** The login along a set route got no answer: the dialog waits for [answer] (true: try with flood). */
+class FloodAsk(val contact: Contact, val answer: CompletableDeferred<Boolean>)
+
+/** A trace along a route from the Route sheet: [names] are the nodes after us (the repeater last), [route] its links in the same order. */
+class RouteTraceView(val state: LinkState, val names: List<String>, val route: LinkTrace.Route?)
+
+/** A known repeater that can be a hop: its name and full public key (hex). */
+class HopChoice(val name: String, val keyHex: String)
 
 /** One line in the interactive CLI console transcript (durationMs set on replies to show link RTT). */
 enum class CliLineKind { COMMAND, REPLY, INFO, ERROR }
@@ -1030,7 +1043,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun loadRepeaters() {
-        val all = companion.contacts()
+        val all = enforceLockedRoutes(companion.contacts())
         allContactsByKey.clear()
         for (c in all) {
             val k = hex(c.publicKey)
@@ -1078,6 +1091,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         loginSheet = null
+        routeSheet = null
         pendingUpdate = null
         pendingCompanionUpdate = false
         val rj = reconnectJob
@@ -1105,13 +1119,200 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+
+    // ---- routes set by hand (Route sheet): the companion keeps the path, the phone remembers which ones are ours ----
+
+    private val routeStore by lazy { ManualRoutes.Store(ctx.getSharedPreferences("manual_routes", Context.MODE_PRIVATE)) }
+
+    /** The saved routes by key (hex). */
+    var savedRoutes by mutableStateOf(routeStore.keys().associateWith { routeStore.get(it)!! })
+        private set
+    var routeSheet by mutableStateOf<Contact?>(null)   // the repeater whose Route sheet is open (with its path as the companion has it)
+    var routeTrace by mutableStateOf<RouteTraceView?>(null)
+    var routeFloodAsk by mutableStateOf<FloodAsk?>(null)
+        private set
+    var routeResetAsk by mutableStateOf<Contact?>(null)   // a locked route: unlock and reset?
+
+    fun savedRoute(c: Contact): ManualRoute? = savedRoutes[hex(c.publicKey)]
+    fun isRouteLocked(c: Contact) = savedRoute(c)?.locked == true
+
+    /** Bytes per hop for a new route: from the companion's path hash mode. */
+    val routeHashSize get() = ManualRoutes.hashSizeForMode(companion.pathHashMode())
+
+    private fun saveRoute(c: Contact, r: ManualRoute?) {
+        val k = hex(c.publicKey)
+        if (r == null) routeStore.remove(k) else routeStore.put(k, r)
+        savedRoutes = if (r == null) savedRoutes - k else savedRoutes + (k to r)
+    }
+
+    /** The contact as the sheet and the lists should show it now. */
+    private fun patchContact(c: Contact) {
+        val i = repeaters.indexOfFirst { it.publicKey.contentEquals(c.publicKey) }
+        if (i >= 0) repeaters[i] = c
+        if (routeSheet?.publicKey?.contentEquals(c.publicKey) == true) routeSheet = c
+        if (repeater?.publicKey?.contentEquals(c.publicKey) == true) repeater = c
+    }
+
+    /** A hop's or a repeater's name for the Route sheet: its contact name, else the hash in hex. */
+    fun routeHopName(hash: ByteArray): String = hopName(hash)
+
+    /** Repeaters that can be a hop (not [target]), by name: the companion's repeaters and the known ones with a full key. */
+    fun hopChoices(target: Contact): List<HopChoice> {
+        val me = hex(target.publicKey)
+        val out = LinkedHashMap<String, HopChoice>()
+        for (c in repeaters) if (c.isRepeater) out[hex(c.publicKey)] = HopChoice(c.name.ifBlank { hex(c.publicKey).take(8) }, hex(c.publicKey))
+        for (k in knownRepeaters) if (k.key.length == 64 && k.key !in out) out[k.key] = HopChoice(k.name.ifBlank { k.key.take(8) }, k.key)
+        out.remove(me)
+        return out.values.sortedBy { it.name.lowercase() }
+    }
+
+    fun openRoute(c: Contact) {
+        if (busy || reconnecting) return
+        message = ""
+        routeTrace = null
+        routeSheet = c
+        viewModelScope.launch {
+            val fresh = try { companion.contact(c.publicKey) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+            if (fresh != null) patchContact(fresh)
+        }
+    }
+
+    fun closeRoute() {
+        routeSheet = null
+        routeTrace = null
+        message = ""
+    }
+
+    /** Writes [route] to the companion and checks that it took it; the contact as it is now. */
+    private suspend fun applyRouteNow(c: Contact, route: ManualRoute): Contact {
+        val cur = companion.contact(c.publicKey) ?: throw Exception(str(R.string.route_no_contact))
+        companion.addContact(ManualRoutes.applyTo(cur.frame, route))
+        val fresh = companion.contact(c.publicKey) ?: throw Exception(str(R.string.route_not_applied))
+        if (ManualRoutes.differs(fresh.frame, route)) throw Exception(str(R.string.route_not_applied))
+        saveRoute(fresh, route)
+        patchContact(fresh)
+        return fresh
+    }
+
+    private suspend fun reapplyRoute(c: Contact, saved: ManualRoute): Contact = applyRouteNow(c, saved)
+
+    /** Locked routes the companion lost or changed are put back, silently, once per reading (no retry loop). */
+    private suspend fun enforceLockedRoutes(contacts: List<Contact>): List<Contact> {
+        val locked = savedRoutes.filterValues { it.locked }
+        if (locked.isEmpty()) return contacts
+        return contacts.map { c ->
+            val r = locked[hex(c.publicKey)]
+            if (r == null || !c.isRepeater || c.frame.size < 100 || !ManualRoutes.differs(c.frame, r)) return@map c
+            try {
+                val f = ManualRoutes.applyTo(c.frame, r)
+                companion.addContact(f)
+                f[0] = 3   // the contact reply's code
+                Contact(f)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                c
+            }
+        }
+    }
+
+    /** 'Set route': the hops (nearest to us first), with the lock the route already has. */
+    fun setRoute(c: Contact, hops: List<ByteArray>) = work {
+        working = str(R.string.route_working_set)
+        val route = ManualRoute(if (hops.isEmpty()) 1 else hops[0].size, hops, savedRoute(c)?.locked == true)
+        applyRouteNow(c, route)
+        routeTrace = null
+        message = str(R.string.route_set_done)
+    }
+
+    /** 'Apply again': the saved route back onto the companion. */
+    fun reapplySaved(c: Contact) = work {
+        working = str(R.string.route_working_set)
+        applyRouteNow(c, savedRoute(c) ?: return@work)
+        routeTrace = null
+        message = str(R.string.route_set_done)
+    }
+
+    /** 'Reset (flood)': a locked route asks first. */
+    fun resetRoute(c: Contact) {
+        if (busy || reconnecting) return
+        if (isRouteLocked(c)) routeResetAsk = c else doResetRoute(c)
+    }
+
+    fun confirmResetLocked() {
+        val c = routeResetAsk ?: return
+        routeResetAsk = null
+        savedRoute(c)?.let { saveRoute(c, it.withLocked(false)) }
+        doResetRoute(c)
+    }
+
+    private fun doResetRoute(c: Contact) = work {
+        working = str(R.string.route_working_set)
+        companion.resetPath(c)
+        companion.contact(c.publicKey)?.let { patchContact(it) }
+        routeTrace = null
+        message = str(R.string.route_reset_done)
+    }
+
+    /** Lock / unlock the saved route; locking also puts it back when the companion has another one. */
+    fun toggleRouteLock(c: Contact) = work {
+        val saved = savedRoute(c) ?: return@work
+        if (saved.locked) {
+            saveRoute(c, saved.withLocked(false))
+            message = str(R.string.route_unlocked)
+        } else {
+            val locked = saved.withLocked(true)
+            val cur = companion.contact(c.publicKey) ?: c
+            if (ManualRoutes.differs(cur.frame, locked)) applyRouteNow(cur, locked) else saveRoute(cur, locked)
+            message = str(R.string.route_locked)
+        }
+    }
+
+    /** 'Forget': drops what the phone remembers (the path stays in the companion until it learns another). */
+    fun forgetRoute(c: Contact) {
+        saveRoute(c, null)
+    }
+
+    /**
+     * 'Check': one trace along the route the companion has for [c] now (no login needed: the trace goes from the companion
+     * itself, direct or along the out path and back), with the SNR of every link. Counts toward the hour's airtime.
+     */
+    fun traceRoute(c: Contact) = work {
+        working = str(R.string.route_working_trace)
+        val cur = companion.contact(c.publicKey) ?: c
+        patchContact(cur)
+        val hops = cur.hops
+        val plan = LinkTrace.plan(cur.publicKey, hops, cur.outPath.takeIf { cur.hops == hops }, cur.outHashSize, companion.traceHashSize())
+        if (plan == null) {
+            routeTrace = RouteTraceView(LinkState.NOT_DIRECT, emptyList(), null)
+            return@work
+        }
+        routeTrace = RouteTraceView(LinkState.MEASURING, emptyList(), null)
+        val res = traceOnce(plan)
+        val names = plan.hopHashes().map { hopName(it) } + cur.name.ifEmpty { hex(plan.target()).uppercase() }
+        routeTrace = RouteTraceView(res.state, names, res.route)
+    }
+
+
     // ---- repeater ----
 
     /**
-     * Admin login by flood, so both sides learn the route (the update only goes when it has no hop);
+     * Admin login. A route the user set by hand (and the companion still has) is used as it is: no reset, no flood.
+     * Otherwise by flood, so both sides learn the route (the update only goes when it has no hop);
      * the contact with the route just learned, null when the companion does not say.
      */
     private suspend fun signIn(contact: Contact, password: String): Contact? {
+        val saved = savedRoutes[hex(contact.publicKey)]
+        if (saved != null) {
+            var cur = companion.contact(contact.publicKey) ?: contact
+            // a locked route is put back first, and never floods around
+            if (saved.locked && ManualRoutes.differs(cur.frame, saved)) cur = reapplyRoute(cur, saved)
+            if (!ManualRoutes.differs(cur.frame, saved)) return signInAlong(cur, password, saved)
+        }
+        return signInFlood(contact, password)
+    }
+
+    private suspend fun signInFlood(contact: Contact, password: String): Contact? {
         companion.resetPath(contact)
         working = str(R.string.working_login)
         return try {
@@ -1122,6 +1323,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             withContext(NonCancellable) { runCatching { companion.restorePath(contact) } }
             throw e
         }
+    }
+
+    /** Login along the route set by hand; no answer: locked stops, else the user decides on flood. */
+    private suspend fun signInAlong(contact: Contact, password: String, saved: ManualRoute): Contact? {
+        working = str(R.string.working_login)
+        try {
+            if (!companion.login(contact, password)) throw Exception(str(R.string.msg_not_admin))
+        } catch (e: NoAnswerError) {
+            if (saved.locked) throw Exception(str(R.string.route_locked_no_answer))
+            if (!askFlood(contact)) throw Exception(str(R.string.route_no_answer_stopped))
+            return signInFlood(contact, password)   // a failure puts this route back
+        }
+        var now = companion.contact(contact.publicKey)
+        if (saved.locked && now != null && ManualRoutes.differs(now.frame, saved)) now = reapplyRoute(now, saved)
+        return now
+    }
+
+    private suspend fun askFlood(c: Contact): Boolean {
+        val ask = FloodAsk(c, CompletableDeferred())
+        routeFloodAsk = ask
+        try {
+            return ask.answer.await()
+        } finally {
+            routeFloodAsk = null
+        }
+    }
+
+    fun answerFlood(yes: Boolean) {
+        routeFloodAsk?.answer?.complete(yes)
     }
 
     fun login(contact: Contact, password: String, initialTab: RepeaterTab = RepeaterTab.OVERVIEW) = work {

@@ -153,7 +153,7 @@ private fun LinkSide(label: String, labelColor: Color, snr: Double?, rssi: Int?,
 
 /** One link of a traced route: "from → to" with what the far end heard going out and what came back. */
 @Composable
-private fun HopRow(from: String, to: String, out: Double, inn: Double) {
+internal fun HopRow(from: String, to: String, out: Double, inn: Double) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("$from → $to", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f))

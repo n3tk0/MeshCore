@@ -1,0 +1,289 @@
+package io.github.n3tk0.loraota.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import io.github.n3tk0.loraota.R
+import io.github.n3tk0.loraota.ble.Contact
+import io.github.n3tk0.loraota.tools.ManualRoute
+import io.github.n3tk0.loraota.tools.ManualRoutes
+import io.github.n3tk0.loraota.tools.RouteError
+
+// ---- the repeater's own route menu: the same items on the list card and in the repeater screen's top bar ----
+
+/** The two route items of the ⋮ menu. */
+@Composable
+internal fun RouteMenuItems(vm: AppViewModel, c: Contact, close: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.route_menu_open)) },
+        onClick = { close(); vm.openRoute(c) },
+    )
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.route_menu_reset)) },
+        onClick = { close(); vm.resetRoute(c) },
+    )
+}
+
+/** The ⋮ in the corner of a repeater card. */
+@Composable
+internal fun RepeaterRouteMenu(vm: AppViewModel, c: Contact) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, enabled = !vm.busy) {
+            Icon(Icons.Default.MoreVert, stringResource(R.string.menu))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            RouteMenuItems(vm, c) { open = false }
+        }
+    }
+}
+
+/** A small lock mark for a repeater whose route is locked. */
+@Composable
+internal fun RouteLockBadge() {
+    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = MaterialTheme.shapes.small) {
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Lock, null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onTertiaryContainer)
+            Text(stringResource(R.string.route_locked_badge), style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer, modifier = Modifier.padding(start = 4.dp))
+        }
+    }
+}
+
+// ---- the sheet and its dialogs ----
+
+/** The Route sheet and the questions that come with it; one place for the whole app. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun RouteHost(vm: AppViewModel) {
+    vm.routeSheet?.let { c ->
+        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(onDismissRequest = { vm.closeRoute() }, sheetState = sheet) {
+            RouteSheet(vm, c)
+        }
+    }
+    vm.routeFloodAsk?.let {
+        AlertDialog(
+            onDismissRequest = { vm.answerFlood(false) },
+            title = { Text(stringResource(R.string.route_flood_ask_title)) },
+            text = { Text(stringResource(R.string.route_flood_ask_text)) },
+            confirmButton = { TextButton(onClick = { vm.answerFlood(true) }) { Text(stringResource(R.string.route_flood_ask_yes)) } },
+            dismissButton = { TextButton(onClick = { vm.answerFlood(false) }) { Text(stringResource(R.string.route_flood_ask_no)) } },
+        )
+    }
+    vm.routeResetAsk?.let {
+        AlertDialog(
+            onDismissRequest = { vm.routeResetAsk = null },
+            title = { Text(stringResource(R.string.route_reset_locked_title)) },
+            text = { Text(stringResource(R.string.route_reset_locked_text)) },
+            confirmButton = { TextButton(onClick = { vm.confirmResetLocked() }) { Text(stringResource(R.string.route_reset_locked_yes)) } },
+            dismissButton = { TextButton(onClick = { vm.routeResetAsk = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
+/** "Аз ↑ A ↑ B ↑ Repeater"; direct and flood in words. [hops] null: flood. */
+@Composable
+private fun routeChain(vm: AppViewModel, c: Contact, hops: List<ByteArray>?): String {
+    if (hops == null) return stringResource(R.string.route_flood)
+    if (hops.isEmpty()) return stringResource(R.string.route_direct_label)
+    val me = stringResource(R.string.route_me)
+    return (listOf(me) + hops.map { vm.routeHopName(it) } + c.name.ifEmpty { ManualRoutes.hex(c.publicKey).take(8).uppercase() })
+        .joinToString(" ↑ ")
+}
+
+/** The hops the companion has for [c] now; null: flood. */
+private fun currentHops(c: Contact): List<ByteArray>? = ManualRoutes.routeOf(c.frame)?.hops
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RouteSheet(vm: AppViewModel, c: Contact) {
+    val key = ManualRoutes.hex(c.publicKey)
+    val saved = vm.savedRoutes[key]
+    val locked = saved?.locked == true
+    val hashSize = vm.routeHashSize
+    val canAct = !vm.busy && !vm.reconnecting
+    var text by remember(key) { mutableStateOf("") }
+    var query by remember(key) { mutableStateOf("") }
+    val parse = remember(text, hashSize) { ManualRoutes.parse(text, hashSize) }
+    val choices = remember(key, vm.repeaters.size, vm.knownRepeaters.size) { vm.hopChoices(c) }
+    val shown = remember(query, choices) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) choices.take(6) else choices.filter { it.name.lowercase().contains(q) || it.keyHex.startsWith(q) }.take(6)
+    }
+
+    Column(
+        Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.route_title) + " · " + c.name, style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f, fill = false))
+            if (locked) RouteLockBadge()
+        }
+
+        // what the companion has now
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.route_current), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(routeChain(vm, c, currentHops(c)), style = MaterialTheme.typography.titleMedium)
+                Text(pluralStringResource(R.plurals.route_hash_info, hashSize, hashSize), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        // what the phone remembers
+        if (saved != null) {
+            val differs = ManualRoutes.differs(c.frame, saved)
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.route_saved), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(routeChain(vm, c, saved.hops), style = MaterialTheme.typography.bodyLarge)
+                    if (differs) Text(stringResource(R.string.route_differs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    if (locked) Text(stringResource(R.string.route_locked_note), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (differs) TextButton(onClick = { vm.reapplySaved(c) }, enabled = canAct) { Text(stringResource(R.string.route_apply_again)) }
+                        TextButton(onClick = { vm.toggleRouteLock(c) }, enabled = canAct) {
+                            Text(stringResource(if (locked) R.string.route_unlock else R.string.route_lock))
+                        }
+                        TextButton(onClick = { vm.forgetRoute(c) }, enabled = canAct) { Text(stringResource(R.string.route_forget)) }
+                    }
+                }
+            }
+        }
+
+        // a new route: hops picked one by one, or typed
+        Text(stringResource(R.string.route_new), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        Text(stringResource(R.string.route_pick_title), style = MaterialTheme.typography.labelMedium)
+        if (parse.error == null && parse.hops.isNotEmpty()) {
+            Text(routeChain(vm, c, parse.hops), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+        } else if (parse.error == null) {
+            Text(stringResource(R.string.route_none_picked), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for ((i, h) in parse.hops.withIndex()) {
+                val name = vm.routeHopName(h)
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.padding(end = 4.dp, bottom = 4.dp)) {
+                    Row(Modifier.padding(start = 8.dp, top = 2.dp, bottom = 2.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${i + 1}. $name", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = { text = ManualRoutes.dropLast(text) }, enabled = canAct && text.isNotBlank()) {
+                Text(stringResource(R.string.route_remove_last))
+            }
+            TextButton(onClick = { text = "" }, enabled = canAct && text.isNotBlank()) { Text(stringResource(R.string.route_clear)) }
+        }
+        OutlinedTextField(
+            value = query, onValueChange = { query = it }, singleLine = true, enabled = canAct,
+            label = { Text(stringResource(R.string.route_search)) }, modifier = Modifier.fillMaxWidth(),
+        )
+        if (shown.isEmpty()) {
+            Text(stringResource(R.string.route_no_matches), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Column(Modifier.fillMaxWidth()) {
+            for (h in shown) {
+                val hash = h.keyHex.take(hashSize * 2)
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = canAct) { text = ManualRoutes.append(text, hash) }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(h.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text(hash.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        OutlinedTextField(
+            value = text, onValueChange = { text = it }, enabled = canAct,
+            label = { Text(stringResource(R.string.route_hex_label)) },
+            isError = parse.error != null, modifier = Modifier.fillMaxWidth(),
+            supportingText = {
+                when (parse.error) {
+                    RouteError.BAD_HEX, RouteError.EMPTY_TOKEN -> Text(stringResource(R.string.route_err_bad_hex, parse.badToken ?: ""))
+                    RouteError.WRONG_SIZE -> Text(stringResource(R.string.route_err_size, parse.badToken ?: "", hashSize, hashSize * 2))
+                    RouteError.TOO_MANY -> Text(stringResource(R.string.route_err_many, ManualRoutes.maxHops(hashSize)))
+                    null -> Text(pluralStringResource(R.plurals.route_hash_info, hashSize, hashSize))
+                }
+            },
+        )
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Button(onClick = { vm.setRoute(c, parse.hops) }, enabled = canAct && parse.error == null && parse.hops.isNotEmpty()) {
+                Text(stringResource(R.string.route_set))
+            }
+            OutlinedButton(onClick = { vm.setRoute(c, emptyList()) }, enabled = canAct) { Text(stringResource(R.string.route_direct_btn)) }
+            OutlinedButton(onClick = { vm.resetRoute(c) }, enabled = canAct) { Text(stringResource(R.string.route_reset_btn)) }
+            OutlinedButton(onClick = { vm.traceRoute(c) }, enabled = canAct) { Text(stringResource(R.string.route_check)) }
+        }
+
+        RouteTraceResult(vm)
+        if (vm.busy) Busy(vm)
+        Message(vm)
+    }
+}
+
+/** The SNR of every link of the last check. */
+@Composable
+private fun RouteTraceResult(vm: AppViewModel) {
+    val t = vm.routeTrace ?: return
+    val note = when (t.state) {
+        LinkState.MEASURING -> stringResource(R.string.link_state_measuring)
+        LinkState.NO_REPLY -> stringResource(R.string.link_state_no_reply)
+        LinkState.FAILED -> stringResource(R.string.link_state_failed)
+        LinkState.NO_BUDGET -> stringResource(R.string.link_state_budget)
+        LinkState.NOT_DIRECT -> stringResource(R.string.route_trace_none)
+        else -> null
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val route = t.route
+        if (route != null) {
+            val names = listOf(stringResource(R.string.route_me)) + t.names
+            for ((i, h) in route.hops.withIndex()) HopRow(names.getOrElse(i) { "?" }, names.getOrElse(i + 1) { "?" }, h.out, h.inn)
+        }
+    }
+}

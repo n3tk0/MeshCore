@@ -306,6 +306,8 @@ internal fun RepeaterRowCard(
     badges: @Composable () -> Unit = {},
     extra: @Composable () -> Unit = {},
     trailing: @Composable RowScope.() -> Unit = {},
+    /** The ⋮ in the top-right corner (the route menu); null: none. */
+    menu: (@Composable () -> Unit)? = null,
 ) {
     Card(Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(enabled = enabled, onClick = onClick) else it }) {
         Row(
@@ -345,6 +347,7 @@ internal fun RepeaterRowCard(
                     PinStar(pinned, null, Modifier.padding(end = 8.dp))
                 }
             }
+            if (menu != null) Box(Modifier.align(Alignment.Top)) { menu() }
         }
     }
 }

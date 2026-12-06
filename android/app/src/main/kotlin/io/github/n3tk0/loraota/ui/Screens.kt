@@ -281,6 +281,7 @@ fun AppScreen(
                         Step.DFU -> DfuScreen(vm)
                     }
                     Spacer(Modifier.height(24.dp))
+                    RouteHost(vm)
                 }
             }
             if (supportsPull) {
@@ -446,6 +447,7 @@ private fun AppMenu(vm: AppViewModel, enabled: Boolean) {
         Icon(Icons.Default.MoreVert, stringResource(R.string.menu))
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        if (vm.step == Step.UPDATE) vm.repeater?.let { RouteMenuItems(vm, it) { open = false } }
         if (vm.step != Step.OFFLINE) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.offline_title)) },
@@ -509,6 +511,8 @@ private fun BottomStatus(vm: AppViewModel, hasNavBarBelow: Boolean = false) {
     val showBusy = vm.busy && !vm.running
     // the login sheet shows them itself, not twice
     if ((vm.step == Step.REPEATER || vm.step == Step.NEARBY) && vm.loginSheet != null) return
+    // the Route sheet shows them itself
+    if (vm.routeSheet != null) return
     // the restore's button stays in sight however long the list of differences
     val restoreBar = vm.step == Step.BACKUP && vm.restoreFrom != null && vm.restoreRows.isNotEmpty()
     val onFirmwareTab = vm.step == Step.UPDATE && !vm.running && vm.repeaterTab == RepeaterTab.FIRMWARE
@@ -812,7 +816,9 @@ private fun RepeaterRow(vm: AppViewModel, c: Contact, onClick: () -> Unit, onEdi
         badges = {
             if (vm.isUpdatePaused(c)) PausedBadge() else vm.updateFor(hex(c.publicKey))?.let { UpdateBadge(it) }
             vm.mailboxSummaries[hex(c.publicKey)]?.let { MailboxBadge(it, vm.badgeSelfKey) }
+            if (vm.isRouteLocked(c)) RouteLockBadge()
         },
+        menu = { RepeaterRouteMenu(vm, c) },
         extra = {
             if (rec != null) {
                 Text(checkedText(rec.time), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1851,7 +1857,7 @@ private fun LogLines(lines: List<String>) {
 // ---- small parts ----
 
 @Composable
-private fun Busy(vm: AppViewModel) {
+internal fun Busy(vm: AppViewModel) {
     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
     if (vm.working.isNotEmpty()) Text(vm.working, style = MaterialTheme.typography.bodyMedium)
 }
@@ -1986,7 +1992,7 @@ private fun duration(secs: Long): String {
 
 /** The last result: red only for an error. */
 @Composable
-private fun Message(vm: AppViewModel) {
+internal fun Message(vm: AppViewModel) {
     if (vm.message.isNotEmpty()) {
         Text(vm.message, color = if (vm.messageIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
     }

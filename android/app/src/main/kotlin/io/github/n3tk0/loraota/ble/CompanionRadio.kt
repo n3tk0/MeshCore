@@ -34,7 +34,10 @@ class Contact(val frame: ByteArray) {
 }
 
 /** [errCode]: the ERR byte of a RESP_ERR frame (the firmware said no); null for everything else (no reply, a short frame...). */
-class CompanionError(msg: String, val errCode: Int? = null) : Exception(msg)
+open class CompanionError(msg: String, val errCode: Int? = null) : Exception(msg)
+
+/** The repeater did not answer a login in time (the route may be the cause). */
+class NoAnswerError : CompanionError("no answer from the repeater")
 
 /** Companion radio commands the OTA needs (see examples/companion_radio/MyMesh.cpp). */
 class CompanionRadio(private val link: CompanionLink) {
@@ -233,7 +236,7 @@ class CompanionRadio(private val link: CompanionLink) {
         val f = lock.withLock { await(30_000) {
             (code(it) == PUSH_LOGIN_SUCCESS || code(it) == PUSH_LOGIN_FAIL) && it.size >= 8 &&
                 it.copyOfRange(2, 8).contentEquals(prefix)
-        } } ?: throw CompanionError("no answer from the repeater")
+        } } ?: throw NoAnswerError()
         // byte 1 is 'is admin'; newer repeaters also send the permissions (byte 7 of their reply, here 12)
         return code(f) == PUSH_LOGIN_SUCCESS &&
             (f[1].toInt() == 1 || (f.size > 12 && (f[12].toInt() and 0x03) == 3))
