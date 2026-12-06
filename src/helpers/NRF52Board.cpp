@@ -428,7 +428,9 @@ bool NRF52Board::rebootToBootloader(bool usb) {
 #ifdef USE_TINYUSB
     tud_disconnect();
 #endif
+#ifdef NRF_USBD
     NRF_USBD->USBPULLUP = 0;
+#endif
     delay(USB_DFU_DETACH_MILLIS);
     enterUf2Dfu();
   } else {

@@ -231,6 +231,7 @@ public:
   void answerAntenna(bool fitted);   // true = transmit allowed
   void setTransmit(bool on);         // Quick menu / Settings: on or off, remembered over resets
   void enterBootloader(bool usb);   // Settings > System > Update USB / BLE
+  bool usbHostConnected() const { return _board->usbHostConnected(); }
   uint16_t battMilliVolts();         // smoothed, for display
   void resetBattery() { _batt_mv = 0; }
   void lock();                       // key lock on, screen off
