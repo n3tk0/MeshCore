@@ -110,4 +110,11 @@ class ManualRoutesTest {
         assertEquals("", ManualRoutes.dropLast("a1"))
         assertEquals("", ManualRoutes.dropLast(""))
     }
+
+    @Test fun directRoutesEqualWithSameHash() {
+        val a = ManualRoute(1, emptyList())
+        val b = ManualRoute(2, emptyList())
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
+    }
 }

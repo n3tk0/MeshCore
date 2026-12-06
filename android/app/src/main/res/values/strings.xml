@@ -1284,7 +1284,6 @@
     <string name="route_hex_label">Хешове на скоковете (hex), напр. a1,b2,c3</string>
     <string name="route_remove_last">Махни последния</string>
     <string name="route_clear">Изчисти</string>
-    <string name="route_remove_hop">Махни скока %1$s</string>
     <string name="route_err_bad_hex">„%1$s“ не е hex.</string>
     <string name="route_err_size">„%1$s“: всеки хеш трябва да е точно %2$d байта (%3$d hex знака).</string>
     <string name="route_err_many">Най-много %1$d скока при този размер на хеша.</string>
@@ -1294,6 +1293,7 @@
     <string name="route_check">Провери</string>
     <string name="route_saved">Запомнен път</string>
     <string name="route_differs">Companion-ът има друг път от запомнения: научил е нов.</string>
+    <string name="route_differs_flood">Сега companion-ът е на flood; запомненият път е тук, ако го искаш пак.</string>
     <string name="route_apply_again">Приложи пак</string>
     <string name="route_forget">Забрави</string>
     <string name="route_lock">Заключи</string>
@@ -1309,7 +1309,7 @@
     <string name="route_working_trace">Проверявам пътя…</string>
     <string name="route_trace_none">Проверка е възможна само за директен или известен път (не при flood, нито с 3-байтови хешове).</string>
     <string name="route_flood_ask_title">Няма отговор</string>
-    <string name="route_flood_ask_text">Няма отговор по зададения път. Опитай с flood?</string>
+    <string name="route_flood_ask_text">Няма отговор от %1$s по зададения път. Опитай с flood?</string>
     <string name="route_flood_ask_yes">Да, flood</string>
     <string name="route_flood_ask_no">Не</string>
     <string name="route_no_answer_stopped">Няма отговор по зададения път.</string>

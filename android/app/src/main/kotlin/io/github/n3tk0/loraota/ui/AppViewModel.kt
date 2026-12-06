@@ -1155,7 +1155,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val changed = !ManualRoutes.sameRoute(ManualRoutes.routeOf(r.frame), ManualRoutes.routeOf(c.frame))
             repeater = c
             // requests now go along the new path: the Path card's old readings are of another route
-            if (changed) { routeHops = c.hops; resetLink() }
+            if (changed) { stopFollow(); routeHops = c.hops; resetLink() }
         }
     }
 
@@ -1248,13 +1248,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun confirmResetLocked() {
         val c = routeResetAsk ?: return
         routeResetAsk = null
-        savedRoute(c)?.let { saveRoute(c, it.withLocked(false)) }
-        doResetRoute(c)
+        doResetRoute(c, unlock = true)
     }
 
-    private fun doResetRoute(c: Contact) = work {
+    private fun doResetRoute(c: Contact, unlock: Boolean = false) = work {
         working = str(R.string.route_working_set)
         companion.resetPath(c)
+        if (unlock) savedRoute(c)?.let { saveRoute(c, it.withLocked(false)) }
         companion.contact(c.publicKey)?.let { patchContact(it) }
         routeTrace = null
         message = str(R.string.route_reset_done)
@@ -1307,13 +1307,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Otherwise by flood, so both sides learn the route (the update only goes when it has no hop);
      * the contact with the route just learned, null when the companion does not say.
      */
-    private suspend fun signIn(contact: Contact, password: String): Contact? {
+    private suspend fun signIn(contact: Contact, password: String, interactive: Boolean = true): Contact? {
         val saved = savedRoutes[hex(contact.publicKey)]
         if (saved != null) {
             var cur = companion.contact(contact.publicKey) ?: contact
             // a locked route is put back first, and never floods around
             if (saved.locked && ManualRoutes.differs(cur.frame, saved)) cur = reapplyRoute(cur, saved)
-            if (!ManualRoutes.differs(cur.frame, saved)) return signInAlong(cur, password, saved)
+            if (!ManualRoutes.differs(cur.frame, saved)) return signInAlong(cur, password, saved, interactive)
         }
         return signInFlood(contact, password)
     }
@@ -1326,19 +1326,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             delay(4000)   // the companion sends its route back to the repeater
             companion.contact(contact.publicKey)
         } catch (e: Exception) {
-            withContext(NonCancellable) { runCatching { companion.restorePath(contact) } }
+            withContext(NonCancellable) { runCatching { restoreRoute(contact) } }
             throw e
         }
     }
 
     /** Login along the route set by hand; no answer: locked stops, else the user decides on flood. */
-    private suspend fun signInAlong(contact: Contact, password: String, saved: ManualRoute): Contact? {
+    private suspend fun signInAlong(contact: Contact, password: String, saved: ManualRoute, interactive: Boolean): Contact? {
         working = str(R.string.working_login)
         try {
             if (!companion.login(contact, password)) throw Exception(str(R.string.msg_not_admin))
         } catch (e: NoAnswerError) {
             if (saved.locked) throw Exception(str(R.string.route_locked_no_answer))
-            if (!askFlood(contact)) throw Exception(str(R.string.route_no_answer_stopped))
+            // a queue, sweep or batch asks no one: it floods, as without a set path
+            if (interactive && !askFlood(contact)) throw Exception(str(R.string.route_no_answer_stopped))
             return signInFlood(contact, password)   // a failure puts this route back
         }
         var now = companion.contact(contact.publicKey)
@@ -1865,7 +1866,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun restorePath(r: Contact? = repeater) {
         if (r == null) return
-        runCatching { companion.restorePath(r) }
+        runCatching { restoreRoute(r) }
+    }
+
+    /** The path [c] had before, but a locked path stays: [c] may hold the one the companion had before it was put back. */
+    private suspend fun restoreRoute(c: Contact) {
+        val locked = savedRoutes[hex(c.publicKey)]?.takeIf { it.locked }
+        if (locked != null && c.frame.size >= 100) companion.addContact(ManualRoutes.applyTo(c.frame, locked)) else companion.restorePath(c)
     }
 
     fun backToRepeaters() {
@@ -2960,7 +2967,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         total = 0
         log.clear()
         val learned = try {
-            signIn(c, pw)
+            signIn(c, pw, interactive = false)
         } catch (x: kotlinx.coroutines.CancellationException) {
             throw x
         } catch (x: Exception) {
@@ -3025,7 +3032,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // a download that broke off, a repeater that answered oddly: this one failed, the next one goes on
             return QueueResult.FAILED to (x.message ?: x.toString())
         } finally {
-            withContext(NonCancellable) { runCatching { companion.restorePath(r) } }
+            withContext(NonCancellable) { runCatching { restoreRoute(r) } }
             oldImage = null
             newImage = null
             patch = null
@@ -4859,7 +4866,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 fleetState.sweepEntries[idx] = existing.copy(status = SweepStatus.RUNNING, detail = str(R.string.working_login))
                 working = "${c.name} (${stepNum + 1}/${indices.size})"
                 val entry = try {
-                    val learned = signIn(c, pw) ?: c
+                    val learned = signIn(c, pw, interactive = false) ?: c
                     var syncedClock = false
                     val line = try {
                         if (fleetState.sweepSyncClock) {
@@ -4913,7 +4920,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (e: Exception) {
                     SweepEntry(existing.key, c.name, SweepStatus.FAILED, e.message ?: e.toString())
                 } finally {
-                    withContext(NonCancellable) { runCatching { companion.restorePath(c) } }
+                    withContext(NonCancellable) { runCatching { restoreRoute(c) } }
                 }
                 fleetState.sweepEntries[idx] = entry
             }
@@ -5359,7 +5366,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         info = null
         otaChecked = true   // the batch does not ask for LoRa OTA: its backup then asks no `ota status` either
         val learned = try {
-            signIn(c, pw)
+            signIn(c, pw, interactive = false)
         } catch (x: CancellationException) {
             throw x
         } catch (x: io.github.n3tk0.loraota.ble.CompanionError) {
@@ -5413,7 +5420,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (x: Exception) {
             finish(io.github.n3tk0.loraota.tools.BatchResult.FAILED, x.message ?: x.toString())
         } finally {
-            withContext(NonCancellable) { runCatching { companion.restorePath(r) } }
+            withContext(NonCancellable) { runCatching { restoreRoute(r) } }
         }
     }
 

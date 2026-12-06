@@ -1284,7 +1284,6 @@
     <string name="route_hex_label">Hop hashes (hex), e.g. a1,b2,c3</string>
     <string name="route_remove_last">Remove last</string>
     <string name="route_clear">Clear</string>
-    <string name="route_remove_hop">Remove hop %1$s</string>
     <string name="route_err_bad_hex">“%1$s” is not hex.</string>
     <string name="route_err_size">“%1$s”: every hash must be exactly %2$d bytes (%3$d hex characters).</string>
     <string name="route_err_many">At most %1$d hops with this hash size.</string>
@@ -1294,6 +1293,7 @@
     <string name="route_check">Check</string>
     <string name="route_saved">Saved path</string>
     <string name="route_differs">The companion has another path than the saved one: it learned a new one.</string>
+    <string name="route_differs_flood">The companion is on flood now; the saved path is here if you want it again.</string>
     <string name="route_apply_again">Apply again</string>
     <string name="route_forget">Forget</string>
     <string name="route_lock">Lock</string>
@@ -1309,7 +1309,7 @@
     <string name="route_working_trace">Checking the path…</string>
     <string name="route_trace_none">A check needs a direct or known path (not flood, and not 3-byte hashes).</string>
     <string name="route_flood_ask_title">No answer</string>
-    <string name="route_flood_ask_text">No answer along the set path. Try with flood?</string>
+    <string name="route_flood_ask_text">No answer from %1$s along the set path. Try with flood?</string>
     <string name="route_flood_ask_yes">Yes, flood</string>
     <string name="route_flood_ask_no">No</string>
     <string name="route_no_answer_stopped">No answer along the set path.</string>

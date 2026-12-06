@@ -15,11 +15,11 @@ class ManualRoute(val hashSize: Int, val hops: List<ByteArray>, val locked: Bool
     fun hopsHex(): String = hops.joinToString(",") { ManualRoutes.hex(it) }
 
     override fun equals(other: Any?) = other is ManualRoute && ManualRoutes.sameRoute(this, other) && locked == other.locked
-    override fun hashCode() = hopsHex().hashCode() * 31 + hashSize
+    override fun hashCode() = (hopsHex().hashCode() * 31 + if (hops.isEmpty()) 0 else hashSize) * 31 + locked.hashCode()
 }
 
 /** What went wrong with a typed path; the UI turns it into a message. */
-enum class RouteError { EMPTY_TOKEN, BAD_HEX, WRONG_SIZE, TOO_MANY }
+enum class RouteError { BAD_HEX, WRONG_SIZE, TOO_MANY }
 
 class RouteParse(val hops: List<ByteArray>, val error: RouteError?, val badToken: String? = null)
 

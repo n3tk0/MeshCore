@@ -616,7 +616,7 @@ class ScreenshotsTest {
                 LinkState.OK, listOf(r4.name, r2.name, r3.name),
                 LinkTrace.Route(listOf(LinkTrace.Hop(8.0, 6.5), LinkTrace.Hop(4.5, -2.0), LinkTrace.Hop(-3.0, 1.5))),
             )
-            vm.message = "Маршрутът е зададен."
+            vm.message = "Пътят е зададен."
         }
         shot(dark) {
             androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {

@@ -69,7 +69,7 @@ internal fun RouteMenuItems(vm: AppViewModel, c: Contact, close: () -> Unit) {
 internal fun RepeaterRouteMenu(vm: AppViewModel, c: Contact) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }, enabled = !vm.busy) {
+        IconButton(onClick = { open = true }, enabled = !vm.busy && !vm.reconnecting) {
             Icon(Icons.Default.MoreVert, stringResource(R.string.menu))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -102,11 +102,11 @@ internal fun RouteHost(vm: AppViewModel) {
             RouteSheet(vm, c)
         }
     }
-    vm.routeFloodAsk?.let {
+    vm.routeFloodAsk?.let { ask ->
         AlertDialog(
             onDismissRequest = { vm.answerFlood(false) },
             title = { Text(stringResource(R.string.route_flood_ask_title)) },
-            text = { Text(stringResource(R.string.route_flood_ask_text)) },
+            text = { Text(stringResource(R.string.route_flood_ask_text, ask.contact.name)) },
             confirmButton = { TextButton(onClick = { vm.answerFlood(true) }) { Text(stringResource(R.string.route_flood_ask_yes)) } },
             dismissButton = { TextButton(onClick = { vm.answerFlood(false) }) { Text(stringResource(R.string.route_flood_ask_no)) } },
         )
@@ -143,7 +143,10 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
     val locked = saved?.locked == true
     val hashSize = vm.routeHashSize
     val canAct = !vm.busy && !vm.reconnecting
-    var text by remember(key) { mutableStateOf("") }
+    // starts from the path the companion has (same hash size), so one hop can be changed without typing them all
+    var text by remember(key) {
+        mutableStateOf(ManualRoutes.routeOf(c.frame)?.takeIf { it.hops.isNotEmpty() && it.hashSize == hashSize }?.hopsHex() ?: "")
+    }
     var query by remember(key) { mutableStateOf("") }
     val parse = remember(text, hashSize) { ManualRoutes.parse(text, hashSize) }
     val choices = remember(key, vm.repeaters.size, vm.knownRepeaters.size) { vm.hopChoices(c) }
@@ -179,7 +182,8 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(R.string.route_saved), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     Text(routeChain(vm, c, saved.hops), style = MaterialTheme.typography.bodyLarge)
-                    if (differs) Text(stringResource(R.string.route_differs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    if (differs) Text(stringResource(if (c.hops == null) R.string.route_differs_flood else R.string.route_differs), style = MaterialTheme.typography.bodySmall,
+                        color = if (c.hops == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
                     if (locked) Text(stringResource(R.string.route_locked_note), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -243,7 +247,7 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
             isError = parse.error != null, modifier = Modifier.fillMaxWidth(),
             supportingText = {
                 when (parse.error) {
-                    RouteError.BAD_HEX, RouteError.EMPTY_TOKEN -> Text(stringResource(R.string.route_err_bad_hex, parse.badToken ?: ""))
+                    RouteError.BAD_HEX -> Text(stringResource(R.string.route_err_bad_hex, parse.badToken ?: ""))
                     RouteError.WRONG_SIZE -> Text(stringResource(R.string.route_err_size, parse.badToken ?: "", hashSize, hashSize * 2))
                     RouteError.TOO_MANY -> Text(stringResource(R.string.route_err_many, ManualRoutes.maxHops(hashSize)))
                     null -> Text(pluralStringResource(R.plurals.route_hash_info, hashSize, hashSize))
