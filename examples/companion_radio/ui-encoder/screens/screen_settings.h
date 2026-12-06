@@ -691,7 +691,8 @@ protected:
     } else if (id == ST_RESCUE) {
       askConfirm(_task, T(S_RESCUE_Q), doRescue);
     } else if (id == ST_DFU_USB) {
-      askConfirm(_task, T(S_DFU_USB_Q), doDfuUsb);
+      if (!_task->usbHostConnected()) _task->showAlert(T(S_DFU_NO_USB), 2500);   // before the question
+      else askConfirm(_task, T(S_DFU_USB_Q), doDfuUsb);
     } else if (id == ST_DFU_BLE) {
       askConfirm(_task, T(S_DFU_BLE_Q), doDfuBle);
     }

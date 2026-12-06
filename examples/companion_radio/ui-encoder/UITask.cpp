@@ -333,6 +333,10 @@ void UITask::enterRescue() {
 // firmware update without the buttons at reset: save what hibernate saves, leave how-to on the
 // screen (the bootloader does not touch the OLED) and restart into the bootloader
 void UITask::enterBootloader(bool usb) {
+  if (usb && !_board->usbHostConnected()) {   // the bootloader would give up after 3 s anyway
+    showAlert(T(S_DFU_NO_USB), 2500);
+    return;
+  }
   the_mesh.flushPendingWrites();
   saveHistory();
   the_mesh.saveOfflineQueue();
