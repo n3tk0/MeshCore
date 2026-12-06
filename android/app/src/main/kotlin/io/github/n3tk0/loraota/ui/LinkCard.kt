@@ -26,6 +26,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.github.n3tk0.loraota.tools.ManualRoutes
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -189,8 +190,25 @@ internal fun LinkCard(vm: AppViewModel) {
     val noTrace = hops == null || vm.linkState == LinkState.NOT_DIRECT
     val expanded = vm.linkCardExpanded
     val toggleDesc = stringResource(if (expanded) R.string.link_hide_details else R.string.link_show_details)
+    val rep = vm.repeater
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // "Path": the route the companion has now, its lock, and 'Set path' (the Path sheet)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.route_title), style = MaterialTheme.typography.titleMedium)
+                if (rep != null && vm.isRouteLocked(rep)) RouteLockBadge()
+                Spacer(Modifier.weight(1f))
+                if (rep != null) {
+                    TextButton(onClick = { vm.openRoute(rep) }, enabled = !vm.busy && !vm.following && !vm.reconnecting) {
+                        Text(stringResource(R.string.route_edit))
+                    }
+                }
+            }
+            // the chain only until a trace lists the links with names
+            if (rep != null && (routeView == null || !expanded)) {
+                Text(routeChain(vm, rep, ManualRoutes.routeOf(rep.frame)?.hops), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Row(
                 Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = toggleDesc) { vm.linkCardExpanded = !expanded },
                 verticalAlignment = Alignment.Top,

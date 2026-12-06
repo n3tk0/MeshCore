@@ -1150,7 +1150,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val i = repeaters.indexOfFirst { it.publicKey.contentEquals(c.publicKey) }
         if (i >= 0) repeaters[i] = c
         if (routeSheet?.publicKey?.contentEquals(c.publicKey) == true) routeSheet = c
-        if (repeater?.publicKey?.contentEquals(c.publicKey) == true) repeater = c
+        val r = repeater
+        if (r != null && r.publicKey.contentEquals(c.publicKey)) {
+            val changed = !ManualRoutes.sameRoute(ManualRoutes.routeOf(r.frame), ManualRoutes.routeOf(c.frame))
+            repeater = c
+            // requests now go along the new path: the Path card's old readings are of another route
+            if (changed) { routeHops = c.hops; resetLink() }
+        }
     }
 
     /** A hop's or a repeater's name for the Route sheet: its contact name, else the hash in hex. */

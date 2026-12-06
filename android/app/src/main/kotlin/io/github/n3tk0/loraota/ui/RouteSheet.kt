@@ -124,7 +124,7 @@ internal fun RouteHost(vm: AppViewModel) {
 
 /** "Аз ↑ A ↑ B ↑ Repeater"; direct and flood in words. [hops] null: flood. */
 @Composable
-private fun routeChain(vm: AppViewModel, c: Contact, hops: List<ByteArray>?): String {
+internal fun routeChain(vm: AppViewModel, c: Contact, hops: List<ByteArray>?): String {
     if (hops == null) return stringResource(R.string.route_flood)
     if (hops.isEmpty()) return stringResource(R.string.route_direct_label)
     val me = stringResource(R.string.route_me)
