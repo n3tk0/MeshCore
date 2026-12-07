@@ -48,8 +48,7 @@ class ManualRoutesTest {
         assertContentEquals(byteArrayOf(1, 2, 3, 4, 0, 0), f.copyOfRange(36, 42))   // the rest of the 64 bytes is zero
         assertEquals(0, f[99].toInt())
         assertEquals('R'.code.toByte(), f[100])         // the rest of the contact is untouched
-        assertEquals(9, f[144].toInt())
-        assertEquals(148, f.size)
+        assertEquals(144, f.size)   // no lastmod: the companion stamps the change
         // 3-byte hashes: top bits 10
         assertEquals(0x81, ManualRoutes.applyTo(frame(), ManualRoute(3, listOf(byteArrayOf(1, 2, 3))))[35].toInt() and 0xff)
         // direct: 0 hops, length byte 0, path cleared

@@ -153,7 +153,9 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
     val hashSize = vm.routeHashSize
     val canAct = !vm.busy && !vm.reconnecting
     // starts from the path the companion has (same hash size), so one hop can be changed without typing them all
-    var text by remember(key) {
+    // keyed by the companion's path too: the sheet opens with the cached contact, the fresh one may differ
+    val nowHex = ManualRoutes.routeOf(c.frame)?.hopsHex() ?: "-"
+    var text by remember(key, nowHex) {
         mutableStateOf(ManualRoutes.routeOf(c.frame)?.takeIf { it.hops.isNotEmpty() && it.hashSize == hashSize }?.hopsHex() ?: "")
     }
     var query by remember(key) { mutableStateOf("") }

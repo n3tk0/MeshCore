@@ -1652,7 +1652,10 @@ void MyMesh::handleCmdFrame(size_t len) {
     text[tlen] = 0; // ensure null
 
     reply_buf[0] = 0;
-    if (!handleCommand(text, 0, reply_buf)) {
+    _cli_from_app = true;
+    bool known = handleCommand(text, 0, reply_buf);
+    _cli_from_app = false;
+    if (!known) {
       strcat(reply_buf, "Unknown command");   // reply_buf may have cmd prefix from 'text'
     }
     out_frame[0] = RESP_CODE_CLI_REPLY;
@@ -1767,9 +1770,9 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeErrFrame(ERR_CODE_TABLE_FULL);
     }
   } else if (cmd_frame[0] == CMD_GET_CONTACTS) { // get Contact list
-    if (_iter_started) {
-      writeErrFrame(ERR_CODE_BAD_STATE); // iterator is currently busy
-    } else {
+    // a new request starts the list over: an app that asks again (a reconnect, a refresh) gave up on the
+    // old one, which would otherwise answer BAD_STATE (4) until it ran out or the app sent APP_START
+    {
       if (len >= 5) { // has optional 'since' param
         memcpy(&_iter_filter_since, &cmd_frame[1], 4);
       } else {
@@ -2686,7 +2689,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     return true;
   }
   if (strcmp(command, "tx on") == 0 || strcmp(command, "tx off") == 0) {
-    if (sender_timestamp != 0) {
+    if (!_cli_from_app) {   // not the mesh's remote CLI: its sender_timestamp comes from the packet and can be 0
       strcpy(reply, "Error: only from the app");
       return true;
     }

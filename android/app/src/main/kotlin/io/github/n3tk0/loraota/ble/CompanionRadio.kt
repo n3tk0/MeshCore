@@ -225,7 +225,7 @@ class CompanionRadio(private val link: CompanionLink) {
                 when (code(f)) {
                     RESP_CONTACT -> if (f.size >= 148) out.add(Contact(f))
                     RESP_END_OF_CONTACTS -> end = true
-                    RESP_ERR -> throw CompanionError("contacts")
+                    RESP_ERR -> throw errorFor(CMD_GET_CONTACTS, f).let { CompanionError("contacts: ${it.message}", it.errCode) }
                 }
             }
             out
@@ -276,9 +276,12 @@ class CompanionRadio(private val link: CompanionLink) {
         null
     }
 
-    /** Restores the path the contact had before. */
+    /**
+     * Restores the path the contact had before. Sent without its last 4 bytes (lastmod): the companion then stamps
+     * the change with its own time, so apps that sync contacts 'since' a time see the new path.
+     */
     suspend fun restorePath(contact: Contact) {
-        val f = contact.frame.copyOf()
+        val f = contact.frame.copyOf(minOf(contact.frame.size, 144))
         f[0] = CMD_ADD_UPDATE_CONTACT.toByte()
         command(f, 5000, RESP_OK)
     }

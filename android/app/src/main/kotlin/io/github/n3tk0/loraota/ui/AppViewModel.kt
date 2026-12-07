@@ -792,6 +792,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                         }
                                         if (started) {
                                             ok = true
+                                            checkTxOff()
                                             break
                                         } else {
                                             withContext(NonCancellable) { link.closeAndRefresh() }
@@ -1024,8 +1025,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 rememberCompanion(device.address)
             }
             loadRepeaters()
-            // our companion with its antenna question still open: say so now, not at the first failed send
-            if (companionOta && runCatching { companion.cli("tx").trim().endsWith("> off") }.getOrDefault(false)) txOffAsk = true
+            checkTxOff()
             step = Step.REPEATER
             schedulePendingOpen()
             schedulePendingCompanionUpdate()
@@ -1130,6 +1130,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A send failed with TX off: the dialog offers 'Turn TX on' (our companion firmware's `tx on`). */
     var txOffAsk by mutableStateOf(false)
+
+    /** Our companion with its antenna question still open: say so at (re)connect, not at the first failed send. */
+    private suspend fun checkTxOff() {
+        if (!companionOta) return
+        val off = try {
+            companion.cli("tx").trim().endsWith("> off")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (off) txOffAsk = true
+    }
 
     fun turnTxOn() {
         txOffAsk = false
@@ -1612,6 +1625,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             companion.tracePath(plan.path, plan.hashSize)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+            txOffAsk = true   // not 'the trace failed': the companion's TX is off, the dialog says so
+            return TraceResult(LinkState.FAILED, null)
         } catch (e: Exception) {
             return TraceResult(LinkState.FAILED, null)   // nothing was sent: no airtime to count
         }
@@ -4761,6 +4777,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 working = str(R.string.nearby_naming, item.shortId)
                 val (tag, est) = try {
                     companion.anonRequest(item.pubKey, NodeDiscover.ownerRequestData())
+                } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+                    txOffAsk = true
+                    return
                 } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
                     return   // an older companion firmware (no requests to keys outside its contacts): names stay unknown
                 }

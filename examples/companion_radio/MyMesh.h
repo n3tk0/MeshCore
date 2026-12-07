@@ -384,6 +384,7 @@ private:
   void logOfflineTake();
   bool flushOfflineTakes();
   bool _tx_allowed;
+  bool _cli_from_app = false;   // handleCommand() runs for the app's CMD_RUN_CLI_COMMAND (not the mesh)
   // repeaters heard directly (their zero-hop advert, or the last hop of a flood packet), for the
   // signal bars' trace: 1-byte hash, SNR x 4, millis heard (0 = empty slot)
   // signal trace state (see signalReading())

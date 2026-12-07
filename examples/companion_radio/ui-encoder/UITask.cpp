@@ -383,6 +383,7 @@ uint16_t UITask::battMilliVolts() {
 void UITask::answerAntenna(bool fitted) {
   _ask_antenna = false;
   setTransmit(fitted);
+  if (antenna_screen) antenna_screen->clear();
   if (current() == antenna_screen) pop();
   notify(UIEventType::ack);
   snprintf(_alert, sizeof(_alert), T(S_TX_FMT), fitted ? T(S_ON) : T(S_OFF));

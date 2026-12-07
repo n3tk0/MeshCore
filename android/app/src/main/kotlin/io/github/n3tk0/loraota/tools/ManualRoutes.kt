@@ -76,12 +76,13 @@ object ManualRoutes {
     /** The typed path without its last hop. */
     fun dropLast(text: String): String = tokens(text).dropLast(1).joinToString(",")
 
-    /** A copy of [frame] (a contact frame, 148 bytes) as an add / update command with [route] as its path. */
+    /** A copy of [frame] (a contact frame) as a 144-byte add / update command with [route] as its path. */
     fun applyTo(frame: ByteArray, route: ManualRoute): ByteArray {
         require(frame.size >= PATH_AT + MAX_PATH_BYTES) { "short contact frame" }
         require(route.hops.size <= maxHops(route.hashSize)) { "too many hops" }
         require(route.hops.all { it.size == route.hashSize }) { "hash size" }
-        val f = frame.copyOf()
+        // without lastmod (bytes 144..147): the companion stamps the change itself, so 'since' syncs see it
+        val f = frame.copyOf(minOf(frame.size, 144))
         f[0] = CMD_ADD_UPDATE_CONTACT.toByte()
         f[PATH_LEN_AT] = pathLenByte(route.hashSize, route.hops.size).toByte()
         java.util.Arrays.fill(f, PATH_AT, PATH_AT + MAX_PATH_BYTES, 0)
