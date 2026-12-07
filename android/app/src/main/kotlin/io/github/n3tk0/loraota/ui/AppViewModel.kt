@@ -843,6 +843,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
                 message = str(R.string.err_tx_off)
                 messageIsError = true
+                txOffAsk = true
             } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
                 message = str(R.string.err_companion, e.message ?: "")
                 messageIsError = true
@@ -1023,6 +1024,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 rememberCompanion(device.address)
             }
             loadRepeaters()
+            // our companion with its antenna question still open: say so now, not at the first failed send
+            if (companionOta && runCatching { companion.cli("tx").trim().endsWith("> off") }.getOrDefault(false)) txOffAsk = true
             step = Step.REPEATER
             schedulePendingOpen()
             schedulePendingCompanionUpdate()
@@ -1122,6 +1125,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+
+    // ---- the companion's transmit is off (antenna question not answered): the app can turn it on ----
+
+    /** A send failed with TX off: the dialog offers 'Turn TX on' (our companion firmware's `tx on`). */
+    var txOffAsk by mutableStateOf(false)
+
+    fun turnTxOn() {
+        txOffAsk = false
+        work {
+            val r = companion.cli("tx on").trim()
+            if (!r.endsWith("OK")) throw Exception(str(R.string.tx_on_failed, r))
+            message = str(R.string.tx_on_done)
+        }
+    }
 
     // ---- routes set by hand (Route sheet): the companion keeps the path, the phone remembers which ones are ours ----
 
@@ -4704,6 +4721,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             throw e
         } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
             nearbyError = str(R.string.err_tx_off)
+            txOffAsk = true
         } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
             // shown once, in the screen's own card (not again in the bottom status)
             nearbyError = str(R.string.nearby_err_companion, e.message ?: "")

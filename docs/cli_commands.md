@@ -542,6 +542,16 @@ Refer to the node's manual for the correct setting to use.
 
 ---
 
+#### Turn transmit on or off (our companion, from the app only)
+**Usage:**
+- `tx`
+- `tx on`
+- `tx off`
+
+**Notes:** A companion with our screen UI starts receive-only after a battery is put in, until "Antenna fitted?" is answered Yes on its screen; every send from the app gets error 4 (BAD_STATE) meanwhile. `tx` shows the state, `tx on` / `tx off` set it as that answer would (the screen's question goes away). Only over Bluetooth/USB from the app, never over the mesh. **Transmitting without an antenna can damage the radio.**
+
+---
+
 #### Change the radio parameters for a set duration
 **Usage:** 
 - `tempradio <freq>,<bw>,<sf>,<cr>,<timeout_mins>`

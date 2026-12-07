@@ -84,6 +84,11 @@
     <string name="err_old_still_runs">Рипитърът още работи със стария firmware: %1$s</string>
     <string name="err_after_restart">Рипитърът не отговори след рестарта. Провери го след малко с вход.</string>
     <string name="err_tx_off">Предаването на companion-а е изключено (TX е изключен, само приема). Отговори „Да“ на „Има ли антена?“ на екрана му или включи TX от бързото меню, после опитай пак.</string>
+    <string name="tx_off_title">TX е изключен</string>
+    <string name="tx_off_text">Companion-ът само приема, докато на екрана му не се отговори „Да“ на „Има ли антена?“. Мога да включа предаването от тук.\n\nВнимание: включи само ако антената е поставена. Предаване без антена може да изгори усилвателя на радиото.</string>
+    <string name="tx_on_btn">Включи TX</string>
+    <string name="tx_on_done">TX е включен.</string>
+    <string name="tx_on_failed">Companion-ът не включи TX: %1$s (нужен е нашият firmware)</string>
     <string name="err_companion">Грешка от companion-а: %1$s</string>
     <string name="running_now">Сега работи</string>
     <string name="enable_ota">Включи OTA</string>

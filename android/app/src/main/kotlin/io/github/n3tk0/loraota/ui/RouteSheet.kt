@@ -111,6 +111,15 @@ internal fun RouteHost(vm: AppViewModel) {
             dismissButton = { TextButton(onClick = { vm.answerFlood(false) }) { Text(stringResource(R.string.route_flood_ask_no)) } },
         )
     }
+    if (vm.txOffAsk) {
+        AlertDialog(
+            onDismissRequest = { vm.txOffAsk = false },
+            title = { Text(stringResource(R.string.tx_off_title)) },
+            text = { Text(stringResource(R.string.tx_off_text)) },
+            confirmButton = { TextButton(onClick = { vm.turnTxOn() }) { Text(stringResource(R.string.tx_on_btn)) } },
+            dismissButton = { TextButton(onClick = { vm.txOffAsk = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     vm.routeResetAsk?.let {
         AlertDialog(
             onDismissRequest = { vm.routeResetAsk = null },

@@ -76,6 +76,13 @@ public:
 
   void attachDynamicPrefs(KeyValueStore* prefs) { }  // no-op
 
+#ifndef NRF52_POWER_MANAGEMENT
+  // RESETREAS as the core's init() read it (and cleared it): 0 = power-on. Without this every nRF52 board
+  // said 0, so our UI took each reset (reboot, DFU update, watchdog) for a new battery and asked about the
+  // antenna again, with TX off until answered (the app then got 'companion error 4' on every send).
+  virtual uint32_t getResetReason() const override { return readResetReason(); }
+#endif
+
 #ifdef NRF52_POWER_MANAGEMENT
   uint16_t getBootVoltage() override { return boot_voltage_mv; }
   virtual uint32_t getResetReason() const override { return reset_reason; }

@@ -26,5 +26,7 @@ public:
     virtual unsigned long lastUserInput() const { return 0; }
     // deep sleep began (radio and Bluetooth off: a UI turns its display off) or ended (a button woke it)
     virtual void onDeepSleep(bool sleeping) { }
+    // the phone app turned transmit on or off ('tx on|off' companion CLI): a UI answers its antenna question with it
+    virtual void onTransmitSet(bool on) { }
     virtual ~MeshEventListener() { }
 };

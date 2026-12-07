@@ -267,6 +267,7 @@ public:
   void onControlDataRecv(const mesh::Packet* pkt) override;
   void onMailboxDelivered(int count) override;
   void onDeepSleep(bool sleeping) override;
+  void onTransmitSet(bool on) override { answerAntenna(on); }
   bool isQuietNow() const;   // quiet hours, by the local clock (off without a clock)
 
   void shutdown(bool restart = false);

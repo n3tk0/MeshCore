@@ -2679,6 +2679,24 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     return true;
   }
 
+  // transmit on / off ('tx' shows it): a companion with a screen starts receive-only until 'Antenna fitted?' is
+  // answered; the phone app can answer it. Only from the app over BLE/USB (sender_timestamp 0), not over the mesh.
+  if (strcmp(command, "tx") == 0) {
+    strcpy(reply, _tx_allowed ? "> on" : "> off");
+    return true;
+  }
+  if (strcmp(command, "tx on") == 0 || strcmp(command, "tx off") == 0) {
+    if (sender_timestamp != 0) {
+      strcpy(reply, "Error: only from the app");
+      return true;
+    }
+    bool on = command[4] == 'n';
+    _tx_allowed = on;
+    if (_listener) _listener->onTransmitSet(on);   // the UI saves it and drops its antenna question
+    strcpy(reply, "OK");
+    return true;
+  }
+
   // the LoRa OTA side channel: 'tempradio <freq>,<bw>,<sf>,<cr>,<mins>' (as on repeaters; spaces work too), back by itself
   // after mins or when the app disconnects, or 'tempradio off'
   if (strcmp(command, "tempradio off") == 0) {
