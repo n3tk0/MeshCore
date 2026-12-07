@@ -83,6 +83,7 @@
     <string name="err_paused">Обновяването прекъсна (%1$s). Рипитърът пази докъде е стигнал 30 минути: натисни „Продължи“.</string>
     <string name="err_old_still_runs">Рипитърът още работи със стария firmware: %1$s</string>
     <string name="err_after_restart">Рипитърът не отговори след рестарта. Провери го след малко с вход.</string>
+    <string name="err_tx_off">Предаването на companion-а е изключено (TX е изключен, само приема). Отговори „Да“ на „Има ли антена?“ на екрана му или включи TX от бързото меню, после опитай пак.</string>
     <string name="err_companion">Грешка от companion-а: %1$s</string>
     <string name="running_now">Сега работи</string>
     <string name="enable_ota">Включи OTA</string>

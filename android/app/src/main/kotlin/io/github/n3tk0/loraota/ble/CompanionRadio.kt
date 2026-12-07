@@ -36,6 +36,20 @@ class Contact(val frame: ByteArray) {
 /** [errCode]: the ERR byte of a RESP_ERR frame (the firmware said no); null for everything else (no reply, a short frame...). */
 open class CompanionError(msg: String, val errCode: Int? = null) : Exception(msg)
 
+/**
+ * The companion said BAD_STATE (4) to a command that transmits: its radio is receive-only (our UI keeps it so after
+ * power on until "Antenna fitted?" is answered Yes on its screen, or it was answered No / turned off in the Quick menu).
+ */
+class TxOffError : CompanionError("transmit is off on the companion", 4)
+
+/** Commands that send something over the air (examples/companion_radio/MyMesh.cpp isTransmitCmd). */
+private val TRANSMIT_CMDS = setOf(2, 3, 7, 25, 26, 27, 36, 39, 50, 52, 55, 57, 62, 65)
+
+internal fun errorFor(cmd: Int, err: ByteArray): CompanionError {
+    val code = if (err.size > 1) err[1].toInt() and 0xFF else 0
+    return if (code == 4 && cmd in TRANSMIT_CMDS) TxOffError() else CompanionError("companion error $code", code)
+}
+
 /** The repeater did not answer a login in time (the route may be the cause). */
 class NoAnswerError : CompanionError("no answer from the repeater")
 
@@ -171,7 +185,7 @@ class CompanionRadio(private val link: CompanionLink) {
     private suspend fun command(frame: ByteArray, timeoutMs: Long = 5000, vararg codes: Int): ByteArray = lock.withLock {
         link.send(frame)
         val f = await(timeoutMs) { code(it) in codes || code(it) == RESP_ERR } ?: throw CompanionError("no reply from the companion")
-        if (code(f) == RESP_ERR) throw CompanionError("companion error ${if (f.size > 1) f[1].toInt() else 0}", if (f.size > 1) f[1].toInt() and 0xFF else 0)
+        if (code(f) == RESP_ERR) throw errorFor(code(frame), f)
         f
     }
 
@@ -376,7 +390,7 @@ class CompanionRadio(private val link: CompanionLink) {
                 }
             } ?: throw CompanionError("no reply from the companion")
             if (code(ack) == RESP_ERR) {
-                throw CompanionError("companion error ${if (ack.size > 1) ack[1].toInt() else 0}", if (ack.size > 1) ack[1].toInt() and 0xFF else 0)
+                throw errorFor(NodeDiscover.CMD_SEND_CONTROL_DATA, ack)
             }
             for (f in early) {
                 val r = NodeDiscover.parsePush(f)

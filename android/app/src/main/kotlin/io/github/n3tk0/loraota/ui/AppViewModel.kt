@@ -840,6 +840,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: OtaFailed) {
                 message = str(e.res, *e.args.toTypedArray())
                 messageIsError = true
+            } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+                message = str(R.string.err_tx_off)
+                messageIsError = true
             } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
                 message = str(R.string.err_companion, e.message ?: "")
                 messageIsError = true
@@ -4699,6 +4702,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             askNearbyNames()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+            nearbyError = str(R.string.err_tx_off)
         } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
             // shown once, in the screen's own card (not again in the bottom status)
             nearbyError = str(R.string.nearby_err_companion, e.message ?: "")

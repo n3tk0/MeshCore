@@ -83,6 +83,7 @@
     <string name="err_paused">The update was cut short (%1$s). The repeater keeps its progress for 30 minutes: tap Continue.</string>
     <string name="err_old_still_runs">The repeater still runs the old firmware: %1$s</string>
     <string name="err_after_restart">The repeater did not answer after the restart. Log in to it again in a while.</string>
+    <string name="err_tx_off">The companion\'s transmit is off (TX is off, receive only). Answer Yes to "Antenna fitted?" on its screen, or turn TX on in its Quick menu, then try again.</string>
     <string name="err_companion">Companion error: %1$s</string>
     <string name="running_now">Running now</string>
     <string name="enable_ota">Turn on OTA</string>
