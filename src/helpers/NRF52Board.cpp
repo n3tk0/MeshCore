@@ -4,6 +4,13 @@
 
 #include <bluefruit.h>
 #include <nrf_soc.h>
+#ifdef USE_TINYUSB
+#include "tusb.h"
+#endif
+
+#ifndef USB_DFU_DETACH_MILLIS
+  #define USB_DFU_DETACH_MILLIS 700   // the PC sees the unplug (hub debounce + OS)
+#endif
 
 #ifdef USE_CC310_HW_CRYPTO
 #include <Adafruit_nRFCrypto.h>
@@ -411,10 +418,36 @@ bool NRF52Board::getBootloaderVersion(char* out, size_t max_len) {
 
 // The Adafruit bootloader reads GPREGRET after the reset: UF2 drive or BLE DFU (the core helpers
 // set it through the SoftDevice when it runs)
+//
+// USB: the UF2 bootloader (Adafruit/OTAFIX, magic 0x57) waits only 3 s for the PC to configure it,
+// then starts the app again. A soft reset drops the D+ pull-up for far too short a time for the
+// PC to see the app's USB device leave, so it does not enumerate the bootloader in time and the
+// board comes straight back to the app. Detach first and give the PC time to see the unplug.
 bool NRF52Board::rebootToBootloader(bool usb) {
-  if (usb) enterUf2Dfu();
-  else enterOTADfu();
+  if (usb) {
+#ifdef USE_TINYUSB
+    tud_disconnect();
+#endif
+#ifdef NRF_USBD
+    NRF_USBD->USBPULLUP = 0;
+#endif
+    delay(USB_DFU_DETACH_MILLIS);
+    enterUf2Dfu();
+  } else {
+    enterOTADfu();
+  }
   return false;   // not reached
+}
+
+// The UF2 drive needs a computer: VBUS alone may be a charger. A computer has configured the
+// app's own USB device (TinyUSB builds); without TinyUSB only VBUS can be checked.
+bool NRF52Board::usbHostConnected() {
+  if (!isExternalPowered()) return false;
+#ifdef USE_TINYUSB
+  return tud_mounted();
+#else
+  return true;
+#endif
 }
 
 bool NRF52Board::startOTAUpdate(const char *id, char reply[]) {

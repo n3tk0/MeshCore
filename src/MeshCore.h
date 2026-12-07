@@ -67,6 +67,7 @@ public:
   // restart into the bootloader's firmware update mode: USB drive for a UF2 (usb) or BLE DFU;
   // returns only when the board cannot do it
   virtual bool rebootToBootloader(bool usb) { return false; }
+  virtual bool usbHostConnected() { return true; }   // a computer on USB (for the UF2 drive), if known
 
   // Power management interface (boards with power management override these)
   virtual bool isPwrMgtInitialised() const { return false; }
