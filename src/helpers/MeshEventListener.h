@@ -28,5 +28,7 @@ public:
     virtual void onDeepSleep(bool sleeping) { }
     // the phone app turned transmit on or off ('tx on|off' companion CLI): a UI answers its antenna question with it
     virtual void onTransmitSet(bool on) { }
+    // an app's send was refused because TX is off: a UI can show why (its antenna question)
+    virtual void onTransmitRefused() { }
     virtual ~MeshEventListener() { }
 };

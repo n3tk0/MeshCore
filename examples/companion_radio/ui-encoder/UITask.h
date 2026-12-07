@@ -86,6 +86,7 @@ class UITask : public AbstractUITask {
   uint8_t _low_count;        // checks in a row below the power-off voltage
   bool _locked;              // key lock: turning does nothing, hold Back unlocks
   unsigned long _ant_remind; // next vibration while the antenna question waits
+  unsigned long _refused_at = 0;   // last time an app's send woke the antenna question (at most every 30 s)
   uint32_t _hist_hash;       // message history as last written to flash
   unsigned long _hist_check; // next look for changes to write
 
@@ -268,6 +269,7 @@ public:
   void onMailboxDelivered(int count) override;
   void onDeepSleep(bool sleeping) override;
   void onTransmitSet(bool on) override { answerAntenna(on); }
+  void onTransmitRefused() override;
   bool isQuietNow() const;   // quiet hours, by the local clock (off without a clock)
 
   void shutdown(bool restart = false);

@@ -396,6 +396,21 @@ void UITask::answerAntenna(bool fitted) {
   prof_pending = -1;
 }
 
+// a phone app tried to send while the antenna question waits (TX off, the app got error 4): the screen
+// comes on with the question, and one buzz, so the reason is in sight (also with apps that only say 'error 4')
+void UITask::onTransmitRefused() {
+  if (!_ask_antenna || _display == NULL) return;
+  if (_refused_at != 0 && millis() - _refused_at < 30000UL) return;
+  _refused_at = millis() | 1;
+  if (!_display->isOn()) wakeDisplay();
+  else _auto_off = millis() + autoOffMillis();
+  if (!_locked && current() != antenna_screen) home();   // home() puts the question on top
+  _next_refresh = 0;
+#ifdef PIN_VIBRATION
+  if (!_node_prefs->vibe_quiet) vibration.playPattern(HAPTIC_REMIND, sizeof(HAPTIC_REMIND) / sizeof(HAPTIC_REMIND[0]));
+#endif
+}
+
 void UITask::showAlert(const char* text, int duration_millis) {
   StrHelper::strncpy(_alert, text, sizeof(_alert));
   _alert_expiry = millis() + duration_millis;

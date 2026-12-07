@@ -1553,6 +1553,7 @@ void MyMesh::handleCmdFrame(size_t len) {
   if (len >= 1 && !_tx_allowed && isTransmitCmd(cmd_frame[0])) {
     // transmit is off on the device (no antenna confirmed): say so instead of dropping it silently
     writeErrFrame(ERR_CODE_BAD_STATE);
+    if (_listener) _listener->onTransmitRefused();   // the screen shows the antenna question
     return;
   }
   if (cmd_frame[0] == CMD_DEVICE_QUERY && len >= 2) { // sent when app establishes connection
