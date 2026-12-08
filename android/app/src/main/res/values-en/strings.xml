@@ -772,6 +772,10 @@
     <string name="neighbors_subtitle_loaded">Sorted by most recently heard</string>
     <string name="neighbors_none">The repeater has not heard any neighbors yet.</string>
     <string name="working_neighbors">Reading neighbors…</string>
+    <string name="neighbors_resolve_btn">Resolve names over LoRa</string>
+    <string name="working_resolve_neighbor">Querying neighbor %1$s…</string>
+    <string name="neighbors_resolved_count">Resolved %1$d neighbor names.</string>
+    <string name="neighbors_resolve_none">No new names resolved (nodes did not reply).</string>
     <string name="ago_just_now">just now</string>
     <string name="ago_secs">%1$ds ago</string>
     <string name="ago_mins">%1$dm ago</string>
@@ -1324,4 +1328,8 @@
     <string name="route_reset_locked_text">Unlock and reset it? The next message will flood.</string>
     <string name="route_reset_locked_yes">Unlock and reset</string>
     <string name="route_edit">Set path</string>
+    <string name="route_resolve_btn">Resolve names over LoRa</string>
+    <string name="working_resolve_hops">Querying hop %1$s…</string>
+    <string name="route_resolved_count">Resolved %1$d route hop names.</string>
+    <string name="route_resolve_none">Could not resolve new hop names over LoRa.</string>
 </resources>

@@ -321,6 +321,45 @@ class CompanionRadio(private val link: CompanionLink) {
         return b.int to b.int
     }
 
+    /**
+     * Queries a node's owner/advert name (`ANON_REQ_TYPE_OWNER`) over LoRa directly or along an explicit
+     * multi-hop [outRoute] and [replyRoute]. Restores any existing contact's path afterwards, and uses
+     * a transient `ADV_TYPE_NONE` entry when the node is not yet in contacts.
+     */
+    suspend fun askOwnerAlong(
+        pubKey: ByteArray,
+        outRoute: io.github.n3tk0.loraota.tools.ManualRoute?,
+        replyRoute: io.github.n3tk0.loraota.tools.ManualRoute?,
+    ): Pair<String, String?>? {
+        require(pubKey.size == NodeDiscover.FULL_KEY_LEN) { "full 32-byte public key required" }
+        val targetRoute = outRoute ?: io.github.n3tk0.loraota.tools.ManualRoute(1, emptyList())
+        val existing = runCatching { contact(pubKey) }.getOrNull()
+        val targetExisting = existing?.takeIf { io.github.n3tk0.loraota.tools.ManualRoutes.differs(it.frame, targetRoute) }
+        val installedTransient = existing == null && !targetRoute.direct
+        if (targetExisting != null) {
+            addContact(io.github.n3tk0.loraota.tools.ManualRoutes.applyTo(targetExisting.frame, targetRoute))
+        } else if (installedTransient) {
+            addContact(NodeDiscover.transientAnonContactFrame(pubKey, targetRoute))
+        }
+        return try {
+            val (tag, est) = anonRequest(pubKey, NodeDiscover.ownerRequestData(replyRoute))
+            val waitMs = (est.toLong() + 2000L + targetRoute.hops.size * 1500L).coerceIn(3000L, 14000L)
+            val data = awaitResponse(tag, waitMs) ?: return null
+            NodeDiscover.parseOwnerReply(data)
+        } finally {
+            if (targetExisting != null || installedTransient) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    if (targetExisting != null) {
+                        runCatching { restorePath(targetExisting) }
+                    } else {
+                        val direct = io.github.n3tk0.loraota.tools.ManualRoute(1, emptyList())
+                        runCatching { addContact(NodeDiscover.transientAnonContactFrame(pubKey, direct)) }
+                    }
+                }
+            }
+        }
+    }
+
     /** The response to a request: the data after its tag, or null if none came in time. */
     suspend fun awaitResponse(tag: Int, timeoutMs: Long): ByteArray? {
         bleReplies.remove(tag)?.let { return it.orElse(null) }

@@ -274,6 +274,12 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
             OutlinedButton(onClick = { vm.setRoute(c, emptyList()) }, enabled = canAct) { Text(stringResource(R.string.route_direct_btn)) }
             OutlinedButton(onClick = { vm.resetRoute(c) }, enabled = canAct) { Text(stringResource(R.string.route_reset_btn)) }
             OutlinedButton(onClick = { vm.traceRoute(c) }, enabled = canAct) { Text(stringResource(R.string.route_check)) }
+            val resolveHops = if (parse.error == null && parse.hops.isNotEmpty()) parse.hops else currentHops(c).orEmpty()
+            if (vm.hasUnresolvedHops(c, resolveHops)) {
+                OutlinedButton(onClick = { vm.resolveRouteHops(c, resolveHops) }, enabled = canAct) {
+                    Text(stringResource(R.string.route_resolve_btn))
+                }
+            }
         }
 
         RouteTraceResult(vm)

@@ -107,6 +107,7 @@ import io.github.n3tk0.loraota.tools.NeighborEntry
 import io.github.n3tk0.loraota.tools.PathNameResolver
 import io.github.n3tk0.loraota.tools.RepeaterFilter
 import io.github.n3tk0.loraota.tools.NeighborsParser
+import io.github.n3tk0.loraota.ota.RepeaterNeighbors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1279,6 +1280,121 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             companionDirectKeys = companionDirectRepeaterKeys(),
             fallbackLookup = { fallbackNameLookup(it, target) },
         )
+
+    /** True when at least one hop in [hops] has not been resolved to a human-readable repeater name. */
+    fun hasUnresolvedHops(target: Contact, hops: List<ByteArray>): Boolean {
+        if (hops.isEmpty()) return false
+        val names = routeHopNames(target, hops)
+        return hops.indices.any { i ->
+            PathNameResolver.isUnresolved(names.getOrElse(i) { "" }, hex(hops[i]))
+        }
+    }
+
+    /**
+     * Actively resolves unknown repeater hop names along [hops] (or [c]'s current companion path) over LoRa:
+     * 1) If currently logged into [c], pulls its 32-byte neighbor list (`REQ_TYPE_GET_NEIGHBOURS` v0).
+     * 2) If hop 0 has no known 32B key candidate, runs a brief zero-hop `DISCOVER_REQ`.
+     * 3) Queries any 32B candidates matching unresolved hops via multi-hop `ANON_REQ_TYPE_OWNER`.
+     */
+    fun resolveRouteHops(c: Contact, hops: List<ByteArray>? = null) = work {
+        val target = companion.contact(c.publicKey) ?: c
+        patchContact(target)
+        val activeHops = hops?.takeIf { it.isNotEmpty() } ?: ManualRoutes.routeOf(target.frame)?.hops.orEmpty()
+        if (activeHops.isEmpty()) {
+            message = str(R.string.route_resolved_count, 0)
+            return@work
+        }
+        val names0 = routeHopNames(target, activeHops)
+        val unresolvedIndices = activeHops.indices.filter { i ->
+            PathNameResolver.isUnresolved(names0.getOrElse(i) { "" }, hex(activeHops[i]))
+        }
+        if (unresolvedIndices.isEmpty()) {
+            message = str(R.string.route_resolved_count, 0)
+            return@work
+        }
+
+        val knownFullKeys = LinkedHashSet<String>()
+        fun collectKnownKeys() {
+            knownFullKeys.clear()
+            for (k in repeaterNamePool().keys) if (k.length == 64) knownFullKeys.add(k)
+            for (k in fleetState.knownRepeaterKeys) if (k.length == 64) knownFullKeys.add(k.lowercase(java.util.Locale.ROOT))
+            for (r in repeaters) if (r.isRepeater) knownFullKeys.add(hex(r.publicKey).lowercase(java.util.Locale.ROOT))
+            for (k in knownRepeaters) if (k.key.length == 64) knownFullKeys.add(k.key.lowercase(java.util.Locale.ROOT))
+            for (b in fleetState.offlineBackups) if (b.kind == DeviceKind.REPEATER && b.deviceKey.length == 64) {
+                knownFullKeys.add(b.deviceKey.lowercase(java.util.Locale.ROOT))
+            }
+            for (list in fleetState.observedNeighbors.values) {
+                for (n in list) n.pubKeyHex?.takeIf { it.length == 64 }?.let { knownFullKeys.add(it.lowercase(java.util.Locale.ROOT)) }
+            }
+        }
+        collectKnownKeys()
+
+        val targetObs = fleetState.observedNeighbors[hex(target.publicKey)]
+        if (repeater?.publicKey?.contentEquals(target.publicKey) == true &&
+            (targetObs == null || targetObs.any { it.pubKeyHex == null })
+        ) {
+            fetchBinaryNeighbors32(target)?.let { fetched ->
+                fleetState.recordObservedNeighbors(hex(target.publicKey), fetched)
+                collectKnownKeys()
+            }
+        }
+
+        val firstHex = hex(activeHops[0]).lowercase(java.util.Locale.ROOT)
+        if (0 in unresolvedIndices && knownFullKeys.none { it.startsWith(firstHex) }) {
+            working = str(R.string.working_resolve_hops, firstHex.uppercase(java.util.Locale.ROOT))
+            try {
+                companion.discoverRepeaters(listenMs = 4000L) { rep ->
+                    if (rep.hasFullKey) knownFullKeys.add(rep.pubKeyHex.lowercase(java.util.Locale.ROOT))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: io.github.n3tk0.loraota.ble.TxOffError) {
+                txOffAsk = true
+                return@work
+            } catch (_: Exception) {
+            }
+        }
+
+        val hashSize = activeHops[0].size.coerceIn(1, 3)
+        var resolvedCount = 0
+        var queries = 0
+        for (idx in unresolvedIndices) {
+            if (queries >= 6) break
+            val prefix = hex(activeHops[idx]).lowercase(java.util.Locale.ROOT)
+            val candidates = knownFullKeys.filter { it.startsWith(prefix) }.take(2)
+            for (candHex in candidates) {
+                if (queries >= 6) break
+                val pubBytes = ManualRoutes.unhex(candHex) ?: continue
+                if (pubBytes.size != 32) continue
+                queries++
+                working = str(R.string.working_resolve_hops, prefix.uppercase(java.util.Locale.ROOT))
+                val prefixHops = activeHops.subList(0, idx)
+                val outRoute = if (prefixHops.isEmpty()) null else ManualRoute(hashSize, prefixHops)
+                val replyRoute = if (prefixHops.isEmpty()) null else ManualRoute(hashSize, prefixHops.reversed())
+                val reply = try {
+                    val res = companion.askOwnerAlong(pubBytes, outRoute, replyRoute)
+                    budget.duty = duty()
+                    budget.add((companion.mainRadio() ?: SideRadio.DEFAULT).airtime(64))
+                    res
+                } catch (_: io.github.n3tk0.loraota.ble.TxOffError) {
+                    txOffAsk = true
+                    return@work
+                } catch (_: io.github.n3tk0.loraota.ble.CompanionError) {
+                    null
+                }
+                if (reply != null) {
+                    fleetState.rememberRepeaterName(candHex, reply.first)
+                    resolvedCount++
+                }
+            }
+        }
+        patchContact(target)
+        message = if (resolvedCount > 0) {
+            str(R.string.route_resolved_count, resolvedCount)
+        } else {
+            str(R.string.route_resolve_none)
+        }
+    }
 
     /** Repeaters that can be a hop (not [target]), by name: the companion's repeaters and known repeaters with a full key. */
     fun hopChoices(target: Contact): List<HopChoice> {
@@ -4250,17 +4366,82 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Lets the neighbors card ask again after an error. */
     fun clearNeighborsError() { toolsState.neighborsError = null }
 
+    /**
+     * Fetches up to [maxTotal] neighbors with full 32-byte public keys via `REQ_TYPE_GET_NEIGHBOURS` v0.
+     * Works on both stock & custom repeaters and companions without admin CLI reply capture.
+     * Returns null on transport/timeout failure (so caller may fall back to CLI `neighbors`).
+     */
+    private suspend fun fetchBinaryNeighbors32(r: Contact, maxTotal: Int = 15): List<NeighborEntry>? {
+        val repPool = repeaterNamePool()
+        val devPool = nonChatDevicePool()
+        val out = ArrayList<NeighborEntry>()
+        val seenKeys = HashSet<String>()
+        var offset = 0
+        while (offset < maxTotal) {
+            val req = RepeaterNeighbors.buildRequest(
+                count = RepeaterNeighbors.MAX_FULL_KEY_PER_PAGE,
+                offset = offset,
+                orderBy = RepeaterNeighbors.ORDER_NEWEST,
+                pubKeyPrefixLen = RepeaterNeighbors.FULL_PUBKEY_LEN,
+            )
+            val raw = try {
+                val tag = companion.sendRequest(r, req)
+                companion.awaitResponse(tag, 7000L)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val page = raw?.let { RepeaterNeighbors.parseReply(it, RepeaterNeighbors.FULL_PUBKEY_LEN) }
+            if (page == null) {
+                return if (offset == 0) null else out.sortedBy { it.secsAgo }
+            }
+            if (offset == 0 && page.totalCount == 0) return emptyList()
+            for (e in page.entries) {
+                val keyHex = e.pubKeyHex.lowercase(java.util.Locale.ROOT)
+                if (!seenKeys.add(keyHex)) continue
+                val resolved = PathNameResolver.resolveSingle(keyHex, repPool, devPool) {
+                    fallbackNameLookup(it, r)
+                }
+                val name = resolved.takeUnless { PathNameResolver.isUnresolved(it, keyHex) }
+                out.add(NeighborEntry(e.prefix8Hex, e.secsAgo, e.snrDb, name, keyHex))
+            }
+            if (page.entries.isEmpty()) break
+            offset += page.entries.size
+            if (offset >= minOf(page.totalCount, maxTotal)) break
+        }
+        return out.sortedBy { it.secsAgo }
+    }
+
     fun loadNeighbors() = work {
         val r = repeater ?: return@work
+        working = str(R.string.working_neighbors)
+        val binary = try {
+            fetchBinaryNeighbors32(r)
+        } catch (_: io.github.n3tk0.loraota.ble.TxOffError) {
+            txOffAsk = true
+            toolsState.neighborsError = str(R.string.err_tx_off)
+            return@work
+        }
+        if (binary != null) {
+            toolsState.neighborsError = null
+            toolsState.neighbors.clear()
+            toolsState.neighbors.addAll(binary)
+            toolsState.neighborsLoaded = true
+            fleetState.recordObservedNeighbors(hex(r.publicKey), binary)
+            return@work
+        }
+
         if (canReadRepeater == null) {
             canReadRepeater = probeCanReadRepeater()
         }
         if (canReadRepeater != true) {
-            toolsState.neighborsError = str(R.string.health_no_capture)
+            toolsState.neighborsError = str(R.string.health_no_answer)
             toolsState.neighborsLoaded = true
             return@work
         }
-        working = str(R.string.working_neighbors)
         val reply = try {
             RepeaterBackup.ask(companion, r, "neighbors")
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -4284,6 +4465,83 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         toolsState.neighbors.addAll(parsedNeighbors)
         toolsState.neighborsLoaded = true
         fleetState.recordObservedNeighbors(hex(r.publicKey), parsedNeighbors)
+    }
+
+    /** Queries unknown neighbors of the active repeater via `ANON_REQ_TYPE_OWNER` over LoRa. */
+    fun resolveUnknownNeighbors() = work {
+        val r = repeater ?: return@work
+        if (toolsState.neighbors.any { it.resolvedName == null && it.pubKeyHex == null }) {
+            working = str(R.string.working_neighbors)
+            val upgraded = try {
+                fetchBinaryNeighbors32(r)
+            } catch (_: io.github.n3tk0.loraota.ble.TxOffError) {
+                txOffAsk = true
+                return@work
+            }
+            if (upgraded != null) {
+                toolsState.neighbors.clear()
+                toolsState.neighbors.addAll(upgraded)
+                fleetState.recordObservedNeighbors(hex(r.publicKey), upgraded)
+            }
+        }
+
+        val rRoute = ManualRoutes.routeOf(r.frame)
+        val directKeys = companionDirectRepeaterKeys()
+        var resolvedCount = 0
+        var asked = 0
+        val current = toolsState.neighbors.toList()
+        for (i in current.indices) {
+            if (asked >= 8) break
+            val n = current[i]
+            if (n.resolvedName != null) continue
+            val keyHex = n.pubKeyHex ?: continue
+            val pubBytes = ManualRoutes.unhex(keyHex) ?: continue
+            if (pubBytes.size != 32) continue
+
+            val outRoute: ManualRoute?
+            val replyRoute: ManualRoute?
+            if (rRoute != null) {
+                val hs = rRoute.hashSize.coerceIn(1, 3)
+                if (rRoute.hops.size + 1 > ManualRoutes.maxHops(hs)) continue
+                val hopsToN = rRoute.hops + listOf(r.publicKey.copyOf(hs))
+                outRoute = ManualRoute(hs, hopsToN)
+                replyRoute = ManualRoute(hs, hopsToN.reversed())
+            } else if (directKeys.any { it.equals(keyHex, ignoreCase = true) }) {
+                outRoute = null
+                replyRoute = null
+            } else {
+                continue
+            }
+
+            asked++
+            working = str(R.string.working_resolve_neighbor, n.prefixHex.uppercase(java.util.Locale.ROOT))
+            val reply = try {
+                val res = companion.askOwnerAlong(pubBytes, outRoute, replyRoute)
+                budget.duty = duty()
+                budget.add((companion.mainRadio() ?: SideRadio.DEFAULT).airtime(64))
+                res
+            } catch (_: io.github.n3tk0.loraota.ble.TxOffError) {
+                txOffAsk = true
+                return@work
+            } catch (_: io.github.n3tk0.loraota.ble.CompanionError) {
+                null
+            }
+            if (reply != null) {
+                val (name, _) = reply
+                fleetState.rememberRepeaterName(keyHex, name)
+                val curIdx = toolsState.neighbors.indexOfFirst { it.pubKeyHex == keyHex || it.prefixHex == n.prefixHex }
+                if (curIdx >= 0) {
+                    toolsState.neighbors[curIdx] = toolsState.neighbors[curIdx].copy(resolvedName = name)
+                }
+                resolvedCount++
+            }
+        }
+        fleetState.recordObservedNeighbors(hex(r.publicKey), toolsState.neighbors)
+        message = if (resolvedCount > 0) {
+            str(R.string.neighbors_resolved_count, resolvedCount)
+        } else {
+            str(R.string.neighbors_resolve_none)
+        }
     }
 
     /** Removes a stale neighbor entry from the repeater's neighbor table (`neighbor.remove <hex>`). */

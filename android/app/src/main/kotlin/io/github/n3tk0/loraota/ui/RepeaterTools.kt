@@ -264,6 +264,16 @@ fun NeighborsCard(vm: AppViewModel) {
                             )
                         }
                         else -> {
+                            val hasUnknown = vm.neighbors.any { it.resolvedName == null }
+                            if (hasUnknown) {
+                                OutlinedButton(
+                                    onClick = { vm.resolveUnknownNeighbors() },
+                                    enabled = !vm.busy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(stringResource(R.string.neighbors_resolve_btn))
+                                }
+                            }
                             val coordsByPrefix = remember(vm.offlineBackups, vm.repeater?.name, vm.repeaterSettingsLoaded) {
                                 val map = MeshGeoTopology.extractCoordsFromBackups(vm.offlineBackups).toMutableMap()
                                 val r = vm.repeater

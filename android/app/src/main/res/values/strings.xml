@@ -772,6 +772,10 @@
     <string name="neighbors_subtitle_loaded">Подредени от най-скоро чутия</string>
     <string name="neighbors_none">Рипитърът все още не е чул съседи.</string>
     <string name="working_neighbors">Чета списъка със съседи…</string>
+    <string name="neighbors_resolve_btn">Открий имената по LoRa</string>
+    <string name="working_resolve_neighbor">Питам съсед %1$s…</string>
+    <string name="neighbors_resolved_count">Открити %1$d имена на съседи.</string>
+    <string name="neighbors_resolve_none">Няма нови имена (възлите не отговориха).</string>
     <string name="ago_just_now">току-що</string>
     <string name="ago_secs">преди %1$d сек</string>
     <string name="ago_mins">преди %1$d мин</string>
@@ -1324,4 +1328,8 @@
     <string name="route_reset_locked_text">Да го отключа и нулирам ли? Следващото съобщение ще е flood.</string>
     <string name="route_reset_locked_yes">Отключи и нулирай</string>
     <string name="route_edit">Задай път</string>
+    <string name="route_resolve_btn">Разкрий имената по LoRa</string>
+    <string name="working_resolve_hops">Питам скок %1$s…</string>
+    <string name="route_resolved_count">Разкрити %1$d имена по пътя.</string>
+    <string name="route_resolve_none">Не успях да открия нови имена по пътя.</string>
 </resources>
