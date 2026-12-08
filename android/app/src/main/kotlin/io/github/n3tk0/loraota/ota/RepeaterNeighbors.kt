@@ -128,6 +128,7 @@ object RepeaterNeighbors {
         if (data.size < 4) return null
         val total = (data[0].toInt() and 0xFF) or ((data[1].toInt() and 0xFF) shl 8)
         val count = (data[2].toInt() and 0xFF) or ((data[3].toInt() and 0xFF) shl 8)
+        if (4L + count.toLong() * (prefixLen + 6) > data.size) return null
         val out = ArrayList<Entry>(count)
         var pos = 4
         for (i in 0 until count) {

@@ -105,4 +105,81 @@ class MapDirectoryTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun idNeverOverwritesExplicitKeyAndNumericIdIsIgnored() {
+        val kAfter = key("aa112233", "a")
+        val kBefore = key("bb445566", "b")
+        val kOther = key("cc778899", "c")
+        val kOnlyId = key("dd001122", "d")
+        val json = """
+            [
+              {"public_key":"$kAfter","id":"$kOther","n":"After-Node","t":2},
+              {"id":"$kOther","public_key":"$kBefore","n":"Before-Node","t":2},
+              {"id":42,"n":"Small-Numeric-Id","t":2},
+              {"id":12345678,"n":"Eight-Digit-Numeric-Id","t":2},
+              {"id":"$kOnlyId","n":"String-Id-Only","t":2}
+            ]
+        """.trimIndent()
+
+        val entries = MapDirectory.parseJson(StringReader(json))
+        assertEquals(3, entries.size)
+        assertEquals(kAfter, entries[0].pubKeyHex)
+        assertEquals("After-Node", entries[0].name)
+        assertEquals(kBefore, entries[1].pubKeyHex)
+        assertEquals("Before-Node", entries[1].name)
+        assertEquals(kOnlyId, entries[2].pubKeyHex)
+        assertEquals("String-Id-Only", entries[2].name)
+
+        val idx = MapDirectory.DirectoryIndex(entries)
+        assertEquals("After-Node", idx.lookupName(kAfter))
+        assertEquals("Before-Node", idx.lookupName(kBefore))
+        assertEquals("String-Id-Only", idx.lookupName(kOnlyId))
+        assertNull(idx.lookupName(kOther))
+        assertNull(idx.lookupName("12345678"))
+    }
+
+    @Test
+    fun parsesBomPrefixedJson() {
+        val k1 = key("ef012345", "1")
+        val k2 = key("fe543210", "2")
+        val arrayWithBom = "\uFEFF" + """[{"pk":"$k1","n":"BOM-Array-Node","t":2,"lat":42.5,"lon":23.3}]"""
+        val wrapperWithBom = "\uFEFF" + """{"nodes":[{"public_key":"$k2","adv_name":"BOM-Wrapper-Node","type":2}]}"""
+
+        val e1 = MapDirectory.parseJson(StringReader(arrayWithBom))
+        val e2 = MapDirectory.parseJson(StringReader(wrapperWithBom))
+        assertEquals(1, e1.size)
+        assertEquals("BOM-Array-Node", e1[0].name)
+        assertEquals(1, e2.size)
+        assertEquals("BOM-Wrapper-Node", e2[0].name)
+    }
+
+    @Test
+    fun sameNameFarAwayCollisionDoesNotReturnWrongCoords() {
+        val kSofia = key("8b110000", "a")
+        val kLondon = key("8b220000", "b")
+        val idx = MapDirectory.DirectoryIndex(
+            listOf(
+                MapDirectory.Entry(kSofia, "Shared-Rep", 42.5636, 23.2784),
+                MapDirectory.Entry(kLondon, "Shared-Rep", 51.5074, -0.1278),
+            ),
+        )
+
+        val sofiaCoords = idx.lookupCoords("8b", refLat = 42.6977, refLon = 23.3219)
+        assertNotNull(sofiaCoords)
+        assertEquals(42.5636, sofiaCoords.first, 0.0001)
+        assertEquals(23.2784, sofiaCoords.second, 0.0001)
+
+        val londonCoords = idx.lookupCoords("8b", refLat = 51.51, refLon = -0.10)
+        assertNotNull(londonCoords)
+        assertEquals(51.5074, londonCoords.first, 0.0001)
+        assertEquals(-0.1278, londonCoords.second, 0.0001)
+
+        // Reference far away from both same-name nodes -> must not return either coords
+        assertNull(idx.lookupCoords("8b", refLat = 35.6762, refLon = 139.6503))
+        assertNull(idx.lookupName("8b", refLat = 35.6762, refLon = 139.6503))
+
+        // No reference coords when matching nodes are > a few km apart -> must return null coords
+        assertNull(idx.lookupCoords("8b"))
+    }
 }

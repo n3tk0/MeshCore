@@ -83,10 +83,12 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -360,14 +362,9 @@ fun AppScreen(
             val nowHex = ManualRoutes.routeOf(c.frame)?.hopsHex() ?: "-"
             val defaultText = ManualRoutes.routeOf(c.frame)?.takeIf { it.hops.isNotEmpty() && it.hashSize == hashSize }?.hopsHex() ?: ""
             val draftText = vm.currentRouteDraft(key, nowHex, defaultText)
-            val mapData = remember(
-                key,
-                vm.offlineBackups.size,
-                vm.observedNeighbors.size,
-                vm.repeaters.size,
-                vm.mapDirectoryCount,
-            ) {
-                vm.buildNetworkMapData(c)
+            val latestContact by rememberUpdatedState(c)
+            val mapData by remember(vm, key) {
+                derivedStateOf { vm.buildNetworkMapData(latestContact) }
             }
             Surface(Modifier.fillMaxSize()) {
                 NetworkMapContent(

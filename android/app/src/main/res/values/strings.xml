@@ -1361,4 +1361,5 @@
     <string name="route_map_unsaved_text">Промени избрания път върху картата. Искаш ли да запазиш промените или да ги откажеш?</string>
     <string name="route_map_save_btn">Запази</string>
     <string name="route_map_discard_btn">Откажи промените</string>
+    <string name="route_map_hop_ambiguous">⚠ %1$s съвпада с %2$d възела — маршрутът е двусмислен; ползвай по-дълъг хеш</string>
 </resources>

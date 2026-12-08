@@ -193,7 +193,6 @@ object PathNameResolver {
                     val k = cands[0]
                     nameForKey(k)
                         ?: fallbackLookup?.invoke(k)?.takeIf { it.isNotBlank() }
-                        ?: fallbackLookup?.invoke(h)?.takeIf { it.isNotBlank() }
                         ?: h.uppercase(Locale.ROOT)
                 }
                 else -> {

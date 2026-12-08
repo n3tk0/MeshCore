@@ -105,8 +105,11 @@ class CompanionRadio(private val link: CompanionLink) {
 
         const val RESP_OK = 0
         const val RESP_ERR = 1
+        const val RESP_CONTACTS_START = 2
         const val RESP_CONTACT = 3
         const val RESP_END_OF_CONTACTS = 4
+
+        const val ERR_CODE_NOT_FOUND = 2
         const val RESP_SELF_INFO = 5
         const val RESP_SENT = 6
         const val RESP_DEVICE_INFO = 13
@@ -228,12 +231,20 @@ class CompanionRadio(private val link: CompanionLink) {
     suspend fun contacts(): List<Contact> = lock.withLock {
         link.send(byteArrayOf(CMD_GET_CONTACTS.toByte()))
         val out = ArrayList<Contact>()
+        var started = false
         var end = false
         try {
             while (!end) {
-                val f = await(10_000) { code(it) in intArrayOf(2, RESP_CONTACT, RESP_END_OF_CONTACTS, RESP_ERR) }
-                    ?: throw CompanionError("contacts")
+                val f = await(10_000) {
+                    val c = code(it)
+                    c == RESP_CONTACTS_START || c == RESP_ERR ||
+                        (started && (c == RESP_CONTACT || c == RESP_END_OF_CONTACTS))
+                } ?: throw CompanionError("contacts")
                 when (code(f)) {
+                    RESP_CONTACTS_START -> {
+                        started = true
+                        out.clear()
+                    }
                     RESP_CONTACT -> if (f.size >= 148) out.add(Contact(f))
                     RESP_END_OF_CONTACTS -> end = true
                     RESP_ERR -> throw errorFor(CMD_GET_CONTACTS, f).let { CompanionError("contacts: ${it.message}", it.errCode) }
@@ -272,17 +283,27 @@ class CompanionRadio(private val link: CompanionLink) {
         command(byteArrayOf(CMD_RESET_PATH.toByte()) + contact.publicKey, 5000, RESP_OK)
     }
 
+    /**
+     * Looks up [publicKey] on the companion, returning `null` ONLY when it explicitly answers
+     * `RESP_ERR` with [ERR_CODE_NOT_FOUND]. Timeouts, other errors, and cancellation throw.
+     */
+    internal suspend fun lookupContact(publicKey: ByteArray): Contact? = lock.withLock {
+        link.send(byteArrayOf(CMD_GET_CONTACT_BY_KEY.toByte()) + publicKey)
+        val f = await(5000) {
+            (code(it) == RESP_CONTACT && it.size >= 148 && Contact(it).publicKey.contentEquals(publicKey)) ||
+                code(it) == RESP_ERR
+        } ?: throw CompanionError("no reply from the companion")
+        if (code(f) == RESP_ERR) {
+            val err = errorFor(CMD_GET_CONTACT_BY_KEY, f)
+            if (err.errCode == ERR_CODE_NOT_FOUND) return@withLock null
+            throw err
+        }
+        Contact(f)
+    }
+
     /** The contact as the companion has it now (with the route it learned). */
     suspend fun contact(publicKey: ByteArray): Contact? = try {
-        lock.withLock {
-            link.send(byteArrayOf(CMD_GET_CONTACT_BY_KEY.toByte()) + publicKey)
-            val f = await(5000) {
-                (code(it) == RESP_CONTACT && it.size >= 148 && Contact(it).publicKey.contentEquals(publicKey)) ||
-                    code(it) == RESP_ERR
-            } ?: throw CompanionError("no reply from the companion")
-            if (code(f) == RESP_ERR) throw CompanionError("companion error ${if (f.size > 1) f[1].toInt() else 0}", if (f.size > 1) f[1].toInt() and 0xFF else 0)
-            Contact(f)
-        }
+        lookupContact(publicKey)
     } catch (e: CompanionError) {
         null
     }
@@ -344,7 +365,7 @@ class CompanionRadio(private val link: CompanionLink) {
     ): Pair<String, String?>? {
         require(pubKey.size == NodeDiscover.FULL_KEY_LEN) { "full 32-byte public key required" }
         val targetRoute = outRoute ?: io.github.n3tk0.loraota.tools.ManualRoute(1, emptyList())
-        val existing = runCatching { contact(pubKey) }.getOrNull()
+        val existing = lookupContact(pubKey)
         val targetExisting = existing?.takeIf { io.github.n3tk0.loraota.tools.ManualRoutes.differs(it.frame, targetRoute) }
         val installedTransient = existing == null && !targetRoute.direct
         if (targetExisting != null) {

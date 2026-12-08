@@ -44,6 +44,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -121,11 +122,13 @@ fun OfflineScreen(vm: AppViewModel) {
         }
     }
 
-    val auditFindings = remember(vm.offlineBackups, vm.offlineHealth, vm.knownDeviceNames) {
-        val latestHealth = vm.offlineHealth.mapNotNull { (k, list) ->
-            list.lastOrNull()?.let { k to it }
-        }.toMap()
-        FleetAuditLogic.audit(vm.offlineBackups, latestHealth, vm.knownDeviceNames)
+    val auditFindings by remember(vm) {
+        derivedStateOf {
+            val latestHealth = vm.offlineHealth.mapNotNull { (k, list) ->
+                list.lastOrNull()?.let { k to it }
+            }.toMap()
+            FleetAuditLogic.audit(vm.offlineBackups, latestHealth, vm.knownDeviceNames)
+        }
     }
 
     val tabs = listOf(
@@ -1020,14 +1023,18 @@ private fun OfflineAuditAndMeshTab(
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val warnTint = if (dark) Color(0xFFFFB74D) else Color(0xFF9A5B00)
 
-    val deltaReadiness = remember(vm.offlineBackups, vm.offlineFirmwares) {
-        val otaFirmwares = vm.offlineFirmwares.filter { it.hasCachedOta }.map { it.firmware }
-        OfflineDeltaInspector.inspect(vm.offlineBackups, otaFirmwares) { true }
+    val deltaReadiness by remember(vm) {
+        derivedStateOf {
+            val otaFirmwares = vm.offlineFirmwares.filter { it.hasCachedOta }.map { it.firmware }
+            OfflineDeltaInspector.inspect(vm.offlineBackups, otaFirmwares) { true }
+        }
     }
 
-    val topologyEdges = remember(vm.observedNeighbors, vm.offlineBackups, vm.knownDeviceNames) {
-        val coords = MeshGeoTopology.extractCoordsFromBackups(vm.offlineBackups)
-        MeshGeoTopology.buildTopologyEdges(vm.observedNeighbors, vm.knownDeviceNames, coords)
+    val topologyEdges by remember(vm) {
+        derivedStateOf {
+            val coords = MeshGeoTopology.extractCoordsFromBackups(vm.offlineBackups)
+            MeshGeoTopology.buildTopologyEdges(vm.observedNeighbors, vm.knownDeviceNames, coords)
+        }
     }
 
     // 1. Offline LoRa OTA Delta Readiness
@@ -1120,7 +1127,7 @@ private fun OfflineAuditAndMeshTab(
     }
 
     // Network map (osmdroid) as a full-screen dialog
-    var showMap by remember { mutableStateOf(false) }
+    var showMap by rememberSaveable { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().clickable { showMap = true }) {
         Column(Modifier.padding(12.dp)) {
             Text(stringResource(R.string.map_open), style = MaterialTheme.typography.titleMedium)
@@ -1133,7 +1140,7 @@ private fun OfflineAuditAndMeshTab(
     }
     if (showMap) {
         // derivedStateOf: rebuilt when the (snapshot) collections change while the map is open
-        val mapData by remember { androidx.compose.runtime.derivedStateOf {
+        val mapData by remember { derivedStateOf {
             val snippets = HashMap<String, String>()
             for ((k, list) in vm.offlineHealth) {
                 val st = list.lastOrNull()?.let { io.github.n3tk0.loraota.ota.SelfTest.parse(it.line) } ?: continue

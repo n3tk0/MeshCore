@@ -19,12 +19,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -60,6 +63,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -90,6 +94,7 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.infowindow.InfoWindow
 import java.io.File
 import java.util.Locale
 import kotlin.math.atan2
@@ -170,6 +175,8 @@ private fun buildPinDrawable(ctx: Context, fillArgb: Int, badge: String?, sizeDp
     return BitmapDrawable(ctx.resources, bmp)
 }
 
+private data class PinKey(val fillArgb: Int, val badge: String?, val sizeDp: Int)
+
 private sealed interface DlState {
     data object Idle : DlState
     data class Confirm(val tiles: Long, val minZ: Int, val maxZ: Int, val bb: BoundingBox) : DlState
@@ -221,7 +228,7 @@ internal fun NetworkMapContent(
     var selected by remember { mutableStateOf(initialSelectedLink) }
     var dl by remember { mutableStateOf<DlState>(DlState.Idle) }
     var task by remember { mutableStateOf<CacheManager.CacheManagerTask?>(null) }
-    var draftText by remember(routePicker?.initialHopsText) { mutableStateOf(routePicker?.initialHopsText ?: "") }
+    var draftText by rememberSaveable(routePicker?.initialHopsText) { mutableStateOf(routePicker?.initialHopsText ?: "") }
     val pickedTokens = remember(draftText) {
         draftText.split(',').map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }
     }
@@ -230,7 +237,7 @@ internal fun NetworkMapContent(
     }
     val draftNorm = remember(pickedTokens) { pickedTokens.joinToString(",") }
     val hasUnsavedChanges = routePicker != null && draftNorm != initialNorm
-    var showUnsavedDialog by remember { mutableStateOf(false) }
+    var showUnsavedDialog by rememberSaveable { mutableStateOf(false) }
 
     fun requestClose() {
         if (hasUnsavedChanges) showUnsavedDialog = true else onBack()
@@ -239,6 +246,22 @@ internal fun NetworkMapContent(
     BackHandler(enabled = !schematicPreview) { requestClose() }
 
     val targetKeyNorm = routePicker?.targetKeyHex?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    val ambiguousHops = remember(routePicker, data, pickedTokens, targetKeyNorm) {
+        if (routePicker == null) {
+            emptyList()
+        } else {
+            pickedTokens.distinct().mapNotNull { tok ->
+                val count = data.nodes.count { !isTargetNode(it, targetKeyNorm) && it.key.startsWith(tok) }
+                if (count > 1) tok to count else null
+            }
+        }
+    }
+    val ambiguousTokenSet = remember(ambiguousHops) { ambiguousHops.map { it.first }.toSet() }
+    val pinCache = remember(ctx) { HashMap<PinKey, BitmapDrawable>() }
+    fun cachedPin(fillArgb: Int, badge: String?, sizeDp: Int): BitmapDrawable =
+        pinCache.getOrPut(PinKey(fillArgb, badge, sizeDp)) {
+            buildPinDrawable(ctx, fillArgb, badge, sizeDp)
+        }
 
     val mapView: MapView? = remember(schematicPreview) {
         if (schematicPreview) {
@@ -257,8 +280,9 @@ internal fun NetworkMapContent(
 
     if (mapView != null) {
         // markers and links follow the data: the Offline hub may still be loading when the map opens
-        var fitted by remember { mutableStateOf(false) }
+        var fitted by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(mapView, data, draftText) {
+            InfoWindow.closeAllInfoWindowsOn(mapView)
             mapView.overlays.clear()
             selected = null
             for (l in data.links) {
@@ -294,7 +318,7 @@ internal fun NetworkMapContent(
                         Marker(mapView).apply {
                             position = GeoPoint(cc.first, cc.second)
                             title = routePicker.companionLabel
-                            icon = buildPinDrawable(ctx, AColor.rgb(0x1E, 0x88, 0xE5), "•", 26)
+                            icon = cachedPin(AColor.rgb(0x1E, 0x88, 0xE5), "•", 26)
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         },
                     )
@@ -306,33 +330,49 @@ internal fun NetworkMapContent(
                         position = GeoPoint(n.lat, n.lon)
                         if (routePicker == null) {
                             title = n.name
-                            icon = buildPinDrawable(ctx, AColor.rgb(0x2E, 0x7D, 0x32), "•", 22)
+                            icon = cachedPin(AColor.rgb(0x2E, 0x7D, 0x32), "•", 22)
                         } else if (isTargetNode(n, targetKeyNorm)) {
                             title = "🎯 ${n.name}"
-                            icon = buildPinDrawable(ctx, AColor.rgb(0xD3, 0x2F, 0x2F), "T", 28)
+                            icon = cachedPin(AColor.rgb(0xD3, 0x2F, 0x2F), "T", 28)
                             setOnMarkerClickListener { marker, _ -> marker.showInfoWindow(); true }
                         } else if (n.key.length >= routePicker.hashSize * 2) {
                             val hopHex = n.key.take(routePicker.hashSize * 2).lowercase(Locale.ROOT)
-                            val idx = pickedTokens.indexOf(hopHex)
+                            val matchedIdx = pickedTokens.indexOfFirst { tok -> n.key.startsWith(tok) }
+                            val isAmbiguous = matchedIdx >= 0 && pickedTokens.any { tok ->
+                                n.key.startsWith(tok) && tok in ambiguousTokenSet
+                            }
                             val direct = isDirectNode(n, routePicker.directKeys)
                             title = when {
-                                idx >= 0 -> "[${idx + 1}] ${n.name}"
+                                isAmbiguous -> "⚠ [${matchedIdx + 1}] ${n.name}"
+                                matchedIdx >= 0 -> "[${matchedIdx + 1}] ${n.name}"
                                 direct -> "★ ${n.name}"
                                 else -> n.name
                             }
                             icon = when {
-                                idx >= 0 -> buildPinDrawable(ctx, AColor.rgb(0x00, 0x91, 0xEA), "${idx + 1}", 28)
-                                direct -> buildPinDrawable(ctx, AColor.rgb(0x2E, 0x9E, 0x44), "★", 24)
-                                else -> buildPinDrawable(ctx, AColor.rgb(0x45, 0x5A, 0x64), null, 13)
+                                isAmbiguous -> cachedPin(AColor.rgb(0xEF, 0x6C, 0x00), "${matchedIdx + 1}", 28)
+                                matchedIdx >= 0 -> cachedPin(AColor.rgb(0x00, 0x91, 0xEA), "${matchedIdx + 1}", 28)
+                                direct -> cachedPin(AColor.rgb(0x2E, 0x9E, 0x44), "★", 24)
+                                else -> cachedPin(AColor.rgb(0x45, 0x5A, 0x64), null, 13)
                             }
-                            setOnMarkerClickListener { marker, _ ->
+                            setOnMarkerClickListener { _, _ ->
                                 draftText = ManualRoutes.toggleHop(draftText, hopHex, ManualRoutes.maxHops(routePicker.hashSize))
-                                marker.showInfoWindow()
                                 true
                             }
                         } else {
-                            title = n.name
-                            icon = buildPinDrawable(ctx, AColor.rgb(0x45, 0x5A, 0x64), null, 13)
+                            val matchedIdx = pickedTokens.indexOfFirst { tok -> n.key.startsWith(tok) }
+                            val isAmbiguous = matchedIdx >= 0 && pickedTokens.any { tok ->
+                                n.key.startsWith(tok) && tok in ambiguousTokenSet
+                            }
+                            title = when {
+                                isAmbiguous -> "⚠ [${matchedIdx + 1}] ${n.name}"
+                                matchedIdx >= 0 -> "[${matchedIdx + 1}] ${n.name}"
+                                else -> n.name
+                            }
+                            icon = when {
+                                isAmbiguous -> cachedPin(AColor.rgb(0xEF, 0x6C, 0x00), "${matchedIdx + 1}", 28)
+                                matchedIdx >= 0 -> cachedPin(AColor.rgb(0x00, 0x91, 0xEA), "${matchedIdx + 1}", 28)
+                                else -> cachedPin(AColor.rgb(0x45, 0x5A, 0x64), null, 13)
+                            }
                         }
                         if (n.snippet.isNotEmpty()) snippet = n.snippet
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
@@ -355,11 +395,13 @@ internal fun NetworkMapContent(
                 }
             }
             lifecycleOwner.lifecycle.addObserver(obs)
-            mapView.onResume()
             onDispose {
                 lifecycleOwner.lifecycle.removeObserver(obs)
                 task?.cancel(true)
-                mapView.onPause()
+                task = null
+                if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    mapView.onPause()
+                }
                 mapView.onDetach()
             }
         }
@@ -371,7 +413,7 @@ internal fun NetworkMapContent(
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        contentWindowInsets = WindowInsets.systemBars,
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             Column {
                 TopAppBar(
@@ -439,7 +481,7 @@ internal fun NetworkMapContent(
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -473,6 +515,22 @@ internal fun NetworkMapContent(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (ambiguousHops.isNotEmpty()) {
+                            val warnColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
+                                Color(0xFFFFB74D)
+                            } else {
+                                Color(0xFFE65100)
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                for ((tok, count) in ambiguousHops) {
+                                    Text(
+                                        stringResource(R.string.route_map_hop_ambiguous, tok.uppercase(Locale.ROOT), count),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = warnColor,
+                                    )
+                                }
+                            }
+                        }
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -677,23 +735,31 @@ private fun SchematicMapPreview(
         return Offset(x, y)
     }
 
-    val markerItems = remember(data, routePicker, pickedTokens) {
+    val ambiguousTokenSet = remember(routePicker, data, pickedTokens, targetKeyNorm) {
+        if (routePicker == null) emptySet()
+        else pickedTokens.distinct().filter { tok ->
+            data.nodes.count { !isTargetNode(it, targetKeyNorm) && it.key.startsWith(tok) } > 1
+        }.toSet()
+    }
+    val markerItems = remember(data, routePicker, pickedTokens, ambiguousTokenSet) {
         buildList {
             for (n in data.nodes) {
                 val (color, label) = when {
                     routePicker == null -> Color(0xFF2E7D32) to n.name
                     isTargetNode(n, targetKeyNorm) -> Color(0xFFD32F2F) to "🎯 ${n.name}"
-                    n.key.length >= routePicker.hashSize * 2 -> {
-                        val hopHex = n.key.take(routePicker.hashSize * 2).lowercase(Locale.ROOT)
-                        val idx = pickedTokens.indexOf(hopHex)
+                    else -> {
+                        val matchedIdx = pickedTokens.indexOfFirst { tok -> n.key.startsWith(tok) }
+                        val isAmbiguous = matchedIdx >= 0 && pickedTokens.any { tok ->
+                            n.key.startsWith(tok) && tok in ambiguousTokenSet
+                        }
                         val direct = isDirectNode(n, routePicker.directKeys)
                         when {
-                            idx >= 0 -> Color(0xFF0091EA) to "[${idx + 1}] ${n.name}"
+                            isAmbiguous -> Color(0xFFEF6C00) to "⚠ [${matchedIdx + 1}] ${n.name}"
+                            matchedIdx >= 0 -> Color(0xFF0091EA) to "[${matchedIdx + 1}] ${n.name}"
                             direct -> Color(0xFF2E9E44) to "★ ${n.name}"
                             else -> Color(0xFF455A64) to n.name
                         }
                     }
-                    else -> Color(0xFF455A64) to n.name
                 }
                 add(Triple(n.lat to n.lon, color, label))
             }

@@ -1873,7 +1873,16 @@ void MyMesh::handleCmdFrame(size_t len) {
       recipient = NULL;
     }
     if (recipient) {
-      updateContactFromFrame(*recipient, last_mod, cmd_frame, len);
+      if (recipient->type != ADV_TYPE_NONE && cmd_frame[1 + PUB_KEY_SIZE] == ADV_TYPE_NONE) {
+        // transient anon frame (ADV_TYPE_NONE) must not overwrite a real contact's type/name/gps; update only the path
+        uint8_t path_len = cmd_frame[1 + PUB_KEY_SIZE + 2];
+        recipient->out_path_len = (path_len != OUT_PATH_UNKNOWN && !mesh::Packet::isValidPathLen(path_len))
+                                      ? OUT_PATH_UNKNOWN
+                                      : path_len;
+        memcpy(recipient->out_path, &cmd_frame[1 + PUB_KEY_SIZE + 3], MAX_PATH_SIZE);
+      } else {
+        updateContactFromFrame(*recipient, last_mod, cmd_frame, len);
+      }
       recipient->lastmod = last_mod;
       dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
       writeOKFrame();

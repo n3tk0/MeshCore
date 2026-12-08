@@ -1361,4 +1361,5 @@
     <string name="route_map_unsaved_text">You modified the route on the map. Do you want to save your changes or discard them?</string>
     <string name="route_map_save_btn">Save</string>
     <string name="route_map_discard_btn">Discard</string>
+    <string name="route_map_hop_ambiguous">⚠ %1$s matches %2$d nodes — route is ambiguous; use a longer hash</string>
 </resources>

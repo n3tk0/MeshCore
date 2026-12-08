@@ -53,6 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -274,31 +275,35 @@ fun NeighborsCard(vm: AppViewModel) {
                                     Text(stringResource(R.string.neighbors_resolve_btn))
                                 }
                             }
-                            val coordsByPrefix = remember(vm.offlineBackups, vm.repeaters, vm.repeater?.name, vm.repeaterSettingsLoaded) {
-                                val map = MeshGeoTopology.extractCoordsFromBackups(vm.offlineBackups).toMutableMap()
-                                val r = vm.repeater
-                                val lat = vm.repeaterSettings["lat"]?.replace(',', '.')?.toDoubleOrNull()
-                                val lon = vm.repeaterSettings["lon"]?.replace(',', '.')?.toDoubleOrNull()
-                                if (r != null && lat != null && lon != null && (lat != 0.0 || lon != 0.0)) {
-                                    map[hex(r.publicKey).lowercase(Locale.ROOT)] = lat to lon
+                            val coordsByPrefix by remember(vm) {
+                                derivedStateOf {
+                                    val map = MeshGeoTopology.extractCoordsFromBackups(vm.offlineBackups).toMutableMap()
+                                    val r = vm.repeater
+                                    val lat = vm.repeaterSettings["lat"]?.replace(',', '.')?.toDoubleOrNull()
+                                    val lon = vm.repeaterSettings["lon"]?.replace(',', '.')?.toDoubleOrNull()
+                                    if (r != null && lat != null && lon != null && (lat != 0.0 || lon != 0.0)) {
+                                        map[hex(r.publicKey).lowercase(Locale.ROOT)] = lat to lon
+                                    }
+                                    for (c in vm.repeaters) {
+                                        val cc = c.coords ?: continue
+                                        val k = hex(c.publicKey).lowercase(Locale.ROOT)
+                                        if (k !in map) map[k] = cc
+                                    }
+                                    map
                                 }
-                                for (c in vm.repeaters) {
-                                    val cc = c.coords ?: continue
-                                    val k = hex(c.publicKey).lowercase(Locale.ROOT)
-                                    if (k !in map) map[k] = cc
-                                }
-                                map
                             }
-                            val selfCoords = remember(coordsByPrefix, vm.repeater, vm.mapDirectoryCount) {
-                                val r = vm.repeater
-                                if (r == null) null
-                                else {
-                                    val selfKey = hex(r.publicKey).lowercase(Locale.ROOT)
-                                    coordsByPrefix.entries.firstOrNull { (k, _) ->
-                                        k.startsWith(selfKey) || selfKey.startsWith(k)
-                                    }?.value
-                                        ?: r.coords
-                                        ?: vm.lookupMapCoords(selfKey)
+                            val selfCoords by remember(vm) {
+                                derivedStateOf {
+                                    val r = vm.repeater
+                                    if (r == null) null
+                                    else {
+                                        val selfKey = hex(r.publicKey).lowercase(Locale.ROOT)
+                                        coordsByPrefix.entries.firstOrNull { (k, _) ->
+                                            k.startsWith(selfKey) || selfKey.startsWith(k)
+                                        }?.value
+                                            ?: r.coords
+                                            ?: vm.lookupMapCoords(selfKey)
+                                    }
                                 }
                             }
                             for (n in vm.neighbors) {
@@ -313,10 +318,11 @@ fun NeighborsCard(vm: AppViewModel) {
                                         peerKey.isNotEmpty() && (k.startsWith(peerKey) || peerKey.startsWith(k))
                                     }?.value
                                         ?: vm.lookupMapCoords(peerKey, selfCoords)
-                                    if (selfCoords != null && peerCoords != null) {
+                                    val self = selfCoords
+                                    if (self != null && peerCoords != null) {
                                         MeshGeoTopology.distanceAndBearing(
-                                            selfCoords.first,
-                                            selfCoords.second,
+                                            self.first,
+                                            self.second,
                                             peerCoords.first,
                                             peerCoords.second,
                                         )

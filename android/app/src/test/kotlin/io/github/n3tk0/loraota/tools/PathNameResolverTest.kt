@@ -111,4 +111,38 @@ class PathNameResolverTest {
         assertNull(colliding[0].resolvedName)
         assertNull(colliding[0].pubKeyHex)
     }
+
+    @Test
+    fun resolveRouteSingleCandidateDoesNotUseShortHashFallback() {
+        val kObserved = key("a4112233", "1")
+        val kTarget = key("cc445566", "4")
+        val observed = mapOf(
+            kTarget to listOf(NeighborEntry(kObserved.take(8), 10L, 4.0f, null, kObserved)),
+        )
+        val queries = ArrayList<String>()
+
+        val resolvedMiss = PathNameResolver.resolveRoute(
+            hops = listOf(byteArrayOf(0xa4.toByte())),
+            targetKeyHex = kTarget,
+            observedNeighbors = observed,
+            repeatersByKey = emptyMap(),
+            fallbackLookup = { q ->
+                queries.add(q)
+                if (q.equals("a4", ignoreCase = true)) "Wrong-Short-Match" else null
+            },
+        )
+        assertEquals(listOf("A4"), resolvedMiss)
+        assertEquals(listOf(kObserved), queries)
+
+        val resolvedHit = PathNameResolver.resolveRoute(
+            hops = listOf(byteArrayOf(0xa4.toByte())),
+            targetKeyHex = kTarget,
+            observedNeighbors = observed,
+            repeatersByKey = emptyMap(),
+            fallbackLookup = { q ->
+                if (q == kObserved) "Exact-Key-Match" else "Wrong-Short-Match"
+            },
+        )
+        assertEquals(listOf("Exact-Key-Match"), resolvedHit)
+    }
 }

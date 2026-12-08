@@ -78,6 +78,22 @@ class RepeaterNeighborsTest {
     }
 
     @Test
+    fun parseReplyV1RejectsOversizedCountAndTruncatedFrames() {
+        val oversized = ByteBuffer.allocate(4 + 38).order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(0xFFFF.toShort())
+            .putShort(0xFFFF.toShort())
+            .array()
+        assertNull(RepeaterNeighbors.parseReplyV1(oversized, 32))
+
+        val tooManyForPayload = ByteBuffer.allocate(4 + 38).order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(2)
+            .putShort(2)
+            .array()
+        assertNull(RepeaterNeighbors.parseReplyV1(tooManyForPayload, 32))
+        assertNull(RepeaterNeighbors.parseReplyV1(ByteArray(3), 32))
+    }
+
+    @Test
     fun ownerRequestDataAndTransientContactFrameMatchFirmwareLayout() {
         assertContentEquals(byteArrayOf(0x02, 0x00), NodeDiscover.ownerRequestData(null))
         assertContentEquals(byteArrayOf(0x02, 0x00), NodeDiscover.ownerRequestData(ManualRoute(1, emptyList())))

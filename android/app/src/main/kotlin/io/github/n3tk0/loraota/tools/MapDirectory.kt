@@ -25,6 +25,7 @@ object MapDirectory {
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 30_000
     private const val MAX_REDIRECTS = 5
+    private const val MAX_SAME_NAME_COORDS_SPREAD_KM = 5.0
 
     data class Entry(
         val pubKeyHex: String,
@@ -62,6 +63,18 @@ object MapDirectory {
             entriesList = dedup.values.toList()
         }
 
+        private fun findMatches(prefixHex: String): List<Entry> {
+            if (size == 0) return emptyList()
+            val p = prefixHex.trim().lowercase(Locale.ROOT)
+            if (p.length < 2 || p.length % 2 != 0 || !p.all { it in '0'..'9' || it in 'a'..'f' }) return emptyList()
+            val b = p.substring(0, 2).toIntOrNull(16) ?: return emptyList()
+            val bucket = buckets[b]
+            if (bucket.isEmpty()) return emptyList()
+            return bucket.filter { e ->
+                e.pubKeyHex.startsWith(p) || (e.pubKeyHex.length >= 8 && p.startsWith(e.pubKeyHex))
+            }
+        }
+
         /**
          * Resolves [prefixHex] (at least 2 even hex chars). When multiple entries match globally
          * (common for 1-byte 2-hex prefixes) and [refLat]/[refLon] are provided, narrows to entries
@@ -73,20 +86,9 @@ object MapDirectory {
             refLon: Double? = null,
             maxRegionalKm: Double = MAX_REGIONAL_KM,
         ): Entry? {
-            if (size == 0) return null
-            val p = prefixHex.trim().lowercase(Locale.ROOT)
-            if (p.length < 2 || p.length % 2 != 0 || !p.all { it in '0'..'9' || it in 'a'..'f' }) return null
-            val b = p.substring(0, 2).toIntOrNull(16) ?: return null
-            val bucket = buckets[b]
-            if (bucket.isEmpty()) return null
-
-            val matches = bucket.filter { e ->
-                e.pubKeyHex.startsWith(p) || (e.pubKeyHex.length >= 8 && p.startsWith(e.pubKeyHex))
-            }
+            val matches = findMatches(prefixHex)
             if (matches.isEmpty()) return null
-            if (matches.map { it.name }.distinct().size == 1) {
-                return matches.firstOrNull { it.lat != null && it.lon != null } ?: matches[0]
-            }
+            if (matches.size == 1) return matches[0]
 
             if (refLat != null && refLon != null) {
                 val regional = matches.filter { e ->
@@ -98,6 +100,11 @@ object MapDirectory {
                 if (regional.map { it.name }.distinct().size == 1) {
                     return regional.firstOrNull { it.lat != null && it.lon != null } ?: regional[0]
                 }
+                return null
+            }
+
+            if (matches.map { it.name }.distinct().size == 1) {
+                return matches.firstOrNull { it.lat != null && it.lon != null } ?: matches[0]
             }
             return null
         }
@@ -115,8 +122,38 @@ object MapDirectory {
             refLon: Double? = null,
             maxRegionalKm: Double = MAX_REGIONAL_KM,
         ): Pair<Double, Double>? {
-            val e = findEntry(keyOrPrefixHex, refLat, refLon, maxRegionalKm) ?: return null
-            return validCoords(e.lat, e.lon)
+            val matches = findMatches(keyOrPrefixHex)
+            if (matches.isEmpty()) return null
+            if (matches.size == 1) {
+                return validCoords(matches[0].lat, matches[0].lon)
+            }
+
+            val candidates = if (refLat != null && refLon != null) {
+                val regional = matches.filter { e ->
+                    val c = validCoords(e.lat, e.lon) ?: return@filter false
+                    (MeshGeoTopology.distanceAndBearing(refLat, refLon, c.first, c.second)?.distanceKm ?: Double.MAX_VALUE) <= maxRegionalKm
+                }
+                if (regional.isEmpty() || regional.map { it.name }.distinct().size != 1) return null
+                regional
+            } else {
+                if (matches.map { it.name }.distinct().size != 1) return null
+                matches
+            }
+
+            val withCoords = candidates.mapNotNull { validCoords(it.lat, it.lon) }
+            if (withCoords.isEmpty()) return null
+            for (i in withCoords.indices) {
+                for (j in i + 1 until withCoords.size) {
+                    val dist = MeshGeoTopology.distanceAndBearing(
+                        withCoords[i].first,
+                        withCoords[i].second,
+                        withCoords[j].first,
+                        withCoords[j].second,
+                    )?.distanceKm ?: Double.MAX_VALUE
+                    if (dist > MAX_SAME_NAME_COORDS_SPREAD_KM) return null
+                }
+            }
+            return withCoords[0]
         }
     }
 
@@ -250,6 +287,7 @@ object MapDirectory {
      */
     fun parseJson(reader: Reader): List<Entry> {
         val s = JsonScanner(reader)
+        if (s.peek() == '\uFEFF'.code) s.next()
         val out = ArrayList<Entry>()
         when (s.peekAfterWs()) {
             '['.code -> parseNodeArray(s, out)
@@ -317,7 +355,8 @@ object MapDirectory {
     private fun parseNodeObject(s: JsonScanner, fallbackKeyHex: String?): Entry? {
         if (s.peekAfterWs() != '{'.code) return null
         s.next() // '{'
-        var pubKey: String? = fallbackKeyHex
+        var explicitKey: String? = null
+        var idKey: String? = null
         var name: String? = null
         var nodeType: String? = null
         var lat: Double? = null
@@ -339,8 +378,21 @@ object MapDirectory {
                     if (s.peekAfterWs() != ':'.code) break
                     s.next() // ':'
                     when (k) {
-                        "pk", "public_key", "publicKey", "pubkey", "key", "id" -> {
-                            pubKey = s.readScalarOrNull() ?: pubKey
+                        "pk", "public_key", "publicKey", "pubkey", "key" -> {
+                            val candidate = s.readScalarOrNull()
+                            if (normalizeHexKey(candidate) != null) {
+                                explicitKey = candidate
+                            }
+                        }
+                        "id" -> {
+                            if (s.peekAfterWs() == '"'.code) {
+                                val candidate = s.readString()
+                                if (explicitKey == null && normalizeHexKey(candidate) != null) {
+                                    idKey = candidate
+                                }
+                            } else {
+                                s.skipValue()
+                            }
                         }
                         "n", "adv_name", "name" -> {
                             name = s.readScalarOrNull() ?: name
@@ -382,7 +434,7 @@ object MapDirectory {
         }
 
         if (nodeType != null && nodeType != "2" && nodeType != "repeater") return null
-        val normKey = normalizeHexKey(pubKey) ?: return null
+        val normKey = normalizeHexKey(explicitKey ?: fallbackKeyHex ?: idKey) ?: return null
         val cleanName = name?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val coords = validCoords(lat, lon)
         return Entry(normKey, cleanName, coords?.first, coords?.second)

@@ -34,9 +34,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -179,20 +181,13 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
     var query by remember(key) { mutableStateOf("") }
     val parse = remember(text, hashSize) { ManualRoutes.parse(text, hashSize) }
     val draftHex = remember(parse) { parse.hops.joinToString(",") { ManualRoutes.hex(it) } }
-    val suggestions = remember(key, nowHex, vm.observedNeighbors.size, vm.repeaters.size, vm.knownRepeaters.size) {
-        vm.suggestedRoutes(c)
+    val latestContact by rememberUpdatedState(c)
+    val latestHops by rememberUpdatedState(parse.hops)
+    val suggestions by remember(vm, key, nowHex) {
+        derivedStateOf { vm.suggestedRoutes(latestContact) }
     }
-    val smartChoices = remember(
-        key,
-        draftHex,
-        vm.repeaters.size,
-        vm.knownRepeaters.size,
-        vm.nearbyRepeaters.size,
-        vm.observedNeighbors.size,
-        vm.offlineBackups.size,
-        vm.mapDirectoryCount,
-    ) {
-        vm.smartNextHops(c, parse.hops)
+    val smartChoices by remember(vm, key, draftHex) {
+        derivedStateOf { vm.smartNextHops(latestContact, latestHops) }
     }
     val shown = remember(query, smartChoices) {
         val q = query.trim().lowercase(Locale.ROOT)
