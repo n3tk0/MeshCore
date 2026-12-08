@@ -75,26 +75,48 @@ class ScreenshotsTest {
 
     // ---- the demo fleet ----
 
-    private class Demo(val name: String, val seed: Int, val hops: Int?) {
+    private class Demo(
+        val name: String,
+        val seed: Int,
+        val hops: Int?,
+        val lat: Double? = null,
+        val lon: Double? = null,
+    ) {
         val key = ByteArray(32) { (seed * 37 + it * 11 + 5).toByte() }
         val keyHex = key.joinToString("") { "%02x".format(it) }
     }
 
-    private val r1 = Demo("Vitosha-Peak-R1", 1, 0)
-    private val r2 = Demo("Plana-Solar-R2", 2, 0)
-    private val r3 = Demo("Balkan-West-R3", 3, 2)
-    private val r4 = Demo("Rila-North-R4", 4, 1)
+    private val r1 = Demo("Vitosha-Peak-R1", 1, 0, 42.5636, 23.2750)
+    private val r2 = Demo("Plana-Solar-R2", 2, 0, 42.4820, 23.4350)
+    private val r3 = Demo("Balkan-West-R3", 3, 2, 42.7850, 23.1900)
+    private val r4 = Demo("Rila-North-R4", 4, 1, 42.2100, 23.3800)
     private val fleet = listOf(r1, r2, r3, r4)
 
-    private fun contact(d: Demo): Contact {
-        val frame = ByteArray(132)
+    private fun contact(d: Demo, lat: Double? = d.lat, lon: Double? = d.lon): Contact {
+        val frame = ByteArray(144)
         frame[0] = 3
         d.key.copyInto(frame, 1)
         frame[33] = 2   // a repeater
         frame[35] = (d.hops ?: 0xFF).toByte()
         d.name.toByteArray().copyInto(frame, 100)
+        if (lat != null && lon != null) {
+            java.nio.ByteBuffer.wrap(frame, 136, 8)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putInt(136, (lat * 1_000_000).toInt())
+                .putInt(140, (lon * 1_000_000).toInt())
+        }
         return Contact(frame)
     }
+
+    private fun demoMapDirectory() = io.github.n3tk0.loraota.tools.MapDirectory.DirectoryIndex(
+        listOf(
+            io.github.n3tk0.loraota.tools.MapDirectory.Entry(r1.keyHex, r1.name, 42.5636, 23.2750),
+            io.github.n3tk0.loraota.tools.MapDirectory.Entry(r2.keyHex, r2.name, 42.4820, 23.4350),
+            io.github.n3tk0.loraota.tools.MapDirectory.Entry(r3.keyHex, r3.name, 42.7850, 23.1900),
+            io.github.n3tk0.loraota.tools.MapDirectory.Entry(r4.keyHex, r4.name, 42.2100, 23.3800),
+        ),
+        hoursAgo(1),
+    )
 
     private val radioMain = "869.525,250,11,5"
 
@@ -180,7 +202,7 @@ class ScreenshotsTest {
     /** A repeater logged in, as the repeater tabs show it. */
     private fun loggedIn(vm: AppViewModel, d: Demo = r1, tab: RepeaterTab = RepeaterTab.OVERVIEW) {
         vm.companionName = "MeshCore-Companion"
-        vm.repeaters.addAll(fleet.map(::contact))
+        vm.repeaters.addAll(fleet.map { contact(it) })
         vm.repeater = contact(d)
         vm.step = Step.UPDATE
         vm.repeaterTab = tab
@@ -210,9 +232,19 @@ class ScreenshotsTest {
     // ---- the screens ----
 
     private fun overview(dark: Boolean, accent: Int? = null, black: Boolean = false) {
-        phone(3100)
+        phone(2600)
         val vm = newVm()
         loggedIn(vm)
+        vm.repeater = contact(r1, 42.5636, 23.2750)
+        vm.repeaters.clear()
+        vm.repeaters.addAll(
+            listOf(
+                contact(r1, 42.5636, 23.2750),
+                contact(r2, 42.4820, 23.4350),
+                contact(r3, 42.7850, 23.1900),
+                contact(r4, 42.2100, 23.3800),
+            ),
+        )
         // right after the login: the firmware is the last backup's until the Firmware tab asks the repeater
         vm.info = null
         vm.otaChecked = false
@@ -229,6 +261,7 @@ class ScreenshotsTest {
                 NeighborEntry(r2.keyHex.take(8), 95, 9.5f, r2.name),
                 NeighborEntry(r4.keyHex.take(8), 180, 3.0f, r4.name),
                 NeighborEntry(r3.keyHex.take(8), 740, -7.5f, r3.name),
+                NeighborEntry("deadbeef", 310, -4.0f, null),
             ),
         )
         vm.toolsState.neighborsLoaded = true
@@ -303,13 +336,14 @@ class ScreenshotsTest {
     }
 
     @Test fun offlineFirmware() {
-        phone(3100)
+        phone(3400)
         val vm = newVm()
         vm.step = Step.OFFLINE
         force(vm, "offlineFocusTab", 2)
         vm.fleetState.offlineFirmwares.addAll(
             fwFiles.map { CachedFirmwareItem(it, hasCachedOta = true, hasCachedDfu = true) },
         )
+        vm.fleetState.mapDirectory = demoMapDirectory()
         vm.cacheFileCount = 4
         vm.cacheBytes = 4 * 430_000L
         app(vm)
@@ -349,7 +383,7 @@ class ScreenshotsTest {
         phone(1900)
         val vm = newVm()
         vm.companionName = "MeshCore-Companion"
-        vm.repeaters.addAll(fleet.map(::contact))
+        vm.repeaters.addAll(fleet.map { contact(it) })
         vm.step = Step.SWEEP
         vm.canReadRepeater = true
         vm.fleetState.sweepEntries.addAll(
@@ -427,7 +461,7 @@ class ScreenshotsTest {
     @Test fun profileBatch() {
         phone(1900)
         val vm = newVm(extraPrefs = mapOf("passwords" to mapOf(r1.keyHex to "demo", r2.keyHex to "demo", r4.keyHex to "demo")))
-        vm.repeaters.addAll(fleet.map(::contact))
+        vm.repeaters.addAll(fleet.map { contact(it) })
         vm.toolsState.configProfiles.add(
             ConfigProfile("Планински (EU 869.525)", mapOf("radio" to radioMain, "tx" to "14", "repeat" to "on", "af" to "1.0")),
         )
@@ -469,7 +503,7 @@ class ScreenshotsTest {
         vm.companionModel = "Xiao nRF52 Companion"
         vm.companionVersion = "v1.3.0"
         vm.companionOta = true
-        vm.repeaters.addAll(fleet.map(::contact))
+        vm.repeaters.addAll(fleet.map { contact(it) })
         val health = mapOf(
             r1.keyHex to listOf(HealthStore.Record(hoursAgo(2), healthLine(3987, 72))),
             r2.keyHex to listOf(HealthStore.Record(hoursAgo(5), "WARN i2c batt=3480mV/12% left=6h")),
@@ -594,19 +628,54 @@ class ScreenshotsTest {
     /** The flash screen in its second mode: a device waiting in DFU mode. */
     @Test fun dfu() { phone(2000); val vm = newVm(); vm.dfuScanned = true; vm.step = Step.DFU; app(vm) }
 
-    @Test fun settings() { phone(3400); val vm = newVm(); vm.step = Step.SETTINGS; app(vm) }
+    @Test fun settings() {
+        phone(3750)
+        val vm = newVm()
+        vm.fleetState.mapDirectory = demoMapDirectory()
+        vm.step = Step.SETTINGS
+        app(vm)
+    }
     // not a docs image: the accent colour (blue)
-    @Test fun settingsBlueAccent() { phone(3400); val vm = newVm(); vm.step = Step.SETTINGS; app(vm, accent = 0xFF1E6FD9.toInt()) }
+    @Test fun settingsBlueAccent() {
+        phone(3750)
+        val vm = newVm()
+        vm.fleetState.mapDirectory = demoMapDirectory()
+        vm.step = Step.SETTINGS
+        app(vm, accent = 0xFF1E6FD9.toInt())
+    }
 
     /** The Route sheet (drawn by itself: a bottom sheet is a window, which the pictures do not take). */
     private fun routeSheetShot(dark: Boolean, locked: Boolean, withTrace: Boolean) {
-        phone(2900)
+        phone(3600)
         val vm = newVm()
-        vm.repeaters.addAll(fleet.map(::contact))
-        // r3: the companion learned a path of its own (1 hop: r4); the phone remembers r4, r2 as set by hand
+        vm.repeaters.addAll(fleet.map { contact(it) })
+        for (d in fleet) vm.fleetState.rememberRepeaterName(d.keyHex, d.name)
+        vm.nearbyRepeaters.addAll(
+            listOf(
+                io.github.n3tk0.loraota.ota.NodeDiscover.DiscoveredRepeater(r1.key, r1.keyHex, 8.5, 7.0, -76, r1.name, true, r1.keyHex, 0),
+                io.github.n3tk0.loraota.ota.NodeDiscover.DiscoveredRepeater(r4.key, r4.keyHex, 6.0, 4.5, -84, r4.name, true, r4.keyHex, 0),
+            ),
+        )
+        vm.fleetState.observedNeighbors[r4.keyHex] = listOf(
+            NeighborEntry(r2.keyHex.take(8), 45, 9.0f, r2.name, pubKeyHex = r2.keyHex),
+            NeighborEntry(r3.keyHex.take(8), 120, -1.5f, r3.name, pubKeyHex = r3.keyHex),
+        )
+        vm.fleetState.observedNeighbors[r1.keyHex] = listOf(
+            NeighborEntry(r2.keyHex.take(8), 60, 7.5f, r2.name, pubKeyHex = r2.keyHex),
+        )
+        vm.fleetState.observedNeighbors[r2.keyHex] = listOf(
+            NeighborEntry(r3.keyHex.take(8), 50, 5.5f, r3.name, pubKeyHex = r3.keyHex),
+        )
+        // r3: when withTrace == false, companion has 1 hop (r4) while saved is r4, r2; when withTrace == true, 2 hops (r4, r2)
         val c = Contact(contact(r3).frame.copyOf().also {
-            it[35] = 1
-            it[36] = r4.key[0]
+            if (withTrace) {
+                it[35] = 2
+                it[36] = r4.key[0]
+                it[37] = r2.key[0]
+            } else {
+                it[35] = 1
+                it[36] = r4.key[0]
+            }
         })
         vm.routeSheet = c
         force(vm, "savedRoutes", mapOf(r3.keyHex to io.github.n3tk0.loraota.tools.ManualRoute(
@@ -615,6 +684,7 @@ class ScreenshotsTest {
             vm.routeTrace = io.github.n3tk0.loraota.ui.RouteTraceView(
                 LinkState.OK, listOf(r4.name, r2.name, r3.name),
                 LinkTrace.Route(listOf(LinkTrace.Hop(8.0, 6.5), LinkTrace.Hop(4.5, -2.0), LinkTrace.Hop(-3.0, 1.5))),
+                tracedHopsHex = "%02x,%02x".format(r4.key[0], r2.key[0]),
             )
             vm.message = "Пътят е зададен."
         }
@@ -627,6 +697,88 @@ class ScreenshotsTest {
 
     @Test fun routeSheet() = routeSheetShot(dark = false, locked = false, withTrace = false)
     @Test fun routeSheetLockedTrace() = routeSheetShot(dark = true, locked = true, withTrace = true)
+
+    @Test fun routeSheetResolve() {
+        phone(3300)
+        val vm = newVm()
+        vm.repeaters.addAll(fleet.map { contact(it) })
+        for (d in fleet) vm.fleetState.rememberRepeaterName(d.keyHex, d.name)
+        vm.nearbyRepeaters.addAll(
+            listOf(
+                io.github.n3tk0.loraota.ota.NodeDiscover.DiscoveredRepeater(r1.key, r1.keyHex, 8.5, 7.0, -76, r1.name, true, r1.keyHex, 0),
+                io.github.n3tk0.loraota.ota.NodeDiscover.DiscoveredRepeater(r4.key, r4.keyHex, 6.0, 4.5, -84, r4.name, true, r4.keyHex, 0),
+            ),
+        )
+        val c = Contact(contact(r3).frame.copyOf().also {
+            it[35] = 2
+            it[36] = r1.key[0]
+            it[37] = 0xA7.toByte()
+        })
+        vm.routeSheet = c
+        shot(dark = false) {
+            androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                io.github.n3tk0.loraota.ui.RouteSheet(vm, c)
+            }
+        }
+    }
+
+    private fun demoMapData(): io.github.n3tk0.loraota.tools.NetworkMapData {
+        val vm = newVm()
+        vm.repeaters.addAll(fleet.map { contact(it) })
+        vm.fleetState.mapDirectory = demoMapDirectory()
+        vm.fleetState.observedNeighbors[r4.keyHex] = listOf(
+            NeighborEntry(r2.keyHex.take(8), 45, 9.0f, r2.name, pubKeyHex = r2.keyHex),
+            NeighborEntry(r3.keyHex.take(8), 120, -1.5f, r3.name, pubKeyHex = r3.keyHex),
+        )
+        vm.fleetState.observedNeighbors[r1.keyHex] = listOf(
+            NeighborEntry(r2.keyHex.take(8), 60, 7.5f, r2.name, pubKeyHex = r2.keyHex),
+            NeighborEntry(r4.keyHex.take(8), 110, 2.5f, r4.name, pubKeyHex = r4.keyHex),
+        )
+        vm.fleetState.observedNeighbors[r2.keyHex] = listOf(
+            NeighborEntry(r1.keyHex.take(8), 80, 1.5f, r1.name, pubKeyHex = r1.keyHex),
+            NeighborEntry(r3.keyHex.take(8), 50, 5.5f, r3.name, pubKeyHex = r3.keyHex),
+        )
+        return vm.buildNetworkMapData(contact(r3, 42.7850, 23.1900))
+    }
+
+    @Test fun routeMapPicker() {
+        phone(2200)
+        val mapData = demoMapData()
+        shot(dark = false) {
+            androidx.compose.material3.Surface {
+                io.github.n3tk0.loraota.ui.NetworkMapContent(
+                    data = mapData,
+                    onBack = {},
+                    routePicker = io.github.n3tk0.loraota.ui.RouteMapPickerConfig(
+                        targetKeyHex = r3.keyHex,
+                        targetName = r3.name,
+                        companionCoords = 42.6977 to 23.3219,
+                        companionLabel = "Аз",
+                        hashSize = 1,
+                        initialHopsText = "%02x,%02x".format(r1.key[0], r2.key[0]),
+                        directKeys = setOf(r1.keyHex, r4.keyHex),
+                        onApplyHopsText = {},
+                    ),
+                    schematicPreview = true,
+                )
+            }
+        }
+    }
+
+    @Test fun networkMap() {
+        phone(2200)
+        val mapData = demoMapData()
+        shot(dark = false) {
+            androidx.compose.material3.Surface {
+                io.github.n3tk0.loraota.ui.NetworkMapContent(
+                    data = mapData,
+                    onBack = {},
+                    schematicPreview = true,
+                    initialSelectedLink = mapData.links.firstOrNull(),
+                )
+            }
+        }
+    }
 
     @Test fun queue() {
         phone(2400)

@@ -63,3 +63,8 @@ copy nearby nearby
 copy backup backup
 copy healthScreen health_screen
 copy offlineHome offline_home
+copy routeSheet route_sheet
+copy routeSheetLockedTrace route_sheet_locked_trace
+copy routeSheetResolve route_sheet_resolve
+copy routeMapPicker route_map_picker
+copy networkMap network_map
