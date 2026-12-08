@@ -104,6 +104,7 @@ import io.github.n3tk0.loraota.tools.DiagnosticReport
 import io.github.n3tk0.loraota.tools.FilterConfig
 import io.github.n3tk0.loraota.tools.FilterList
 import io.github.n3tk0.loraota.tools.NeighborEntry
+import io.github.n3tk0.loraota.tools.PathNameResolver
 import io.github.n3tk0.loraota.tools.RepeaterFilter
 import io.github.n3tk0.loraota.tools.NeighborsParser
 import kotlinx.coroutines.CancellationException
@@ -562,6 +563,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var cliReturn = Step.REPEATER
     private var offlineReturn = Step.COMPANION
     private val allContactsByKey = HashMap<String, String>()
+    private val repeaterContactsByKey = HashMap<String, String>()
+    private val nonChatContactsByKey = HashMap<String, String>()
 
     val toolsState = RepeaterToolsState(app)
     val fleetState = FleetToolsState(app)
@@ -660,6 +663,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         flashImage = null
         repeaterHealthLoadedFor = null
         repeaters.clear()   // that companion's contacts: nothing may act on them without it
+        allContactsByKey.clear()
+        repeaterContactsByKey.clear()
+        nonChatContactsByKey.clear()
+        peopleContacts.clear()
         nearbyRepeaters.clear()
         nearbyListening = false
         nearbySearched = false
@@ -1051,17 +1058,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun loadRepeaters() {
         val all = enforceLockedRoutes(companion.contacts())
         allContactsByKey.clear()
+        repeaterContactsByKey.clear()
+        nonChatContactsByKey.clear()
         for (c in all) {
             val k = hex(c.publicKey)
-            if (c.name.isNotBlank()) allContactsByKey[k] = c.name
+            if (c.name.isNotBlank()) {
+                allContactsByKey[k] = c.name
+                if (c.isRepeater) repeaterContactsByKey[k] = c.name
+                if (c.type != 1) nonChatContactsByKey[k] = c.name
+            }
         }
-        fleetState.rememberDeviceNames(allContactsByKey)
         peopleContacts.clear()
         peopleContacts.addAll(all.filter { it.type == 1 }.map { hex(it.publicKey) to it.name.ifBlank { hex(it.publicKey).take(8) } }
             .sortedBy { it.second.lowercase() })
         refreshMailboxSummaries()
         val listed = all.filter { it.isRepeater }
         nearbyAdded.keys.removeAll { it in allContactsByKey || listed.any { c -> hex(c.publicKey) == it } }
+        for (c in nearbyAdded.values) {
+            val k = hex(c.publicKey)
+            if (c.name.isNotBlank()) {
+                allContactsByKey[k] = c.name
+                repeaterContactsByKey[k] = c.name
+                nonChatContactsByKey[k] = c.name
+            }
+        }
+        fleetState.rememberDeviceNames(allContactsByKey)
+        fleetState.rememberRepeaterNames(repeaterContactsByKey)
         val list = (listed + nearbyAdded.values)
             .sortedWith(compareBy<Contact>({ it.hops ?: Int.MAX_VALUE }, { it.name.lowercase() }))
         repeaters.clear()
@@ -1192,15 +1214,81 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun repeaterNamePool(): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (b in fleetState.offlineBackups) {
+            if (b.kind == DeviceKind.REPEATER && b.deviceKey.isNotBlank() && b.deviceName.isNotBlank()) {
+                out[b.deviceKey.lowercase(java.util.Locale.ROOT)] = b.deviceName
+            }
+        }
+        for (k in knownRepeaters) {
+            if (k.key.isNotBlank() && k.name.isNotBlank()) {
+                out[k.key.lowercase(java.util.Locale.ROOT)] = k.name
+            }
+        }
+        for (k in fleetState.knownRepeaterKeys) {
+            val low = k.lowercase(java.util.Locale.ROOT)
+            fleetState.knownDeviceNames[low]?.takeIf { it.isNotBlank() }?.let { out[low] = it }
+        }
+        for (list in fleetState.observedNeighbors.values) {
+            for (n in list) {
+                val rn = n.resolvedName?.takeIf { it.isNotBlank() && !it.equals(n.prefixHex, ignoreCase = true) } ?: continue
+                val nk = (n.pubKeyHex ?: n.prefixHex).lowercase(java.util.Locale.ROOT)
+                if (nk.length >= 8 && nk !in out) out[nk] = rn
+            }
+        }
+        for ((k, v) in repeaterContactsByKey) {
+            if (v.isNotBlank()) out[k.lowercase(java.util.Locale.ROOT)] = v
+        }
+        return out
+    }
+
+    private fun nonChatDevicePool(): Map<String, String> {
+        val chatKeys = peopleContacts.map { it.first.lowercase(java.util.Locale.ROOT) }.toHashSet()
+        val out = LinkedHashMap<String, String>()
+        for ((k, v) in fleetState.knownDeviceNames) {
+            val low = k.lowercase(java.util.Locale.ROOT)
+            if (low !in chatKeys && v.isNotBlank()) out[low] = v
+        }
+        for ((k, v) in nonChatContactsByKey) {
+            if (v.isNotBlank()) out[k.lowercase(java.util.Locale.ROOT)] = v
+        }
+        return out
+    }
+
+    private fun companionDirectRepeaterKeys(): Set<String> {
+        val out = LinkedHashSet<String>()
+        for (c in repeaters) if (c.hops == 0) out.add(hex(c.publicKey).lowercase(java.util.Locale.ROOT))
+        for (n in nearbyRepeaters) out.add(n.pubKeyHex.lowercase(java.util.Locale.ROOT))
+        return out
+    }
+
+    private fun fallbackNameLookup(prefixHex: String, target: Contact? = null): String? = null
+
     /** A hop's or a repeater's name for the Route sheet: its contact name, else the hash in hex. */
     fun routeHopName(hash: ByteArray): String = hopName(hash)
 
-    /** Repeaters that can be a hop (not [target]), by name: the companion's repeaters and the known ones with a full key. */
+    /** Resolves every hop of a route toward [target] using repeater priority and neighbor-graph disambiguation. */
+    fun routeHopNames(target: Contact, hops: List<ByteArray>): List<String> =
+        PathNameResolver.resolveRoute(
+            hops = hops,
+            targetKeyHex = hex(target.publicKey),
+            observedNeighbors = fleetState.observedNeighbors,
+            repeatersByKey = repeaterNamePool(),
+            knownDevicesByKey = nonChatDevicePool(),
+            companionDirectKeys = companionDirectRepeaterKeys(),
+            fallbackLookup = { fallbackNameLookup(it, target) },
+        )
+
+    /** Repeaters that can be a hop (not [target]), by name: the companion's repeaters and known repeaters with a full key. */
     fun hopChoices(target: Contact): List<HopChoice> {
         val me = hex(target.publicKey)
         val out = LinkedHashMap<String, HopChoice>()
         for (c in repeaters) if (c.isRepeater) out[hex(c.publicKey)] = HopChoice(c.name.ifBlank { hex(c.publicKey).take(8) }, hex(c.publicKey))
         for (k in knownRepeaters) if (k.key.length == 64 && k.key !in out) out[k.key] = HopChoice(k.name.ifBlank { k.key.take(8) }, k.key)
+        for ((k, name) in repeaterNamePool()) {
+            if (k.length == 64 && k !in out && name.isNotBlank()) out[k] = HopChoice(name, k)
+        }
         out.remove(me)
         return out.values.sortedBy { it.name.lowercase() }
     }
@@ -1328,7 +1416,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         routeTrace = RouteTraceView(LinkState.MEASURING, emptyList(), null)
         val res = traceOnce(plan)
-        val names = plan.hopHashes().map { hopName(it) } + cur.name.ifEmpty { hex(plan.target()).uppercase() }
+        val names = routeHopNames(cur, plan.hopHashes()) + cur.name.ifEmpty { hex(plan.target()).uppercase() }
         routeTrace = RouteTraceView(res.state, names, res.route)
     }
 
@@ -1636,12 +1724,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return TraceResult(if (route != null) LinkState.OK else LinkState.NO_REPLY, route)
     }
 
-    /** A hop's name when its hash fits one contact, else the hash in hex. */
-    private fun hopName(hash: ByteArray): String {
-        val h = hex(hash)
-        val names = allContactsByKey.filter { it.key.startsWith(h) }.values.toList()
-        return if (names.size == 1) names[0] else h.uppercase()
-    }
+    /** A hop's name when its hash fits one repeater (or non-chat device), else the hash in hex. */
+    private fun hopName(hash: ByteArray): String =
+        PathNameResolver.resolveSingle(hex(hash), repeaterNamePool(), nonChatDevicePool()) { fallbackNameLookup(it) }
 
     private fun sameRepeater(r: Contact) = repeater?.publicKey?.contentEquals(r.publicKey) == true
 
@@ -1670,7 +1755,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 linkOut = route.weakestOut
                 linkIn = route.weakestIn
                 linkTime = now
-                linkRoute = if (plan.hops > 0) LinkRouteView(plan.hopHashes().map { hopName(it) } + r.name.ifEmpty { hex(plan.target()).uppercase() }, route) else null
+                linkRoute = if (plan.hops > 0) LinkRouteView(routeHopNames(r, plan.hopHashes()) + r.name.ifEmpty { hex(plan.target()).uppercase() }, route) else null
             }
             linkState = res.state
             if (res.state == LinkState.OK || res.state == LinkState.NO_REPLY) {
@@ -4193,7 +4278,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return@work
         }
         toolsState.neighborsError = null
-        val parsedNeighbors = NeighborsParser.parse(reply, allContactsByKey)
+        val lookupPool = nonChatDevicePool() + repeaterNamePool()
+        val parsedNeighbors = NeighborsParser.parse(reply, lookupPool) { fallbackNameLookup(it, r) }
         toolsState.neighbors.clear()
         toolsState.neighbors.addAll(parsedNeighbors)
         toolsState.neighborsLoaded = true
@@ -4785,7 +4871,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val data = companion.awaitResponse(tag, (est.toLong() + 1500L).coerceIn(2500L, 8000L)) ?: continue
                 val (name, owner) = NodeDiscover.parseOwnerReply(data) ?: continue
-                fleetState.rememberDeviceName(keyHex, name)
+                fleetState.rememberRepeaterName(keyHex, name)
                 val idx = nearbyRepeaters.indexOfFirst { it.pubKeyHex == keyHex }
                 if (idx >= 0) {
                     val cur = nearbyRepeaters[idx]
@@ -5567,7 +5653,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         importPassword = ""
         withContext(Dispatchers.IO) { backupStore.save(b) }
         if (b.deviceKey.isNotEmpty() && b.deviceName.isNotBlank()) {
-            fleetState.rememberDeviceName(b.deviceKey, b.deviceName)
+            if (b.kind == DeviceKind.REPEATER) fleetState.rememberRepeaterName(b.deviceKey, b.deviceName)
+            else fleetState.rememberDeviceName(b.deviceKey, b.deviceName)
         }
         loadOfflineData()
         message = str(R.string.msg_import_done, b.deviceName)
@@ -5646,6 +5733,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         savedKeys.addAll(passwordStore.keys())
         fleetState.mergePins(data.pinnedKeys)
         fleetState.rememberDeviceNames(data.deviceNames)
+        for (b in data.backups) {
+            if (b.kind == DeviceKind.REPEATER && b.deviceKey.isNotEmpty() && b.deviceName.isNotBlank()) {
+                fleetState.rememberRepeaterName(b.deviceKey, b.deviceName)
+            }
+        }
         fleetState.mergeObservedNeighbors(data.observedNeighbors)
         toolsState.replaceSnippets((toolsState.customCliSnippets + data.cliSnippets).distinct())
         toolsState.mergeProfiles(data.profiles)

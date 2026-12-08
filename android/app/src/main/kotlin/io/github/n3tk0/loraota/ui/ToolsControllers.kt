@@ -143,6 +143,7 @@ class ObservedNeighborsStore(ctx: Context) {
                             secsAgo = o.optLong("secs", 0L),
                             snrDb = o.optDouble("snr", 0.0).toFloat(),
                             resolvedName = o.optString("name").takeIf { it.isNotBlank() },
+                            pubKeyHex = o.optString("key").lowercase(java.util.Locale.ROOT).takeIf { it.length == 64 },
                         )
                     )
                 }
@@ -163,6 +164,7 @@ class ObservedNeighborsStore(ctx: Context) {
                         .put("secs", n.secsAgo)
                         .put("snr", n.snrDb.toDouble())
                         .put("name", n.resolvedName ?: "")
+                        .put("key", n.pubKeyHex ?: "")
                 )
             }
             root.put(k, arr)
@@ -351,6 +353,7 @@ data class CachedFirmwareItem(
 class FleetToolsState(ctx: Context) {
     private val pinPrefs = ctx.getSharedPreferences("pins", Context.MODE_PRIVATE)
     private val deviceNamePrefs = ctx.getSharedPreferences("device_names", Context.MODE_PRIVATE)
+    private val repeaterKeyPrefs = ctx.getSharedPreferences("repeater_keys", Context.MODE_PRIVATE)
     private val neighborsStore = ObservedNeighborsStore(ctx)
 
     val pinnedKeys = mutableStateListOf<String>().apply { addAll(pinPrefs.all.keys) }
@@ -358,6 +361,7 @@ class FleetToolsState(ctx: Context) {
     val knownDeviceNames = mutableStateMapOf<String, String>().apply {
         for ((k, v) in deviceNamePrefs.all) if (v is String) put(k, v)
     }
+    val knownRepeaterKeys = mutableStateListOf<String>().apply { addAll(repeaterKeyPrefs.all.keys) }
     val observedNeighbors = mutableStateMapOf<String, List<NeighborEntry>>().apply {
         putAll(neighborsStore.load())
     }
@@ -425,10 +429,11 @@ class FleetToolsState(ctx: Context) {
     }
 
     fun rememberDeviceName(keyHex: String, name: String) {
-        if (keyHex.isEmpty() || name.isBlank()) return
-        if (knownDeviceNames[keyHex] != name) {
-            knownDeviceNames[keyHex] = name
-            deviceNamePrefs.edit().putString(keyHex, name).apply()
+        val norm = keyHex.trim().lowercase(java.util.Locale.ROOT)
+        if (norm.isEmpty() || name.isBlank()) return
+        if (knownDeviceNames[norm] != name) {
+            knownDeviceNames[norm] = name
+            deviceNamePrefs.edit().putString(norm, name).apply()
         }
     }
 
@@ -436,9 +441,36 @@ class FleetToolsState(ctx: Context) {
         val editor = deviceNamePrefs.edit()
         var changed = false
         for ((k, name) in pairs) {
-            if (k.isNotEmpty() && name.isNotBlank() && knownDeviceNames[k] != name) {
-                knownDeviceNames[k] = name
-                editor.putString(k, name)
+            val norm = k.trim().lowercase(java.util.Locale.ROOT)
+            if (norm.isNotEmpty() && name.isNotBlank() && knownDeviceNames[norm] != name) {
+                knownDeviceNames[norm] = name
+                editor.putString(norm, name)
+                changed = true
+            }
+        }
+        if (changed) editor.apply()
+    }
+
+    /** Records a device known to be a repeater (`type == 2`), persisting both name and repeater role. */
+    fun rememberRepeaterName(keyHex: String, name: String) {
+        val norm = keyHex.trim().lowercase(java.util.Locale.ROOT)
+        if (norm.isEmpty()) return
+        rememberDeviceName(norm, name)
+        if (norm.length >= 16 && norm !in knownRepeaterKeys) {
+            knownRepeaterKeys.add(norm)
+            repeaterKeyPrefs.edit().putBoolean(norm, true).apply()
+        }
+    }
+
+    fun rememberRepeaterNames(pairs: Map<String, String>) {
+        rememberDeviceNames(pairs)
+        val editor = repeaterKeyPrefs.edit()
+        var changed = false
+        for ((k, _) in pairs) {
+            val norm = k.trim().lowercase(java.util.Locale.ROOT)
+            if (norm.length >= 16 && norm !in knownRepeaterKeys) {
+                knownRepeaterKeys.add(norm)
+                editor.putBoolean(norm, true)
                 changed = true
             }
         }

@@ -7,21 +7,68 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** One neighbor returned by a repeater's `neighbors` CLI command (hex8:secs_ago:snr_x4). */
+/** One neighbor returned by a repeater's `neighbors` CLI command or binary neighbor table. */
 data class NeighborEntry(
     val prefixHex: String,
     val secsAgo: Long,
     val snrDb: Float,
     val resolvedName: String? = null,
+    val pubKeyHex: String? = null,
 )
 
 object NeighborsParser {
+    /**
+     * Resolves a hex prefix against [contactsByPrefix] without guessing on prefix collisions.
+     * Returns `(resolvedName, matchedFull64KeyOrNull)`.
+     */
+    internal fun resolveContactPrefix(
+        hexId: String,
+        contactsByPrefix: Map<String, String>,
+        fallbackLookup: ((String) -> String?)? = null,
+    ): Pair<String?, String?> {
+        val target = hexId.trim().lowercase(Locale.ROOT)
+        if (target.isEmpty()) return null to null
+
+        var exactName: String? = null
+        var exactFullKey: String? = null
+        val matched = ArrayList<Pair<String, String>>()
+
+        for ((rawKey, rawVal) in contactsByPrefix) {
+            val k = rawKey.trim().lowercase(Locale.ROOT)
+            val v = rawVal.trim()
+            if (k.isEmpty() || v.isEmpty()) continue
+            if (k == target) {
+                exactName = v
+                if (k.length == 64) exactFullKey = k
+                break
+            }
+            if (k.startsWith(target) || (k.length >= 8 && target.startsWith(k))) {
+                matched.add(k to v)
+            }
+        }
+        if (exactName != null) return exactName to exactFullKey
+
+        val distinctNames = matched.map { it.second }.distinct()
+        if (distinctNames.size == 1) {
+            val full = matched.map { it.first }.filter { it.length == 64 }.distinct().singleOrNull()
+            return distinctNames[0] to full
+        }
+        if (distinctNames.size > 1) return null to null
+
+        val fb = fallbackLookup?.invoke(target)?.trim()?.takeIf { it.isNotEmpty() }
+        return fb to null
+    }
+
     /**
      * Parses `formatNeighborsReply` output from `examples/simple_repeater/MyMesh.cpp`:
      * `-none-`, or newline-separated `<8-hex-pubkey>:<secs_ago>:<snr_x4>`.
      * [contactsByPrefix] maps lowercase hex public keys (full or 8-char prefix) to contact names.
      */
-    fun parse(raw: String, contactsByPrefix: Map<String, String> = emptyMap()): List<NeighborEntry> {
+    fun parse(
+        raw: String,
+        contactsByPrefix: Map<String, String> = emptyMap(),
+        fallbackLookup: ((String) -> String?)? = null,
+    ): List<NeighborEntry> {
         val cleaned = raw.trim().removePrefix("> ").trim()
         if (cleaned.isEmpty() || cleaned.equals("-none-", ignoreCase = true)) return emptyList()
         val out = ArrayList<NeighborEntry>()
@@ -34,11 +81,9 @@ object NeighborsParser {
             if (hexId.length < 4 || !hexId.all { it in '0'..'9' || it in 'a'..'f' }) continue
             val secs = parts[1].trim().toLongOrNull() ?: continue
             val snrRaw = parts[2].trim().toIntOrNull() ?: continue
-            val name = contactsByPrefix[hexId]
-                ?: contactsByPrefix.entries.firstOrNull { (k, _) ->
-                    k.lowercase(Locale.ROOT).startsWith(hexId)
-                }?.value
-            out.add(NeighborEntry(hexId, secs.coerceAtLeast(0L), snrRaw / 4f, name))
+            val (name, fullKey) = resolveContactPrefix(hexId, contactsByPrefix, fallbackLookup)
+            val resolvedFull = fullKey ?: hexId.takeIf { it.length == 64 }
+            out.add(NeighborEntry(hexId, secs.coerceAtLeast(0L), snrRaw / 4f, name, resolvedFull))
         }
         return out.sortedBy { it.secsAgo }
     }

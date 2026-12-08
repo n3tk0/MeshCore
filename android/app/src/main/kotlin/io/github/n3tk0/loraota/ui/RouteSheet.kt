@@ -137,7 +137,7 @@ internal fun routeChain(vm: AppViewModel, c: Contact, hops: List<ByteArray>?): S
     if (hops == null) return stringResource(R.string.route_flood)
     if (hops.isEmpty()) return stringResource(R.string.route_direct_label)
     val me = stringResource(R.string.route_me)
-    return (listOf(me) + hops.map { vm.routeHopName(it) } + c.name.ifEmpty { ManualRoutes.hex(c.publicKey).take(8).uppercase() })
+    return (listOf(me) + vm.routeHopNames(c, hops) + c.name.ifEmpty { ManualRoutes.hex(c.publicKey).take(8).uppercase() })
         .joinToString(" ↑ ")
 }
 
@@ -216,9 +216,10 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
         } else if (parse.error == null) {
             Text(stringResource(R.string.route_none_picked), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        val chipHopNames = vm.routeHopNames(c, parse.hops)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for ((i, h) in parse.hops.withIndex()) {
-                val name = vm.routeHopName(h)
+                val name = chipHopNames.getOrElse(i) { vm.routeHopName(h) }
                 Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small,
                     modifier = Modifier.padding(end = 4.dp, bottom = 4.dp)) {
                     Row(Modifier.padding(start = 8.dp, top = 2.dp, bottom = 2.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {

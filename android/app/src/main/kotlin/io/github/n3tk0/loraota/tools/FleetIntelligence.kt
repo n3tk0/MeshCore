@@ -257,10 +257,10 @@ object MeshGeoTopology {
         fun displayName(k: String): String {
             val exact = knownNames.entries.firstOrNull { it.key.equals(k, ignoreCase = true) }?.value
             if (!exact.isNullOrBlank()) return exact
-            val byPrefix = knownNames.entries.firstOrNull {
+            val byPrefix = knownNames.entries.filter {
                 it.key.startsWith(k, ignoreCase = true) || k.startsWith(it.key, ignoreCase = true)
-            }?.value
-            return byPrefix ?: k.take(8).uppercase(Locale.ROOT)
+            }.map { it.value }.distinct()
+            return byPrefix.singleOrNull() ?: k.take(8).uppercase(Locale.ROOT)
         }
         fun coordsFor(k: String, name: String): Pair<Double, Double>? =
             coordsByKeyOrName[k.lowercase(Locale.ROOT)] ?: coordsByKeyOrName[name.lowercase(Locale.ROOT)]
@@ -272,7 +272,7 @@ object MeshGeoTopology {
             val observer = resolveFullKey(observerRaw)
             nodes.add(observer)
             for (n in list) {
-                val peer = resolveFullKey(n.prefixHex)
+                val peer = resolveFullKey(n.pubKeyHex ?: n.prefixHex)
                 nodes.add(peer)
                 // observer heard peer -> direction is peer -> observer
                 directedSnr[peer to observer] = n.snrDb
@@ -591,6 +591,7 @@ object WorkspaceBundle {
                             .put("secs", n.secsAgo)
                             .put("snr", n.snrDb.toDouble())
                             .put("name", n.resolvedName ?: "")
+                            .put("key", n.pubKeyHex ?: "")
                     )
                 }
             })
@@ -696,6 +697,7 @@ object WorkspaceBundle {
                             secsAgo = o.optLong("secs", 0L),
                             snrDb = o.optDouble("snr", 0.0).toFloat(),
                             resolvedName = o.optString("name").takeIf { it.isNotBlank() },
+                            pubKeyHex = o.optString("key").lowercase(Locale.ROOT).takeIf { it.length == 64 },
                         )
                     )
                 }
