@@ -1134,6 +1134,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun disconnect() {
         loginSheet = null
         routeSheet = null
+        routeMapOpen = false
+        routeDraftKey = ""
+        routeDraftNowHex = ""
+        routeDraftValue = ""
         pendingUpdate = null
         pendingCompanionUpdate = false
         val rj = reconnectJob
@@ -1197,6 +1201,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var savedRoutes by mutableStateOf(routeStore.keys().associateWith { routeStore.get(it)!! })
         private set
     var routeSheet by mutableStateOf<Contact?>(null)   // the repeater whose Route sheet is open (with its path as the companion has it)
+    var routeMapOpen by mutableStateOf(false)
+    private var routeDraftKey by mutableStateOf("")
+    private var routeDraftNowHex by mutableStateOf("")
+    private var routeDraftValue by mutableStateOf("")
+
+    fun currentRouteDraft(key: String, nowHex: String, defaultText: String): String =
+        if (routeDraftKey == key && routeDraftNowHex == nowHex) routeDraftValue else defaultText
+
+    fun updateRouteDraft(key: String, nowHex: String, newText: String) {
+        routeDraftKey = key
+        routeDraftNowHex = nowHex
+        routeDraftValue = newText
+    }
     var routeTrace by mutableStateOf<RouteTraceView?>(null)
     var routeFloodAsk by mutableStateOf<FloodAsk?>(null)
         private set
@@ -1608,6 +1625,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (busy || reconnecting) return
         message = ""
         routeTrace = null
+        routeMapOpen = false
+        routeDraftKey = ""
+        routeDraftNowHex = ""
+        routeDraftValue = ""
         routeSheet = c
         viewModelScope.launch {
             val fresh = try { companion.contact(c.publicKey) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
@@ -1616,6 +1637,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeRoute() {
+        routeMapOpen = false
+        routeDraftKey = ""
+        routeDraftNowHex = ""
+        routeDraftValue = ""
         routeSheet = null
         routeTrace = null
         message = ""
@@ -1659,6 +1684,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         working = str(R.string.route_working_set)
         val route = ManualRoute(if (hops.isEmpty()) 1 else hops[0].size, hops, savedRoute(c)?.locked == true)
         applyRouteNow(c, route)
+        routeDraftKey = ""
         routeTrace = null
         message = str(R.string.route_set_done)
     }
@@ -1667,6 +1693,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun reapplySaved(c: Contact) = work {
         working = str(R.string.route_working_set)
         applyRouteNow(c, savedRoute(c) ?: return@work)
+        routeDraftKey = ""
         routeTrace = null
         message = str(R.string.route_set_done)
     }
@@ -1688,6 +1715,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         companion.resetPath(c)
         if (unlock) savedRoute(c)?.let { saveRoute(c, it.withLocked(false)) }
         companion.contact(c.publicKey)?.let { patchContact(it) }
+        routeDraftKey = ""
         routeTrace = null
         message = str(R.string.route_reset_done)
     }

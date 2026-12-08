@@ -1075,10 +1075,12 @@
     <string name="map_open_hint">Repeaters with GPS and the links between them (SNR)</string>
     <string name="map_back">Back</string>
     <string name="map_fit">Fit all</string>
+    <string name="map_fit_short">Fit</string>
     <string name="map_close">Close</string>
     <string name="map_cancel">Cancel</string>
     <string name="map_download">Download</string>
     <string name="map_save_offline">Save area offline</string>
+    <string name="map_save_offline_short">Offline</string>
     <string name="map_saving">Downloading tiles…</string>
     <string name="map_save_done">The area is saved for offline use.</string>
     <string name="map_save_failed">The download did not fully succeed. Try again with an internet connection.</string>
@@ -1351,6 +1353,12 @@
     <string name="route_badge_direct">direct</string>
     <string name="route_badge_neighbor">neighbor</string>
     <string name="route_check_draft">Check draft</string>
-    <string name="route_map_apply">Use route (%1$d)</string>
+    <string name="route_map_title">Route to %1$s</string>
+    <string name="route_map_apply">Apply route (%1$d)</string>
+    <string name="route_map_apply_direct">Apply (direct)</string>
     <string name="route_map_hint">Tap a repeater marker to add or remove a hop.</string>
+    <string name="route_map_unsaved_title">Save route changes?</string>
+    <string name="route_map_unsaved_text">You modified the route on the map. Do you want to save your changes or discard them?</string>
+    <string name="route_map_save_btn">Save</string>
+    <string name="route_map_discard_btn">Discard</string>
 </resources>

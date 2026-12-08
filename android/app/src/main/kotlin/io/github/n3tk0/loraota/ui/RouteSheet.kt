@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -97,10 +98,11 @@ internal fun RouteLockBadge() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RouteHost(vm: AppViewModel) {
-    vm.routeSheet?.let { c ->
+    val openSheet = vm.routeSheet
+    if (openSheet != null && !vm.routeMapOpen) {
         val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(onDismissRequest = { vm.closeRoute() }, sheetState = sheet) {
-            RouteSheet(vm, c)
+            RouteSheet(vm, openSheet)
         }
     }
     vm.routeFloodAsk?.let { ask ->
@@ -172,11 +174,9 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
     // starts from the path the companion has (same hash size), so one hop can be changed without typing them all
     // keyed by the companion's path too: the sheet opens with the cached contact, the fresh one may differ
     val nowHex = ManualRoutes.routeOf(c.frame)?.hopsHex() ?: "-"
-    var text by remember(key, nowHex) {
-        mutableStateOf(ManualRoutes.routeOf(c.frame)?.takeIf { it.hops.isNotEmpty() && it.hashSize == hashSize }?.hopsHex() ?: "")
-    }
+    val defaultText = ManualRoutes.routeOf(c.frame)?.takeIf { it.hops.isNotEmpty() && it.hashSize == hashSize }?.hopsHex() ?: ""
+    val text = vm.currentRouteDraft(key, nowHex, defaultText)
     var query by remember(key) { mutableStateOf("") }
-    var showMapPicker by remember(key) { mutableStateOf(false) }
     val parse = remember(text, hashSize) { ManualRoutes.parse(text, hashSize) }
     val draftHex = remember(parse) { parse.hops.joinToString(",") { ManualRoutes.hex(it) } }
     val suggestions = remember(key, nowHex, vm.observedNeighbors.size, vm.repeaters.size, vm.knownRepeaters.size) {
@@ -203,7 +203,7 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
     }
 
     Column(
-        Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
+        Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -251,7 +251,7 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
                     val targetLabel = c.name.ifEmpty { key.take(8).uppercase(Locale.ROOT) }
                     Card(
                         Modifier.fillMaxWidth().clickable(enabled = canAct) {
-                            text = s.hopKeys.joinToString(",") { it.take(hashSize * 2).lowercase(Locale.ROOT) }
+                            vm.updateRouteDraft(key, nowHex, s.hopKeys.joinToString(",") { it.take(hashSize * 2).lowercase(Locale.ROOT) })
                         },
                     ) {
                         Row(
@@ -315,7 +315,7 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.clickable(enabled = canAct) {
-                                    text = ManualRoutes.move(text, i, i - 1)
+                                    vm.updateRouteDraft(key, nowHex, ManualRoutes.move(text, i, i - 1))
                                 }.padding(horizontal = 2.dp),
                             )
                         }
@@ -325,7 +325,7 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.clickable(enabled = canAct) {
-                                    text = ManualRoutes.move(text, i, i + 1)
+                                    vm.updateRouteDraft(key, nowHex, ManualRoutes.move(text, i, i + 1))
                                 }.padding(horizontal = 2.dp),
                             )
                         }
@@ -334,7 +334,7 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.clickable(enabled = canAct) {
-                                text = ManualRoutes.removeAt(text, i)
+                                vm.updateRouteDraft(key, nowHex, ManualRoutes.removeAt(text, i))
                             }.padding(horizontal = 2.dp),
                         )
                     }
@@ -345,16 +345,16 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = { text = ManualRoutes.dropLast(text) }, enabled = canAct && text.isNotBlank()) {
+            TextButton(onClick = { vm.updateRouteDraft(key, nowHex, ManualRoutes.dropLast(text)) }, enabled = canAct && text.isNotBlank()) {
                 Text(stringResource(R.string.route_remove_last))
             }
-            TextButton(onClick = { text = ManualRoutes.reverse(text) }, enabled = canAct && parse.hops.size >= 2) {
+            TextButton(onClick = { vm.updateRouteDraft(key, nowHex, ManualRoutes.reverse(text)) }, enabled = canAct && parse.hops.size >= 2) {
                 Text(stringResource(R.string.route_reverse))
             }
-            TextButton(onClick = { text = "" }, enabled = canAct && text.isNotBlank()) {
+            TextButton(onClick = { vm.updateRouteDraft(key, nowHex, "") }, enabled = canAct && text.isNotBlank()) {
                 Text(stringResource(R.string.route_clear))
             }
-            TextButton(onClick = { showMapPicker = true }, enabled = canAct) {
+            TextButton(onClick = { vm.routeMapOpen = true }, enabled = canAct) {
                 Text(stringResource(R.string.route_pick_map))
             }
         }
@@ -378,7 +378,7 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
             for (s in shown) {
                 val hash = s.keyHex.take(hashSize * 2)
                 Row(
-                    Modifier.fillMaxWidth().clickable(enabled = canAct) { text = ManualRoutes.append(text, hash) }.padding(vertical = 8.dp),
+                    Modifier.fillMaxWidth().clickable(enabled = canAct) { vm.updateRouteDraft(key, nowHex, ManualRoutes.append(text, hash)) }.padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
@@ -420,7 +420,7 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
             }
         }
         OutlinedTextField(
-            value = text, onValueChange = { text = it }, enabled = canAct,
+            value = text, onValueChange = { vm.updateRouteDraft(key, nowHex, it) }, enabled = canAct,
             label = { Text(stringResource(R.string.route_hex_label)) },
             isError = parse.error != null, modifier = Modifier.fillMaxWidth(),
             supportingText = {
@@ -465,32 +465,6 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
         RouteTraceResult(vm)
         if (vm.busy) Busy(vm)
         Message(vm)
-    }
-
-    if (showMapPicker) {
-        val meLabel = stringResource(R.string.route_me)
-        val mapData = remember(
-            key,
-            vm.offlineBackups.size,
-            vm.observedNeighbors.size,
-            vm.repeaters.size,
-            vm.mapDirectoryCount,
-        ) {
-            vm.buildNetworkMapData(c)
-        }
-        NetworkMapDialog(
-            data = mapData,
-            routePicker = RouteMapPickerConfig(
-                targetKeyHex = key,
-                targetName = c.name.ifEmpty { key.take(8).uppercase(Locale.ROOT) },
-                companionCoords = vm.companionCoords(),
-                companionLabel = meLabel,
-                hashSize = hashSize,
-                initialHopsText = text,
-                directKeys = vm.directRepeaterKeys(),
-                onApplyHopsText = { text = it },
-            ),
-        ) { showMapPicker = false }
     }
 }
 

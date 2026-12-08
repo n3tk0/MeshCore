@@ -88,7 +88,7 @@ class ScreenshotsTest {
 
     private val r1 = Demo("Vitosha-Peak-R1", 1, 0, 42.5636, 23.2750)
     private val r2 = Demo("Plana-Solar-R2", 2, 0, 42.4820, 23.4350)
-    private val r3 = Demo("Balkan-West-R3", 3, 2, 42.7850, 23.1900)
+    private val r3 = Demo("Balkan-West-R3", 3, 2, 42.3400, 23.5600)
     private val r4 = Demo("Rila-North-R4", 4, 1, 42.2100, 23.3800)
     private val fleet = listOf(r1, r2, r3, r4)
 
@@ -112,7 +112,7 @@ class ScreenshotsTest {
         listOf(
             io.github.n3tk0.loraota.tools.MapDirectory.Entry(r1.keyHex, r1.name, 42.5636, 23.2750),
             io.github.n3tk0.loraota.tools.MapDirectory.Entry(r2.keyHex, r2.name, 42.4820, 23.4350),
-            io.github.n3tk0.loraota.tools.MapDirectory.Entry(r3.keyHex, r3.name, 42.7850, 23.1900),
+            io.github.n3tk0.loraota.tools.MapDirectory.Entry(r3.keyHex, r3.name, 42.3400, 23.5600),
             io.github.n3tk0.loraota.tools.MapDirectory.Entry(r4.keyHex, r4.name, 42.2100, 23.3800),
         ),
         hoursAgo(1),
@@ -241,7 +241,7 @@ class ScreenshotsTest {
             listOf(
                 contact(r1, 42.5636, 23.2750),
                 contact(r2, 42.4820, 23.4350),
-                contact(r3, 42.7850, 23.1900),
+                contact(r3, 42.3400, 23.5600),
                 contact(r4, 42.2100, 23.3800),
             ),
         )
@@ -738,7 +738,7 @@ class ScreenshotsTest {
             NeighborEntry(r1.keyHex.take(8), 80, 1.5f, r1.name, pubKeyHex = r1.keyHex),
             NeighborEntry(r3.keyHex.take(8), 50, 5.5f, r3.name, pubKeyHex = r3.keyHex),
         )
-        return vm.buildNetworkMapData(contact(r3, 42.7850, 23.1900))
+        return vm.buildNetworkMapData(contact(r3, 42.3400, 23.5600))
     }
 
     @Test fun routeMapPicker() {

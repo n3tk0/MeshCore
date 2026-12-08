@@ -131,6 +131,7 @@ import io.github.n3tk0.loraota.tools.FleetFilter
 import io.github.n3tk0.loraota.tools.FleetFilterLogic
 import io.github.n3tk0.loraota.tools.KnownHealth
 import io.github.n3tk0.loraota.tools.KnownRepeaters
+import io.github.n3tk0.loraota.tools.ManualRoutes
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -172,11 +173,12 @@ fun AppScreen(
         if (backNow()) lastBackAt = now   // a press that did nothing does not start the window
     }
 
-    BackHandler(enabled = vm.step != Step.COMPANION || vm.canStop) { back() }
+    BackHandler(enabled = !vm.routeMapOpen && (vm.step != Step.COMPANION || vm.canStop)) { back() }
 
     val showRepeaterNav = vm.step == Step.UPDATE && !vm.running
     val isRepeaterHealthTab = vm.step == Step.UPDATE && !vm.running && vm.repeaterTab == RepeaterTab.HEALTH
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.imePadding(),
         topBar = {
@@ -350,6 +352,41 @@ fun AppScreen(
             text = { Text(stringResource(R.string.back_flash_text)) },
             confirmButton = { TextButton(onClick = { flashNoStop = false }) { Text(stringResource(R.string.ok)) } },
         )
+    }
+    if (vm.routeMapOpen) {
+        vm.routeSheet?.let { c ->
+            val key = ManualRoutes.hex(c.publicKey)
+            val hashSize = vm.routeHashSize
+            val nowHex = ManualRoutes.routeOf(c.frame)?.hopsHex() ?: "-"
+            val defaultText = ManualRoutes.routeOf(c.frame)?.takeIf { it.hops.isNotEmpty() && it.hashSize == hashSize }?.hopsHex() ?: ""
+            val draftText = vm.currentRouteDraft(key, nowHex, defaultText)
+            val mapData = remember(
+                key,
+                vm.offlineBackups.size,
+                vm.observedNeighbors.size,
+                vm.repeaters.size,
+                vm.mapDirectoryCount,
+            ) {
+                vm.buildNetworkMapData(c)
+            }
+            Surface(Modifier.fillMaxSize()) {
+                NetworkMapContent(
+                    data = mapData,
+                    onBack = { vm.routeMapOpen = false },
+                    routePicker = RouteMapPickerConfig(
+                        targetKeyHex = key,
+                        targetName = c.name.ifEmpty { key.take(8).uppercase(Locale.ROOT) },
+                        companionCoords = vm.companionCoords(),
+                        companionLabel = stringResource(R.string.route_me),
+                        hashSize = hashSize,
+                        initialHopsText = draftText,
+                        directKeys = vm.directRepeaterKeys(),
+                        onApplyHopsText = { vm.updateRouteDraft(key, nowHex, it) },
+                    ),
+                )
+            }
+        }
+    }
     }
 }
 
