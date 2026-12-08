@@ -68,10 +68,12 @@ object ManualRoutes {
         return RouteParse(out, null)
     }
 
-    private fun tokens(text: String) = text.split(',', ' ', '\n', '\t', ';').map { it.trim() }.filter { it.isNotEmpty() }
+    private fun tokens(text: String) =
+        text.split(',', ' ', '\n', '\t', ';').map { it.trim().lowercase(java.util.Locale.ROOT) }.filter { it.isNotEmpty() }
 
     /** The typed path with one more hop (hex) at its end, in the normal "a1,b2" form. */
-    fun append(text: String, hopHex: String): String = (tokens(text) + hopHex.lowercase()).joinToString(",")
+    fun append(text: String, hopHex: String): String =
+        (tokens(text) + hopHex.trim().lowercase(java.util.Locale.ROOT)).joinToString(",")
 
     /** The typed path without its last hop. */
     fun dropLast(text: String): String = tokens(text).dropLast(1).joinToString(",")
@@ -97,7 +99,7 @@ object ManualRoutes {
     fun reverse(text: String): String = tokens(text).reversed().joinToString(",")
 
     /** Toggles [hopHex] in the typed path (removes all case-insensitive matches if present, else appends if under [maxHops]). */
-    fun toggleHop(text: String, hopHex: String, maxHops: Int = 63): String {
+    fun toggleHop(text: String, hopHex: String, maxHops: Int): String {
         val list = tokens(text).toMutableList()
         val norm = hopHex.trim().lowercase(java.util.Locale.ROOT)
         if (norm.isEmpty()) return list.joinToString(",")

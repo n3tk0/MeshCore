@@ -113,6 +113,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -884,6 +885,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stop() {
         stopFollow()
+        cancelMapDirectorySync()
         job?.cancel()
     }
 
@@ -1361,7 +1363,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val dir = fleetState.mapDirectory
         if (dir.size == 0) return null
         val ref = referenceCoords(target)
-        return dir.lookupName(prefixHex, ref?.first, ref?.second)
+        val m = dir.findEntryDetailed(prefixHex, ref?.first, ref?.second) ?: return null
+        // another directory repeater with the same hash, or a lone match far away: show it as a guess
+        return if (m.ambiguous) PathNameResolver.markAmbiguous(m.entry.name, prefixHex) else m.entry.name
+    }
+
+    /** True when the public directory has a different repeater with the same hash prefix as a pool hit. */
+    private fun directoryAmbiguity(): ((String, String?) -> Boolean)? {
+        val dir = fleetState.mapDirectory
+        if (dir.size == 0) return null
+        return { prefix, key -> dir.hasOtherMatch(prefix, key) }
     }
 
     /** A hop's or a repeater's name for the Route sheet: its contact name, else the hash in hex. */
@@ -1377,12 +1388,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             knownDevicesByKey = nonChatDevicePool(),
             companionDirectKeys = companionDirectRepeaterKeys(),
             fallbackLookup = { fallbackNameLookup(it, target) },
+            ambiguityCheck = directoryAmbiguity(),
         )
 
     /** True when at least one hop in [hops] has not been resolved to a human-readable repeater name. */
-    fun hasUnresolvedHops(target: Contact, hops: List<ByteArray>): Boolean {
+    fun hasUnresolvedHops(target: Contact, hops: List<ByteArray>): Boolean =
+        unresolvedIn(routeHopNames(target, hops), hops)
+
+    /** The same check on names already worked out (so the UI can reuse its cached [routeHopNames]). */
+    fun unresolvedIn(names: List<String>, hops: List<ByteArray>): Boolean {
         if (hops.isEmpty()) return false
-        val names = routeHopNames(target, hops)
         return hops.indices.any { i ->
             PathNameResolver.isUnresolved(names.getOrElse(i) { "" }, hex(hops[i]))
         }
@@ -1442,7 +1457,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         var budgetExhausted = false
         val targetObs = fleetState.observedNeighbors[hex(target.publicKey)]
         if (repeater?.publicKey?.contentEquals(target.publicKey) == true &&
-            (targetObs == null || targetObs.any { it.pubKeyHex == null })
+            (targetObs == null || targetObs.any { it.pubKeyHex == null }) &&
+            resolveTried.add("nbr/${hex(target.publicKey)}")
         ) {
             fetchBinaryNeighbors32(target, onBudgetExhausted = { budgetExhausted = true })?.let { fetched ->
                 fleetState.recordObservedNeighbors(hex(target.publicKey), fetched)
@@ -1451,11 +1467,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val firstHex = hex(activeHops[0]).lowercase(java.util.Locale.ROOT)
-        if (!budgetExhausted && 0 in unresolvedIndices && knownFullKeys.none { it.startsWith(firstHex) }) {
+        if (!budgetExhausted && 0 in unresolvedIndices && knownFullKeys.none { it.startsWith(firstHex) } &&
+            "discover/$firstHex" !in resolveTried
+        ) {
             val secs = radioAirtime(32)
             if (!fitsLoRaBudget(secs)) {
                 budgetExhausted = true
             } else {
+                resolveTried.add("discover/$firstHex")
                 working = str(R.string.working_resolve_hops, firstHex.uppercase(java.util.Locale.ROOT))
                 var txOff = false
                 try {
@@ -1485,6 +1504,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val candidates = knownFullKeys.filter { it.startsWith(prefix) }.take(2)
                 for (candHex in candidates) {
                     if (queries >= 6 || budgetExhausted) break
+                    // a contact with a locked route is never the target whose path is rewritten for a while
+                    if (savedRoutes[candHex]?.locked == true) continue
+                    if ("route/$candHex" in resolveTried) continue
                     val pubBytes = ManualRoutes.unhex(candHex) ?: continue
                     if (pubBytes.size != 32) continue
                     val prefixHops = activeHops.subList(0, idx)
@@ -1496,10 +1518,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         break
                     }
                     queries++
+                    resolveTried.add("route/$candHex")
                     working = str(R.string.working_resolve_hops, prefix.uppercase(java.util.Locale.ROOT))
                     var txOff = false
+                    var restoreFailed = false
                     val reply = try {
-                        companion.askOwnerAlong(pubBytes, outRoute, replyRoute)
+                        companion.askOwnerAlong(pubBytes, outRoute, replyRoute, onRestoreFailed = { restoreFailed = true })
                     } catch (_: io.github.n3tk0.loraota.ble.TxOffError) {
                         txOff = true
                         txOffAsk = true
@@ -1508,6 +1532,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         null
                     } finally {
                         if (!txOff) chargeLoRaBudget(secs)
+                        if (restoreFailed) reapplySavedRoute(pubBytes)
                     }
                     if (reply != null) {
                         fleetState.rememberRepeaterName(candHex, reply.first)
@@ -1525,6 +1550,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 str(R.string.route_resolved_count, resolvedCount)
             } else {
                 str(R.string.route_resolve_none)
+            }
+        }
+    }
+
+    /** After a failed path restore: puts the saved (locked or not) route of that contact back on the companion. */
+    private suspend fun reapplySavedRoute(pubKey: ByteArray) {
+        val saved = savedRoutes[hex(pubKey)] ?: return
+        withContext(NonCancellable) {
+            runCatching {
+                val cur = companion.contact(pubKey) ?: return@runCatching
+                reapplyRoute(cur, saved)
             }
         }
     }
@@ -1611,8 +1647,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             observedNeighbors = fleetState.observedNeighbors,
             companionCoords = companion.selfCoords(),
             targetCoords = target.coords ?: lookupMapCoords(targetHex),
+            hashBytes = routeHashSize,
         )
     }
+
+    /**
+     * A cheap number that changes when something the route/map computations read changes; UI code keys its
+     * background computations on it (the computations themselves run off the main thread).
+     */
+    val routeInputsStamp: Int
+        get() = java.util.Objects.hash(
+            fleetState.observedVersion, repeaters.size, nearbyRepeaters.size, knownRepeaters.size,
+            fleetState.mapDirectory.updatedAtMs, fleetState.mapDirectory.size, fleetState.offlineBackups.size,
+            fleetState.knownDeviceNames.size, companion.selfCoords(),
+        )
+
+    suspend fun suggestedRoutesAsync(target: Contact): List<io.github.n3tk0.loraota.tools.SuggestedRoute> =
+        withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { suggestedRoutes(target) }.getOrDefault(emptyList()) }
+
+    suspend fun smartNextHopsAsync(
+        target: Contact,
+        currentHops: List<ByteArray>,
+    ): List<io.github.n3tk0.loraota.tools.NextHopSuggestion> =
+        withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { smartNextHops(target, currentHops) }.getOrDefault(emptyList()) }
+
+    suspend fun buildNetworkMapDataAsync(
+        focusTarget: Contact? = null,
+        snippets: Map<String, String> = emptyMap(),
+    ): io.github.n3tk0.loraota.tools.NetworkMapData =
+        withContext(kotlinx.coroutines.Dispatchers.Default) {
+            runCatching { buildNetworkMapData(focusTarget, snippets) }
+                .getOrDefault(io.github.n3tk0.loraota.tools.NetworkMapData(emptyList(), emptyList()))
+        }
 
     fun directRepeaterKeys(): Set<String> = companionDirectRepeaterKeys()
 
@@ -1639,30 +1705,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val ref = referenceCoords(focusTarget)
-        val validEntries = fleetState.mapDirectory.entriesList.mapNotNull { e ->
-            val lat = e.lat ?: return@mapNotNull null
-            val lon = e.lon ?: return@mapNotNull null
-            if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0 || (lat == 0.0 && lon == 0.0)) {
-                return@mapNotNull null
-            }
-            if (ref != null) {
+        if (ref != null) {
+            val validEntries = fleetState.mapDirectory.entriesList.mapNotNull { e ->
+                val lat = e.lat ?: return@mapNotNull null
+                val lon = e.lon ?: return@mapNotNull null
+                if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0 || (lat == 0.0 && lon == 0.0)) {
+                    return@mapNotNull null
+                }
                 val dist = io.github.n3tk0.loraota.tools.MeshGeoTopology.distanceAndBearing(ref.first, ref.second, lat, lon)?.distanceKm
                     ?: return@mapNotNull null
                 if (dist > io.github.n3tk0.loraota.tools.MapDirectory.MAX_REGIONAL_KM) return@mapNotNull null
                 e to dist
-            } else {
-                e to 0.0
             }
-        }
-        val pickedEntries = if (ref != null) {
-            validEntries.sortedBy { it.second }.take(120)
-        } else {
-            validEntries.take(120)
-        }
-        for ((e, _) in pickedEntries) {
-            val lat = e.lat ?: continue
-            val lon = e.lon ?: continue
-            extraNodes.add(io.github.n3tk0.loraota.tools.MapNode(e.pubKeyHex, e.name, lat, lon, ""))
+            for ((e, _) in validEntries.sortedBy { it.second }.take(120)) {
+                val lat = e.lat ?: continue
+                val lon = e.lon ?: continue
+                extraNodes.add(io.github.n3tk0.loraota.tools.MapNode(e.pubKeyHex, e.name, lat, lon, ""))
+            }
+        } else if (fleetState.mapDirectory.size > 0) {
+            // no own position: the directory's first entries could be anywhere, so only my own repeaters
+            // (contacts, neighbors, known) are placed from it, by their exact key
+            val have = extraNodes.map { it.key }.toHashSet()
+            val keys = LinkedHashSet<String>()
+            for (k in repeaterNamePool().keys) if (k.length >= 16) keys.add(k.lowercase(java.util.Locale.ROOT))
+            for (list in fleetState.observedNeighbors.values) {
+                for (n in list) n.pubKeyHex?.takeIf { it.length >= 16 }?.let { keys.add(it.lowercase(java.util.Locale.ROOT)) }
+            }
+            for (k in keys) {
+                if (k in have) continue
+                val e = fleetState.mapDirectory.findEntry(k) ?: continue
+                val lat = e.lat ?: continue
+                val lon = e.lon ?: continue
+                extraNodes.add(io.github.n3tk0.loraota.tools.MapNode(e.pubKeyHex, e.name, lat, lon, ""))
+            }
         }
         return io.github.n3tk0.loraota.tools.NetworkMapLogic.build(
             backups = offlineBackups.toList(),
@@ -1670,7 +1745,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             knownNames = fleetState.knownDeviceNames.toMap() + repeaterNamePool(),
             snippetByKeyOrName = snippets,
             extraNodes = extraNodes,
-        )
+        ).copy(needsPosition = ref == null && fleetState.mapDirectory.size > 0)
     }
 
     fun openRoute(c: Contact) {
@@ -1690,14 +1765,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeRoute() {
-        routeRefreshJob?.cancel()
-        routeRefreshJob = null
-        routeMapOpen = false
-        routeDraftKey = ""
-        routeDraftNowHex = ""
-        routeDraftValue = ""
-        routeSheet = null
-        routeTrace = null
+        clearRouteUiState()   // also answers a pending flood question and drops a reset question
         message = ""
     }
 
@@ -2150,7 +2218,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A hop's name when its hash fits one repeater (or non-chat device), else the hash in hex. */
     private fun hopName(hash: ByteArray): String =
-        PathNameResolver.resolveSingle(hex(hash), repeaterNamePool(), nonChatDevicePool()) { fallbackNameLookup(it) }
+        PathNameResolver.resolveSingle(hex(hash), repeaterNamePool(), nonChatDevicePool(), ambiguityCheck = directoryAmbiguity(), fallbackLookup = { fallbackNameLookup(it) })
 
     private fun sameRepeater(r: Contact) = repeater?.publicKey?.contentEquals(r.publicKey) == true
 
@@ -4674,9 +4742,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Lets the neighbors card ask again after an error. */
     fun clearNeighborsError() { toolsState.neighborsError = null }
 
+    /** How a repeater's neighbor list was read successfully this session (so airtime is not wasted on dead ends). */
+    private enum class NeighborMethod { V1, V0, CLI_NAMES, CLI_PLAIN }
+    private val neighborMethods = HashMap<String, NeighborMethod>()
+
+    /** Keys the "resolve names" actions already asked over LoRa this session (cleared by an explicit refresh). */
+    private val resolveTried = HashSet<String>()
+
+    /** Airtime in seconds of one CLI/binary request and its reply to [r]; 0 when [r] is reached over BLE. */
+    private fun requestAirtime(r: Contact): Double {
+        if (companion.bleLink(r) != null) return 0.0
+        val pathBytes = r.outPath?.size ?: 0
+        return radioAirtime(64 + pathBytes) + radioAirtime(64)
+    }
+
     /**
-     * Fetches up to [maxTotal] neighbors with full 32-byte public keys via `REQ_TYPE_GET_NEIGHBOURS` v0.
-     * Works on both stock & custom repeaters and companions without admin CLI reply capture.
+     * Fetches up to [maxTotal] neighbors with full 32-byte public keys via `REQ_TYPE_GET_NEIGHBOURS`: v1 (with names)
+     * first, then v0 when v1 gets no usable answer; the method that worked is remembered per repeater.
+     * The LoRa airtime budget is always checked; [onBudgetExhausted] is only for reporting.
      * Returns null on transport/timeout failure (so caller may fall back to CLI `neighbors`).
      */
     private suspend fun fetchBinaryNeighbors32(
@@ -4685,24 +4768,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         onBudgetExhausted: (() -> Unit)? = null,
     ): List<NeighborEntry>? {
         val overLora = companion.bleLink(r) == null
-        val pathBytes = r.outPath?.size ?: 0
+        val rKey = hex(r.publicKey)
+        var useV1 = neighborMethods[rKey] != NeighborMethod.V0
         val repPool = repeaterNamePool()
         val devPool = nonChatDevicePool()
         val out = ArrayList<NeighborEntry>()
         val seenKeys = HashSet<String>()
         var offset = 0
         while (offset < maxTotal) {
-            val secs = if (overLora) radioAirtime(64 + pathBytes) + radioAirtime(64) else 0.0
-            if (overLora && onBudgetExhausted != null && !fitsLoRaBudget(secs)) {
-                onBudgetExhausted()
+            val secs = if (overLora) requestAirtime(r) else 0.0
+            if (overLora && !fitsLoRaBudget(secs)) {
+                onBudgetExhausted?.invoke()
                 return if (offset == 0) null else out.sortedBy { it.secsAgo }
             }
-            val req = RepeaterNeighbors.buildRequest(
-                count = RepeaterNeighbors.MAX_FULL_KEY_PER_PAGE,
-                offset = offset,
-                orderBy = RepeaterNeighbors.ORDER_NEWEST,
-                pubKeyPrefixLen = RepeaterNeighbors.FULL_PUBKEY_LEN,
-            )
+            val req = if (useV1) {
+                RepeaterNeighbors.buildRequestV1(
+                    count = RepeaterNeighbors.MAX_FULL_KEY_PER_PAGE,
+                    offset = offset,
+                    orderBy = RepeaterNeighbors.ORDER_NEWEST,
+                    pubKeyPrefixLen = RepeaterNeighbors.FULL_PUBKEY_LEN,
+                )
+            } else {
+                RepeaterNeighbors.buildRequest(
+                    count = RepeaterNeighbors.MAX_FULL_KEY_PER_PAGE,
+                    offset = offset,
+                    orderBy = RepeaterNeighbors.ORDER_NEWEST,
+                    pubKeyPrefixLen = RepeaterNeighbors.FULL_PUBKEY_LEN,
+                )
+            }
             var txOff = false
             val raw = try {
                 val tag = companion.sendRequest(r, req)
@@ -4717,17 +4810,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 if (overLora && !txOff) chargeLoRaBudget(secs)
             }
-            val page = raw?.let { RepeaterNeighbors.parseReply(it, RepeaterNeighbors.FULL_PUBKEY_LEN) }
+            var page: RepeaterNeighbors.Page? = null
+            if (raw != null) {
+                if (useV1) {
+                    page = RepeaterNeighbors.parseReplyV1(raw, RepeaterNeighbors.FULL_PUBKEY_LEN)
+                    if (page == null) {
+                        // an older firmware answers in the v0 layout: no second request needed
+                        page = RepeaterNeighbors.parseReply(raw, RepeaterNeighbors.FULL_PUBKEY_LEN)
+                        if (page != null) {
+                            useV1 = false
+                            neighborMethods[rKey] = NeighborMethod.V0
+                        }
+                    }
+                } else {
+                    page = RepeaterNeighbors.parseReply(raw, RepeaterNeighbors.FULL_PUBKEY_LEN)
+                }
+            }
             if (page == null) {
+                if (useV1 && offset == 0) {
+                    useV1 = false   // no answer or unsupported: try v0
+                    continue
+                }
                 return if (offset == 0) null else out.sortedBy { it.secsAgo }
             }
+            neighborMethods[rKey] = if (useV1) NeighborMethod.V1 else NeighborMethod.V0
             if (offset == 0 && page.totalCount == 0) return emptyList()
             for (e in page.entries) {
                 val keyHex = e.pubKeyHex.lowercase(java.util.Locale.ROOT)
                 if (!seenKeys.add(keyHex)) continue
-                val resolved = PathNameResolver.resolveSingle(keyHex, repPool, devPool) {
-                    fallbackNameLookup(it, r)
-                }
+                val fwName = e.name?.takeIf { it.isNotBlank() }
+                if (fwName != null) fleetState.rememberRepeaterName(keyHex, fwName)
+                val resolved = fwName ?: PathNameResolver.resolveSingle(keyHex, repPool, devPool, fallbackLookup = { fallbackNameLookup(it, r) })
                 val name = resolved.takeUnless { PathNameResolver.isUnresolved(it, keyHex) }
                 out.add(NeighborEntry(e.prefix8Hex, e.secsAgo, e.snrDb, name, keyHex))
             }
@@ -4740,32 +4853,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Queries paginated `neighbors.names [offset]` CLI output from upgraded repeater firmware.
-     * Returns null immediately (without extra timeout) on stock repeaters that answer `Unknown command`.
+     * Returns null immediately (without extra timeout) on stock repeaters that answer `Unknown command`
+     * or send an empty answer without the `-none-` marker. Every page checks and charges the airtime budget.
      */
     private suspend fun fetchCliNeighborNames(
         r: Contact,
         lookupPool: Map<String, String>,
         maxTotal: Int = 15,
+        onBudgetExhausted: (() -> Unit)? = null,
     ): List<NeighborEntry>? {
         val out = ArrayList<NeighborEntry>()
         val seenPrefix = HashSet<String>()
         var offset = 0
+        val overLora = companion.bleLink(r) == null
         try {
             while (offset < maxTotal) {
+                val secs = if (overLora) requestAirtime(r) else 0.0
+                if (overLora && !fitsLoRaBudget(secs)) {
+                    onBudgetExhausted?.invoke()
+                    return if (offset == 0) null else out.sortedBy { it.secsAgo }
+                }
                 val cmd = if (offset == 0) "neighbors.names" else "neighbors.names $offset"
-                val raw = RepeaterBackup.ask(companion, r, cmd) ?: return if (offset == 0) null else out
+                var txOff = false
+                val rawOrNull = try {
+                    RepeaterBackup.ask(companion, r, cmd)
+                } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+                    txOff = true
+                    throw e
+                } finally {
+                    if (overLora && !txOff) chargeLoRaBudget(secs)
+                }
+                val raw = rawOrNull ?: return if (offset == 0) null else out
                 val trimmed = raw.trim().removePrefix("> ").trim()
                 if (trimmed.startsWith("Unknown", ignoreCase = true) || trimmed.startsWith("Err", ignoreCase = true)) {
                     return if (offset == 0) null else out
                 }
                 val page = NeighborsNamesParser.parsePage(raw, lookupPool) { fallbackNameLookup(it, r) }
+                if (page.unsupported) return if (offset == 0) null else out
                 for (e in page.entries) {
                     if (seenPrefix.add(e.prefixHex.lowercase(java.util.Locale.ROOT))) {
                         out.add(e)
                     }
                 }
-                if (!page.hasMore || page.entries.isEmpty()) break
-                offset += page.entries.size
+                // advance by the rows the firmware returned, so a row we could not parse is not asked again
+                if (!page.hasMore || page.returnedLines == 0) break
+                offset += page.returnedLines
             }
         } finally {
             withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
@@ -4775,9 +4907,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadNeighbors() = work {
         val r = repeater ?: return@work
+        val rKey = hex(r.publicKey)
+        // an explicit refresh may ask again about keys an earlier "resolve names" gave up on
+        resolveTried.removeAll { it.startsWith("$rKey/") }
         working = str(R.string.working_neighbors)
-        val binary = try {
-            fetchBinaryNeighbors32(r)
+        var budgetExhausted = false
+        val onBudget = { budgetExhausted = true }
+        fun budgetError() {
+            toolsState.neighborsError = str(R.string.link_state_budget)
+            toolsState.neighborsLoaded = true
+        }
+        val known = neighborMethods[rKey]
+        val cliOnly = known == NeighborMethod.CLI_NAMES || known == NeighborMethod.CLI_PLAIN
+        val binary = if (cliOnly) null else try {
+            fetchBinaryNeighbors32(r, onBudgetExhausted = onBudget)
         } catch (_: io.github.n3tk0.loraota.ble.TxOffError) {
             txOffAsk = true
             toolsState.neighborsError = str(R.string.err_tx_off)
@@ -4785,13 +4928,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (binary != null) {
             var enriched = binary
-            if (binary.any { it.resolvedName == null }) {
+            if (binary.any { it.resolvedName == null } && neighborMethods[rKey] != NeighborMethod.V1) {
                 if (canReadRepeater == null) {
                     canReadRepeater = runCatching { probeCanReadRepeater() }.getOrDefault(false)
                 }
                 if (canReadRepeater == true) {
                     val lookupPool = nonChatDevicePool() + repeaterNamePool()
-                    val cliNamed = runCatching { fetchCliNeighborNames(r, lookupPool) }.getOrNull()
+                    val cliNamed = runCatching { fetchCliNeighborNames(r, lookupPool, onBudgetExhausted = onBudget) }.getOrNull()
                     if (!cliNamed.isNullOrEmpty()) {
                         val prefixCounts = binary.groupingBy { it.prefixHex.lowercase(java.util.Locale.ROOT) }.eachCount()
                         val byUniquePrefix = cliNamed
@@ -4815,6 +4958,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             toolsState.neighbors.addAll(enriched)
             toolsState.neighborsLoaded = true
             fleetState.recordObservedNeighbors(hex(r.publicKey), enriched)
+            if (budgetExhausted) {
+                message = str(R.string.link_state_budget)
+                messageIsError = true
+            }
+            return@work
+        }
+        if (budgetExhausted) {
+            budgetError()
             return@work
         }
 
@@ -4827,14 +4978,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return@work
         }
         val lookupPool = nonChatDevicePool() + repeaterNamePool()
-        val namedCli = try {
-            fetchCliNeighborNames(r, lookupPool)
+        val namedCli = if (known == NeighborMethod.CLI_PLAIN) null else try {
+            fetchCliNeighborNames(r, lookupPool, onBudgetExhausted = onBudget)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
             null
         }
         if (namedCli != null) {
+            neighborMethods[rKey] = NeighborMethod.CLI_NAMES
             toolsState.neighborsError = null
             toolsState.neighbors.clear()
             toolsState.neighbors.addAll(namedCli)
@@ -4842,15 +4994,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             fleetState.recordObservedNeighbors(hex(r.publicKey), namedCli)
             return@work
         }
+        if (budgetExhausted) {
+            budgetError()
+            return@work
+        }
+        val plainSecs = requestAirtime(r)
+        if (!fitsLoRaBudget(plainSecs)) {
+            budgetError()
+            return@work
+        }
+        var plainTxOff = false
         val reply = try {
             RepeaterBackup.ask(companion, r, "neighbors")
         } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+            plainTxOff = true
             throw e
         } catch (e: Exception) {
             // set an error so the card does not ask again in a loop
             toolsState.neighborsError = e.message ?: e.toString()
             return@work
         } finally {
+            if (!plainTxOff) chargeLoRaBudget(plainSecs)
             withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
         }
         if (reply == null) {
@@ -4858,6 +5024,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             toolsState.neighborsLoaded = true
             return@work
         }
+        neighborMethods[rKey] = NeighborMethod.CLI_PLAIN
         toolsState.neighborsError = null
         val parsedNeighbors = NeighborsParser.parse(reply, lookupPool) { fallbackNameLookup(it, r) }
         toolsState.neighbors.clear()
@@ -4870,7 +5037,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun resolveUnknownNeighbors() = work {
         val r = repeater ?: return@work
         var budgetExhausted = false
-        if (toolsState.neighbors.any { it.resolvedName == null && it.pubKeyHex == null }) {
+        if (toolsState.neighbors.any { it.resolvedName == null && it.pubKeyHex == null } &&
+            resolveTried.add("nbr/${hex(r.publicKey)}")
+        ) {
             working = str(R.string.working_neighbors)
             val upgraded = try {
                 fetchBinaryNeighbors32(r, onBudgetExhausted = { budgetExhausted = true })
@@ -4898,6 +5067,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val keyHex = n.pubKeyHex ?: continue
                 val pubBytes = ManualRoutes.unhex(keyHex) ?: continue
                 if (pubBytes.size != 32) continue
+                // a contact with a locked route is never the target whose path is rewritten for a while
+                if (savedRoutes[keyHex.lowercase(java.util.Locale.ROOT)]?.locked == true) continue
+                if ("${hex(r.publicKey)}/$keyHex" in resolveTried) continue
 
                 val outRoute: ManualRoute?
                 val replyRoute: ManualRoute?
@@ -4922,10 +5094,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 asked++
+                resolveTried.add("${hex(r.publicKey)}/$keyHex")
                 working = str(R.string.working_resolve_neighbor, n.prefixHex.uppercase(java.util.Locale.ROOT))
                 var txOff = false
+                var restoreFailed = false
                 val reply = try {
-                    companion.askOwnerAlong(pubBytes, outRoute, replyRoute)
+                    companion.askOwnerAlong(pubBytes, outRoute, replyRoute, onRestoreFailed = { restoreFailed = true })
                 } catch (_: io.github.n3tk0.loraota.ble.TxOffError) {
                     txOff = true
                     txOffAsk = true
@@ -4934,6 +5108,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     null
                 } finally {
                     if (!txOff) chargeLoRaBudget(secs)
+                    if (restoreFailed) reapplySavedRoute(pubBytes)
                 }
                 if (reply != null) {
                     val (name, _) = reply
@@ -6451,53 +6626,92 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- offline public map repeater directory (map.meshcore.io / regional JSON) ----
 
-    fun syncMapDirectory() {
+    /** The directory download/import runs on its own: it neither sets [busy] nor stops the live trace, so BLE actions stay usable. */
+    private var mapDirJob: Job? = null
+    private val mapDirConn = java.util.concurrent.atomic.AtomicReference<java.net.HttpURLConnection?>(null)
+
+    /** Stops a running directory sync/import and closes its connection. */
+    fun cancelMapDirectorySync() {
+        mapDirConn.get()?.let { c -> runCatching { c.disconnect() } }
+        mapDirJob?.cancel()
+    }
+
+    private fun mapDirectoryErrorText(e: Throwable): String = when (e) {
+        is io.github.n3tk0.loraota.tools.MapDirectory.DownloadException -> when (e.kind) {
+            io.github.n3tk0.loraota.tools.MapDirectory.DownloadException.Kind.HTTPS_REQUIRED -> str(R.string.map_dir_err_https)
+            io.github.n3tk0.loraota.tools.MapDirectory.DownloadException.Kind.TOO_MANY_REDIRECTS -> str(R.string.map_dir_err_redirects)
+            io.github.n3tk0.loraota.tools.MapDirectory.DownloadException.Kind.HTTP_ERROR -> str(R.string.map_dir_err_http, e.httpCode)
+        }
+        is java.io.IOException -> str(R.string.map_dir_err_network, e.message ?: e.javaClass.simpleName)
+        else -> e.message ?: e.toString()
+    }
+
+    private fun launchMapDirectoryJob(block: suspend () -> Unit) {
         if (fleetState.mapDirectorySyncing) return
-        work {
-            fleetState.mapDirectorySyncing = true
-            working = str(R.string.map_dir_syncing)
+        fleetState.mapDirectorySyncing = true
+        message = ""
+        messageIsError = false
+        mapDirJob = viewModelScope.launch {
             try {
-                val index = withContext(Dispatchers.IO) {
-                    val downloaded = io.github.n3tk0.loraota.tools.MapDirectory.download()
-                    io.github.n3tk0.loraota.tools.MapDirectory.saveCache(ctx.filesDir, downloaded)
-                    downloaded
-                }
-                mapDirectoryTouched = true
-                fleetState.mapDirectory = index
-                refreshLoadedNeighborNames()
-                message = if (index.size > 0) str(R.string.map_dir_synced, index.size) else str(R.string.map_dir_empty_file)
-                messageIsError = index.size == 0
+                block()
+            } catch (e: CancellationException) {
+                message = str(R.string.map_dir_stopped)
+                messageIsError = false
+            } catch (e: Exception) {
+                message = mapDirectoryErrorText(e)
+                messageIsError = true
             } finally {
+                mapDirConn.set(null)
                 fleetState.mapDirectorySyncing = false
+                mapDirJob = null
             }
         }
     }
 
-    fun importMapDirectory(uri: Uri) {
-        if (fleetState.mapDirectorySyncing) return
-        work {
-            fleetState.mapDirectorySyncing = true
-            working = str(R.string.map_dir_import_btn)
-            try {
-                val index = withContext(Dispatchers.IO) {
-                    val entries = ctx.contentResolver.openInputStream(uri)?.use { raw ->
-                        java.io.BufferedReader(java.io.InputStreamReader(raw, Charsets.UTF_8)).use { reader ->
-                            io.github.n3tk0.loraota.tools.MapDirectory.parseJson(reader)
-                        }
-                    } ?: throw IllegalStateException(str(R.string.map_dir_empty_file))
-                    val built = io.github.n3tk0.loraota.tools.MapDirectory.DirectoryIndex(entries, System.currentTimeMillis())
-                    if (built.size == 0) throw IllegalStateException(str(R.string.map_dir_empty_file))
-                    io.github.n3tk0.loraota.tools.MapDirectory.saveCache(ctx.filesDir, built)
-                    built
+    fun syncMapDirectory() {
+        launchMapDirectoryJob {
+            val index = kotlinx.coroutines.coroutineScope {
+                val dl = async(Dispatchers.IO) {
+                    val downloaded = io.github.n3tk0.loraota.tools.MapDirectory.download(
+                        onConnection = { mapDirConn.set(it) },
+                    )
+                    io.github.n3tk0.loraota.tools.MapDirectory.saveCache(ctx.filesDir, downloaded)
+                    downloaded
                 }
-                mapDirectoryTouched = true
-                fleetState.mapDirectory = index
-                refreshLoadedNeighborNames()
-                message = str(R.string.map_dir_synced, index.size)
-                messageIsError = false
-            } finally {
-                fleetState.mapDirectorySyncing = false
+                try {
+                    dl.await()
+                } catch (e: CancellationException) {
+                    mapDirConn.get()?.let { c -> runCatching { c.disconnect() } }
+                    dl.cancel()
+                    throw e
+                }
             }
+            mapDirectoryTouched = true
+            fleetState.mapDirectory = index
+            refreshLoadedNeighborNames()
+            message = if (index.size > 0) str(R.string.map_dir_synced, index.size) else str(R.string.map_dir_empty_file)
+            messageIsError = index.size == 0
+        }
+    }
+
+    fun importMapDirectory(uri: Uri) {
+        launchMapDirectoryJob {
+            val index = withContext(Dispatchers.IO) {
+                val entries = ctx.contentResolver.openInputStream(uri)?.use { raw ->
+                    java.io.BufferedReader(java.io.InputStreamReader(raw, Charsets.UTF_8)).use { reader ->
+                        io.github.n3tk0.loraota.tools.MapDirectory.parseJson(reader)
+                    }
+                } ?: throw IllegalStateException(str(R.string.map_dir_empty_file))
+                val built = io.github.n3tk0.loraota.tools.MapDirectory.DirectoryIndex(entries, System.currentTimeMillis())
+                if (built.size == 0) throw IllegalStateException(str(R.string.map_dir_empty_file))
+                io.github.n3tk0.loraota.tools.MapDirectory.saveCache(ctx.filesDir, built)
+                built
+            }
+            mapDirectoryTouched = true
+            fleetState.mapDirectory = index
+            refreshLoadedNeighborNames()
+            message = str(R.string.map_dir_synced, index.size)
+            messageIsError = false
         }
     }
 
@@ -6525,7 +6739,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (n.resolvedName != null) continue
             val keyOrPrefix = (n.pubKeyHex ?: n.prefixHex).lowercase(java.util.Locale.ROOT)
             if (keyOrPrefix.isEmpty()) continue
-            val name = PathNameResolver.resolveSingle(keyOrPrefix, pool, nonChat) { fallbackNameLookup(it, r) }
+            val name = PathNameResolver.resolveSingle(keyOrPrefix, pool, nonChat, ambiguityCheck = directoryAmbiguity(), fallbackLookup = { fallbackNameLookup(it, r) })
             if (!PathNameResolver.isUnresolved(name, keyOrPrefix)) {
                 toolsState.neighbors[i] = n.copy(resolvedName = name)
                 changed = true

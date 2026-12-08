@@ -35,8 +35,8 @@ class RoutePlannerTest {
         assertEquals("", ManualRoutes.reverse(""))
 
         // toggleHop
-        assertEquals("a1,b2", ManualRoutes.toggleHop("a1", " B2 "))
-        assertEquals("a1", ManualRoutes.toggleHop("a1, B2", "b2"))
+        assertEquals("a1,b2", ManualRoutes.toggleHop("a1", " B2 ", maxHops = 63))
+        assertEquals("a1", ManualRoutes.toggleHop("a1, B2", "b2", maxHops = 63))
         assertEquals("a1,b2", ManualRoutes.toggleHop("a1,b2", "c3", maxHops = 2))
         assertEquals("a1,b2,c3", ManualRoutes.toggleHop("a1,b2", "C3", maxHops = 3))
     }
@@ -257,5 +257,33 @@ class RoutePlannerTest {
         assertEquals("online", extraAdded.snippet)
         assertEquals(1, mapData.links.size)
         assertEquals(SnrClass.GOOD, mapData.links[0].snrClass)
+    }
+
+    @Test
+    fun suggestRoutesSkipsHashCollisionsAndFallsBackWithFlag() {
+        val kA = key("a1000000", "1")
+        val kB = key("b2000000", "2")
+        val kB2 = key("b2999999", "5")
+        val kTarget = key("c9000000", "9")
+        val candidates = listOf(
+            CandidateNode(kA, "Alpha", directInSnrDb = 7.0f),
+            CandidateNode(kB, "Beta"),
+            CandidateNode(kB2, "BetaTwin"),
+        )
+        val observed = mapOf(
+            kA to listOf(
+                NeighborEntry(kB.take(8), 1L, 6.0f, "Beta", kB),
+                NeighborEntry(kB2.take(8), 1L, 6.0f, "BetaTwin", kB2),
+            ),
+            kB to listOf(NeighborEntry(kTarget.take(8), 1L, 5.0f, null, kTarget)),
+        )
+        // 1-byte hashes: Beta and BetaTwin collide at step 2 -> only route is returned flagged.
+        val r1 = RoutePlanner.suggestRoutes(kTarget, candidates, setOf(kA), observed, hashBytes = 1)
+        assertEquals(1, r1.size)
+        assertTrue(r1[0].hashCollision)
+        // 2-byte hashes differ -> clean.
+        val r2 = RoutePlanner.suggestRoutes(kTarget, candidates, setOf(kA), observed, hashBytes = 2)
+        assertEquals(1, r2.size)
+        assertFalse(r2[0].hashCollision)
     }
 }

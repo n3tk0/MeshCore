@@ -51,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -133,13 +134,17 @@ private fun isDirectNode(n: MapNode, directKeys: Set<String>): Boolean =
             (minOf(it.length, n.key.length) >= 8 && (it.startsWith(n.key) || n.key.startsWith(it)))
     }
 
+private const val MIN_PIN_HIT_DP = 40
+
+/** A round pin of [sizeDp] centered in a transparent square of at least [MIN_PIN_HIT_DP], so small pins are easy to tap. */
 private fun buildPinDrawable(ctx: Context, fillArgb: Int, badge: String?, sizeDp: Int): BitmapDrawable {
     val density = ctx.resources.displayMetrics.density
     val sizePx = (sizeDp * density).roundToInt().coerceAtLeast(16)
-    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val boxPx = maxOf(sizePx, (MIN_PIN_HIT_DP * density).roundToInt())
+    val bmp = Bitmap.createBitmap(boxPx, boxPx, Bitmap.Config.ARGB_8888)
     val canvas = ACanvas(bmp)
-    val cx = sizePx / 2f
-    val cy = sizePx / 2f
+    val cx = boxPx / 2f
+    val cy = boxPx / 2f
     val outerRadius = (sizePx / 2f) - (1f * density).coerceAtLeast(1f)
     val borderPx = (2f * density).coerceAtLeast(2f)
 
@@ -228,12 +233,14 @@ internal fun NetworkMapContent(
     var selected by remember { mutableStateOf(initialSelectedLink) }
     var dl by remember { mutableStateOf<DlState>(DlState.Idle) }
     var task by remember { mutableStateOf<CacheManager.CacheManagerTask?>(null) }
-    var draftText by rememberSaveable(routePicker?.initialHopsText) { mutableStateOf(routePicker?.initialHopsText ?: "") }
+    // frozen for as long as this map is open: a refreshed contact must not reset the draft being edited
+    val frozenInitialHops = rememberSaveable { routePicker?.initialHopsText ?: "" }
+    var draftText by rememberSaveable { mutableStateOf(frozenInitialHops) }
     val pickedTokens = remember(draftText) {
         draftText.split(',').map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }
     }
-    val initialNorm = remember(routePicker?.initialHopsText) {
-        routePicker?.initialHopsText?.split(',')?.map { it.trim().lowercase(Locale.ROOT) }?.filter { it.isNotEmpty() }?.joinToString(",") ?: ""
+    val initialNorm = remember(frozenInitialHops) {
+        frozenInitialHops.split(',').map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.joinToString(",")
     }
     val draftNorm = remember(pickedTokens) { pickedTokens.joinToString(",") }
     val hasUnsavedChanges = routePicker != null && draftNorm != initialNorm
@@ -279,12 +286,51 @@ internal fun NetworkMapContent(
     }
 
     if (mapView != null) {
-        // markers and links follow the data: the Offline hub may still be loading when the map opens
-        var fitted by rememberSaveable { mutableStateOf(false) }
-        LaunchedEffect(mapView, data, draftText) {
+        // plain remember: the MapView is created anew after a rotation, so the fit has to happen again too
+        var fitted by remember(mapView) { mutableStateOf(false) }
+        val currentDraft by rememberUpdatedState(draftText)
+        val currentPicker by rememberUpdatedState(routePicker)
+        val markersByKey = remember(mapView) { LinkedHashMap<String, Pair<Marker, MapNode>>() }
+        val routeLineHolder = remember(mapView) { arrayOfNulls<Polyline>(1) }
+
+        fun styleMarker(m: Marker, n: MapNode, tokens: List<String>, ambiguous: Set<String>) {
+            val picker = routePicker
+            if (picker == null) {
+                m.title = n.name
+                m.icon = cachedPin(AColor.rgb(0x2E, 0x7D, 0x32), "•", 22)
+            } else if (isTargetNode(n, targetKeyNorm)) {
+                m.title = "🎯 ${n.name}"
+                m.icon = cachedPin(AColor.rgb(0xD3, 0x2F, 0x2F), "T", 28)
+            } else {
+                val matchedIdx = tokens.indexOfFirst { tok -> n.key.startsWith(tok) }
+                val isAmbiguous = matchedIdx >= 0 && tokens.any { tok -> n.key.startsWith(tok) && tok in ambiguous }
+                val selectable = n.key.length >= picker.hashSize * 2
+                val direct = selectable && isDirectNode(n, picker.directKeys)
+                m.title = when {
+                    isAmbiguous -> "⚠ [${matchedIdx + 1}] ${n.name}"
+                    matchedIdx >= 0 -> "[${matchedIdx + 1}] ${n.name}"
+                    direct -> "★ ${n.name}"
+                    else -> n.name
+                }
+                m.icon = when {
+                    isAmbiguous -> cachedPin(AColor.rgb(0xEF, 0x6C, 0x00), "${matchedIdx + 1}", 28)
+                    matchedIdx >= 0 -> cachedPin(AColor.rgb(0x00, 0x91, 0xEA), "${matchedIdx + 1}", 28)
+                    direct -> cachedPin(AColor.rgb(0x2E, 0x9E, 0x44), "★", 24)
+                    else -> cachedPin(AColor.rgb(0x45, 0x5A, 0x64), null, 13)
+                }
+            }
+        }
+
+        // Links, pins and the companion follow the data (the Offline hub may still be loading when the map opens).
+        // The picked route is drawn by the next effect, so a changed draft does not rebuild any of this.
+        LaunchedEffect(mapView, data, routePicker?.companionCoords) {
             InfoWindow.closeAllInfoWindowsOn(mapView)
             mapView.overlays.clear()
-            selected = null
+            markersByKey.clear()
+            routeLineHolder[0] = null
+            selected?.let { sel ->
+                if (data.links.none { it.a.key == sel.a.key && it.b.key == sel.b.key }) selected = null
+            }
             for (l in data.links) {
                 val line = Polyline(mapView).apply {
                     setPoints(listOf(GeoPoint(l.a.lat, l.a.lon), GeoPoint(l.b.lat, l.b.lon)))
@@ -296,23 +342,14 @@ internal fun NetworkMapContent(
                 mapView.overlays.add(line)
             }
             if (routePicker != null) {
-                val plannedPoints = ArrayList<GeoPoint>()
-                routePicker.companionCoords?.let { plannedPoints.add(GeoPoint(it.first, it.second)) }
-                for (tok in pickedTokens) {
-                    val matches = data.nodes.filter { !isTargetNode(it, targetKeyNorm) && (it.key == tok || it.key.startsWith(tok)) }
-                    val hopNode = matches.firstOrNull { it.key == tok } ?: matches.singleOrNull()
-                    hopNode?.let { plannedPoints.add(GeoPoint(it.lat, it.lon)) }
+                // slot for the picked route's line: under the pins, filled in by the draft effect
+                val slot = Polyline(mapView).apply {
+                    outlinePaint.color = AColor.rgb(0x00, 0x91, 0xEA)
+                    outlinePaint.strokeWidth = 14f
+                    isEnabled = false
                 }
-                data.nodes.firstOrNull { isTargetNode(it, targetKeyNorm) }?.let { plannedPoints.add(GeoPoint(it.lat, it.lon)) }
-                if (plannedPoints.size >= 2) {
-                    mapView.overlays.add(
-                        Polyline(mapView).apply {
-                            setPoints(plannedPoints)
-                            outlinePaint.color = AColor.rgb(0x00, 0x91, 0xEA)
-                            outlinePaint.strokeWidth = 14f
-                        },
-                    )
-                }
+                routeLineHolder[0] = slot
+                mapView.overlays.add(slot)
                 routePicker.companionCoords?.let { cc ->
                     mapView.overlays.add(
                         Marker(mapView).apply {
@@ -325,65 +362,58 @@ internal fun NetworkMapContent(
                 }
             }
             for (n in data.nodes) {
-                mapView.overlays.add(
-                    Marker(mapView).apply {
-                        position = GeoPoint(n.lat, n.lon)
-                        if (routePicker == null) {
-                            title = n.name
-                            icon = cachedPin(AColor.rgb(0x2E, 0x7D, 0x32), "•", 22)
-                        } else if (isTargetNode(n, targetKeyNorm)) {
-                            title = "🎯 ${n.name}"
-                            icon = cachedPin(AColor.rgb(0xD3, 0x2F, 0x2F), "T", 28)
-                            setOnMarkerClickListener { marker, _ -> marker.showInfoWindow(); true }
-                        } else if (n.key.length >= routePicker.hashSize * 2) {
-                            val hopHex = n.key.take(routePicker.hashSize * 2).lowercase(Locale.ROOT)
-                            val matchedIdx = pickedTokens.indexOfFirst { tok -> n.key.startsWith(tok) }
-                            val isAmbiguous = matchedIdx >= 0 && pickedTokens.any { tok ->
-                                n.key.startsWith(tok) && tok in ambiguousTokenSet
+                val marker = Marker(mapView).apply {
+                    position = GeoPoint(n.lat, n.lon)
+                    if (n.snippet.isNotEmpty()) snippet = n.snippet
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                }
+                if (routePicker != null) {
+                    if (isTargetNode(n, targetKeyNorm)) {
+                        marker.setOnMarkerClickListener { m, _ -> m.showInfoWindow(); true }
+                    } else if (n.key.length >= routePicker.hashSize * 2) {
+                        val hopHex = n.key.take(routePicker.hashSize * 2).lowercase(Locale.ROOT)
+                        marker.setOnMarkerClickListener { _, _ ->
+                            val p = currentPicker
+                            if (p != null) {
+                                draftText = ManualRoutes.toggleHop(currentDraft, hopHex, ManualRoutes.maxHops(p.hashSize))
                             }
-                            val direct = isDirectNode(n, routePicker.directKeys)
-                            title = when {
-                                isAmbiguous -> "⚠ [${matchedIdx + 1}] ${n.name}"
-                                matchedIdx >= 0 -> "[${matchedIdx + 1}] ${n.name}"
-                                direct -> "★ ${n.name}"
-                                else -> n.name
-                            }
-                            icon = when {
-                                isAmbiguous -> cachedPin(AColor.rgb(0xEF, 0x6C, 0x00), "${matchedIdx + 1}", 28)
-                                matchedIdx >= 0 -> cachedPin(AColor.rgb(0x00, 0x91, 0xEA), "${matchedIdx + 1}", 28)
-                                direct -> cachedPin(AColor.rgb(0x2E, 0x9E, 0x44), "★", 24)
-                                else -> cachedPin(AColor.rgb(0x45, 0x5A, 0x64), null, 13)
-                            }
-                            setOnMarkerClickListener { _, _ ->
-                                draftText = ManualRoutes.toggleHop(draftText, hopHex, ManualRoutes.maxHops(routePicker.hashSize))
-                                true
-                            }
-                        } else {
-                            val matchedIdx = pickedTokens.indexOfFirst { tok -> n.key.startsWith(tok) }
-                            val isAmbiguous = matchedIdx >= 0 && pickedTokens.any { tok ->
-                                n.key.startsWith(tok) && tok in ambiguousTokenSet
-                            }
-                            title = when {
-                                isAmbiguous -> "⚠ [${matchedIdx + 1}] ${n.name}"
-                                matchedIdx >= 0 -> "[${matchedIdx + 1}] ${n.name}"
-                                else -> n.name
-                            }
-                            icon = when {
-                                isAmbiguous -> cachedPin(AColor.rgb(0xEF, 0x6C, 0x00), "${matchedIdx + 1}", 28)
-                                matchedIdx >= 0 -> cachedPin(AColor.rgb(0x00, 0x91, 0xEA), "${matchedIdx + 1}", 28)
-                                else -> cachedPin(AColor.rgb(0x45, 0x5A, 0x64), null, 13)
-                            }
+                            true
                         }
-                        if (n.snippet.isNotEmpty()) snippet = n.snippet
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    },
-                )
+                    }
+                }
+                styleMarker(marker, n, pickedTokens, ambiguousTokenSet)
+                markersByKey[n.key] = marker to n
+                mapView.overlays.add(marker)
             }
             mapView.invalidate()
             if (!fitted && (data.bounds != null || routePicker?.companionCoords != null)) {
                 fitted = true
                 fit(mapView, data, routePicker, pickedTokens)
             }
+        }
+
+        // The draft: picked-hop badges on the pins and the planned route's line.
+        LaunchedEffect(mapView, data, pickedTokens, ambiguousTokenSet, routePicker?.companionCoords) {
+            for ((m, n) in markersByKey.values) styleMarker(m, n, pickedTokens, ambiguousTokenSet)
+            val slot = routeLineHolder[0]
+            if (routePicker != null && slot != null) {
+                val plannedPoints = ArrayList<GeoPoint>()
+                routePicker.companionCoords?.let { plannedPoints.add(GeoPoint(it.first, it.second)) }
+                for (tok in pickedTokens) {
+                    val matches = data.nodes.filter { !isTargetNode(it, targetKeyNorm) && (it.key == tok || it.key.startsWith(tok)) }
+                    val hopNode = matches.firstOrNull { it.key == tok } ?: matches.singleOrNull()
+                    hopNode?.let { plannedPoints.add(GeoPoint(it.lat, it.lon)) }
+                }
+                data.nodes.firstOrNull { isTargetNode(it, targetKeyNorm) }?.let { plannedPoints.add(GeoPoint(it.lat, it.lon)) }
+                if (plannedPoints.size >= 2) {
+                    slot.setPoints(plannedPoints)
+                    slot.isEnabled = true
+                } else {
+                    slot.setPoints(emptyList())
+                    slot.isEnabled = false
+                }
+            }
+            mapView.invalidate()
         }
 
         DisposableEffect(lifecycleOwner, mapView) {
@@ -570,6 +600,21 @@ internal fun NetworkMapContent(
                 )
             } else {
                 AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
+            }
+            if (data.needsPosition) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(10.dp),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp).padding(bottom = 22.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.map_need_position),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
             }
             if (data.nodes.isEmpty()) {
                 Surface(
@@ -949,26 +994,10 @@ private fun SchematicMapPreview(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LegendDot(Color(0xFF2E9E44), "≥5 dB")
-                LegendDot(Color(0xFFF2A100), "0–5")
-                LegendDot(Color(0xFFD32F2F), "<0")
+                LegendDot(Color(0xFF2E9E44), stringResource(R.string.map_legend_good))
+                LegendDot(Color(0xFFF2A100), stringResource(R.string.map_legend_fair))
+                LegendDot(Color(0xFFD32F2F), stringResource(R.string.map_legend_bad))
             }
-        }
-
-        // Top-right compass / scale pill
-        Surface(
-            color = Color(0xEBFFFFFF),
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(0.75.dp, Color(0x331C2630)),
-            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
-        ) {
-            Text(
-                "N ↑ · 10 km",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF1C2630),
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            )
         }
 
         if (hasCoords) {

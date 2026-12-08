@@ -1362,4 +1362,17 @@
     <string name="route_map_save_btn">Запази</string>
     <string name="route_map_discard_btn">Откажи промените</string>
     <string name="route_map_hop_ambiguous">⚠ %1$s съвпада с %2$d възела — маршрутът е двусмислен; ползвай по-дълъг хеш</string>
+    <string name="map_dir_stopped">Свалянето на указателя е спряно.</string>
+    <string name="map_dir_err_https">Указателят може да се свали само през HTTPS.</string>
+    <string name="map_dir_err_redirects">Твърде много пренасочвания при свалянето на указателя.</string>
+    <string name="map_dir_err_http">Сървърът на указателя върна HTTP %1$d.</string>
+    <string name="map_dir_err_network">Грешка при свалянето на указателя: %1$s</string>
+    <string name="map_legend_good">≥5 dB</string>
+    <string name="map_legend_fair">0–5 dB</string>
+    <string name="map_legend_bad">&lt;0 dB</string>
+    <string name="map_need_position">Няма твоя позиция: от указателя се виждат само рипитъри от контактите и съседите ти. Задай позиция на устройството си, за да видиш и околните.</string>
+    <string name="route_hop_earlier">Премести %1$s по-напред в пътя</string>
+    <string name="route_hop_later">Премести %1$s по-назад в пътя</string>
+    <string name="route_hop_remove">Махни %1$s от пътя</string>
+    <string name="route_suggested_collision">⚠ Два рипитъра в този път имат еднакъв hash — пътят може да е неточен</string>
 </resources>

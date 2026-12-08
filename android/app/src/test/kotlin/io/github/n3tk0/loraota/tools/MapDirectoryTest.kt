@@ -182,4 +182,47 @@ class MapDirectoryTest {
         // No reference coords when matching nodes are > a few km apart -> must return null coords
         assertNull(idx.lookupCoords("8b"))
     }
+
+    @Test(timeout = 5000)
+    fun malformedJsonAlwaysTerminates() {
+        for (bad in listOf("[}", "[:", "{\"p\":[1,}", "[{\"p\":[1,}", "[{\"n\":", "[{\"p\":[", "{\"nodes\":[:", "[{\"coords\":{\"lat\":}", "[\"abc", "[1,}2,]")) {
+            MapDirectory.parseJson(StringReader(bad)) // must return, content irrelevant
+        }
+        val truncated = """[{"pk":"${key("aa")}","n":"X","p":[1.0,2.0]},{"pk":"${key("bb")}","n":"Y","p":["""
+        val got = MapDirectory.parseJson(StringReader(truncated))
+        assertTrue(got.isNotEmpty())
+    }
+
+    @Test
+    fun detailedLookupFlagsCollisionAndFarSingleMatch() {
+        val idx = MapDirectory.DirectoryIndex(
+            listOf(
+                MapDirectory.Entry(key("8b", "1"), "Sofia", 42.56, 23.27),
+                MapDirectory.Entry(key("8b", "2"), "Sofia", 42.57, 23.28),
+                MapDirectory.Entry(key("cc", "3"), "Tokyo", 35.68, 139.65),
+                MapDirectory.Entry(key("dd", "4"), "Alone", 42.60, 23.30),
+            ),
+        )
+        assertTrue(idx.findEntryDetailed("8b", 42.7, 23.3)!!.ambiguous)
+        assertTrue(idx.findEntryDetailed("cc", 42.7, 23.3)!!.ambiguous)
+        assertEquals(false, idx.findEntryDetailed("dd", 42.7, 23.3)!!.ambiguous)
+        assertNull(idx.lookupCoords("cc", 42.7, 23.3))
+        assertTrue(idx.hasOtherMatch("8b", key("8b", "1")))
+        assertEquals(false, idx.hasOtherMatch("dd", key("dd", "4")))
+    }
+
+    @Test
+    fun saveCacheOverwritesExistingFile() {
+        val dir = kotlin.io.path.createTempDirectory("mapdir").toFile()
+        try {
+            val a = MapDirectory.DirectoryIndex(listOf(MapDirectory.Entry(key("aa"), "One")), 1L)
+            val b = MapDirectory.DirectoryIndex(listOf(MapDirectory.Entry(key("bb"), "Two")), 2L)
+            MapDirectory.saveCache(dir, a)
+            MapDirectory.saveCache(dir, b)
+            assertEquals("Two", MapDirectory.loadCache(dir).entriesList.single().name)
+            assertEquals(false, File(dir, MapDirectory.CACHE_FILE_NAME + ".tmp").exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

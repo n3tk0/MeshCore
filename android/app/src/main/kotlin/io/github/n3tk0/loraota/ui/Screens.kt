@@ -87,6 +87,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -363,9 +364,12 @@ fun AppScreen(
             val defaultText = ManualRoutes.routeOf(c.frame)?.takeIf { it.hops.isNotEmpty() && it.hashSize == hashSize }?.hopsHex() ?: ""
             val draftText = vm.currentRouteDraft(key, nowHex, defaultText)
             val latestContact by rememberUpdatedState(c)
-            val mapData by remember(vm, key) {
-                derivedStateOf { vm.buildNetworkMapData(latestContact) }
-            }
+            val mapStamp = vm.routeInputsStamp
+            // built off the main thread; rebuilt only when the inputs really changed
+            val mapData by produceState(
+                initialValue = io.github.n3tk0.loraota.tools.NetworkMapData(emptyList(), emptyList()),
+                vm, key, mapStamp,
+            ) { value = vm.buildNetworkMapDataAsync(latestContact) }
             Surface(Modifier.fillMaxSize()) {
                 NetworkMapContent(
                     data = mapData,

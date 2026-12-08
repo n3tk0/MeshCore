@@ -23,6 +23,10 @@ object PathNameResolver {
         return candidateKeyLow.length >= 8 && prefixLow.startsWith(candidateKeyLow)
     }
 
+    /** Display form for a name whose hop hash cannot be tied to one repeater for sure. */
+    fun markAmbiguous(name: String, hex: String): String =
+        "${name.trim()}? (${hex.trim().uppercase(Locale.ROOT)})"
+
     private fun normalizePool(pool: Map<String, String>): Map<String, String> {
         if (pool.isEmpty()) return emptyMap()
         val out = LinkedHashMap<String, String>(pool.size)
@@ -46,26 +50,30 @@ object PathNameResolver {
         prefixHex: String,
         repeatersByKey: Map<String, String>,
         knownDevicesByKey: Map<String, String> = emptyMap(),
+        ambiguityCheck: ((prefixHex: String, matchedKeyHex: String?) -> Boolean)? = null,
         fallbackLookup: ((String) -> String?)? = null,
     ): String {
         val p = prefixHex.trim().lowercase(Locale.ROOT)
         if (p.isEmpty()) return ""
 
+        fun poolHit(pool: Map<String, String>): String? {
+            pool[p]?.let { return it }
+            val hits = pool.entries.filter { (k, _) -> matchesPrefix(k, p) }
+            val names = hits.map { it.value }.distinct()
+            if (names.size == 1) {
+                val name = names[0]
+                val key = hits.firstOrNull()?.key
+                return if (p.length < 16 && ambiguityCheck?.invoke(p, key) == true) markAmbiguous(name, p) else name
+            }
+            if (names.size > 1) return p.uppercase(Locale.ROOT)
+            return null
+        }
+
         val repNorm = normalizePool(repeatersByKey)
-        repNorm[p]?.let { return it }
-        val repMatches = repNorm.entries.filter { (k, _) -> matchesPrefix(k, p) }
-            .map { it.value }
-            .distinct()
-        if (repMatches.size == 1) return repMatches[0]
-        if (repMatches.size > 1) return p.uppercase(Locale.ROOT)
+        poolHit(repNorm)?.let { return it }
 
         val devNorm = normalizePool(knownDevicesByKey)
-        devNorm[p]?.let { return it }
-        val devMatches = devNorm.entries.filter { (k, _) -> matchesPrefix(k, p) }
-            .map { it.value }
-            .distinct()
-        if (devMatches.size == 1) return devMatches[0]
-        if (devMatches.size > 1) return p.uppercase(Locale.ROOT)
+        poolHit(devNorm)?.let { return it }
 
         return fallbackLookup?.invoke(p)?.takeIf { it.isNotBlank() } ?: p.uppercase(Locale.ROOT)
     }
@@ -82,6 +90,7 @@ object PathNameResolver {
         repeatersByKey: Map<String, String>,
         knownDevicesByKey: Map<String, String> = emptyMap(),
         companionDirectKeys: Set<String> = emptySet(),
+        ambiguityCheck: ((prefixHex: String, matchedKeyHex: String?) -> Boolean)? = null,
         fallbackLookup: ((String) -> String?)? = null,
     ): List<String> {
         if (hops.isEmpty()) return emptyList()
@@ -188,7 +197,7 @@ object PathNameResolver {
             val cands = candidates[i]
             when {
                 h.isEmpty() -> ""
-                cands.isEmpty() -> resolveSingle(h, repNorm, devNorm, fallbackLookup)
+                cands.isEmpty() -> resolveSingle(h, repNorm, devNorm, ambiguityCheck, fallbackLookup)
                 cands.size == 1 -> {
                     val k = cands[0]
                     nameForKey(k)

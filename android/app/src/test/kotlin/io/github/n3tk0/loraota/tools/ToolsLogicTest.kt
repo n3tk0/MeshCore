@@ -254,4 +254,16 @@ class ToolsLogicTest {
         assertFalse(empty.hasMore)
         assertTrue(empty.entries.isEmpty())
     }
+
+    @Test
+    fun neighborsNamesPageCountsReturnedRowsAndDetectsUnsupportedFirmware() {
+        val p = NeighborsNamesParser.parsePage("8B22A7B1:15:36:A\nBADROW\n8B22A7B2:zz:1:B\nFAC6EFC2:42:-12:C\n+")
+        assertEquals(3, p.returnedLines)
+        assertEquals(2, p.entries.size)
+        assertTrue(p.hasMore)
+        assertFalse(p.unsupported)
+        assertTrue(NeighborsNamesParser.parsePage("").unsupported)
+        assertTrue(NeighborsNamesParser.parsePage("> ").unsupported)
+        assertFalse(NeighborsNamesParser.parsePage("-none-").unsupported)
+    }
 }

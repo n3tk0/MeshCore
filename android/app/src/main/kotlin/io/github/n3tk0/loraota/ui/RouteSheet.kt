@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
@@ -37,11 +38,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -142,7 +148,11 @@ internal fun routeChain(vm: AppViewModel, c: Contact, hops: List<ByteArray>?): S
     if (hops == null) return stringResource(R.string.route_flood)
     if (hops.isEmpty()) return stringResource(R.string.route_direct_label)
     val me = stringResource(R.string.route_me)
-    return (listOf(me) + vm.routeHopNames(c, hops) + c.name.ifEmpty { ManualRoutes.hex(c.publicKey).take(8).uppercase() })
+    val stamp = vm.routeInputsStamp
+    val names = remember(vm, ManualRoutes.hex(c.publicKey), hops.joinToString(",") { ManualRoutes.hex(it) }, stamp) {
+        vm.routeHopNames(c, hops)
+    }
+    return (listOf(me) + names + c.name.ifEmpty { ManualRoutes.hex(c.publicKey).take(8).uppercase() })
         .joinToString(" ↑ ")
 }
 
@@ -165,6 +175,20 @@ private fun SnrPill(hop: LinkTrace.Hop) {
     }
 }
 
+/** A tappable glyph on a hop chip: a 48 dp touch target with a spoken description (TalkBack) and button role. */
+@Composable
+private fun HopChipAction(glyph: String, description: String, enabled: Boolean, tint: Color, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clickable(enabled = enabled, onClickLabel = description, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(glyph, style = MaterialTheme.typography.labelLarge, color = tint)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RouteSheet(vm: AppViewModel, c: Contact) {
@@ -183,12 +207,16 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
     val draftHex = remember(parse) { parse.hops.joinToString(",") { ManualRoutes.hex(it) } }
     val latestContact by rememberUpdatedState(c)
     val latestHops by rememberUpdatedState(parse.hops)
-    val suggestions by remember(vm, key, nowHex) {
-        derivedStateOf { vm.suggestedRoutes(latestContact) }
-    }
-    val smartChoices by remember(vm, key, draftHex) {
-        derivedStateOf { vm.smartNextHops(latestContact, latestHops) }
-    }
+    val inputsStamp = vm.routeInputsStamp
+    // the planner runs off the main thread and again only when its inputs changed
+    val suggestions by produceState(
+        initialValue = emptyList<io.github.n3tk0.loraota.tools.SuggestedRoute>(),
+        vm, key, nowHex, inputsStamp,
+    ) { value = vm.suggestedRoutesAsync(latestContact) }
+    val smartChoices by produceState(
+        initialValue = emptyList<io.github.n3tk0.loraota.tools.NextHopSuggestion>(),
+        vm, key, draftHex, inputsStamp,
+    ) { value = vm.smartNextHopsAsync(latestContact, latestHops) }
     val shown = remember(query, smartChoices) {
         val q = query.trim().lowercase(Locale.ROOT)
         val filtered = if (q.isEmpty()) smartChoices else smartChoices.filter {
@@ -249,6 +277,14 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
                             vm.updateRouteDraft(key, nowHex, s.hopKeys.joinToString(",") { it.take(hashSize * 2).lowercase(Locale.ROOT) })
                         },
                     ) {
+                        if (s.hashCollision) {
+                            Text(
+                                stringResource(R.string.route_suggested_collision),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
+                            )
+                        }
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -280,7 +316,7 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
         } else if (parse.error == null) {
             Text(stringResource(R.string.route_none_picked), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        val chipHopNames = vm.routeHopNames(c, parse.hops)
+        val chipHopNames = remember(vm, key, draftHex, inputsStamp) { vm.routeHopNames(c, parse.hops) }
         val matchedTrace = vm.routeTrace?.takeIf { it.route != null && it.tracedHopsHex == draftHex }?.route
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -305,33 +341,21 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                         if (i > 0) {
-                            Text(
-                                "←",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.clickable(enabled = canAct) {
-                                    vm.updateRouteDraft(key, nowHex, ManualRoutes.move(text, i, i - 1))
-                                }.padding(horizontal = 2.dp),
-                            )
+                            HopChipAction(
+                                "←", stringResource(R.string.route_hop_earlier, name), canAct,
+                                MaterialTheme.colorScheme.primary,
+                            ) { vm.updateRouteDraft(key, nowHex, ManualRoutes.move(text, i, i - 1)) }
                         }
                         if (i < parse.hops.lastIndex) {
-                            Text(
-                                "→",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.clickable(enabled = canAct) {
-                                    vm.updateRouteDraft(key, nowHex, ManualRoutes.move(text, i, i + 1))
-                                }.padding(horizontal = 2.dp),
-                            )
+                            HopChipAction(
+                                "→", stringResource(R.string.route_hop_later, name), canAct,
+                                MaterialTheme.colorScheme.primary,
+                            ) { vm.updateRouteDraft(key, nowHex, ManualRoutes.move(text, i, i + 1)) }
                         }
-                        Text(
-                            "✕",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.clickable(enabled = canAct) {
-                                vm.updateRouteDraft(key, nowHex, ManualRoutes.removeAt(text, i))
-                            }.padding(horizontal = 2.dp),
-                        )
+                        HopChipAction(
+                            "✕", stringResource(R.string.route_hop_remove, name), canAct,
+                            MaterialTheme.colorScheme.onSecondaryContainer,
+                        ) { vm.updateRouteDraft(key, nowHex, ManualRoutes.removeAt(text, i)) }
                     }
                 }
             }
@@ -450,7 +474,10 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
                 }
             }
             val resolveHops = if (parse.error == null && parse.hops.isNotEmpty()) parse.hops else currentHops(c).orEmpty()
-            if (vm.hasUnresolvedHops(c, resolveHops)) {
+            val resolveNames = remember(vm, key, resolveHops.joinToString(",") { ManualRoutes.hex(it) }, inputsStamp) {
+                vm.routeHopNames(c, resolveHops)
+            }
+            if (vm.unresolvedIn(resolveNames, resolveHops)) {
                 OutlinedButton(onClick = { vm.resolveRouteHops(c, resolveHops) }, enabled = canAct) {
                     Text(stringResource(R.string.route_resolve_btn))
                 }

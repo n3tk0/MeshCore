@@ -38,7 +38,12 @@ data class MapLink(
 
 data class MapBounds(val north: Double, val south: Double, val east: Double, val west: Double)
 
-data class NetworkMapData(val nodes: List<MapNode>, val links: List<MapLink>) {
+/** [needsPosition]: the public directory is not drawn because our own position is unknown. */
+data class NetworkMapData(
+    val nodes: List<MapNode>,
+    val links: List<MapLink>,
+    val needsPosition: Boolean = false,
+) {
     val bounds: MapBounds?
         get() = if (nodes.isEmpty()) null else MapBounds(
             north = nodes.maxOf { it.lat }, south = nodes.minOf { it.lat },

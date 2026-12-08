@@ -355,13 +355,14 @@ class CompanionRadio(private val link: CompanionLink) {
 
     /**
      * Queries a node's owner/advert name (`ANON_REQ_TYPE_OWNER`) over LoRa directly or along an explicit
-     * multi-hop [outRoute] and [replyRoute]. Restores any existing contact's path afterwards, and uses
+     * multi-hop [outRoute] and [replyRoute]. Restores any existing contact's path afterwards (reporting a failed restore through [onRestoreFailed]), and uses
      * a transient `ADV_TYPE_NONE` entry when the node is not yet in contacts.
      */
     suspend fun askOwnerAlong(
         pubKey: ByteArray,
         outRoute: io.github.n3tk0.loraota.tools.ManualRoute?,
         replyRoute: io.github.n3tk0.loraota.tools.ManualRoute?,
+        onRestoreFailed: (() -> Unit)? = null,
     ): Pair<String, String?>? {
         require(pubKey.size == NodeDiscover.FULL_KEY_LEN) { "full 32-byte public key required" }
         val targetRoute = outRoute ?: io.github.n3tk0.loraota.tools.ManualRoute(1, emptyList())
@@ -382,7 +383,8 @@ class CompanionRadio(private val link: CompanionLink) {
             if (targetExisting != null || installedTransient) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     if (targetExisting != null) {
-                        runCatching { restorePath(targetExisting) }
+                        // the caller re-applies the saved (possibly locked) route when this fails
+                        if (runCatching { restorePath(targetExisting) }.isFailure) onRestoreFailed?.invoke()
                     } else {
                         val direct = io.github.n3tk0.loraota.tools.ManualRoute(1, emptyList())
                         runCatching { addContact(NodeDiscover.transientAnonContactFrame(pubKey, direct)) }

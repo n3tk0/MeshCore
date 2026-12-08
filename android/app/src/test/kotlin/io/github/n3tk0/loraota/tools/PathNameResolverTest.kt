@@ -145,4 +145,19 @@ class PathNameResolverTest {
         )
         assertEquals(listOf("Exact-Key-Match"), resolvedHit)
     }
+
+    @Test
+    fun resolveSingleMarksNameAmbiguousWhenDirectoryHasAnotherRepeaterWithSameHash() {
+        val k = key("a4112233", "1")
+        val repeaters = mapOf(k to "Rila-Rep")
+        assertEquals("Rila-Rep", PathNameResolver.resolveSingle("a4", repeaters))
+        assertEquals(
+            "Rila-Rep? (A4)",
+            PathNameResolver.resolveSingle("a4", repeaters, ambiguityCheck = { _, _ -> true }),
+        )
+        assertEquals(
+            "Rila-Rep",
+            PathNameResolver.resolveSingle("a4", repeaters, ambiguityCheck = { _, _ -> false }),
+        )
+    }
 }

@@ -24,6 +24,8 @@ data class SuggestedRoute(
     val hopNames: List<String>,
     val worstSnrDb: Float?,
     val totalDistanceKm: Double?,
+    /** True when two hops (or a hop and a reachable alternative) share the same hash prefix. */
+    val hashCollision: Boolean = false,
 )
 
 /**
@@ -317,6 +319,7 @@ object RoutePlanner {
         targetCoords: Pair<Double, Double>? = null,
         maxHops: Int = 4,
         maxResults: Int = 2,
+        hashBytes: Int = 1,
     ): List<SuggestedRoute> {
         val targetNorm = targetKeyHex.trim().lowercase(Locale.ROOT)
         if (targetNorm.isEmpty() || maxHops <= 0 || maxResults <= 0) return emptyList()
@@ -359,60 +362,91 @@ object RoutePlanner {
             list.sortWith(compareByDescending<NeighborLink> { it.snrDb }.thenBy { it.peerKey })
         }
 
-        val allRoutes = ArrayList<SuggestedRoute>()
-        val path = ArrayList<CandidateNode>(maxHops)
-        val visited = HashSet<String>(maxHops * 2)
-        var steps = 0
-        val maxSteps = 200_000
+        val prefixLen = (hashBytes.coerceIn(1, 3)) * 2
+        fun prefixOf(k: String) = k.take(prefixLen)
 
-        fun emitRoute(finalEdgeSnr: Float, currentWorstSnr: Float?, distSum: Double, hasDist: Boolean) {
-            val worst = if (currentWorstSnr != null) minOf(currentWorstSnr, finalEdgeSnr) else finalEdgeSnr
-            val lastDist = legDistanceKm(path.last().coords, resolvedTargetCoords)
-            val totalDist = if (hasDist || lastDist != null) distSum + (lastDist ?: 0.0) else null
-            allRoutes.add(
-                SuggestedRoute(
-                    hopKeys = path.map { it.keyHex },
-                    hopNames = path.map { displayName(it) },
-                    worstSnrDb = worst,
-                    totalDistanceKm = totalDist,
-                ),
-            )
+        val startSorted = startNodes.sortedWith(
+            compareByDescending<CandidateNode> { it.directInSnrDb != null }
+                .thenByDescending { it.directInSnrDb ?: Float.NEGATIVE_INFINITY },
+        )
+
+        // A route has a collision when two hops share a hash prefix, or when another candidate
+        // reachable at the same step has the same prefix as the chosen hop.
+        fun collides(path: List<CandidateNode>): Boolean {
+            val prefixes = path.map { prefixOf(it.keyHex) }
+            if (prefixes.toSet().size != prefixes.size) return true
+            for (i in path.indices) {
+                val reachable: List<String> = if (i == 0) {
+                    startSorted.map { it.keyHex }
+                } else {
+                    adj[path[i - 1].keyHex]?.map { it.peerKey } ?: emptyList()
+                }
+                val me = path[i].keyHex
+                if (reachable.any { it != me && it != targetNorm && prefixOf(it) == prefixes[i] }) return true
+            }
+            return false
         }
 
-        fun dfs(cur: CandidateNode, worstSnr: Float?, distSum: Double, hasDist: Boolean) {
-            if (steps >= maxSteps) return
-            steps++
-            val neighbors = adj[cur.keyHex] ?: return
-            for (edge in neighbors) {
-                if (edge.peerKey == targetNorm) {
-                    emitRoute(edge.snrDb, worstSnr, distSum, hasDist)
-                    continue
-                }
-                if (path.size >= maxHops) continue
-                if (edge.peerKey in visited) continue
-                val nextNode = candByKey[edge.peerKey] ?: continue
-                val nextWorst = if (worstSnr != null) minOf(worstSnr, edge.snrDb) else edge.snrDb
-                val legDist = legDistanceKm(cur.coords, nextNode.coords)
-                val nextHasDist = hasDist || legDist != null
-                val nextDist = distSum + (legDist ?: 0.0)
-                visited.add(nextNode.keyHex)
-                path.add(nextNode)
-                dfs(nextNode, nextWorst, nextDist, nextHasDist)
-                path.removeAt(path.lastIndex)
-                visited.remove(nextNode.keyHex)
+        // Breadth-first by hop count: shortest routes are found first and storage is capped.
+        val maxStoredRoutes = 50
+        val maxSteps = 200_000
+        val clean = ArrayList<SuggestedRoute>()
+        val colliding = ArrayList<SuggestedRoute>()
+        var steps = 0
+
+        class Partial(val path: List<CandidateNode>, val worst: Float?, val dist: Double, val hasDist: Boolean)
+
+        fun emit(p: Partial, finalEdgeSnr: Float) {
+            val worst = if (p.worst != null) minOf(p.worst, finalEdgeSnr) else finalEdgeSnr
+            val lastDist = legDistanceKm(p.path.last().coords, resolvedTargetCoords)
+            val totalDist = if (p.hasDist || lastDist != null) p.dist + (lastDist ?: 0.0) else null
+            val coll = collides(p.path)
+            val r = SuggestedRoute(
+                hopKeys = p.path.map { it.keyHex },
+                hopNames = p.path.map { displayName(it) },
+                worstSnrDb = worst,
+                totalDistanceKm = totalDist,
+                hashCollision = coll,
+            )
+            if (coll) {
+                if (colliding.size < maxStoredRoutes) colliding.add(r)
+            } else {
+                clean.add(r)
             }
         }
 
-        for (start in startNodes.sortedWith(compareByDescending<CandidateNode> { it.directInSnrDb != null }.thenByDescending { it.directInSnrDb ?: Float.NEGATIVE_INFINITY })) {
-            if (steps >= maxSteps) break
+        var frontier = ArrayList<Partial>()
+        for (start in startSorted) {
             val legDist = legDistanceKm(companionCoords, start.coords)
-            visited.add(start.keyHex)
-            path.add(start)
-            dfs(start, start.directInSnrDb, legDist ?: 0.0, legDist != null)
-            path.removeAt(path.lastIndex)
-            visited.remove(start.keyHex)
+            frontier.add(Partial(listOf(start), start.directInSnrDb, legDist ?: 0.0, legDist != null))
+        }
+        search@ while (frontier.isNotEmpty() && clean.size < maxStoredRoutes) {
+            val next = ArrayList<Partial>()
+            for (p in frontier) {
+                if (steps >= maxSteps || clean.size >= maxStoredRoutes) break@search
+                steps++
+                val cur = p.path.last()
+                val neighbors = adj[cur.keyHex] ?: continue
+                for (edge in neighbors) {
+                    if (edge.peerKey == targetNorm) {
+                        emit(p, edge.snrDb)
+                        continue
+                    }
+                    if (p.path.size >= maxHops) continue
+                    if (p.path.any { it.keyHex == edge.peerKey }) continue
+                    val nextNode = candByKey[edge.peerKey] ?: continue
+                    val nextWorst = if (p.worst != null) minOf(p.worst, edge.snrDb) else edge.snrDb
+                    val legDist = legDistanceKm(cur.coords, nextNode.coords)
+                    next.add(
+                        Partial(p.path + nextNode, nextWorst, p.dist + (legDist ?: 0.0), p.hasDist || legDist != null),
+                    )
+                    if (next.size > 20_000) break
+                }
+            }
+            frontier = next
         }
 
+        val allRoutes = if (clean.isNotEmpty()) clean else colliding
         if (allRoutes.isEmpty()) return emptyList()
 
         val minHops = allRoutes.minOf { it.hopKeys.size }

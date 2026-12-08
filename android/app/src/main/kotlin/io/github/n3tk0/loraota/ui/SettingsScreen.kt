@@ -433,6 +433,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
+                TextButton(onClick = { vm.cancelMapDirectorySync() }) { Text(stringResource(R.string.stop)) }
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -440,13 +441,13 @@ fun SettingsScreen(
             ) {
                 OutlinedButton(
                     onClick = { vm.syncMapDirectory() },
-                    enabled = !vm.busy && !vm.mapDirectorySyncing,
+                    enabled = !vm.mapDirectorySyncing,
                 ) {
                     Text(stringResource(R.string.map_dir_sync_btn))
                 }
                 OutlinedButton(
                     onClick = { openMapJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                    enabled = !vm.busy && !vm.mapDirectorySyncing,
+                    enabled = !vm.mapDirectorySyncing,
                 ) {
                     Text(stringResource(R.string.map_dir_import_btn))
                 }

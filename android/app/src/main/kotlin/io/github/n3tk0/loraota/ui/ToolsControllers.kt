@@ -358,10 +358,27 @@ class FleetToolsState(ctx: Context) {
 
     val pinnedKeys = mutableStateListOf<String>().apply { addAll(pinPrefs.all.keys) }
     val fleetHealth = mutableStateMapOf<String, HealthStore.Record>()
+    private val ioExec = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "fleet-state-io").apply { isDaemon = true }
+    }
+
+    /** Last time each known repeater key was seen (ms); only the newest [MAX_REPEATER_KEYS] within [REPEATER_KEY_TTL_MS] are kept. */
+    private val repeaterSeen = HashMap<String, Long>()
+
+    init {
+        migrateDeviceNameKeys()
+        migrateAndPruneRepeaterKeys()
+    }
+
     val knownDeviceNames = mutableStateMapOf<String, String>().apply {
         for ((k, v) in deviceNamePrefs.all) if (v is String) put(k, v)
     }
-    val knownRepeaterKeys = mutableStateListOf<String>().apply { addAll(repeaterKeyPrefs.all.keys) }
+    val knownRepeaterKeys = mutableStateListOf<String>().apply {
+        addAll(repeaterSeen.entries.sortedBy { it.value }.map { it.key })
+    }
+    /** Bumped on every change of [observedNeighbors] (the map is replaced per key, so its size alone says little). */
+    var observedVersion by mutableIntStateOf(0)
+        private set
     val observedNeighbors = mutableStateMapOf<String, List<NeighborEntry>>().apply {
         putAll(neighborsStore.load())
     }
@@ -397,6 +414,70 @@ class FleetToolsState(ctx: Context) {
     var mapDirectory by mutableStateOf(io.github.n3tk0.loraota.tools.MapDirectory.DirectoryIndex(emptyList(), 0L))
     var mapDirectorySyncing by mutableStateOf(false)
 
+    /** Mixed-case keys from older versions become lower-case (an existing lower-case entry wins). */
+    private fun migrateDeviceNameKeys() {
+        val all = deviceNamePrefs.all
+        val ed = deviceNamePrefs.edit()
+        var changed = false
+        for ((k, v) in all) {
+            val low = k.lowercase(java.util.Locale.ROOT)
+            if (low == k) continue
+            if (v is String && all[low] !is String) ed.putString(low, v)
+            ed.remove(k)
+            changed = true
+        }
+        if (changed) ed.apply()
+    }
+
+    /** Old entries (a plain `true`) get "now"; then only the newest 200 seen within 90 days stay. */
+    private fun migrateAndPruneRepeaterKeys() {
+        val now = System.currentTimeMillis()
+        val ed = repeaterKeyPrefs.edit()
+        var changed = false
+        val seen = LinkedHashMap<String, Long>()
+        for ((k, v) in repeaterKeyPrefs.all) {
+            val low = k.lowercase(java.util.Locale.ROOT)
+            val t = (v as? Long) ?: now
+            if (v !is Long || low != k) {
+                if (low != k) ed.remove(k)
+                ed.putLong(low, t)
+                changed = true
+            }
+            seen[low] = maxOf(seen[low] ?: 0L, t)
+        }
+        val keep = seen.entries
+            .filter { now - it.value <= REPEATER_KEY_TTL_MS }
+            .sortedByDescending { it.value }
+            .take(MAX_REPEATER_KEYS)
+            .map { it.key }
+            .toHashSet()
+        for ((k, t) in seen) {
+            if (k in keep) repeaterSeen[k] = t else {
+                ed.remove(k)
+                changed = true
+            }
+        }
+        if (changed) ed.apply()
+    }
+
+    /** Notes [norm] as a repeater seen now; keeps the list within its limits. */
+    private fun touchRepeaterKey(norm: String, editor: android.content.SharedPreferences.Editor) {
+        val now = System.currentTimeMillis()
+        val prev = repeaterSeen[norm]
+        if (prev != null && now - prev < 3_600_000L) return   // no write per sighting
+        repeaterSeen[norm] = now
+        editor.putLong(norm, now)
+        if (norm !in knownRepeaterKeys) knownRepeaterKeys.add(norm)
+        if (repeaterSeen.size > MAX_REPEATER_KEYS) {
+            val drop = repeaterSeen.entries.sortedBy { it.value }.take(repeaterSeen.size - MAX_REPEATER_KEYS).map { it.key }
+            for (k in drop) {
+                repeaterSeen.remove(k)
+                knownRepeaterKeys.remove(k)
+                editor.remove(k)
+            }
+        }
+    }
+
     fun togglePin(keyHex: String) {
         if (keyHex in pinnedKeys) {
             pinnedKeys.remove(keyHex)
@@ -418,10 +499,17 @@ class FleetToolsState(ctx: Context) {
         editor.apply()
     }
 
+    /** Writes the neighbor store off the main thread, from a copy taken now. */
+    private fun saveNeighborsAsync() {
+        val snapshot = LinkedHashMap(observedNeighbors.toMap())
+        ioExec.execute { runCatching { neighborsStore.save(snapshot) } }
+    }
+
     fun recordObservedNeighbors(observerKeyHex: String, list: List<NeighborEntry>) {
         if (observerKeyHex.isEmpty()) return
         observedNeighbors[observerKeyHex] = list.toList()
-        neighborsStore.save(observedNeighbors)
+        observedVersion++
+        saveNeighborsAsync()
     }
 
     fun mergeObservedNeighbors(imported: Map<String, List<NeighborEntry>>) {
@@ -429,7 +517,8 @@ class FleetToolsState(ctx: Context) {
         for ((k, v) in imported) {
             if (k.isNotEmpty() && v.isNotEmpty()) observedNeighbors[k] = v
         }
-        neighborsStore.save(observedNeighbors)
+        observedVersion++
+        saveNeighborsAsync()
     }
 
     fun rememberDeviceName(keyHex: String, name: String) {
@@ -460,25 +549,26 @@ class FleetToolsState(ctx: Context) {
         val norm = keyHex.trim().lowercase(java.util.Locale.ROOT)
         if (norm.isEmpty()) return
         rememberDeviceName(norm, name)
-        if (norm.length >= 16 && norm !in knownRepeaterKeys) {
-            knownRepeaterKeys.add(norm)
-            repeaterKeyPrefs.edit().putBoolean(norm, true).apply()
+        if (norm.length >= 16) {
+            val ed = repeaterKeyPrefs.edit()
+            touchRepeaterKey(norm, ed)
+            ed.apply()
         }
     }
 
     fun rememberRepeaterNames(pairs: Map<String, String>) {
         rememberDeviceNames(pairs)
         val editor = repeaterKeyPrefs.edit()
-        var changed = false
         for ((k, _) in pairs) {
             val norm = k.trim().lowercase(java.util.Locale.ROOT)
-            if (norm.length >= 16 && norm !in knownRepeaterKeys) {
-                knownRepeaterKeys.add(norm)
-                editor.putBoolean(norm, true)
-                changed = true
-            }
+            if (norm.length >= 16) touchRepeaterKey(norm, editor)
         }
-        if (changed) editor.apply()
+        editor.apply()
+    }
+
+    private companion object {
+        const val MAX_REPEATER_KEYS = 200
+        const val REPEATER_KEY_TTL_MS = 90L * 24 * 3_600_000
     }
 }
 

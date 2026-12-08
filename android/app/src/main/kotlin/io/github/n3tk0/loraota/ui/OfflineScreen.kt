@@ -48,6 +48,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -764,6 +765,7 @@ private fun OfflineFirmwareTab(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
+                TextButton(onClick = { vm.cancelMapDirectorySync() }) { Text(stringResource(R.string.stop)) }
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -771,13 +773,13 @@ private fun OfflineFirmwareTab(
             ) {
                 OutlinedButton(
                     onClick = { vm.syncMapDirectory() },
-                    enabled = !vm.busy && !vm.mapDirectorySyncing,
+                    enabled = !vm.mapDirectorySyncing,
                 ) {
                     Text(stringResource(R.string.map_dir_sync_btn))
                 }
                 OutlinedButton(
                     onClick = { openMapJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                    enabled = !vm.busy && !vm.mapDirectorySyncing,
+                    enabled = !vm.mapDirectorySyncing,
                 ) {
                     Text(stringResource(R.string.map_dir_import_btn))
                 }
@@ -1139,8 +1141,13 @@ private fun OfflineAuditAndMeshTab(
         }
     }
     if (showMap) {
-        // derivedStateOf: rebuilt when the (snapshot) collections change while the map is open
-        val mapData by remember { derivedStateOf {
+        // built off the main thread; rebuilt only when the inputs really changed
+        val mapStamp = vm.routeInputsStamp
+        val healthCount = vm.offlineHealth.size
+        val mapData by produceState(
+            initialValue = io.github.n3tk0.loraota.tools.NetworkMapData(emptyList(), emptyList()),
+            vm, mapStamp, healthCount,
+        ) {
             val snippets = HashMap<String, String>()
             for ((k, list) in vm.offlineHealth) {
                 val st = list.lastOrNull()?.let { io.github.n3tk0.loraota.ota.SelfTest.parse(it.line) } ?: continue
@@ -1150,8 +1157,8 @@ private fun OfflineAuditAndMeshTab(
                 ).joinToString(" · ")
                 if (txt.isNotEmpty()) snippets[k.lowercase(Locale.ROOT)] = txt
             }
-            vm.buildNetworkMapData(null, snippets)
-        } }
+            value = vm.buildNetworkMapDataAsync(null, snippets)
+        }
         NetworkMapDialog(mapData) { showMap = false }
     }
 

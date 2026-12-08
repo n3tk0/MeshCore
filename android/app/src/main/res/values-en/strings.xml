@@ -1362,4 +1362,17 @@
     <string name="route_map_save_btn">Save</string>
     <string name="route_map_discard_btn">Discard</string>
     <string name="route_map_hop_ambiguous">⚠ %1$s matches %2$d nodes — route is ambiguous; use a longer hash</string>
+    <string name="map_dir_stopped">Directory download stopped.</string>
+    <string name="map_dir_err_https">The directory can only be downloaded over HTTPS.</string>
+    <string name="map_dir_err_redirects">Too many redirects while downloading the directory.</string>
+    <string name="map_dir_err_http">The directory server answered HTTP %1$d.</string>
+    <string name="map_dir_err_network">Directory download failed: %1$s</string>
+    <string name="map_legend_good">≥5 dB</string>
+    <string name="map_legend_fair">0–5 dB</string>
+    <string name="map_legend_bad">&lt;0 dB</string>
+    <string name="map_need_position">No own position: only repeaters from your contacts and neighbors are shown from the directory. Set your device position to see the ones around you.</string>
+    <string name="route_hop_earlier">Move %1$s earlier in the path</string>
+    <string name="route_hop_later">Move %1$s later in the path</string>
+    <string name="route_hop_remove">Remove %1$s from the path</string>
+    <string name="route_suggested_collision">⚠ Two repeaters in this path share the same hash — the path may be inexact</string>
 </resources>

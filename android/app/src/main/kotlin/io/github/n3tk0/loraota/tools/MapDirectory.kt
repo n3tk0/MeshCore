@@ -7,6 +7,8 @@ import java.io.InputStreamReader
 import java.io.Reader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.zip.GZIPInputStream
 
@@ -85,24 +87,61 @@ object MapDirectory {
             refLat: Double? = null,
             refLon: Double? = null,
             maxRegionalKm: Double = MAX_REGIONAL_KM,
-        ): Entry? {
+        ): Entry? = findEntryDetailed(prefixHex, refLat, refLon, maxRegionalKm)?.entry
+
+        /** A directory hit plus whether the hop hash is ambiguous (see [findEntryDetailed]). */
+        data class HopMatch(val entry: Entry, val ambiguous: Boolean)
+
+        private fun distKm(refLat: Double, refLon: Double, e: Entry): Double? {
+            val c = validCoords(e.lat, e.lon) ?: return null
+            return MeshGeoTopology.distanceAndBearing(refLat, refLon, c.first, c.second)?.distanceKm
+        }
+
+        /**
+         * Like [findEntry], but also flags the result as ambiguous when another directory entry shares
+         * the same hash prefix, or when the single match lies farther than [maxRegionalKm] from the reference.
+         */
+        fun findEntryDetailed(
+            prefixHex: String,
+            refLat: Double? = null,
+            refLon: Double? = null,
+            maxRegionalKm: Double = MAX_REGIONAL_KM,
+        ): HopMatch? {
             val matches = findMatches(prefixHex)
             if (matches.isEmpty()) return null
-            if (matches.size == 1) return matches[0]
+            if (matches.size == 1) {
+                val e = matches[0]
+                val far = refLat != null && refLon != null &&
+                    (distKm(refLat, refLon, e)?.let { it > maxRegionalKm } ?: false)
+                return HopMatch(e, far)
+            }
+            val picked = findEntryUnique(matches, refLat, refLon, maxRegionalKm) ?: return null
+            return HopMatch(picked, true)
+        }
 
+        /** True when the directory has a repeater with this prefix other than [excludeKeyHex]. */
+        fun hasOtherMatch(prefixHex: String, excludeKeyHex: String?): Boolean {
+            val ex = excludeKeyHex?.trim()?.lowercase(Locale.ROOT)
+            return findMatches(prefixHex).any { e ->
+                ex == null || !(e.pubKeyHex.startsWith(ex) || ex.startsWith(e.pubKeyHex))
+            }
+        }
+
+        private fun findEntryUnique(
+            matches: List<Entry>,
+            refLat: Double?,
+            refLon: Double?,
+            maxRegionalKm: Double,
+        ): Entry? {
             if (refLat != null && refLon != null) {
                 val regional = matches.filter { e ->
-                    val lat = e.lat
-                    val lon = e.lon
-                    if (lat == null || lon == null) false
-                    else (MeshGeoTopology.distanceAndBearing(refLat, refLon, lat, lon)?.distanceKm ?: Double.MAX_VALUE) <= maxRegionalKm
+                    (distKm(refLat, refLon, e) ?: Double.MAX_VALUE) <= maxRegionalKm
                 }
                 if (regional.map { it.name }.distinct().size == 1) {
                     return regional.firstOrNull { it.lat != null && it.lon != null } ?: regional[0]
                 }
                 return null
             }
-
             if (matches.map { it.name }.distinct().size == 1) {
                 return matches.firstOrNull { it.lat != null && it.lon != null } ?: matches[0]
             }
@@ -125,7 +164,13 @@ object MapDirectory {
             val matches = findMatches(keyOrPrefixHex)
             if (matches.isEmpty()) return null
             if (matches.size == 1) {
-                return validCoords(matches[0].lat, matches[0].lon)
+                val only = matches[0]
+                // A lone short-prefix hit far from our position is likely a wrong repeater: no pin.
+                if (refLat != null && refLon != null && keyOrPrefixHex.trim().length < 16) {
+                    val d = distKm(refLat, refLon, only)
+                    if (d != null && d > maxRegionalKm) return null
+                }
+                return validCoords(only.lat, only.lon)
             }
 
             val candidates = if (refLat != null && refLon != null) {
@@ -172,14 +217,22 @@ object MapDirectory {
         return lat to lon
     }
 
+    /** Typed download failure so the UI can localize the message. */
+    class DownloadException(val kind: Kind, val httpCode: Int = 0) : Exception("${kind.name} $httpCode") {
+        enum class Kind { HTTPS_REQUIRED, TOO_MANY_REDIRECTS, HTTP_ERROR }
+    }
+
     /** Downloads and streams the MeshCore public map node JSON into a [DirectoryIndex]. */
-    fun download(apiUrl: String = DEFAULT_API_URL): DirectoryIndex {
+    fun download(
+        apiUrl: String = DEFAULT_API_URL,
+        onConnection: (HttpURLConnection) -> Unit = {},
+    ): DirectoryIndex {
         var cur = URL(apiUrl)
         var redirects = 0
         var conn: HttpURLConnection
         while (true) {
             if (!cur.protocol.equals("https", ignoreCase = true)) {
-                throw IllegalArgumentException("HTTPS required for map directory")
+                throw DownloadException(DownloadException.Kind.HTTPS_REQUIRED)
             }
             conn = (cur.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
@@ -189,19 +242,20 @@ object MapDirectory {
                 setRequestProperty("Accept-Encoding", "gzip")
                 setRequestProperty("User-Agent", "MeshCore-Android-Updater")
             }
+            onConnection(conn)
             val code = conn.responseCode
             if (code in 300..399) {
                 val loc = conn.getHeaderField("Location")
                 conn.disconnect()
                 if (loc.isNullOrBlank() || ++redirects > MAX_REDIRECTS) {
-                    throw IllegalStateException("Too many redirects fetching map directory")
+                    throw DownloadException(DownloadException.Kind.TOO_MANY_REDIRECTS)
                 }
                 cur = URL(cur, loc)
                 continue
             }
             if (code !in 200..299) {
                 conn.disconnect()
-                throw IllegalStateException("HTTP $code fetching map directory")
+                throw DownloadException(DownloadException.Kind.HTTP_ERROR, code)
             }
             break
         }
@@ -235,15 +289,18 @@ object MapDirectory {
                 w.write("${e.pubKeyHex}\t$cleanName\t$latStr\t$lonStr\n")
             }
         }
-        if (target.exists() && !target.delete()) {
-            // Best-effort overwrite fallback if delete was blocked
-            tmp.copyTo(target, overwrite = true)
-            tmp.delete()
-            return
-        }
-        if (!tmp.renameTo(target)) {
-            tmp.copyTo(target, overwrite = true)
-            tmp.delete()
+        try {
+            Files.move(
+                tmp.toPath(),
+                target.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (_: Exception) {
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
         }
     }
 
@@ -457,6 +514,7 @@ object MapDirectory {
                     s.next()
                     continue
                 }
+                '}'.code, ':'.code -> break // malformed: cannot make progress here
                 else -> {
                     val v = s.readDoubleOrNull()
                     if (idx == 0) lat = v else if (idx == 1) lon = v
@@ -625,7 +683,10 @@ object MapDirectory {
                         }
                     }
                 }
-                else -> readLiteral()
+                else -> {
+                    // Always make progress: a stray '}' / ':' would otherwise yield an empty literal.
+                    if (readLiteral().isEmpty()) next()
+                }
             }
         }
 

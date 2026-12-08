@@ -94,7 +94,18 @@ object NeighborsParser {
  * `-none-`, or newline-separated `<8-hex>:<secs_ago>:<snr_x4>:<name>` with optional trailing `+`.
  */
 object NeighborsNamesParser {
-    data class Page(val entries: List<NeighborEntry>, val hasMore: Boolean)
+    /**
+     * [returnedLines] counts the `<hex8>:` rows the firmware returned (the next offset advances by it, whether or
+     * not a row could be parsed). [unsupported]: an answer with no rows and no `-none-` marker (other firmware).
+     */
+    data class Page(
+        val entries: List<NeighborEntry>,
+        val hasMore: Boolean,
+        val returnedLines: Int = entries.size,
+        val unsupported: Boolean = false,
+    )
+
+    private val ROW_START = Regex("^[0-9a-fA-F]{8}:")
 
     fun parsePage(
         raw: String,
@@ -102,11 +113,15 @@ object NeighborsNamesParser {
         fallbackLookup: ((String) -> String?)? = null,
     ): Page {
         val cleaned = raw.trim().removePrefix("> ").trim()
-        if (cleaned.isEmpty() || cleaned.equals("-none-", ignoreCase = true)) {
-            return Page(emptyList(), hasMore = false)
+        if (cleaned.isEmpty()) {
+            return Page(emptyList(), hasMore = false, returnedLines = 0, unsupported = true)
+        }
+        if (cleaned.equals("-none-", ignoreCase = true)) {
+            return Page(emptyList(), hasMore = false, returnedLines = 0)
         }
         val out = ArrayList<NeighborEntry>()
         var hasMore = false
+        var rows = 0
         for (line in cleaned.lines()) {
             val trimmed = line.trim()
             if (trimmed.isEmpty() || trimmed.equals("-none-", ignoreCase = true)) continue
@@ -114,6 +129,7 @@ object NeighborsNamesParser {
                 hasMore = true
                 continue
             }
+            if (ROW_START.containsMatchIn(trimmed)) rows++
             val parts = trimmed.split(':', limit = 4)
             if (parts.size < 3) continue
             val hexId = parts[0].trim().lowercase(Locale.ROOT)
@@ -125,7 +141,8 @@ object NeighborsNamesParser {
             val resolvedFull = fullKey ?: hexId.takeIf { it.length == 64 }
             out.add(NeighborEntry(hexId, secs.coerceAtLeast(0L), snrRaw / 4f, fwName ?: contactName, resolvedFull))
         }
-        return Page(out, hasMore)
+        val unsupported = rows == 0 && out.isEmpty() && !hasMore
+        return Page(out, hasMore, returnedLines = rows, unsupported = unsupported)
     }
 }
 
