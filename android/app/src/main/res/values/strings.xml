@@ -1342,4 +1342,15 @@
     <string name="working_resolve_hops">Питам скок %1$s…</string>
     <string name="route_resolved_count">Разкрити %1$d имена по пътя.</string>
     <string name="route_resolve_none">Не успях да открия нови имена по пътя.</string>
+    <string name="route_suggested_title">Предложени пътища</string>
+    <string name="route_suggested_snr">мин %1$s dB</string>
+    <string name="route_reverse">⇅ Обърни</string>
+    <string name="route_pick_map">Карта</string>
+    <string name="route_next_from_me">Първи скок (директни най-отгоре)</string>
+    <string name="route_next_after">Следващ скок след %1$s</string>
+    <string name="route_badge_direct">директен</string>
+    <string name="route_badge_neighbor">съсед</string>
+    <string name="route_check_draft">Провери черновата</string>
+    <string name="route_map_apply">Използвай пътя (%1$d)</string>
+    <string name="route_map_hint">Докосни рипитър на картата, за да добавиш или махнеш скок.</string>
 </resources>

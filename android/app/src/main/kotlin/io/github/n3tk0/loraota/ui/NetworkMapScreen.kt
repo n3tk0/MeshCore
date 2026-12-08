@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -41,8 +43,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.n3tk0.loraota.BuildConfig
 import io.github.n3tk0.loraota.R
+import io.github.n3tk0.loraota.tools.ManualRoutes
 import io.github.n3tk0.loraota.tools.MapBounds
 import io.github.n3tk0.loraota.tools.MapLink
+import io.github.n3tk0.loraota.tools.MapNode
 import io.github.n3tk0.loraota.tools.NetworkMapData
 import io.github.n3tk0.loraota.tools.SnrClass
 import io.github.n3tk0.loraota.tools.TileMath
@@ -83,25 +87,51 @@ private sealed interface DlState {
     data class Done(val ok: Boolean) : DlState
 }
 
+class RouteMapPickerConfig(
+    val targetKeyHex: String,
+    val targetName: String,
+    val companionCoords: Pair<Double, Double>?,
+    val companionLabel: String,
+    val hashSize: Int,
+    val initialHopsText: String,
+    val directKeys: Set<String>,
+    val onApplyHopsText: (String) -> Unit,
+)
+
 @Composable
-fun NetworkMapDialog(data: NetworkMapData, onDismiss: () -> Unit) {
+fun NetworkMapDialog(data: NetworkMapData, routePicker: RouteMapPickerConfig? = null, onDismiss: () -> Unit) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(Modifier.fillMaxSize()) {
-            NetworkMapContent(data, onDismiss)
+            NetworkMapContent(data, onDismiss, routePicker)
         }
     }
 }
 
 @Composable
-private fun NetworkMapContent(data: NetworkMapData, onBack: () -> Unit) {
+private fun NetworkMapContent(
+    data: NetworkMapData,
+    onBack: () -> Unit,
+    routePicker: RouteMapPickerConfig? = null,
+) {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var selected by remember { mutableStateOf<MapLink?>(null) }
     var dl by remember { mutableStateOf<DlState>(DlState.Idle) }
     var task by remember { mutableStateOf<CacheManager.CacheManagerTask?>(null) }
+    var draftText by remember(routePicker?.initialHopsText) { mutableStateOf(routePicker?.initialHopsText ?: "") }
+    val pickedTokens = remember(draftText) {
+        draftText.split(',').map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }
+    }
+    val targetKeyNorm = routePicker?.targetKeyHex?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    fun isTargetNode(n: MapNode): Boolean {
+        if (targetKeyNorm.isEmpty()) return false
+        return n.key == targetKeyNorm ||
+            (minOf(n.key.length, targetKeyNorm.length) >= 8 &&
+                (n.key.startsWith(targetKeyNorm) || targetKeyNorm.startsWith(n.key)))
+    }
 
     val mapView = remember {
         initOsmdroid(ctx)
@@ -116,7 +146,7 @@ private fun NetworkMapContent(data: NetworkMapData, onBack: () -> Unit) {
 
     // markers and links follow the data: the Offline hub may still be loading when the map opens
     var fitted by remember { mutableStateOf(false) }
-    LaunchedEffect(data) {
+    LaunchedEffect(data, draftText) {
         mapView.overlays.clear()
         selected = null
         for (l in data.links) {
@@ -129,11 +159,63 @@ private fun NetworkMapContent(data: NetworkMapData, onBack: () -> Unit) {
             }
             mapView.overlays.add(line)
         }
+        if (routePicker != null) {
+            val plannedPoints = ArrayList<GeoPoint>()
+            routePicker.companionCoords?.let { plannedPoints.add(GeoPoint(it.first, it.second)) }
+            for (tok in pickedTokens) {
+                val matches = data.nodes.filter { !isTargetNode(it) && (it.key == tok || it.key.startsWith(tok)) }
+                val hopNode = matches.firstOrNull { it.key == tok } ?: matches.singleOrNull()
+                hopNode?.let { plannedPoints.add(GeoPoint(it.lat, it.lon)) }
+            }
+            data.nodes.firstOrNull { isTargetNode(it) }?.let { plannedPoints.add(GeoPoint(it.lat, it.lon)) }
+            if (plannedPoints.size >= 2) {
+                mapView.overlays.add(
+                    Polyline(mapView).apply {
+                        setPoints(plannedPoints)
+                        outlinePaint.color = AColor.rgb(0x00, 0x91, 0xEA)
+                        outlinePaint.strokeWidth = 14f
+                    },
+                )
+            }
+            routePicker.companionCoords?.let { cc ->
+                mapView.overlays.add(
+                    Marker(mapView).apply {
+                        position = GeoPoint(cc.first, cc.second)
+                        title = "📍 ${routePicker.companionLabel}"
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                    },
+                )
+            }
+        }
         for (n in data.nodes) {
             mapView.overlays.add(
                 Marker(mapView).apply {
                     position = GeoPoint(n.lat, n.lon)
-                    title = n.name
+                    if (routePicker == null) {
+                        title = n.name
+                    } else if (isTargetNode(n)) {
+                        title = "🎯 ${n.name}"
+                        setOnMarkerClickListener { marker, _ -> marker.showInfoWindow(); true }
+                    } else if (n.key.length >= routePicker.hashSize * 2) {
+                        val hopHex = n.key.take(routePicker.hashSize * 2).lowercase(Locale.ROOT)
+                        val idx = pickedTokens.indexOf(hopHex)
+                        val isDirect = routePicker.directKeys.any {
+                            it.startsWith(n.key) || n.key.startsWith(it) ||
+                                (minOf(it.length, n.key.length) >= 8 && (it.startsWith(n.key) || n.key.startsWith(it)))
+                        }
+                        title = when {
+                            idx >= 0 -> "[${idx + 1}] ${n.name}"
+                            isDirect -> "★ ${n.name}"
+                            else -> n.name
+                        }
+                        setOnMarkerClickListener { marker, _ ->
+                            draftText = ManualRoutes.toggleHop(draftText, hopHex, ManualRoutes.maxHops(routePicker.hashSize))
+                            marker.showInfoWindow()
+                            true
+                        }
+                    } else {
+                        title = n.name
+                    }
                     if (n.snippet.isNotEmpty()) snippet = n.snippet
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                 },
@@ -233,6 +315,51 @@ private fun NetworkMapContent(data: NetworkMapData, onBack: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                             )
+                        }
+                    }
+                }
+            }
+            if (routePicker != null && selected == null) {
+                val chainText = (
+                    listOf(routePicker.companionLabel) +
+                        pickedTokens.mapIndexed { i, tok ->
+                            val resolved = data.nodes
+                                .filter { !isTargetNode(it) && it.key.startsWith(tok) }
+                                .map { it.name }
+                                .distinct()
+                                .singleOrNull()
+                            "${i + 1}." + (resolved ?: tok.uppercase(Locale.ROOT))
+                        } +
+                        routePicker.targetName
+                    ).joinToString(" ↑ ")
+                Card(Modifier.align(Alignment.BottomCenter).padding(8.dp).padding(bottom = 18.dp).fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            stringResource(R.string.route_map_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(chainText, style = MaterialTheme.typography.bodyMedium)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                onClick = { draftText = "" },
+                                enabled = pickedTokens.isNotEmpty(),
+                            ) { Text(stringResource(R.string.route_clear)) }
+                            TextButton(
+                                onClick = { draftText = ManualRoutes.reverse(draftText) },
+                                enabled = pickedTokens.size >= 2,
+                            ) { Text(stringResource(R.string.route_reverse)) }
+                            Spacer(Modifier.weight(1f))
+                            Button(
+                                onClick = {
+                                    routePicker.onApplyHopsText(draftText)
+                                    onBack()
+                                },
+                            ) { Text(stringResource(R.string.route_map_apply, pickedTokens.size)) }
                         }
                     }
                 }

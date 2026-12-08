@@ -135,7 +135,7 @@ class LinkRouteView(val names: List<String>, val route: LinkTrace.Route)
 class FloodAsk(val contact: Contact, val answer: CompletableDeferred<Boolean>)
 
 /** A trace along a route from the Route sheet: [names] are the nodes after us (the repeater last), [route] its links in the same order. */
-class RouteTraceView(val state: LinkState, val names: List<String>, val route: LinkTrace.Route?)
+class RouteTraceView(val state: LinkState, val names: List<String>, val route: LinkTrace.Route?, val tracedHopsHex: String? = null)
 
 /** A known repeater that can be a hop: its name and full public key (hex). */
 class HopChoice(val name: String, val keyHex: String)
@@ -1473,6 +1473,137 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return out.values.sortedBy { it.name.lowercase() }
     }
 
+    private fun routeCandidates(): List<io.github.n3tk0.loraota.tools.CandidateNode> {
+        val out = LinkedHashMap<String, io.github.n3tk0.loraota.tools.CandidateNode>()
+        for (c in repeaters) {
+            if (!c.isRepeater) continue
+            val k = hex(c.publicKey).lowercase(java.util.Locale.ROOT)
+            out[k] = io.github.n3tk0.loraota.tools.CandidateNode(
+                keyHex = k,
+                name = c.name.ifBlank { k.take(8) },
+                coords = c.coords,
+            )
+        }
+        for (k in knownRepeaters) {
+            val key = k.key.trim().lowercase(java.util.Locale.ROOT)
+            if (key.length == 64 && key !in out) {
+                out[key] = io.github.n3tk0.loraota.tools.CandidateNode(
+                    keyHex = key,
+                    name = k.name.ifBlank { key.take(8) },
+                )
+            }
+        }
+        for ((k, name) in repeaterNamePool()) {
+            val key = k.trim().lowercase(java.util.Locale.ROOT)
+            if (key.length == 64 && key !in out && name.isNotBlank()) {
+                out[key] = io.github.n3tk0.loraota.tools.CandidateNode(
+                    keyHex = key,
+                    name = name,
+                )
+            }
+        }
+        val backupCoords = if (offlineBackups.isEmpty()) {
+            emptyMap()
+        } else {
+            io.github.n3tk0.loraota.tools.MeshGeoTopology.extractCoordsFromBackups(offlineBackups)
+        }
+        val ref = referenceCoords()
+        return out.values.map { node ->
+            val resolvedCoords = node.coords
+                ?: backupCoords[node.keyHex]
+                ?: backupCoords[node.name.lowercase(java.util.Locale.ROOT)]
+                ?: lookupMapCoords(node.keyHex, ref)
+            val directSnr = node.directInSnrDb ?: nearbyRepeaters.firstOrNull {
+                NodeDiscover.sameNode(it.pubKeyHex, node.keyHex) ||
+                    (minOf(it.pubKeyHex.length, node.keyHex.length) >= 8 &&
+                        (it.pubKeyHex.startsWith(node.keyHex, ignoreCase = true) ||
+                            node.keyHex.startsWith(it.pubKeyHex, ignoreCase = true)))
+            }?.inSnr?.toFloat()
+            node.copy(coords = resolvedCoords, directInSnrDb = directSnr)
+        }
+    }
+
+    fun smartNextHops(target: Contact, currentHops: List<ByteArray>): List<io.github.n3tk0.loraota.tools.NextHopSuggestion> =
+        io.github.n3tk0.loraota.tools.RoutePlanner.rankNextHops(
+            currentHopHexes = currentHops.map { hex(it).lowercase(java.util.Locale.ROOT) },
+            targetKeyHex = hex(target.publicKey),
+            candidates = routeCandidates(),
+            companionDirectKeys = companionDirectRepeaterKeys(),
+            observedNeighbors = fleetState.observedNeighbors,
+            companionCoords = companion.selfCoords(),
+        )
+
+    fun suggestedRoutes(target: Contact): List<io.github.n3tk0.loraota.tools.SuggestedRoute> {
+        val targetHex = hex(target.publicKey)
+        return io.github.n3tk0.loraota.tools.RoutePlanner.suggestRoutes(
+            targetKeyHex = targetHex,
+            candidates = routeCandidates(),
+            companionDirectKeys = companionDirectRepeaterKeys(),
+            observedNeighbors = fleetState.observedNeighbors,
+            companionCoords = companion.selfCoords(),
+            targetCoords = target.coords ?: lookupMapCoords(targetHex),
+        )
+    }
+
+    fun directRepeaterKeys(): Set<String> = companionDirectRepeaterKeys()
+
+    fun companionCoords(): Pair<Double, Double>? = companion.selfCoords()
+
+    fun buildNetworkMapData(
+        focusTarget: Contact? = null,
+        snippets: Map<String, String> = emptyMap(),
+    ): io.github.n3tk0.loraota.tools.NetworkMapData {
+        val extraNodes = ArrayList<io.github.n3tk0.loraota.tools.MapNode>()
+        for (c in repeaters) {
+            if (!c.isRepeater) continue
+            val coords = c.coords ?: continue
+            val k = hex(c.publicKey).lowercase(java.util.Locale.ROOT)
+            val name = c.name.ifBlank { k.take(8).uppercase(java.util.Locale.ROOT) }
+            extraNodes.add(io.github.n3tk0.loraota.tools.MapNode(k, name, coords.first, coords.second, snippets[k] ?: ""))
+        }
+        if (focusTarget != null) {
+            val fk = hex(focusTarget.publicKey).lowercase(java.util.Locale.ROOT)
+            val fc = focusTarget.coords ?: lookupMapCoords(fk)
+            if (fc != null) {
+                val fn = focusTarget.name.ifBlank { fk.take(8).uppercase(java.util.Locale.ROOT) }
+                extraNodes.add(io.github.n3tk0.loraota.tools.MapNode(fk, fn, fc.first, fc.second, snippets[fk] ?: ""))
+            }
+        }
+        val ref = referenceCoords(focusTarget)
+        val validEntries = fleetState.mapDirectory.entriesList.mapNotNull { e ->
+            val lat = e.lat ?: return@mapNotNull null
+            val lon = e.lon ?: return@mapNotNull null
+            if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0 || (lat == 0.0 && lon == 0.0)) {
+                return@mapNotNull null
+            }
+            if (ref != null) {
+                val dist = io.github.n3tk0.loraota.tools.MeshGeoTopology.distanceAndBearing(ref.first, ref.second, lat, lon)?.distanceKm
+                    ?: return@mapNotNull null
+                if (dist > io.github.n3tk0.loraota.tools.MapDirectory.MAX_REGIONAL_KM) return@mapNotNull null
+                e to dist
+            } else {
+                e to 0.0
+            }
+        }
+        val pickedEntries = if (ref != null) {
+            validEntries.sortedBy { it.second }.take(120)
+        } else {
+            validEntries.take(120)
+        }
+        for ((e, _) in pickedEntries) {
+            val lat = e.lat ?: continue
+            val lon = e.lon ?: continue
+            extraNodes.add(io.github.n3tk0.loraota.tools.MapNode(e.pubKeyHex, e.name, lat, lon, ""))
+        }
+        return io.github.n3tk0.loraota.tools.NetworkMapLogic.build(
+            backups = offlineBackups.toList(),
+            observed = fleetState.observedNeighbors,
+            knownNames = fleetState.knownDeviceNames.toMap() + repeaterNamePool(),
+            snippetByKeyOrName = snippets,
+            extraNodes = extraNodes,
+        )
+    }
+
     fun openRoute(c: Contact) {
         if (busy || reconnecting) return
         message = ""
@@ -1590,14 +1721,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         patchContact(cur)
         val hops = cur.hops
         val plan = LinkTrace.plan(cur.publicKey, hops, cur.outPath.takeIf { cur.hops == hops }, cur.outHashSize, companion.traceHashSize())
+        val tracedHex = plan?.hopHashes()?.joinToString(",") { hex(it).lowercase(java.util.Locale.ROOT) }
         if (plan == null) {
-            routeTrace = RouteTraceView(LinkState.NOT_DIRECT, emptyList(), null)
+            routeTrace = RouteTraceView(LinkState.NOT_DIRECT, emptyList(), null, tracedHopsHex = tracedHex)
             return@work
         }
-        routeTrace = RouteTraceView(LinkState.MEASURING, emptyList(), null)
+        routeTrace = RouteTraceView(LinkState.MEASURING, emptyList(), null, tracedHopsHex = tracedHex)
         val res = traceOnce(plan)
         val names = routeHopNames(cur, plan.hopHashes()) + cur.name.ifEmpty { hex(plan.target()).uppercase() }
-        routeTrace = RouteTraceView(res.state, names, res.route)
+        routeTrace = RouteTraceView(res.state, names, res.route, tracedHopsHex = tracedHex)
+    }
+
+    fun traceDraftRoute(c: Contact, draftHops: List<ByteArray>) = work {
+        working = str(R.string.route_working_trace)
+        val cur = companion.contact(c.publicKey) ?: c
+        patchContact(cur)
+        val draftHex = draftHops.joinToString(",") { hex(it).lowercase(java.util.Locale.ROOT) }
+        val plan = if (draftHops.isEmpty()) {
+            LinkTrace.plan(cur.publicKey, 0, null, 1, companion.traceHashSize())
+        } else {
+            val hs = draftHops[0].size
+            if (!draftHops.all { it.size == hs }) {
+                null
+            } else {
+                val raw = ByteArray(draftHops.size * hs)
+                for (i in draftHops.indices) {
+                    draftHops[i].copyInto(raw, i * hs)
+                }
+                LinkTrace.plan(cur.publicKey, draftHops.size, raw, hs, companion.traceHashSize())
+            }
+        }
+        if (plan == null) {
+            routeTrace = RouteTraceView(LinkState.NOT_DIRECT, emptyList(), null, tracedHopsHex = draftHex)
+            return@work
+        }
+        routeTrace = RouteTraceView(LinkState.MEASURING, emptyList(), null, tracedHopsHex = draftHex)
+        val res = traceOnce(plan)
+        val names = routeHopNames(cur, plan.hopHashes()) + cur.name.ifEmpty { hex(plan.target()).uppercase() }
+        routeTrace = RouteTraceView(res.state, names, res.route, tracedHopsHex = draftHex)
     }
 
 

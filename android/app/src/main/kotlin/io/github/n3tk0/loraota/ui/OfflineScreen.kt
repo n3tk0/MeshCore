@@ -1143,9 +1143,7 @@ private fun OfflineAuditAndMeshTab(
                 ).joinToString(" · ")
                 if (txt.isNotEmpty()) snippets[k.lowercase(Locale.ROOT)] = txt
             }
-            io.github.n3tk0.loraota.tools.NetworkMapLogic.build(
-                vm.offlineBackups.toList(), vm.observedNeighbors.toMap(), vm.knownDeviceNames.toMap(), snippets,
-            )
+            vm.buildNetworkMapData(null, snippets)
         } }
         NetworkMapDialog(mapData) { showMap = false }
     }

@@ -1342,4 +1342,15 @@
     <string name="working_resolve_hops">Querying hop %1$s…</string>
     <string name="route_resolved_count">Resolved %1$d route hop names.</string>
     <string name="route_resolve_none">Could not resolve new hop names over LoRa.</string>
+    <string name="route_suggested_title">Suggested routes</string>
+    <string name="route_suggested_snr">min %1$s dB</string>
+    <string name="route_reverse">⇅ Reverse</string>
+    <string name="route_pick_map">Map</string>
+    <string name="route_next_from_me">First hop (direct repeaters first)</string>
+    <string name="route_next_after">Next hop after %1$s</string>
+    <string name="route_badge_direct">direct</string>
+    <string name="route_badge_neighbor">neighbor</string>
+    <string name="route_check_draft">Check draft</string>
+    <string name="route_map_apply">Use route (%1$d)</string>
+    <string name="route_map_hint">Tap a repeater marker to add or remove a hop.</string>
 </resources>

@@ -76,6 +76,38 @@ object ManualRoutes {
     /** The typed path without its last hop. */
     fun dropLast(text: String): String = tokens(text).dropLast(1).joinToString(",")
 
+    /** The typed path with the hop at [index] removed (no-op if out of bounds). */
+    fun removeAt(text: String, index: Int): String {
+        val list = tokens(text).toMutableList()
+        if (index in list.indices) list.removeAt(index)
+        return list.joinToString(",")
+    }
+
+    /** The typed path with the hop at [fromIndex] moved to [toIndex] (no-op if indices are invalid or equal). */
+    fun move(text: String, fromIndex: Int, toIndex: Int): String {
+        val list = tokens(text).toMutableList()
+        if (fromIndex in list.indices && toIndex in list.indices && fromIndex != toIndex) {
+            val item = list.removeAt(fromIndex)
+            list.add(toIndex, item)
+        }
+        return list.joinToString(",")
+    }
+
+    /** The typed path with its hops reversed. */
+    fun reverse(text: String): String = tokens(text).reversed().joinToString(",")
+
+    /** Toggles [hopHex] in the typed path (removes all case-insensitive matches if present, else appends if under [maxHops]). */
+    fun toggleHop(text: String, hopHex: String, maxHops: Int = 63): String {
+        val list = tokens(text).toMutableList()
+        val norm = hopHex.trim().lowercase(java.util.Locale.ROOT)
+        if (norm.isEmpty()) return list.joinToString(",")
+        val removed = list.removeAll { it.equals(norm, ignoreCase = true) }
+        if (!removed && list.size < maxHops) {
+            list.add(norm)
+        }
+        return list.joinToString(",")
+    }
+
     /** A copy of [frame] (a contact frame) as a 144-byte add / update command with [route] as its path. */
     fun applyTo(frame: ByteArray, route: ManualRoute): ByteArray {
         require(frame.size >= PATH_AT + MAX_PATH_BYTES) { "short contact frame" }
