@@ -71,7 +71,7 @@ import io.github.n3tk0.loraota.github.AppUpdater
 import java.io.File
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     vm: AppViewModel,
@@ -105,6 +105,12 @@ fun SettingsScreen(
     val openWorkspaceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { srcUri ->
         if (srcUri != null) {
             vm.importWorkspaceArchive(srcUri)
+        }
+    }
+
+    val openMapJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { srcUri ->
+        if (srcUri != null) {
+            vm.importMapDirectory(srcUri)
         }
     }
 
@@ -412,6 +418,47 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            HorizontalDivider()
+            Text(stringResource(R.string.map_dir_title), style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (vm.mapDirectoryCount > 0) stringResource(R.string.map_dir_summary, vm.mapDirectoryCount)
+                else stringResource(R.string.map_dir_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (vm.mapDirectoryCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (vm.mapDirectorySyncing) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(
+                    stringResource(R.string.map_dir_syncing),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { vm.syncMapDirectory() },
+                    enabled = !vm.busy && !vm.mapDirectorySyncing,
+                ) {
+                    Text(stringResource(R.string.map_dir_sync_btn))
+                }
+                OutlinedButton(
+                    onClick = { openMapJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                    enabled = !vm.busy && !vm.mapDirectorySyncing,
+                ) {
+                    Text(stringResource(R.string.map_dir_import_btn))
+                }
+                if (vm.mapDirectoryCount > 0) {
+                    TextButton(
+                        onClick = { vm.clearMapDirectory() },
+                        enabled = !vm.busy && !vm.mapDirectorySyncing,
+                    ) {
+                        Text(stringResource(R.string.map_dir_clear_btn))
+                    }
+                }
+            }
         }
     }
 

@@ -856,6 +856,16 @@
     <string name="rset_radio_confirm_title">Change radio parameters?</string>
     <string name="rset_radio_confirm_body">Changes to “radio” take effect after a reboot. Mismatched radio parameters can disconnect a remote repeater from the mesh. Are you sure?</string>
     <string name="field_prep_done_partial">Ready for field: cached %1$d files for %2$d boards (%3$d skipped due to download errors).</string>
+    <string name="map_dir_title">Repeater map directory (offline)</string>
+    <string name="map_dir_empty">No directory cached. Sync or import JSON before going offline.</string>
+    <string name="map_dir_summary">%1$d repeaters cached from map directory</string>
+    <string name="map_dir_sync_btn">Sync map</string>
+    <string name="map_dir_import_btn">Import JSON</string>
+    <string name="map_dir_clear_btn">Clear</string>
+    <string name="map_dir_syncing">Downloading map directory…</string>
+    <string name="map_dir_synced">Cached %1$d repeaters from map directory.</string>
+    <string name="map_dir_empty_file">No valid repeaters found in the JSON.</string>
+    <string name="map_dir_cleared">Repeater directory cache cleared.</string>
     <!-- CLI RTT, snippets & tap-to-copy -->
     <string name="cli_add_snippet">Add</string>
     <string name="cli_remove_snippet">Remove</string>

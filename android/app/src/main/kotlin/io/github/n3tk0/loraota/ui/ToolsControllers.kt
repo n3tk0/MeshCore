@@ -393,6 +393,10 @@ class FleetToolsState(ctx: Context) {
     val fieldPrepAlreadyCached = mutableStateMapOf<String, Boolean>()
     var showFieldPrepDialog by mutableStateOf(false)
 
+    // Offline public map repeater directory cache
+    var mapDirectory by mutableStateOf(io.github.n3tk0.loraota.tools.MapDirectory.DirectoryIndex(emptyList(), 0L))
+    var mapDirectorySyncing by mutableStateOf(false)
+
     fun togglePin(keyHex: String) {
         if (keyHex in pinnedKeys) {
             pinnedKeys.remove(keyHex)

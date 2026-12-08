@@ -856,6 +856,16 @@
     <string name="rset_radio_confirm_title">Промяна на радио параметри?</string>
     <string name="rset_radio_confirm_body">Промяната на „radio“ влиза в сила след рестарт. Невалидни или несъвпадащи параметри могат да прекъснат отдалечения достъп до рипитъра. Сигурен ли си?</string>
     <string name="field_prep_done_partial">Готово за терен: кеширани %1$d файла за %2$d платки (%3$d пропуснати при сваляне).</string>
+    <string name="map_dir_title">Карта с рипитъри (офлайн указател)</string>
+    <string name="map_dir_empty">Няма кеширан указател. Синхронизирай или импортирай JSON преди терен.</string>
+    <string name="map_dir_summary">Кеширани %1$d рипитъра от картата</string>
+    <string name="map_dir_sync_btn">Синхр. карта</string>
+    <string name="map_dir_import_btn">Импорт JSON</string>
+    <string name="map_dir_clear_btn">Изчисти</string>
+    <string name="map_dir_syncing">Свалям указателя от картата…</string>
+    <string name="map_dir_synced">Кеширани %1$d рипитъра от картата.</string>
+    <string name="map_dir_empty_file">Файлът не съдържа валидни рипитъри.</string>
+    <string name="map_dir_cleared">Указателят с рипитъри е изчистен.</string>
     <!-- CLI RTT, snippets & tap-to-copy -->
     <string name="cli_add_snippet">Добави</string>
     <string name="cli_remove_snippet">Премахни</string>

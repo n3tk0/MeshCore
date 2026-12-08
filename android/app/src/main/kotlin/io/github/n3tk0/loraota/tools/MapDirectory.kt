@@ -1,0 +1,588 @@
+package io.github.n3tk0.loraota.tools
+
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.Reader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+import java.util.zip.GZIPInputStream
+
+/**
+ * Offline cache and streaming JSON importer for the public MeshCore repeater directory
+ * (`https://map.meshcore.io/api/v1/nodes?short=1`), CoreScope exports (`{"nodes":[...]}`),
+ * and simple `{ "<pubkey_hex>": "<name>" }` regional JSON files.
+ *
+ * Uses a 256-bucket prefix index and regional geographic disambiguation (`<= 150 km`)
+ * so even 1-byte (`2-hex`) path hop hashes can resolve cleanly without guessing globally.
+ */
+object MapDirectory {
+    const val DEFAULT_API_URL = "https://map.meshcore.io/api/v1/nodes?short=1"
+    const val CACHE_FILE_NAME = "map_repeaters.tsv"
+    const val MAX_REGIONAL_KM = 150.0
+    private const val CONNECT_TIMEOUT_MS = 15_000
+    private const val READ_TIMEOUT_MS = 30_000
+    private const val MAX_REDIRECTS = 5
+
+    data class Entry(
+        val pubKeyHex: String,
+        val name: String,
+        val lat: Double? = null,
+        val lon: Double? = null,
+    )
+
+    class DirectoryIndex(
+        entries: List<Entry>,
+        val updatedAtMs: Long = 0L,
+    ) {
+        private val buckets: Array<MutableList<Entry>> = Array(256) { ArrayList(4) }
+        val size: Int
+        val entriesList: List<Entry>
+
+        init {
+            val dedup = LinkedHashMap<String, Entry>(entries.size)
+            for (raw in entries) {
+                val k = normalizeHexKey(raw.pubKeyHex) ?: continue
+                val n = raw.name.trim()
+                if (n.isEmpty()) continue
+                val c = validCoords(raw.lat, raw.lon)
+                val clean = Entry(k, n, c?.first, c?.second)
+                val prev = dedup[k]
+                if (prev == null || (prev.lat == null && clean.lat != null)) {
+                    dedup[k] = clean
+                }
+            }
+            for (e in dedup.values) {
+                val b = e.pubKeyHex.substring(0, 2).toInt(16)
+                buckets[b].add(e)
+            }
+            size = dedup.size
+            entriesList = dedup.values.toList()
+        }
+
+        /**
+         * Resolves [prefixHex] (at least 2 even hex chars). When multiple entries match globally
+         * (common for 1-byte 2-hex prefixes) and [refLat]/[refLon] are provided, narrows to entries
+         * within [maxRegionalKm] and returns the match only when a single unique repeater name remains.
+         */
+        fun findEntry(
+            prefixHex: String,
+            refLat: Double? = null,
+            refLon: Double? = null,
+            maxRegionalKm: Double = MAX_REGIONAL_KM,
+        ): Entry? {
+            if (size == 0) return null
+            val p = prefixHex.trim().lowercase(Locale.ROOT)
+            if (p.length < 2 || p.length % 2 != 0 || !p.all { it in '0'..'9' || it in 'a'..'f' }) return null
+            val b = p.substring(0, 2).toIntOrNull(16) ?: return null
+            val bucket = buckets[b]
+            if (bucket.isEmpty()) return null
+
+            val matches = bucket.filter { e ->
+                e.pubKeyHex.startsWith(p) || (e.pubKeyHex.length >= 8 && p.startsWith(e.pubKeyHex))
+            }
+            if (matches.isEmpty()) return null
+            if (matches.map { it.name }.distinct().size == 1) {
+                return matches.firstOrNull { it.lat != null && it.lon != null } ?: matches[0]
+            }
+
+            if (refLat != null && refLon != null) {
+                val regional = matches.filter { e ->
+                    val lat = e.lat
+                    val lon = e.lon
+                    if (lat == null || lon == null) false
+                    else (MeshGeoTopology.distanceAndBearing(refLat, refLon, lat, lon)?.distanceKm ?: Double.MAX_VALUE) <= maxRegionalKm
+                }
+                if (regional.map { it.name }.distinct().size == 1) {
+                    return regional.firstOrNull { it.lat != null && it.lon != null } ?: regional[0]
+                }
+            }
+            return null
+        }
+
+        fun lookupName(
+            prefixHex: String,
+            refLat: Double? = null,
+            refLon: Double? = null,
+            maxRegionalKm: Double = MAX_REGIONAL_KM,
+        ): String? = findEntry(prefixHex, refLat, refLon, maxRegionalKm)?.name
+
+        fun lookupCoords(
+            keyOrPrefixHex: String,
+            refLat: Double? = null,
+            refLon: Double? = null,
+            maxRegionalKm: Double = MAX_REGIONAL_KM,
+        ): Pair<Double, Double>? {
+            val e = findEntry(keyOrPrefixHex, refLat, refLon, maxRegionalKm) ?: return null
+            return validCoords(e.lat, e.lon)
+        }
+    }
+
+    internal fun normalizeHexKey(raw: String?): String? {
+        if (raw == null) return null
+        val s = raw.trim().lowercase(Locale.ROOT)
+        if (s.length !in 8..64 || s.length % 2 != 0) return null
+        if (!s.all { it in '0'..'9' || it in 'a'..'f' }) return null
+        return s
+    }
+
+    internal fun validCoords(lat: Double?, lon: Double?): Pair<Double, Double>? {
+        if (lat == null || lon == null || !lat.isFinite() || !lon.isFinite()) return null
+        if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+        if (lat == 0.0 && lon == 0.0) return null
+        return lat to lon
+    }
+
+    /** Downloads and streams the MeshCore public map node JSON into a [DirectoryIndex]. */
+    fun download(apiUrl: String = DEFAULT_API_URL): DirectoryIndex {
+        var cur = URL(apiUrl)
+        var redirects = 0
+        var conn: HttpURLConnection
+        while (true) {
+            if (!cur.protocol.equals("https", ignoreCase = true)) {
+                throw IllegalArgumentException("HTTPS required for map directory")
+            }
+            conn = (cur.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Accept-Encoding", "gzip")
+                setRequestProperty("User-Agent", "MeshCore-Android-Updater")
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank() || ++redirects > MAX_REDIRECTS) {
+                    throw IllegalStateException("Too many redirects fetching map directory")
+                }
+                cur = URL(cur, loc)
+                continue
+            }
+            if (code !in 200..299) {
+                conn.disconnect()
+                throw IllegalStateException("HTTP $code fetching map directory")
+            }
+            break
+        }
+        try {
+            val rawStream: InputStream = conn.inputStream
+            val stream = if (conn.contentEncoding?.contains("gzip", ignoreCase = true) == true) {
+                GZIPInputStream(rawStream)
+            } else {
+                rawStream
+            }
+            val entries = InputStreamReader(stream, Charsets.UTF_8).use { parseJson(it) }
+            return DirectoryIndex(entries, System.currentTimeMillis())
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    fun cacheFile(filesDir: File): File = File(filesDir, CACHE_FILE_NAME)
+
+    fun saveCache(filesDir: File, index: DirectoryIndex) {
+        val target = cacheFile(filesDir)
+        val tmp = File(filesDir, "$CACHE_FILE_NAME.tmp")
+        filesDir.mkdirs()
+        tmp.bufferedWriter(Charsets.UTF_8).use { w ->
+            w.write("# v1\t${index.updatedAtMs}\n")
+            for (e in index.entriesList) {
+                val cleanName = e.name.replace('\t', ' ').replace('\r', ' ').replace('\n', ' ').trim()
+                if (cleanName.isEmpty()) continue
+                val latStr = e.lat?.toString() ?: ""
+                val lonStr = e.lon?.toString() ?: ""
+                w.write("${e.pubKeyHex}\t$cleanName\t$latStr\t$lonStr\n")
+            }
+        }
+        if (target.exists() && !target.delete()) {
+            // Best-effort overwrite fallback if delete was blocked
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+            return
+        }
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+    }
+
+    fun loadCache(filesDir: File): DirectoryIndex {
+        val f = cacheFile(filesDir)
+        if (!f.exists()) return DirectoryIndex(emptyList(), 0L)
+        var updatedAt = 0L
+        val entries = ArrayList<Entry>()
+        f.bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.forEach { line ->
+                if (line.startsWith("# v1\t")) {
+                    updatedAt = line.removePrefix("# v1\t").trim().toLongOrNull() ?: 0L
+                } else if (line.isNotBlank() && !line.startsWith("#")) {
+                    val parts = line.split('\t')
+                    if (parts.size >= 2) {
+                        val key = normalizeHexKey(parts[0])
+                        val name = parts[1].trim()
+                        if (key != null && name.isNotEmpty()) {
+                            val lat = parts.getOrNull(2)?.toDoubleOrNull()
+                            val lon = parts.getOrNull(3)?.toDoubleOrNull()
+                            val c = validCoords(lat, lon)
+                            entries.add(Entry(key, name, c?.first, c?.second))
+                        }
+                    }
+                }
+            }
+        }
+        return DirectoryIndex(entries, updatedAt)
+    }
+
+    fun clearCache(filesDir: File) {
+        runCatching { cacheFile(filesDir).delete() }
+        runCatching { File(filesDir, "$CACHE_FILE_NAME.tmp").delete() }
+    }
+
+    /**
+     * Streaming JSON parser supporting:
+     * 1) `map.meshcore.io/api/v1/nodes?short=1` arrays (`pk`, `n`, `t`, `lat`/`lon` or `p: [lat, lon]`)
+     * 2) Wrapper objects `{ "nodes": [...] }` / `{ "repeaters": [...] }`
+     * 3) Simple regional maps `{ "<pubkey_hex>": "<name>" }` or `{ "<pubkey_hex>": { "name": ... } }`
+     */
+    fun parseJson(reader: Reader): List<Entry> {
+        val s = JsonScanner(reader)
+        val out = ArrayList<Entry>()
+        when (s.peekAfterWs()) {
+            '['.code -> parseNodeArray(s, out)
+            '{'.code -> {
+                s.next() // '{'
+                while (true) {
+                    when (val c = s.peekAfterWs()) {
+                        -1 -> break
+                        '}'.code -> {
+                            s.next()
+                            break
+                        }
+                        ','.code -> {
+                            s.next()
+                            continue
+                        }
+                        '"'.code -> {
+                            val key = s.readString()
+                            if (s.peekAfterWs() != ':'.code) break
+                            s.next() // ':'
+                            val valFirst = s.peekAfterWs()
+                            val normKey = normalizeHexKey(key)
+                            when {
+                                (key == "nodes" || key == "repeaters" || key == "data") && valFirst == '['.code -> {
+                                    parseNodeArray(s, out)
+                                }
+                                normKey != null && valFirst == '"'.code -> {
+                                    val name = s.readString().trim()
+                                    if (name.isNotEmpty()) out.add(Entry(normKey, name))
+                                }
+                                normKey != null && valFirst == '{'.code -> {
+                                    parseNodeObject(s, fallbackKeyHex = normKey)?.let { out.add(it) }
+                                }
+                                else -> s.skipValue()
+                            }
+                        }
+                        else -> break
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun parseNodeArray(s: JsonScanner, out: MutableList<Entry>) {
+        if (s.peekAfterWs() != '['.code) return
+        s.next() // '['
+        while (true) {
+            when (s.peekAfterWs()) {
+                -1 -> break
+                ']'.code -> {
+                    s.next()
+                    break
+                }
+                ','.code -> {
+                    s.next()
+                    continue
+                }
+                '{'.code -> parseNodeObject(s, fallbackKeyHex = null)?.let { out.add(it) }
+                else -> s.skipValue()
+            }
+        }
+    }
+
+    private fun parseNodeObject(s: JsonScanner, fallbackKeyHex: String?): Entry? {
+        if (s.peekAfterWs() != '{'.code) return null
+        s.next() // '{'
+        var pubKey: String? = fallbackKeyHex
+        var name: String? = null
+        var nodeType: String? = null
+        var lat: Double? = null
+        var lon: Double? = null
+
+        while (true) {
+            when (s.peekAfterWs()) {
+                -1 -> break
+                '}'.code -> {
+                    s.next()
+                    break
+                }
+                ','.code -> {
+                    s.next()
+                    continue
+                }
+                '"'.code -> {
+                    val k = s.readString()
+                    if (s.peekAfterWs() != ':'.code) break
+                    s.next() // ':'
+                    when (k) {
+                        "pk", "public_key", "publicKey", "pubkey", "key", "id" -> {
+                            pubKey = s.readScalarOrNull() ?: pubKey
+                        }
+                        "n", "adv_name", "name" -> {
+                            name = s.readScalarOrNull() ?: name
+                        }
+                        "t", "type", "role" -> {
+                            nodeType = s.readScalarOrNull()?.trim()?.lowercase(Locale.ROOT) ?: nodeType
+                        }
+                        "lat", "latitude", "adv_lat" -> {
+                            lat = s.readDoubleOrNull() ?: lat
+                        }
+                        "lon", "lng", "longitude", "adv_lon" -> {
+                            lon = s.readDoubleOrNull() ?: lon
+                        }
+                        "p" -> {
+                            if (s.peekAfterWs() == '['.code) {
+                                parseCoordsPairArray(s)?.let { (la, lo) ->
+                                    lat = la
+                                    lon = lo
+                                }
+                            } else {
+                                s.skipValue()
+                            }
+                        }
+                        "coords", "location" -> {
+                            if (s.peekAfterWs() == '{'.code) {
+                                parseCoordsObject(s)?.let { (la, lo) ->
+                                    lat = la
+                                    lon = lo
+                                }
+                            } else {
+                                s.skipValue()
+                            }
+                        }
+                        else -> s.skipValue()
+                    }
+                }
+                else -> break
+            }
+        }
+
+        if (nodeType != null && nodeType != "2" && nodeType != "repeater") return null
+        val normKey = normalizeHexKey(pubKey) ?: return null
+        val cleanName = name?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val coords = validCoords(lat, lon)
+        return Entry(normKey, cleanName, coords?.first, coords?.second)
+    }
+
+    private fun parseCoordsPairArray(s: JsonScanner): Pair<Double, Double>? {
+        if (s.peekAfterWs() != '['.code) return null
+        s.next()
+        var lat: Double? = null
+        var lon: Double? = null
+        var idx = 0
+        while (true) {
+            when (s.peekAfterWs()) {
+                -1 -> break
+                ']'.code -> {
+                    s.next()
+                    break
+                }
+                ','.code -> {
+                    s.next()
+                    continue
+                }
+                else -> {
+                    val v = s.readDoubleOrNull()
+                    if (idx == 0) lat = v else if (idx == 1) lon = v
+                    idx++
+                }
+            }
+        }
+        return validCoords(lat, lon)
+    }
+
+    private fun parseCoordsObject(s: JsonScanner): Pair<Double, Double>? {
+        if (s.peekAfterWs() != '{'.code) return null
+        s.next()
+        var lat: Double? = null
+        var lon: Double? = null
+        while (true) {
+            when (s.peekAfterWs()) {
+                -1 -> break
+                '}'.code -> {
+                    s.next()
+                    break
+                }
+                ','.code -> {
+                    s.next()
+                    continue
+                }
+                '"'.code -> {
+                    val k = s.readString()
+                    if (s.peekAfterWs() != ':'.code) break
+                    s.next()
+                    when (k) {
+                        "lat", "latitude" -> lat = s.readDoubleOrNull() ?: lat
+                        "lon", "lng", "longitude" -> lon = s.readDoubleOrNull() ?: lon
+                        else -> s.skipValue()
+                    }
+                }
+                else -> break
+            }
+        }
+        return validCoords(lat, lon)
+    }
+
+    private class JsonScanner(reader: Reader) {
+        private val r = if (reader is BufferedReader) reader else BufferedReader(reader, 16 * 1024)
+        private var lookahead: Int = -2
+
+        fun peek(): Int {
+            if (lookahead == -2) lookahead = r.read()
+            return lookahead
+        }
+
+        fun next(): Int {
+            val c = peek()
+            lookahead = -2
+            return c
+        }
+
+        fun peekAfterWs(): Int {
+            while (true) {
+                val c = peek()
+                if (c == ' '.code || c == '\n'.code || c == '\r'.code || c == '\t'.code) {
+                    next()
+                } else {
+                    return c
+                }
+            }
+        }
+
+        fun readString(): String {
+            if (peekAfterWs() != '"'.code) return ""
+            next() // opening quote
+            val sb = StringBuilder()
+            while (true) {
+                val c = next()
+                if (c == -1 || c == '"'.code) break
+                if (c == '\\'.code) {
+                    when (val esc = next()) {
+                        -1 -> break
+                        '"'.code -> sb.append('"')
+                        '\\'.code -> sb.append('\\')
+                        '/'.code -> sb.append('/')
+                        'b'.code -> sb.append('\b')
+                        'f'.code -> sb.append('\u000C')
+                        'n'.code -> sb.append('\n')
+                        'r'.code -> sb.append('\r')
+                        't'.code -> sb.append('\t')
+                        'u'.code -> {
+                            var code = 0
+                            var ok = true
+                            for (i in 0 until 4) {
+                                val h = next()
+                                val d = when (h) {
+                                    in '0'.code..'9'.code -> h - '0'.code
+                                    in 'a'.code..'f'.code -> h - 'a'.code + 10
+                                    in 'A'.code..'F'.code -> h - 'A'.code + 10
+                                    else -> { ok = false; 0 }
+                                }
+                                if (!ok) break
+                                code = (code shl 4) or d
+                            }
+                            if (ok) sb.append(code.toChar())
+                        }
+                        else -> sb.append(esc.toChar())
+                    }
+                } else {
+                    sb.append(c.toChar())
+                }
+            }
+            return sb.toString()
+        }
+
+        fun readLiteral(): String {
+            peekAfterWs()
+            val sb = StringBuilder()
+            while (true) {
+                val c = peek()
+                if (c == -1 || c == ' '.code || c == '\n'.code || c == '\r'.code || c == '\t'.code ||
+                    c == ','.code || c == '}'.code || c == ']'.code || c == ':'.code
+                ) {
+                    break
+                }
+                sb.append(next().toChar())
+            }
+            return sb.toString()
+        }
+
+        fun readScalarOrNull(): String? {
+            return when (peekAfterWs()) {
+                '"'.code -> readString()
+                '{'.code, '['.code -> { skipValue(); null }
+                -1 -> null
+                else -> readLiteral().takeIf { it != "null" && it.isNotEmpty() }
+            }
+        }
+
+        fun readDoubleOrNull(): Double? {
+            val s = readScalarOrNull() ?: return null
+            return s.toDoubleOrNull()
+        }
+
+        fun skipValue() {
+            when (peekAfterWs()) {
+                -1 -> return
+                '"'.code -> readString()
+                '{'.code -> {
+                    next()
+                    var depth = 1
+                    while (depth > 0) {
+                        when (next()) {
+                            -1 -> return
+                            '"'.code -> skipRestOfStringAfterQuote()
+                            '{'.code -> depth++
+                            '}'.code -> depth--
+                        }
+                    }
+                }
+                '['.code -> {
+                    next()
+                    var depth = 1
+                    while (depth > 0) {
+                        when (next()) {
+                            -1 -> return
+                            '"'.code -> skipRestOfStringAfterQuote()
+                            '['.code -> depth++
+                            ']'.code -> depth--
+                        }
+                    }
+                }
+                else -> readLiteral()
+            }
+        }
+
+        private fun skipRestOfStringAfterQuote() {
+            while (true) {
+                val c = next()
+                if (c == -1 || c == '"'.code) break
+                if (c == '\\'.code) next()
+            }
+        }
+    }
+}

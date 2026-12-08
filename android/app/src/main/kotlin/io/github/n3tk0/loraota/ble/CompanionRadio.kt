@@ -31,6 +31,17 @@ class Contact(val frame: ByteArray) {
             val n = h * outHashSize
             return if (h == 0 || 36 + n > frame.size) null else frame.copyOfRange(36, 36 + n)
         }
+    /** Advertised GPS coordinates `[gps_lat, gps_lon]` in decimal degrees, or null when unset/missing. */
+    val coords: Pair<Double, Double>?
+        get() {
+            if (frame.size < 144) return null
+            val b = ByteBuffer.wrap(frame, 136, 8).order(ByteOrder.LITTLE_ENDIAN)
+            val lat = b.getInt(136) / 1_000_000.0
+            val lon = b.getInt(140) / 1_000_000.0
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+            if (lat == 0.0 && lon == 0.0) return null
+            return lat to lon
+        }
 }
 
 /** [errCode]: the ERR byte of a RESP_ERR frame (the firmware said no); null for everything else (no reply, a short frame...). */
@@ -378,6 +389,18 @@ class CompanionRadio(private val link: CompanionLink) {
         if (s.size < 58) return null
         val b = ByteBuffer.wrap(s).order(ByteOrder.LITTLE_ENDIAN)
         return SideRadio(b.getInt(48), b.getInt(52), s[56].toInt() and 0xff, s[57].toInt() and 0xff)
+    }
+
+    /** GPS coordinates reported in companion self info (lat, lon in degrees); null when absent or zero. */
+    fun selfCoords(): Pair<Double, Double>? {
+        val s = selfInfo
+        if (s.size < 44) return null
+        val b = ByteBuffer.wrap(s).order(ByteOrder.LITTLE_ENDIAN)
+        val lat = b.getInt(36) / 1e6
+        val lon = b.getInt(40) / 1e6
+        if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+        if (lat == 0.0 && lon == 0.0) return null
+        return lat to lon
     }
 
     /** The companion's path hash mode (0: one byte per hop), from the device query; 0 when it did not say. */

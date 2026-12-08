@@ -274,7 +274,7 @@ fun NeighborsCard(vm: AppViewModel) {
                                     Text(stringResource(R.string.neighbors_resolve_btn))
                                 }
                             }
-                            val coordsByPrefix = remember(vm.offlineBackups, vm.repeater?.name, vm.repeaterSettingsLoaded) {
+                            val coordsByPrefix = remember(vm.offlineBackups, vm.repeaters, vm.repeater?.name, vm.repeaterSettingsLoaded) {
                                 val map = MeshGeoTopology.extractCoordsFromBackups(vm.offlineBackups).toMutableMap()
                                 val r = vm.repeater
                                 val lat = vm.repeaterSettings["lat"]?.replace(',', '.')?.toDoubleOrNull()
@@ -282,14 +282,24 @@ fun NeighborsCard(vm: AppViewModel) {
                                 if (r != null && lat != null && lon != null && (lat != 0.0 || lon != 0.0)) {
                                     map[hex(r.publicKey).lowercase(Locale.ROOT)] = lat to lon
                                 }
+                                for (c in vm.repeaters) {
+                                    val cc = c.coords ?: continue
+                                    val k = hex(c.publicKey).lowercase(Locale.ROOT)
+                                    if (k !in map) map[k] = cc
+                                }
                                 map
                             }
-                            val selfCoords = remember(coordsByPrefix, vm.repeater) {
-                                val selfKey = vm.repeater?.let { hex(it.publicKey).lowercase(Locale.ROOT) }
-                                if (selfKey == null) null
-                                else coordsByPrefix.entries.firstOrNull { (k, _) ->
-                                    k.startsWith(selfKey) || selfKey.startsWith(k)
-                                }?.value
+                            val selfCoords = remember(coordsByPrefix, vm.repeater, vm.mapDirectoryCount) {
+                                val r = vm.repeater
+                                if (r == null) null
+                                else {
+                                    val selfKey = hex(r.publicKey).lowercase(Locale.ROOT)
+                                    coordsByPrefix.entries.firstOrNull { (k, _) ->
+                                        k.startsWith(selfKey) || selfKey.startsWith(k)
+                                    }?.value
+                                        ?: r.coords
+                                        ?: vm.lookupMapCoords(selfKey)
+                                }
                             }
                             for (n in vm.neighbors) {
                                 val snrColor = when {
@@ -297,11 +307,12 @@ fun NeighborsCard(vm: AppViewModel) {
                                     n.snrDb >= -8f -> if (dark) Color(0xFFFFB74D) else Color(0xFF9A5B00)
                                     else -> MaterialTheme.colorScheme.error
                                 }
-                                val geoVector = remember(selfCoords, coordsByPrefix, n.prefixHex) {
-                                    val peerPrefix = n.prefixHex.lowercase(Locale.ROOT)
+                                val geoVector = remember(selfCoords, coordsByPrefix, n.prefixHex, n.pubKeyHex, vm.mapDirectoryCount) {
+                                    val peerKey = (n.pubKeyHex ?: n.prefixHex).lowercase(Locale.ROOT)
                                     val peerCoords = coordsByPrefix.entries.firstOrNull { (k, _) ->
-                                        peerPrefix.isNotEmpty() && (k.startsWith(peerPrefix) || peerPrefix.startsWith(k))
+                                        peerKey.isNotEmpty() && (k.startsWith(peerKey) || peerKey.startsWith(k))
                                     }?.value
+                                        ?: vm.lookupMapCoords(peerKey, selfCoords)
                                     if (selfCoords != null && peerCoords != null) {
                                         MeshGeoTopology.distanceAndBearing(
                                             selfCoords.first,

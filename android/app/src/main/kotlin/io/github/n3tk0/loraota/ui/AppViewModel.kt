@@ -622,6 +622,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var showFieldPrepDialog: Boolean
         get() = fleetState.showFieldPrepDialog
         set(v) { fleetState.showFieldPrepDialog = v }
+    val mapDirectoryCount get() = fleetState.mapDirectory.size
+    val mapDirectoryUpdatedAt get() = fleetState.mapDirectory.updatedAtMs
+    val mapDirectorySyncing get() = fleetState.mapDirectorySyncing
 
     /** One-shot APK ready to hand to Android's package installer using the live Activity Context. */
     var pendingInstallApk by mutableStateOf<java.io.File?>(null)
@@ -713,6 +716,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init {
         loadRetry()
         BuildWatcher.resume(app)
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) {
+                io.github.n3tk0.loraota.tools.MapDirectory.loadCache(ctx.filesDir)
+            }
+            if (fleetState.mapDirectory.size == 0 && !fleetState.mapDirectorySyncing && cached.size > 0) {
+                fleetState.mapDirectory = cached
+                refreshLoadedNeighborNames()
+            }
+        }
         viewModelScope.launch {
             AppUpdater.installResults.collect { r ->
                 if (!r.success) appUpdateError = r.message ?: ""
@@ -1265,7 +1277,58 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return out
     }
 
-    private fun fallbackNameLookup(prefixHex: String, target: Contact? = null): String? = null
+    private fun referenceCoords(target: Contact? = null): Pair<Double, Double>? {
+        fun valid(lat: Double?, lon: Double?): Pair<Double, Double>? =
+            if (lat != null && lon != null && lat.isFinite() && lon.isFinite() &&
+                lat in -90.0..90.0 && lon in -180.0..180.0 && (lat != 0.0 || lon != 0.0)
+            ) lat to lon else null
+
+        val focus = target ?: repeater
+        if (repeaterSettingsLoaded && (focus == null || sameRepeater(focus))) {
+            valid(
+                repeaterSettings["lat"]?.replace(',', '.')?.toDoubleOrNull(),
+                repeaterSettings["lon"]?.replace(',', '.')?.toDoubleOrNull(),
+            )?.let { return it }
+        }
+        val backupCoords = if (offlineBackups.isEmpty()) {
+            emptyMap()
+        } else {
+            io.github.n3tk0.loraota.tools.MeshGeoTopology.extractCoordsFromBackups(offlineBackups)
+        }
+        if (focus != null) {
+            focus.coords?.let { return it }
+            val focusKey = hex(focus.publicKey).lowercase(java.util.Locale.ROOT)
+            backupCoords.entries.firstOrNull { (k, _) ->
+                k.startsWith(focusKey) || focusKey.startsWith(k)
+            }?.value?.let { return it }
+            fleetState.mapDirectory.lookupCoords(focusKey)?.let { return it }
+        }
+        if (repeaterSettingsLoaded && focus != null && !sameRepeater(focus)) {
+            valid(
+                repeaterSettings["lat"]?.replace(',', '.')?.toDoubleOrNull(),
+                repeaterSettings["lon"]?.replace(',', '.')?.toDoubleOrNull(),
+            )?.let { return it }
+        }
+        companion.selfCoords()?.let { return it }
+        for (c in repeaters) {
+            c.coords?.let { return it }
+        }
+        return backupCoords.values.firstOrNull()
+    }
+
+    fun lookupMapCoords(keyOrPrefixHex: String, refCoords: Pair<Double, Double>? = null): Pair<Double, Double>? {
+        val dir = fleetState.mapDirectory
+        if (dir.size == 0) return null
+        val ref = refCoords ?: referenceCoords()
+        return dir.lookupCoords(keyOrPrefixHex, ref?.first, ref?.second)
+    }
+
+    private fun fallbackNameLookup(prefixHex: String, target: Contact? = null): String? {
+        val dir = fleetState.mapDirectory
+        if (dir.size == 0) return null
+        val ref = referenceCoords(target)
+        return dir.lookupName(prefixHex, ref?.first, ref?.second)
+    }
 
     /** A hop's or a repeater's name for the Route sheet: its contact name, else the hash in hex. */
     fun routeHopName(hash: ByteArray): String = hopName(hash)
@@ -6109,6 +6172,90 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 ?: throw Exception(str(R.string.offline_fw_export_failed))
         }
         message = str(R.string.offline_fw_exported)
+    }
+
+    // ---- offline public map repeater directory (map.meshcore.io / regional JSON) ----
+
+    fun syncMapDirectory() {
+        if (fleetState.mapDirectorySyncing) return
+        work {
+            fleetState.mapDirectorySyncing = true
+            working = str(R.string.map_dir_syncing)
+            try {
+                val index = withContext(Dispatchers.IO) {
+                    val downloaded = io.github.n3tk0.loraota.tools.MapDirectory.download()
+                    io.github.n3tk0.loraota.tools.MapDirectory.saveCache(ctx.filesDir, downloaded)
+                    downloaded
+                }
+                fleetState.mapDirectory = index
+                refreshLoadedNeighborNames()
+                message = if (index.size > 0) str(R.string.map_dir_synced, index.size) else str(R.string.map_dir_empty_file)
+                messageIsError = index.size == 0
+            } finally {
+                fleetState.mapDirectorySyncing = false
+            }
+        }
+    }
+
+    fun importMapDirectory(uri: Uri) {
+        if (fleetState.mapDirectorySyncing) return
+        work {
+            fleetState.mapDirectorySyncing = true
+            working = str(R.string.map_dir_import_btn)
+            try {
+                val index = withContext(Dispatchers.IO) {
+                    val entries = ctx.contentResolver.openInputStream(uri)?.use { raw ->
+                        java.io.BufferedReader(java.io.InputStreamReader(raw, Charsets.UTF_8)).use { reader ->
+                            io.github.n3tk0.loraota.tools.MapDirectory.parseJson(reader)
+                        }
+                    } ?: throw IllegalStateException(str(R.string.map_dir_empty_file))
+                    val built = io.github.n3tk0.loraota.tools.MapDirectory.DirectoryIndex(entries, System.currentTimeMillis())
+                    if (built.size == 0) throw IllegalStateException(str(R.string.map_dir_empty_file))
+                    io.github.n3tk0.loraota.tools.MapDirectory.saveCache(ctx.filesDir, built)
+                    built
+                }
+                fleetState.mapDirectory = index
+                refreshLoadedNeighborNames()
+                message = str(R.string.map_dir_synced, index.size)
+                messageIsError = false
+            } finally {
+                fleetState.mapDirectorySyncing = false
+            }
+        }
+    }
+
+    fun clearMapDirectory() {
+        if (fleetState.mapDirectorySyncing) return
+        work {
+            withContext(Dispatchers.IO) {
+                io.github.n3tk0.loraota.tools.MapDirectory.clearCache(ctx.filesDir)
+            }
+            fleetState.mapDirectory = io.github.n3tk0.loraota.tools.MapDirectory.DirectoryIndex(emptyList(), 0L)
+            refreshLoadedNeighborNames()
+            message = str(R.string.map_dir_cleared)
+            messageIsError = false
+        }
+    }
+
+    private fun refreshLoadedNeighborNames() {
+        val r = repeater
+        val pool = repeaterNamePool()
+        val nonChat = nonChatDevicePool()
+        var changed = false
+        for (i in toolsState.neighbors.indices) {
+            val n = toolsState.neighbors[i]
+            if (n.resolvedName != null) continue
+            val keyOrPrefix = (n.pubKeyHex ?: n.prefixHex).lowercase(java.util.Locale.ROOT)
+            if (keyOrPrefix.isEmpty()) continue
+            val name = PathNameResolver.resolveSingle(keyOrPrefix, pool, nonChat) { fallbackNameLookup(it, r) }
+            if (!PathNameResolver.isUnresolved(name, keyOrPrefix)) {
+                toolsState.neighbors[i] = n.copy(resolvedName = name)
+                changed = true
+            }
+        }
+        if (changed && r != null) {
+            fleetState.recordObservedNeighbors(hex(r.publicKey), toolsState.neighbors)
+        }
     }
 
     // ---- field preparation ("Подготви за терен" with board picker) & shareable diagnostics ----

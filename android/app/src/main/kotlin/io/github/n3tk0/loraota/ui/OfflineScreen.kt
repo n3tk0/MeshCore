@@ -715,6 +715,11 @@ private fun OfflineFirmwareTab(
     var buildExpanded by rememberSaveable { mutableStateOf(vm.buildJob != null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var roleFilter by rememberSaveable { mutableStateOf<Role?>(null) }
+    val openMapJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { srcUri ->
+        if (srcUri != null) {
+            vm.importMapDirectory(srcUri)
+        }
+    }
 
     // 1. Download / prepare ready firmwares for field use
     Card(Modifier.fillMaxWidth()) {
@@ -740,6 +745,47 @@ private fun OfflineFirmwareTab(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(R.string.offline_fw_download_btn))
+            }
+            HorizontalDivider()
+            Text(stringResource(R.string.map_dir_title), style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (vm.mapDirectoryCount > 0) stringResource(R.string.map_dir_summary, vm.mapDirectoryCount)
+                else stringResource(R.string.map_dir_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (vm.mapDirectoryCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (vm.mapDirectorySyncing) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    stringResource(R.string.map_dir_syncing),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { vm.syncMapDirectory() },
+                    enabled = !vm.busy && !vm.mapDirectorySyncing,
+                ) {
+                    Text(stringResource(R.string.map_dir_sync_btn))
+                }
+                OutlinedButton(
+                    onClick = { openMapJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                    enabled = !vm.busy && !vm.mapDirectorySyncing,
+                ) {
+                    Text(stringResource(R.string.map_dir_import_btn))
+                }
+                if (vm.mapDirectoryCount > 0) {
+                    TextButton(
+                        onClick = { vm.clearMapDirectory() },
+                        enabled = !vm.busy && !vm.mapDirectorySyncing,
+                    ) {
+                        Text(stringResource(R.string.map_dir_clear_btn))
+                    }
+                }
             }
         }
     }
