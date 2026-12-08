@@ -152,6 +152,18 @@ On an nRF52 repeater of this fork: also opens the Bluetooth link for the app (as
 
 ---
 
+### List nearby neighbors with names
+**Usage:**
+- `neighbors.names`
+- `neighbors.names <offset>`
+
+**Parameters:**
+- `offset` (optional): Zero-based starting index into the newest-first neighbor list.
+
+**Note:** Each line is encoded as `{pubkey-prefix}:{secs_ago}:{snr*4}:{name}`. When more neighbors remain after a page, a trailing `+` line is appended so the caller can request the next page using the updated offset.
+
+---
+
 ### Remove a neighbor
 **Usage:** 
 - `neighbor.remove <pubkey_prefix>`

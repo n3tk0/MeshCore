@@ -104,6 +104,7 @@ import io.github.n3tk0.loraota.tools.DiagnosticReport
 import io.github.n3tk0.loraota.tools.FilterConfig
 import io.github.n3tk0.loraota.tools.FilterList
 import io.github.n3tk0.loraota.tools.NeighborEntry
+import io.github.n3tk0.loraota.tools.NeighborsNamesParser
 import io.github.n3tk0.loraota.tools.PathNameResolver
 import io.github.n3tk0.loraota.tools.RepeaterFilter
 import io.github.n3tk0.loraota.tools.NeighborsParser
@@ -4415,6 +4416,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return out.sortedBy { it.secsAgo }
     }
 
+    /**
+     * Queries paginated `neighbors.names [offset]` CLI output from upgraded repeater firmware.
+     * Returns null immediately (without extra timeout) on stock repeaters that answer `Unknown command`.
+     */
+    private suspend fun fetchCliNeighborNames(
+        r: Contact,
+        lookupPool: Map<String, String>,
+        maxTotal: Int = 15,
+    ): List<NeighborEntry>? {
+        val out = ArrayList<NeighborEntry>()
+        val seenPrefix = HashSet<String>()
+        var offset = 0
+        try {
+            while (offset < maxTotal) {
+                val cmd = if (offset == 0) "neighbors.names" else "neighbors.names $offset"
+                val raw = RepeaterBackup.ask(companion, r, cmd) ?: return if (offset == 0) null else out
+                val trimmed = raw.trim().removePrefix("> ").trim()
+                if (trimmed.startsWith("Unknown", ignoreCase = true) || trimmed.startsWith("Err", ignoreCase = true)) {
+                    return if (offset == 0) null else out
+                }
+                val page = NeighborsNamesParser.parsePage(raw, lookupPool) { fallbackNameLookup(it, r) }
+                for (e in page.entries) {
+                    if (seenPrefix.add(e.prefixHex.lowercase(java.util.Locale.ROOT))) {
+                        out.add(e)
+                    }
+                }
+                if (!page.hasMore || page.entries.isEmpty()) break
+                offset += page.entries.size
+            }
+        } finally {
+            withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
+        }
+        return out.sortedBy { it.secsAgo }
+    }
+
     fun loadNeighbors() = work {
         val r = repeater ?: return@work
         working = str(R.string.working_neighbors)
@@ -4426,11 +4462,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return@work
         }
         if (binary != null) {
+            var enriched = binary
+            if (binary.any { it.resolvedName == null }) {
+                if (canReadRepeater == null) {
+                    canReadRepeater = runCatching { probeCanReadRepeater() }.getOrDefault(false)
+                }
+                if (canReadRepeater == true) {
+                    val lookupPool = nonChatDevicePool() + repeaterNamePool()
+                    val cliNamed = runCatching { fetchCliNeighborNames(r, lookupPool) }.getOrNull()
+                    if (!cliNamed.isNullOrEmpty()) {
+                        val prefixCounts = binary.groupingBy { it.prefixHex.lowercase(java.util.Locale.ROOT) }.eachCount()
+                        val byUniquePrefix = cliNamed
+                            .filter { !it.resolvedName.isNullOrBlank() && prefixCounts[it.prefixHex.lowercase(java.util.Locale.ROOT)] == 1 }
+                            .associateBy { it.prefixHex.lowercase(java.util.Locale.ROOT) }
+                        enriched = binary.map { b ->
+                            val hit = byUniquePrefix[b.prefixHex.lowercase(java.util.Locale.ROOT)]
+                            val advertName = hit?.resolvedName
+                            if (b.resolvedName == null && !advertName.isNullOrBlank()) {
+                                b.pubKeyHex?.let { fleetState.rememberRepeaterName(it, advertName) }
+                                b.copy(resolvedName = advertName)
+                            } else {
+                                b
+                            }
+                        }
+                    }
+                }
+            }
             toolsState.neighborsError = null
             toolsState.neighbors.clear()
-            toolsState.neighbors.addAll(binary)
+            toolsState.neighbors.addAll(enriched)
             toolsState.neighborsLoaded = true
-            fleetState.recordObservedNeighbors(hex(r.publicKey), binary)
+            fleetState.recordObservedNeighbors(hex(r.publicKey), enriched)
             return@work
         }
 
@@ -4440,6 +4502,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (canReadRepeater != true) {
             toolsState.neighborsError = str(R.string.health_no_answer)
             toolsState.neighborsLoaded = true
+            return@work
+        }
+        val lookupPool = nonChatDevicePool() + repeaterNamePool()
+        val namedCli = try {
+            fetchCliNeighborNames(r, lookupPool)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (namedCli != null) {
+            toolsState.neighborsError = null
+            toolsState.neighbors.clear()
+            toolsState.neighbors.addAll(namedCli)
+            toolsState.neighborsLoaded = true
+            fleetState.recordObservedNeighbors(hex(r.publicKey), namedCli)
             return@work
         }
         val reply = try {
@@ -4459,7 +4537,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return@work
         }
         toolsState.neighborsError = null
-        val lookupPool = nonChatDevicePool() + repeaterNamePool()
         val parsedNeighbors = NeighborsParser.parse(reply, lookupPool) { fallbackNameLookup(it, r) }
         toolsState.neighbors.clear()
         toolsState.neighbors.addAll(parsedNeighbors)

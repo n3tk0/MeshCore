@@ -36,7 +36,10 @@ class CliCommandsTest {
     @Test fun companionHasItsOwnList() {
         assertTrue(CliCommands.match("get w", true).all { it.template.startsWith("get wifi") })
         assertTrue(CliCommands.match("neigh", true).isEmpty())
-        assertFalse(CliCommands.match("neigh", false).isEmpty())
+        val neigh = CliCommands.match("neigh", false).map { it.template }
+        assertTrue("neighbors" in neigh)
+        assertTrue("neighbors.names" in neigh)
+        assertTrue(CliCommands.match("tx", true).any { it.template == "tx on" })
     }
 
     @Test fun historyKeepsNewestFirstWithoutRepeats() {

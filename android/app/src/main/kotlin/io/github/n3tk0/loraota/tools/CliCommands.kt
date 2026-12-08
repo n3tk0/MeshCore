@@ -23,6 +23,8 @@ object CliCommands {
         CliCommandInfo("advert", "send a flood advert"),
         CliCommandInfo("advert.zerohop", "send a zero-hop advert"),
         CliCommandInfo("neighbors", "list nearby neighbors"),
+        CliCommandInfo("neighbors.names", "list nearby neighbors with their advert names"),
+        CliCommandInfo("neighbors.names <offset>", "more nearby neighbors from offset"),
         CliCommandInfo("neighbor.remove <pubkey_prefix>", "remove a neighbor"),
         CliCommandInfo("discover.neighbors", "discover zero-hop neighbors"),
         CliCommandInfo("stats-core", "battery, uptime, queue, debug flags"),
@@ -163,6 +165,9 @@ object CliCommands {
         CliCommandInfo("get wifi.enabled", "is Wi-Fi on"),
         CliCommandInfo("set wifi.enabled <on|off>", "turn Wi-Fi on or off"),
         CliCommandInfo("tempradio off", "back to the saved radio"),
+        CliCommandInfo("tx", "is transmit on or off (our firmware)"),
+        CliCommandInfo("tx on", "turn transmit on (our firmware)"),
+        CliCommandInfo("tx off", "turn transmit off (our firmware)"),
         CliCommandInfo("reboot", "restart the node"),
     )
 

@@ -232,5 +232,26 @@ class ToolsLogicTest {
             assertFalse(CliHelper.keepsSettings(c), c)
         for (c in listOf("set tx 10", "clock sync", "reboot", "tempradio 869 250 11 5 5", "ota start", "power", "unknown"))
             assertFalse(CliHelper.keepsSettings(c), c)
+        assertTrue(CliHelper.keepsSettings("neighbors.names"))
+        assertTrue(CliHelper.keepsSettings("neighbors.names 3"))
+    }
+
+    @Test
+    fun neighborsNamesParserHandlesFirmwareNamesFallbackAndPagination() {
+        val page1 = NeighborsNamesParser.parsePage(
+            raw = "> 8B22A7B1:15:36:Vitosha-Rep\nFAC6EFC2:42:-12:\n+",
+            contactsByPrefix = mapOf("fac6efc2".padEnd(64, '0') to "Plovdiv-North"),
+        )
+        assertTrue(page1.hasMore)
+        assertEquals(2, page1.entries.size)
+        assertEquals("Vitosha-Rep", page1.entries[0].resolvedName)
+        assertEquals(9.0f, page1.entries[0].snrDb, 0.001f)
+        assertEquals("Plovdiv-North", page1.entries[1].resolvedName)
+        assertEquals(-3.0f, page1.entries[1].snrDb, 0.001f)
+        assertEquals("fac6efc2".padEnd(64, '0'), page1.entries[1].pubKeyHex)
+
+        val empty = NeighborsNamesParser.parsePage("-none-")
+        assertFalse(empty.hasMore)
+        assertTrue(empty.entries.isEmpty())
     }
 }
