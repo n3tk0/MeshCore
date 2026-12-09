@@ -50,13 +50,15 @@ class CliSnippetStore(ctx: Context) {
 }
 
 /**
- * Persists the last sent CLI commands per console in SharedPreferences (secrets are never stored).
+ * Persists the last sent CLI commands per device in SharedPreferences (secrets are never stored):
+ * "companion" for the companion, "r_<public key hex>" for each repeater.
  */
 class CliHistoryStore(ctx: Context) {
     private val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun load(isCompanion: Boolean): List<String> {
-        val raw = prefs.getString(key(isCompanion), null) ?: return emptyList()
+    fun load(device: String): List<String> {
+        val key = key(device) ?: return emptyList()
+        val raw = prefs.getString(key, null) ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length())
@@ -65,118 +67,24 @@ class CliHistoryStore(ctx: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun save(isCompanion: Boolean, list: List<String>) {
+    fun save(device: String, list: List<String>) {
+        val key = key(device) ?: return
         val arr = JSONArray()
         for (s in list) if (!CliHelper.isSecretWriteCommand(s)) arr.put(s)
-        prefs.edit().putString(key(isCompanion), arr.toString()).apply()
+        prefs.edit().putString(key, arr.toString()).apply()
     }
 
-    private fun key(isCompanion: Boolean) = if (isCompanion) "companion" else "repeater"
+    private fun key(device: String): String? = when {
+        device == CliLogCodec.COMPANION -> "companion"
+        CliLogCodec.fileName(device) != null -> "r_$device"
+        else -> null
+    }
 
     private companion object {
         const val PREFS = "cli_history"
     }
 }
 
-/**
- * Persists named repeater configuration profiles (radio/tx/advert/loop templates without identity/passwords).
- */
-class ConfigProfileStore(ctx: Context) {
-    private val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-
-    fun load(): List<ConfigProfile> {
-        val raw = prefs.getString(KEY, null) ?: return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            val out = ArrayList<ConfigProfile>(arr.length())
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val name = o.optString("name").trim()
-                val sObj = o.optJSONObject("settings")
-                if (name.isNotEmpty() && sObj != null) {
-                    val map = LinkedHashMap<String, String>()
-                    for (k in sObj.keys()) map[k] = sObj.optString(k)
-                    val clean = ConfigProfileLogic.extractTemplateSettings(map)
-                    if (clean.isNotEmpty()) out.add(ConfigProfile(name, clean))
-                }
-            }
-            out
-        }.getOrDefault(emptyList())
-    }
-
-    fun save(list: List<ConfigProfile>) {
-        val arr = JSONArray()
-        for (p in list) {
-            val sObj = JSONObject()
-            for ((k, v) in ConfigProfileLogic.extractTemplateSettings(p.settings)) sObj.put(k, v)
-            arr.put(JSONObject().put("name", p.name).put("settings", sObj))
-        }
-        prefs.edit().putString(KEY, arr.toString()).apply()
-    }
-
-    private companion object {
-        const val PREFS = "config_profiles"
-        const val KEY = "items"
-    }
-}
-
-/**
- * Persists last-known neighbor lists per repeater (`observerKeyHex -> List<NeighborEntry>`)
- * so the Offline Mesh Topology / SNR asymmetry matrix works even when disconnected.
- */
-class ObservedNeighborsStore(ctx: Context) {
-    private val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-
-    fun load(): Map<String, List<NeighborEntry>> {
-        val raw = prefs.getString(KEY, null) ?: return emptyMap()
-        return runCatching {
-            val root = JSONObject(raw)
-            val out = LinkedHashMap<String, List<NeighborEntry>>()
-            for (k in root.keys()) {
-                val arr = root.optJSONArray(k) ?: continue
-                val list = ArrayList<NeighborEntry>(arr.length())
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    list.add(
-                        NeighborEntry(
-                            prefixHex = o.optString("hex"),
-                            secsAgo = o.optLong("secs", 0L),
-                            snrDb = o.optDouble("snr", 0.0).toFloat(),
-                            resolvedName = o.optString("name").takeIf { it.isNotBlank() },
-                            pubKeyHex = o.optString("key").lowercase(java.util.Locale.ROOT).takeIf { it.length == 64 },
-                        )
-                    )
-                }
-                if (list.isNotEmpty()) out[k] = list
-            }
-            out
-        }.getOrDefault(emptyMap())
-    }
-
-    fun save(map: Map<String, List<NeighborEntry>>) {
-        val root = JSONObject()
-        for ((k, list) in map) {
-            val arr = JSONArray()
-            for (n in list) {
-                arr.put(
-                    JSONObject()
-                        .put("hex", n.prefixHex)
-                        .put("secs", n.secsAgo)
-                        .put("snr", n.snrDb.toDouble())
-                        .put("name", n.resolvedName ?: "")
-                        .put("key", n.pubKeyHex ?: "")
-                )
-            }
-            root.put(k, arr)
-        }
-        prefs.edit().putString(KEY, root.toString()).apply()
-    }
-
-    private companion object {
-        const val PREFS = "observed_neighbors"
-        const val KEY = "by_node"
-    }
-}
 
 /**
  * Encapsulates state for interactive CLI console, quick actions, neighbors, live link ping test,
@@ -187,18 +95,54 @@ class RepeaterToolsState(ctx: Context) {
     private val profileStore = ConfigProfileStore(ctx)
     private val historyStore = CliHistoryStore(ctx)
 
+    private val logStore = CliLogStore(ctx)
+
+    /** The repeater whose console is shown (public key hex), "" when none: its saved transcript and commands. */
+    var repeaterCliDevice = ""
+        private set
+    private var repeaterSessionStarted = false
+    private var companionSessionStarted = false
+
     val repeaterCliLog = mutableStateListOf<CliLine>()
-    val companionCliLog = mutableStateListOf<CliLine>()
-    val repeaterCliHistory = mutableStateListOf<String>().apply { addAll(historyStore.load(false)) }
-    val companionCliHistory = mutableStateListOf<String>().apply { addAll(historyStore.load(true)) }
+    val companionCliLog = mutableStateListOf<CliLine>().apply { addAll(logStore.load(CliLogCodec.COMPANION)) }
+    val repeaterCliHistory = mutableStateListOf<String>()
+    val companionCliHistory = mutableStateListOf<String>().apply { addAll(historyStore.load(CliLogCodec.COMPANION)) }
 
     fun cliHistory(isCompanion: Boolean) = if (isCompanion) companionCliHistory else repeaterCliHistory
 
-    /** Remembers a sent command (newest first, 50 per console; passwords and keys are skipped). */
+    /** Shows [device]'s saved transcript and commands in the repeater console ("" empties it). */
+    fun bindRepeaterCli(device: String) {
+        if (device == repeaterCliDevice) return
+        repeaterCliDevice = device
+        repeaterSessionStarted = false
+        repeaterCliLog.clear()
+        repeaterCliHistory.clear()
+        if (device.isNotEmpty()) {
+            repeaterCliLog.addAll(logStore.load(device))
+            repeaterCliHistory.addAll(historyStore.load(device))
+        }
+    }
+
+    /** Remembers a sent command (newest first, 50 per device; passwords and keys are skipped). */
     fun addCliHistory(isCompanion: Boolean, cmd: String) {
         val list = cliHistory(isCompanion)
-        if (CliHistory.add(list, cmd)) historyStore.save(isCompanion, list)
+        val device = if (isCompanion) CliLogCodec.COMPANION else repeaterCliDevice
+        if (CliHistory.add(list, cmd) && device.isNotEmpty()) historyStore.save(device, list)
     }
+
+    /** Clears a console and deletes its saved transcript (the commands behind the arrows stay). */
+    fun clearCliLog(isCompanion: Boolean) {
+        if (isCompanion) {
+            companionCliLog.clear()
+            companionSessionStarted = false
+            logStore.delete(CliLogCodec.COMPANION)
+        } else {
+            repeaterCliLog.clear()
+            repeaterSessionStarted = false
+            if (repeaterCliDevice.isNotEmpty()) logStore.delete(repeaterCliDevice)
+        }
+    }
+
     val customCliSnippets = mutableStateListOf<String>().apply { addAll(snippetStore.load()) }
     val configProfiles = mutableStateListOf<ConfigProfile>().apply { addAll(profileStore.load()) }
 
@@ -311,10 +255,30 @@ class RepeaterToolsState(ctx: Context) {
         profileStore.save(configProfiles)
     }
 
-    fun appendCli(isCompanion: Boolean, text: String, kind: CliLineKind, durationMs: Long? = null) {
+    /**
+     * Adds a line to a console and saves its transcript. [device] is the repeater the command went to (the shown one
+     * when null): a reply that comes back after the console moved to another repeater is saved for its own one.
+     */
+    fun appendCli(isCompanion: Boolean, text: String, kind: CliLineKind, durationMs: Long? = null, device: String? = null) {
+        val now = System.currentTimeMillis()
+        if (!isCompanion && device != null && device != repeaterCliDevice) {
+            if (device.isEmpty()) return
+            val other = logStore.load(device).toMutableList()
+            other.add(CliLine(now, text, kind, durationMs))
+            logStore.save(device, CliLogCodec.trim(other))
+            return
+        }
         val list = if (isCompanion) companionCliLog else repeaterCliLog
-        list.add(CliLine(System.currentTimeMillis(), text, kind, durationMs))
-        while (list.size > 200) list.removeAt(0)
+        if (kind == CliLineKind.COMMAND) {
+            val started = if (isCompanion) companionSessionStarted else repeaterSessionStarted
+            if (CliLogCodec.needsSeparator(list, started, now)) list.add(CliLine(now, "", CliLineKind.SESSION))
+            if (isCompanion) companionSessionStarted = true else repeaterSessionStarted = true
+        }
+        list.add(CliLine(now, text, kind, durationMs))
+        val extra = list.size - CliLogCodec.trim(list).size
+        if (extra > 0) list.removeRange(0, extra)
+        val saveAs = if (isCompanion) CliLogCodec.COMPANION else repeaterCliDevice
+        if (saveAs.isNotEmpty()) logStore.save(saveAs, list)
     }
 
     fun clearForNewRepeater() {
@@ -333,7 +297,7 @@ class RepeaterToolsState(ctx: Context) {
         settingsProgress = null
         clearFilter()
         clearMailbox()
-        repeaterCliLog.clear()
+        // the CLI transcript is saved per repeater: the console loads the new one's when it is shown
     }
 }
 
