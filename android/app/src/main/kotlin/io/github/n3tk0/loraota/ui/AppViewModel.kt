@@ -90,6 +90,7 @@ import io.github.n3tk0.loraota.ota.DiagContext
 import io.github.n3tk0.loraota.ota.DiagMode
 import io.github.n3tk0.loraota.ota.DiagPage
 import io.github.n3tk0.loraota.ota.DiagResult
+import io.github.n3tk0.loraota.ota.DiagRules
 import io.github.n3tk0.loraota.ota.DiagStatus
 import io.github.n3tk0.loraota.ota.DiagStore
 import io.github.n3tk0.loraota.ota.DiagTrend
@@ -3991,7 +3992,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun diagAsk(kind: DeviceKind, cmd: String): String? = diagExclusive {
         try {
-            if (kind == DeviceKind.COMPANION) {
+            if (kind == DeviceKind.COMPANION && cmd == DiagRules.CMD_CLOCK) {
+                // the companion's console has no `clock sync`: its clock is set by its own command, from the phone
+                companion.setDeviceTime(System.currentTimeMillis() / 1000L)
+                "OK - clock set"
+            } else if (kind == DeviceKind.COMPANION) {
                 companion.cli(cmd).removePrefix("> ").trim()
             } else {
                 val r = repeater ?: return@diagExclusive null
@@ -4088,7 +4093,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         diagStatus = first
         first?.mode?.let { diagMode = it }
         val interval = if (kind == DeviceKind.COMPANION) 3_000L else 20_000L
-        val limit = if (diagMode == DiagMode.FULL) 40 * 60_000L else 6 * 60_000L
         val t0 = System.currentTimeMillis()
         var lost = 0
         while (true) {
@@ -4120,6 +4124,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 else -> {}
             }
+            // the mode the device says it runs (an already running full run may be what "Run quick" met)
+            val limit = if (diagMode == DiagMode.FULL) 40 * 60_000L else 6 * 60_000L
             if (System.currentTimeMillis() - t0 > limit) {
                 diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
                 setDiagNote(str(R.string.diag_lost), true)

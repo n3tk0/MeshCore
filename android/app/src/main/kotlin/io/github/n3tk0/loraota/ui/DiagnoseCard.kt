@@ -76,11 +76,11 @@ private fun stepName(w: String): String = when (w) {
     "power" -> stringResource(R.string.diag_step_power)
     "chip" -> stringResource(R.string.diag_step_chip)
     "noise" -> stringResource(R.string.diag_step_noise)
-    "nb", "nbrs", "neighbours" -> stringResource(R.string.diag_step_nb)
+    "nb", "nbr", "nbrs", "neighbours" -> stringResource(R.string.diag_step_nb)
     "extra" -> stringResource(R.string.diag_step_extra)
     "trace" -> stringResource(R.string.diag_step_trace)
-    "ab", "agc" -> stringResource(R.string.diag_step_ab)
-    "gain", "rxgain" -> stringResource(R.string.diag_step_gain)
+    "ab", "agc", "agcA", "agcB" -> stringResource(R.string.diag_step_ab)
+    "gain", "rxgain", "gainA", "gainB" -> stringResource(R.string.diag_step_gain)
     else -> w
 }
 
