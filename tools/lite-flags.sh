@@ -12,6 +12,7 @@
 #   WITH_DISPLAY         screen (without it the screen is a no-op; buttons, LED, buzzer still work)
 #   WITH_MAILBOX         repeater mailbox for direct messages
 #   WITH_LORA_OTA        repeater LoRa OTA
+#   WITH_PACKET_FILTER   packet filter (docs/packet_filter.md); a lite build leaves it out (-D NO_PACKET_FILTER)
 #   WITH_DEBUG           debug logs (MESH_DEBUG etc.)
 # A lite repeater / room server always leaves out `diagnose` (-D NO_DIAGNOSE: engine, CLI command, neighbour
 # table of the room server); a lite companion keeps it (its menu row and `diagnose` CLI).
@@ -116,6 +117,7 @@ if ! keep WITH_GPS; then
     echo "GPS kept: variants/$gps_kept starts it in its own code" >&2
   else
     undef GPS
+    flags+=("-DNO_GPS_CLI")   # no `gps ...` CLI commands either (CommonGpsPrefs::handleCommand, ~3 KB)
     removed+=("GPS")
   fi
   unset gps_kept vdirs v f
@@ -132,6 +134,10 @@ fi
 if drop WITH_LORA_OTA; then
   flags+=("-DNO_LORA_OTA")
   removed+=("LoRa OTA")
+fi
+if ! keep WITH_PACKET_FILTER; then
+  flags+=("-DNO_PACKET_FILTER")
+  removed+=("packet filter")
 fi
 if ! keep WITH_DEBUG; then
   # the list of build.sh DISABLE_DEBUG=1, less -UCFG_DEBUG: the nRF52 core needs CFG_DEBUG defined

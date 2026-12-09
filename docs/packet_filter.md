@@ -10,7 +10,7 @@ scan, the age limit and the statistics. The block list, the ingress limit and th
 are new in this fork. The shared code is header-only, in `src/helpers/filter/`.
 
 Build switch: `-D NO_PACKET_FILTER` removes the filter from a build (repeater, room server and
-companion). It is set for all STM32 boards (`[stm32_base]`): with 256 KB of flash the filter does not fit.
+companion). It is set for all STM32 boards (`[stm32_base]`): with 256 KB of flash the filter does not fit. The "Light" builds of `build-boards.yml` leave the filter out too unless the *Packet filter* box is ticked (`WITH_PACKET_FILTER=true` in `tools/lite-flags.sh`); other builds keep it.
 
 ## Where it works
 

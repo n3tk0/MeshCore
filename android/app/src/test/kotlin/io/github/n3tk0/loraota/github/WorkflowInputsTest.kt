@@ -20,6 +20,7 @@ class WorkflowInputsTest {
         assertTrue("Faketec_v5_companion_radio_ble" in inputs.getValue("companion").options)
         assertTrue(inputs.getValue("mailbox").isBoolean && inputs.getValue("mailbox").defaultOn)
         assertTrue(!inputs.getValue("display").defaultOn)
+        assertTrue(inputs.getValue("packet_filter").isBoolean && !inputs.getValue("packet_filter").defaultOn)
         assertEquals("string", inputs.getValue("request_id").type)
         assertEquals("", inputs.getValue("request_id").default)
         // a description with a colon in it
