@@ -31,10 +31,38 @@ class Contact(val frame: ByteArray) {
             val n = h * outHashSize
             return if (h == 0 || 36 + n > frame.size) null else frame.copyOfRange(36, 36 + n)
         }
+    /** Advertised GPS coordinates `[gps_lat, gps_lon]` in decimal degrees, or null when unset/missing. */
+    val coords: Pair<Double, Double>?
+        get() {
+            if (frame.size < 144) return null
+            val b = ByteBuffer.wrap(frame, 136, 8).order(ByteOrder.LITTLE_ENDIAN)
+            val lat = b.getInt(136) / 1_000_000.0
+            val lon = b.getInt(140) / 1_000_000.0
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+            if (lat == 0.0 && lon == 0.0) return null
+            return lat to lon
+        }
 }
 
 /** [errCode]: the ERR byte of a RESP_ERR frame (the firmware said no); null for everything else (no reply, a short frame...). */
-class CompanionError(msg: String, val errCode: Int? = null) : Exception(msg)
+open class CompanionError(msg: String, val errCode: Int? = null) : Exception(msg)
+
+/**
+ * The companion said BAD_STATE (4) to a command that transmits: its radio is receive-only (our UI keeps it so after
+ * power on until "Antenna fitted?" is answered Yes on its screen, or it was answered No / turned off in the Quick menu).
+ */
+class TxOffError : CompanionError("transmit is off on the companion", 4)
+
+/** Commands that send something over the air (examples/companion_radio/MyMesh.cpp isTransmitCmd). */
+private val TRANSMIT_CMDS = setOf(2, 3, 7, 25, 26, 27, 36, 39, 50, 52, 55, 57, 62, 65)
+
+internal fun errorFor(cmd: Int, err: ByteArray): CompanionError {
+    val code = if (err.size > 1) err[1].toInt() and 0xFF else 0
+    return if (code == 4 && cmd in TRANSMIT_CMDS) TxOffError() else CompanionError("companion error $code", code)
+}
+
+/** The repeater did not answer a login in time (the route may be the cause). */
+class NoAnswerError : CompanionError("no answer from the repeater")
 
 /** Companion radio commands the OTA needs (see examples/companion_radio/MyMesh.cpp). */
 class CompanionRadio(private val link: CompanionLink) {
@@ -77,8 +105,11 @@ class CompanionRadio(private val link: CompanionLink) {
 
         const val RESP_OK = 0
         const val RESP_ERR = 1
+        const val RESP_CONTACTS_START = 2
         const val RESP_CONTACT = 3
         const val RESP_END_OF_CONTACTS = 4
+
+        const val ERR_CODE_NOT_FOUND = 2
         const val RESP_SELF_INFO = 5
         const val RESP_SENT = 6
         const val RESP_DEVICE_INFO = 13
@@ -168,7 +199,7 @@ class CompanionRadio(private val link: CompanionLink) {
     private suspend fun command(frame: ByteArray, timeoutMs: Long = 5000, vararg codes: Int): ByteArray = lock.withLock {
         link.send(frame)
         val f = await(timeoutMs) { code(it) in codes || code(it) == RESP_ERR } ?: throw CompanionError("no reply from the companion")
-        if (code(f) == RESP_ERR) throw CompanionError("companion error ${if (f.size > 1) f[1].toInt() else 0}", if (f.size > 1) f[1].toInt() and 0xFF else 0)
+        if (code(f) == RESP_ERR) throw errorFor(code(frame), f)
         f
     }
 
@@ -200,15 +231,23 @@ class CompanionRadio(private val link: CompanionLink) {
     suspend fun contacts(): List<Contact> = lock.withLock {
         link.send(byteArrayOf(CMD_GET_CONTACTS.toByte()))
         val out = ArrayList<Contact>()
+        var started = false
         var end = false
         try {
             while (!end) {
-                val f = await(10_000) { code(it) in intArrayOf(2, RESP_CONTACT, RESP_END_OF_CONTACTS, RESP_ERR) }
-                    ?: throw CompanionError("contacts")
+                val f = await(10_000) {
+                    val c = code(it)
+                    c == RESP_CONTACTS_START || c == RESP_ERR ||
+                        (started && (c == RESP_CONTACT || c == RESP_END_OF_CONTACTS))
+                } ?: throw CompanionError("contacts")
                 when (code(f)) {
+                    RESP_CONTACTS_START -> {
+                        started = true
+                        out.clear()
+                    }
                     RESP_CONTACT -> if (f.size >= 148) out.add(Contact(f))
                     RESP_END_OF_CONTACTS -> end = true
-                    RESP_ERR -> throw CompanionError("contacts")
+                    RESP_ERR -> throw errorFor(CMD_GET_CONTACTS, f).let { CompanionError("contacts: ${it.message}", it.errCode) }
                 }
             }
             out
@@ -233,7 +272,7 @@ class CompanionRadio(private val link: CompanionLink) {
         val f = lock.withLock { await(30_000) {
             (code(it) == PUSH_LOGIN_SUCCESS || code(it) == PUSH_LOGIN_FAIL) && it.size >= 8 &&
                 it.copyOfRange(2, 8).contentEquals(prefix)
-        } } ?: throw CompanionError("no answer from the repeater")
+        } } ?: throw NoAnswerError()
         // byte 1 is 'is admin'; newer repeaters also send the permissions (byte 7 of their reply, here 12)
         return code(f) == PUSH_LOGIN_SUCCESS &&
             (f[1].toInt() == 1 || (f.size > 12 && (f[12].toInt() and 0x03) == 3))
@@ -244,24 +283,37 @@ class CompanionRadio(private val link: CompanionLink) {
         command(byteArrayOf(CMD_RESET_PATH.toByte()) + contact.publicKey, 5000, RESP_OK)
     }
 
+    /**
+     * Looks up [publicKey] on the companion, returning `null` ONLY when it explicitly answers
+     * `RESP_ERR` with [ERR_CODE_NOT_FOUND]. Timeouts, other errors, and cancellation throw.
+     */
+    internal suspend fun lookupContact(publicKey: ByteArray): Contact? = lock.withLock {
+        link.send(byteArrayOf(CMD_GET_CONTACT_BY_KEY.toByte()) + publicKey)
+        val f = await(5000) {
+            (code(it) == RESP_CONTACT && it.size >= 148 && Contact(it).publicKey.contentEquals(publicKey)) ||
+                code(it) == RESP_ERR
+        } ?: throw CompanionError("no reply from the companion")
+        if (code(f) == RESP_ERR) {
+            val err = errorFor(CMD_GET_CONTACT_BY_KEY, f)
+            if (err.errCode == ERR_CODE_NOT_FOUND) return@withLock null
+            throw err
+        }
+        Contact(f)
+    }
+
     /** The contact as the companion has it now (with the route it learned). */
     suspend fun contact(publicKey: ByteArray): Contact? = try {
-        lock.withLock {
-            link.send(byteArrayOf(CMD_GET_CONTACT_BY_KEY.toByte()) + publicKey)
-            val f = await(5000) {
-                (code(it) == RESP_CONTACT && it.size >= 148 && Contact(it).publicKey.contentEquals(publicKey)) ||
-                    code(it) == RESP_ERR
-            } ?: throw CompanionError("no reply from the companion")
-            if (code(f) == RESP_ERR) throw CompanionError("companion error ${if (f.size > 1) f[1].toInt() else 0}", if (f.size > 1) f[1].toInt() and 0xFF else 0)
-            Contact(f)
-        }
+        lookupContact(publicKey)
     } catch (e: CompanionError) {
         null
     }
 
-    /** Restores the path the contact had before. */
+    /**
+     * Restores the path the contact had before. Sent without its last 4 bytes (lastmod): the companion then stamps
+     * the change with its own time, so apps that sync contacts 'since' a time see the new path.
+     */
     suspend fun restorePath(contact: Contact) {
-        val f = contact.frame.copyOf()
+        val f = contact.frame.copyOf(minOf(contact.frame.size, 144))
         f[0] = CMD_ADD_UPDATE_CONTACT.toByte()
         command(f, 5000, RESP_OK)
     }
@@ -301,6 +353,47 @@ class CompanionRadio(private val link: CompanionLink) {
         return b.int to b.int
     }
 
+    /**
+     * Queries a node's owner/advert name (`ANON_REQ_TYPE_OWNER`) over LoRa directly or along an explicit
+     * multi-hop [outRoute] and [replyRoute]. Restores any existing contact's path afterwards (reporting a failed restore through [onRestoreFailed]), and uses
+     * a transient `ADV_TYPE_NONE` entry when the node is not yet in contacts.
+     */
+    suspend fun askOwnerAlong(
+        pubKey: ByteArray,
+        outRoute: io.github.n3tk0.loraota.tools.ManualRoute?,
+        replyRoute: io.github.n3tk0.loraota.tools.ManualRoute?,
+        onRestoreFailed: (() -> Unit)? = null,
+    ): Pair<String, String?>? {
+        require(pubKey.size == NodeDiscover.FULL_KEY_LEN) { "full 32-byte public key required" }
+        val targetRoute = outRoute ?: io.github.n3tk0.loraota.tools.ManualRoute(1, emptyList())
+        val existing = lookupContact(pubKey)
+        val targetExisting = existing?.takeIf { io.github.n3tk0.loraota.tools.ManualRoutes.differs(it.frame, targetRoute) }
+        val installedTransient = existing == null && !targetRoute.direct
+        if (targetExisting != null) {
+            addContact(io.github.n3tk0.loraota.tools.ManualRoutes.applyTo(targetExisting.frame, targetRoute))
+        } else if (installedTransient) {
+            addContact(NodeDiscover.transientAnonContactFrame(pubKey, targetRoute))
+        }
+        return try {
+            val (tag, est) = anonRequest(pubKey, NodeDiscover.ownerRequestData(replyRoute))
+            val waitMs = (est.toLong() + 2000L + targetRoute.hops.size * 1500L).coerceIn(3000L, 14000L)
+            val data = awaitResponse(tag, waitMs) ?: return null
+            NodeDiscover.parseOwnerReply(data)
+        } finally {
+            if (targetExisting != null || installedTransient) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    if (targetExisting != null) {
+                        // the caller re-applies the saved (possibly locked) route when this fails
+                        if (runCatching { restorePath(targetExisting) }.isFailure) onRestoreFailed?.invoke()
+                    } else {
+                        val direct = io.github.n3tk0.loraota.tools.ManualRoute(1, emptyList())
+                        runCatching { addContact(NodeDiscover.transientAnonContactFrame(pubKey, direct)) }
+                    }
+                }
+            }
+        }
+    }
+
     /** The response to a request: the data after its tag, or null if none came in time. */
     suspend fun awaitResponse(tag: Int, timeoutMs: Long): ByteArray? {
         bleReplies.remove(tag)?.let { return it.orElse(null) }
@@ -319,6 +412,18 @@ class CompanionRadio(private val link: CompanionLink) {
         if (s.size < 58) return null
         val b = ByteBuffer.wrap(s).order(ByteOrder.LITTLE_ENDIAN)
         return SideRadio(b.getInt(48), b.getInt(52), s[56].toInt() and 0xff, s[57].toInt() and 0xff)
+    }
+
+    /** GPS coordinates reported in companion self info (lat, lon in degrees); null when absent or zero. */
+    fun selfCoords(): Pair<Double, Double>? {
+        val s = selfInfo
+        if (s.size < 44) return null
+        val b = ByteBuffer.wrap(s).order(ByteOrder.LITTLE_ENDIAN)
+        val lat = b.getInt(36) / 1e6
+        val lon = b.getInt(40) / 1e6
+        if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+        if (lat == 0.0 && lon == 0.0) return null
+        return lat to lon
     }
 
     /** The companion's path hash mode (0: one byte per hop), from the device query; 0 when it did not say. */
@@ -373,7 +478,7 @@ class CompanionRadio(private val link: CompanionLink) {
                 }
             } ?: throw CompanionError("no reply from the companion")
             if (code(ack) == RESP_ERR) {
-                throw CompanionError("companion error ${if (ack.size > 1) ack[1].toInt() else 0}", if (ack.size > 1) ack[1].toInt() and 0xFF else 0)
+                throw errorFor(NodeDiscover.CMD_SEND_CONTROL_DATA, ack)
             }
             for (f in early) {
                 val r = NodeDiscover.parsePush(f)

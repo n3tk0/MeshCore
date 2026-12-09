@@ -44,9 +44,11 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -121,11 +123,13 @@ fun OfflineScreen(vm: AppViewModel) {
         }
     }
 
-    val auditFindings = remember(vm.offlineBackups, vm.offlineHealth, vm.knownDeviceNames) {
-        val latestHealth = vm.offlineHealth.mapNotNull { (k, list) ->
-            list.lastOrNull()?.let { k to it }
-        }.toMap()
-        FleetAuditLogic.audit(vm.offlineBackups, latestHealth, vm.knownDeviceNames)
+    val auditFindings by remember(vm) {
+        derivedStateOf {
+            val latestHealth = vm.offlineHealth.mapNotNull { (k, list) ->
+                list.lastOrNull()?.let { k to it }
+            }.toMap()
+            FleetAuditLogic.audit(vm.offlineBackups, latestHealth, vm.knownDeviceNames)
+        }
     }
 
     val tabs = listOf(
@@ -715,6 +719,11 @@ private fun OfflineFirmwareTab(
     var buildExpanded by rememberSaveable { mutableStateOf(vm.buildJob != null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var roleFilter by rememberSaveable { mutableStateOf<Role?>(null) }
+    val openMapJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { srcUri ->
+        if (srcUri != null) {
+            vm.importMapDirectory(srcUri)
+        }
+    }
 
     // 1. Download / prepare ready firmwares for field use
     Card(Modifier.fillMaxWidth()) {
@@ -740,6 +749,48 @@ private fun OfflineFirmwareTab(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(R.string.offline_fw_download_btn))
+            }
+            HorizontalDivider()
+            Text(stringResource(R.string.map_dir_title), style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (vm.mapDirectoryCount > 0) stringResource(R.string.map_dir_summary, vm.mapDirectoryCount)
+                else stringResource(R.string.map_dir_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (vm.mapDirectoryCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (vm.mapDirectorySyncing) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    stringResource(R.string.map_dir_syncing),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                TextButton(onClick = { vm.cancelMapDirectorySync() }) { Text(stringResource(R.string.stop)) }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { vm.syncMapDirectory() },
+                    enabled = !vm.mapDirectorySyncing,
+                ) {
+                    Text(stringResource(R.string.map_dir_sync_btn))
+                }
+                OutlinedButton(
+                    onClick = { openMapJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                    enabled = !vm.mapDirectorySyncing,
+                ) {
+                    Text(stringResource(R.string.map_dir_import_btn))
+                }
+                if (vm.mapDirectoryCount > 0) {
+                    TextButton(
+                        onClick = { vm.clearMapDirectory() },
+                        enabled = !vm.busy && !vm.mapDirectorySyncing,
+                    ) {
+                        Text(stringResource(R.string.map_dir_clear_btn))
+                    }
+                }
             }
         }
     }
@@ -974,14 +1025,18 @@ private fun OfflineAuditAndMeshTab(
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val warnTint = if (dark) Color(0xFFFFB74D) else Color(0xFF9A5B00)
 
-    val deltaReadiness = remember(vm.offlineBackups, vm.offlineFirmwares) {
-        val otaFirmwares = vm.offlineFirmwares.filter { it.hasCachedOta }.map { it.firmware }
-        OfflineDeltaInspector.inspect(vm.offlineBackups, otaFirmwares) { true }
+    val deltaReadiness by remember(vm) {
+        derivedStateOf {
+            val otaFirmwares = vm.offlineFirmwares.filter { it.hasCachedOta }.map { it.firmware }
+            OfflineDeltaInspector.inspect(vm.offlineBackups, otaFirmwares) { true }
+        }
     }
 
-    val topologyEdges = remember(vm.observedNeighbors, vm.offlineBackups, vm.knownDeviceNames) {
-        val coords = MeshGeoTopology.extractCoordsFromBackups(vm.offlineBackups)
-        MeshGeoTopology.buildTopologyEdges(vm.observedNeighbors, vm.knownDeviceNames, coords)
+    val topologyEdges by remember(vm) {
+        derivedStateOf {
+            val coords = MeshGeoTopology.extractCoordsFromBackups(vm.offlineBackups)
+            MeshGeoTopology.buildTopologyEdges(vm.observedNeighbors, vm.knownDeviceNames, coords)
+        }
     }
 
     // 1. Offline LoRa OTA Delta Readiness
@@ -1074,7 +1129,7 @@ private fun OfflineAuditAndMeshTab(
     }
 
     // Network map (osmdroid) as a full-screen dialog
-    var showMap by remember { mutableStateOf(false) }
+    var showMap by rememberSaveable { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().clickable { showMap = true }) {
         Column(Modifier.padding(12.dp)) {
             Text(stringResource(R.string.map_open), style = MaterialTheme.typography.titleMedium)
@@ -1086,8 +1141,13 @@ private fun OfflineAuditAndMeshTab(
         }
     }
     if (showMap) {
-        // derivedStateOf: rebuilt when the (snapshot) collections change while the map is open
-        val mapData by remember { androidx.compose.runtime.derivedStateOf {
+        // built off the main thread; rebuilt only when the inputs really changed
+        val mapStamp = vm.routeInputsStamp
+        val healthCount = vm.offlineHealth.size
+        val mapData by produceState(
+            initialValue = io.github.n3tk0.loraota.tools.NetworkMapData(emptyList(), emptyList()),
+            vm, mapStamp, healthCount,
+        ) {
             val snippets = HashMap<String, String>()
             for ((k, list) in vm.offlineHealth) {
                 val st = list.lastOrNull()?.let { io.github.n3tk0.loraota.ota.SelfTest.parse(it.line) } ?: continue
@@ -1097,10 +1157,8 @@ private fun OfflineAuditAndMeshTab(
                 ).joinToString(" · ")
                 if (txt.isNotEmpty()) snippets[k.lowercase(Locale.ROOT)] = txt
             }
-            io.github.n3tk0.loraota.tools.NetworkMapLogic.build(
-                vm.offlineBackups.toList(), vm.observedNeighbors.toMap(), vm.knownDeviceNames.toMap(), snippets,
-            )
-        } }
+            value = vm.buildNetworkMapDataAsync(null, snippets)
+        }
         NetworkMapDialog(mapData) { showMap = false }
     }
 

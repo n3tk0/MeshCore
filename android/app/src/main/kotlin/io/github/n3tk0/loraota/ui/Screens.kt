@@ -83,10 +83,13 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -131,6 +134,7 @@ import io.github.n3tk0.loraota.tools.FleetFilter
 import io.github.n3tk0.loraota.tools.FleetFilterLogic
 import io.github.n3tk0.loraota.tools.KnownHealth
 import io.github.n3tk0.loraota.tools.KnownRepeaters
+import io.github.n3tk0.loraota.tools.ManualRoutes
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -172,11 +176,12 @@ fun AppScreen(
         if (backNow()) lastBackAt = now   // a press that did nothing does not start the window
     }
 
-    BackHandler(enabled = vm.step != Step.COMPANION || vm.canStop) { back() }
+    BackHandler(enabled = !vm.routeMapOpen && (vm.step != Step.COMPANION || vm.canStop)) { back() }
 
     val showRepeaterNav = vm.step == Step.UPDATE && !vm.running
     val isRepeaterHealthTab = vm.step == Step.UPDATE && !vm.running && vm.repeaterTab == RepeaterTab.HEALTH
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.imePadding(),
         topBar = {
@@ -281,6 +286,7 @@ fun AppScreen(
                         Step.DFU -> DfuScreen(vm)
                     }
                     Spacer(Modifier.height(24.dp))
+                    RouteHost(vm)
                 }
             }
             if (supportsPull) {
@@ -349,6 +355,39 @@ fun AppScreen(
             text = { Text(stringResource(R.string.back_flash_text)) },
             confirmButton = { TextButton(onClick = { flashNoStop = false }) { Text(stringResource(R.string.ok)) } },
         )
+    }
+    if (vm.routeMapOpen) {
+        vm.routeSheet?.let { c ->
+            val key = ManualRoutes.hex(c.publicKey)
+            val hashSize = vm.routeHashSize
+            val nowHex = ManualRoutes.routeOf(c.frame)?.hopsHex() ?: "-"
+            val defaultText = ManualRoutes.routeOf(c.frame)?.takeIf { it.hops.isNotEmpty() && it.hashSize == hashSize }?.hopsHex() ?: ""
+            val draftText = vm.currentRouteDraft(key, nowHex, defaultText)
+            val latestContact by rememberUpdatedState(c)
+            val mapStamp = vm.routeInputsStamp
+            // built off the main thread; rebuilt only when the inputs really changed
+            val mapData by produceState(
+                initialValue = io.github.n3tk0.loraota.tools.NetworkMapData(emptyList(), emptyList()),
+                vm, key, mapStamp,
+            ) { value = vm.buildNetworkMapDataAsync(latestContact) }
+            Surface(Modifier.fillMaxSize()) {
+                NetworkMapContent(
+                    data = mapData,
+                    onBack = { vm.routeMapOpen = false },
+                    routePicker = RouteMapPickerConfig(
+                        targetKeyHex = key,
+                        targetName = c.name.ifEmpty { key.take(8).uppercase(Locale.ROOT) },
+                        companionCoords = vm.companionCoords(),
+                        companionLabel = stringResource(R.string.route_me),
+                        hashSize = hashSize,
+                        initialHopsText = draftText,
+                        directKeys = vm.directRepeaterKeys(),
+                        onApplyHopsText = { vm.updateRouteDraft(key, nowHex, it) },
+                    ),
+                )
+            }
+        }
+    }
     }
 }
 
@@ -446,6 +485,7 @@ private fun AppMenu(vm: AppViewModel, enabled: Boolean) {
         Icon(Icons.Default.MoreVert, stringResource(R.string.menu))
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        if (vm.step == Step.UPDATE) vm.repeater?.let { RouteMenuItems(vm, it) { open = false } }
         if (vm.step != Step.OFFLINE) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.offline_title)) },
@@ -509,6 +549,8 @@ private fun BottomStatus(vm: AppViewModel, hasNavBarBelow: Boolean = false) {
     val showBusy = vm.busy && !vm.running
     // the login sheet shows them itself, not twice
     if ((vm.step == Step.REPEATER || vm.step == Step.NEARBY) && vm.loginSheet != null) return
+    // the Route sheet shows them itself
+    if (vm.routeSheet != null) return
     // the restore's button stays in sight however long the list of differences
     val restoreBar = vm.step == Step.BACKUP && vm.restoreFrom != null && vm.restoreRows.isNotEmpty()
     val onFirmwareTab = vm.step == Step.UPDATE && !vm.running && vm.repeaterTab == RepeaterTab.FIRMWARE
@@ -812,7 +854,9 @@ private fun RepeaterRow(vm: AppViewModel, c: Contact, onClick: () -> Unit, onEdi
         badges = {
             if (vm.isUpdatePaused(c)) PausedBadge() else vm.updateFor(hex(c.publicKey))?.let { UpdateBadge(it) }
             vm.mailboxSummaries[hex(c.publicKey)]?.let { MailboxBadge(it, vm.badgeSelfKey) }
+            if (vm.isRouteLocked(c)) RouteLockBadge()
         },
+        menu = { RepeaterRouteMenu(vm, c) },
         extra = {
             if (rec != null) {
                 Text(checkedText(rec.time), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1851,7 +1895,7 @@ private fun LogLines(lines: List<String>) {
 // ---- small parts ----
 
 @Composable
-private fun Busy(vm: AppViewModel) {
+internal fun Busy(vm: AppViewModel) {
     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
     if (vm.working.isNotEmpty()) Text(vm.working, style = MaterialTheme.typography.bodyMedium)
 }
@@ -1986,7 +2030,7 @@ private fun duration(secs: Long): String {
 
 /** The last result: red only for an error. */
 @Composable
-private fun Message(vm: AppViewModel) {
+internal fun Message(vm: AppViewModel) {
     if (vm.message.isNotEmpty()) {
         Text(vm.message, color = if (vm.messageIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
     }

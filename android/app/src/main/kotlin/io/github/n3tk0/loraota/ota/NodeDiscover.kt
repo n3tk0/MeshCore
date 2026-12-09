@@ -1,5 +1,7 @@
 package io.github.n3tk0.loraota.ota
 
+import io.github.n3tk0.loraota.tools.ManualRoute
+import io.github.n3tk0.loraota.tools.ManualRoutes
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -17,11 +19,12 @@ object NodeDiscover {
     const val CMD_SEND_CONTROL_DATA = 55
     const val CMD_ADD_UPDATE_CONTACT = 9
     const val CMD_SEND_ANON_REQ = 57
-    /** Anonymous request a repeater answers without a login: its name and owner info (direct only). */
+    /** Anonymous request a repeater answers without a login: its name and owner info. */
     const val ANON_REQ_TYPE_OWNER = 0x02
     const val PUSH_CONTROL_DATA = 0x8E
     const val CTL_TYPE_NODE_DISCOVER_REQ = 0x80
     const val CTL_TYPE_NODE_DISCOVER_RESP = 0x90
+    const val ADV_TYPE_NONE = 0
     const val ADV_TYPE_REPEATER = 2
     const val REPEATER_FILTER = 1 shl ADV_TYPE_REPEATER
 
@@ -57,9 +60,44 @@ object NodeDiscover {
 
     /**
      * The data of a `CMD_SEND_ANON_REQ` asking a repeater for its name: `[ANON_REQ_TYPE_OWNER][reply_path_len 0]`.
-     * The repeater answers only a direct request; reply path length 0 makes it answer zero-hop direct too.
+     * Reply path length 0 makes the repeater answer zero-hop direct.
      */
     fun ownerRequestData(): ByteArray = byteArrayOf(ANON_REQ_TYPE_OWNER.toByte(), 0)
+
+    /**
+     * Multi-hop variant of [ownerRequestData]: embeds the explicit [replyRoute]
+     * (`{reply_path_len}{reply_path}`) ordered from the queried repeater back to our companion.
+     */
+    fun ownerRequestData(replyRoute: ManualRoute?): ByteArray {
+        if (replyRoute == null || replyRoute.direct) return ownerRequestData()
+        val hs = replyRoute.hashSize.coerceIn(1, 3)
+        require(replyRoute.hops.size <= ManualRoutes.maxHops(hs)) { "too many hops for reply path" }
+        val total = replyRoute.hops.size * hs
+        val out = ByteArray(2 + total)
+        out[0] = ANON_REQ_TYPE_OWNER.toByte()
+        out[1] = ManualRoutes.pathLenByte(hs, replyRoute.hops.size).toByte()
+        var pos = 2
+        for (h in replyRoute.hops) {
+            require(h.size == hs) { "hop size mismatch" }
+            h.copyInto(out, pos)
+            pos += hs
+        }
+        return out
+    }
+
+    /**
+     * Builds a transient 144-byte `CMD_ADD_UPDATE_CONTACT` frame (`type = ADV_TYPE_NONE`) so an
+     * anonymous request (`CMD_SEND_ANON_REQ`) to an uncached 32B key can travel along [outRoute]
+     * without polluting `CMD_GET_CONTACTS` or companion flash storage.
+     */
+    fun transientAnonContactFrame(pubKey: ByteArray, outRoute: ManualRoute): ByteArray {
+        require(pubKey.size == FULL_KEY_LEN) { "full 32-byte public key required" }
+        val frame = ByteArray(CONTACT_FRAME_LEN)
+        frame[0] = CMD_ADD_UPDATE_CONTACT.toByte()
+        pubKey.copyInto(frame, 1)
+        frame[33] = ADV_TYPE_NONE.toByte()
+        return ManualRoutes.applyTo(frame, outRoute)
+    }
 
     /**
      * Parses the owner answer after its tag (`[clock 4B][name\nowner info]`, maybe zero-padded):

@@ -38,7 +38,12 @@ data class MapLink(
 
 data class MapBounds(val north: Double, val south: Double, val east: Double, val west: Double)
 
-data class NetworkMapData(val nodes: List<MapNode>, val links: List<MapLink>) {
+/** [needsPosition]: the public directory is not drawn because our own position is unknown. */
+data class NetworkMapData(
+    val nodes: List<MapNode>,
+    val links: List<MapLink>,
+    val needsPosition: Boolean = false,
+) {
     val bounds: MapBounds?
         get() = if (nodes.isEmpty()) null else MapBounds(
             north = nodes.maxOf { it.lat }, south = nodes.minOf { it.lat },
@@ -66,6 +71,7 @@ object NetworkMapLogic {
         observed: Map<String, List<NeighborEntry>>,
         knownNames: Map<String, String>,
         snippetByKeyOrName: Map<String, String> = emptyMap(),
+        extraNodes: List<MapNode> = emptyList(),
     ): NetworkMapData {
         val nodes = ArrayList<MapNode>()
         val seen = HashSet<String>()
@@ -80,6 +86,21 @@ object NetworkMapLogic {
             val name = b.deviceName.ifBlank { knownNames[b.deviceKey] ?: b.deviceKey.take(8).uppercase(Locale.ROOT) }
             val snippet = snippetByKeyOrName[key] ?: snippetByKeyOrName[name.lowercase(Locale.ROOT)] ?: ""
             nodes.add(MapNode(idKey, name, c.first, c.second, snippet))
+        }
+        for (n in extraNodes) {
+            if (!n.lat.isFinite() || !n.lon.isFinite() ||
+                n.lat !in -90.0..90.0 || n.lon !in -180.0..180.0 ||
+                (n.lat == 0.0 && n.lon == 0.0)
+            ) continue
+            val idKey = n.key.trim().lowercase(Locale.ROOT)
+            if (idKey.isEmpty()) continue
+            val duplicate = idKey in seen || seen.any { existing ->
+                minOf(existing.length, idKey.length) >= 8 &&
+                    (existing.startsWith(idKey) || idKey.startsWith(existing))
+            }
+            if (duplicate) continue
+            seen.add(idKey)
+            nodes.add(n.copy(key = idKey))
         }
         fun find(edgeKey: String, edgeName: String): MapNode? =
             nodes.firstOrNull { it.key == edgeKey }

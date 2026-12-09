@@ -260,7 +260,7 @@ static void otaShaDrop(void* ctx) {
 }
 #endif
 
-void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float snr) {
+void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float snr, const char* name) {
 #if MAX_NEIGHBOURS // check if neighbours enabled
   // find existing neighbour, else use least recently updated
   uint32_t oldest_timestamp = 0xFFFFFFFF;
@@ -280,10 +280,16 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
   }
 
   // update neighbour info
+  if (!id.matches(neighbour->id)) {
+    NeighbourNames::clearName(neighbour->name);
+  }
   neighbour->id = id;
   neighbour->advert_timestamp = timestamp;
   neighbour->heard_timestamp = getRTCClock()->getCurrentTime();
   neighbour->snr = (int8_t)(snr * 4);
+  NeighbourNames::setName(neighbour->name, name);
+#else
+  (void)id; (void)timestamp; (void)snr; (void)name;
 #endif
 }
 
@@ -584,7 +590,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
   }
   if (payload[0] == REQ_TYPE_GET_NEIGHBOURS && payload_len >= 7) {
     uint8_t request_version = payload[1];
-    if (request_version == 0) {
+    if (request_version == 0 || request_version == 1) {
 
       // reply data offset (after response sender_timestamp/tag)
       int reply_offset = 4;
@@ -651,20 +657,34 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
       uint8_t results_buffer[130];
       for(int index = 0; index < count && index + offset < neighbours_count; index++){
 
-        // stop if we can't fit another entry in results
-        int entry_size = pubkey_prefix_length + 4 + 1;
-        if(results_offset + entry_size > sizeof(results_buffer)){
-          MESH_DEBUG_PRINTLN("REQ_TYPE_GET_NEIGHBOURS no more entries can fit in results buffer");
-          break;
-        }
-
 #if MAX_NEIGHBOURS
-        // add next neighbour to results
         auto neighbour = sorted_neighbours[index + offset];
         uint32_t heard_seconds_ago = getRTCClock()->getCurrentTime() - neighbour->heard_timestamp;
-        memcpy(&results_buffer[results_offset], neighbour->id.pub_key, pubkey_prefix_length); results_offset += pubkey_prefix_length;
-        memcpy(&results_buffer[results_offset], &heard_seconds_ago, 4); results_offset += 4;
-        memcpy(&results_buffer[results_offset], &neighbour->snr, 1); results_offset += 1;
+        if (request_version == 1) {
+          size_t written = NeighbourNames::packV1Entry(
+              &results_buffer[results_offset],
+              sizeof(results_buffer) - results_offset,
+              neighbour->id.pub_key,
+              pubkey_prefix_length,
+              heard_seconds_ago,
+              neighbour->snr,
+              neighbour->name);
+          if (written == 0) {
+            MESH_DEBUG_PRINTLN("REQ_TYPE_GET_NEIGHBOURS v1 no more entries can fit in results buffer");
+            break;
+          }
+          results_offset += (int)written;
+        } else {
+          // stop if we can't fit another entry in results
+          int entry_size = pubkey_prefix_length + 4 + 1;
+          if(results_offset + entry_size > (int)sizeof(results_buffer)){
+            MESH_DEBUG_PRINTLN("REQ_TYPE_GET_NEIGHBOURS no more entries can fit in results buffer");
+            break;
+          }
+          memcpy(&results_buffer[results_offset], neighbour->id.pub_key, pubkey_prefix_length); results_offset += pubkey_prefix_length;
+          memcpy(&results_buffer[results_offset], &heard_seconds_ago, 4); results_offset += 4;
+          memcpy(&results_buffer[results_offset], &neighbour->snr, 1); results_offset += 1;
+        }
         results_count++;
 #endif
 
@@ -1055,7 +1075,7 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
   if (packet->getPathHashCount() == 0 && !isShare(packet)) {
     AdvertDataParser parser(app_data, app_data_len);
     if (parser.isValid() && parser.getType() == ADV_TYPE_REPEATER) { // just keep neigbouring Repeaters
-      putNeighbour(id, timestamp, packet->getSNR());
+      putNeighbour(id, timestamp, packet->getSNR(), parser.getName());
     }
 #ifdef WITH_MAILBOX
     if (mailbox_learn_until && parser.isValid() && parser.getType() == ADV_TYPE_CHAT) {
@@ -1693,6 +1713,35 @@ void MyMesh::formatNeighborsReply(char *reply) {
   *dp = 0; // null terminator
 }
 
+void MyMesh::formatNeighborsNamesReply(int offset, char *reply) {
+#if MAX_NEIGHBOURS
+  int16_t neighbours_count = 0;
+  NeighbourInfo* sorted_neighbours[MAX_NEIGHBOURS];
+  for (int i = 0; i < MAX_NEIGHBOURS; i++) {
+    auto neighbour = &neighbours[i];
+    if (neighbour->heard_timestamp > 0) {
+      sorted_neighbours[neighbours_count++] = neighbour;
+    }
+  }
+  std::sort(sorted_neighbours, sorted_neighbours + neighbours_count, [](const NeighbourInfo* a, const NeighbourInfo* b) {
+    return a->heard_timestamp > b->heard_timestamp; // desc
+  });
+
+  NeighbourNames::CliEntry items[MAX_NEIGHBOURS];
+  uint32_t now = getRTCClock()->getCurrentTime();
+  for (int i = 0; i < neighbours_count; i++) {
+    items[i].pub_key = sorted_neighbours[i]->id.pub_key;
+    items[i].secs_ago = now - sorted_neighbours[i]->heard_timestamp;
+    items[i].snr = sorted_neighbours[i]->snr;
+    items[i].name = sorted_neighbours[i]->name;
+  }
+  NeighbourNames::formatCliReply(items, neighbours_count, offset, reply, 155);
+#else
+  (void)offset;
+  strcpy(reply, "-none-");
+#endif
+}
+
 void MyMesh::removeNeighbor(const uint8_t *pubkey, int key_len) {
 #if MAX_NEIGHBOURS
   for (int i = 0; i < MAX_NEIGHBOURS; i++) {
@@ -1934,6 +1983,22 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       sendNodeDiscoverReq();
       strcpy(reply, "OK - Discover sent");
     }
+  } else if (memcmp(command, "neighbors.names", 15) == 0 && (command[15] == 0 || command[15] == ' ')) {
+    const char* arg = command + 15;
+    while (*arg == ' ') arg++;
+    int offset = 0;
+    if (*arg != 0) {
+      char* end = NULL;
+      long parsed = strtol(arg, &end, 10);
+      while (end && *end == ' ') end++;
+      if (!end || *end != 0 || parsed < 0 || parsed > 1000) {
+        strcpy(reply, "Err - usage: neighbors.names [offset]");
+        offset = -1;
+      } else {
+        offset = (int)parsed;
+      }
+    }
+    if (offset >= 0) formatNeighborsNamesReply(offset, reply);
 #ifdef WITH_REPEATER_BLE
   } else if (strcmp(command, "start ble") == 0 || strcmp(command, "start ota") == 0) {
     // a new one-time code each time, in the reply only (encrypted to the admin over LoRa)

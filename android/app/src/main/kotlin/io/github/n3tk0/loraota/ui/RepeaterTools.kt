@@ -53,6 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -264,22 +265,46 @@ fun NeighborsCard(vm: AppViewModel) {
                             )
                         }
                         else -> {
-                            val coordsByPrefix = remember(vm.offlineBackups, vm.repeater?.name, vm.repeaterSettingsLoaded) {
-                                val map = MeshGeoTopology.extractCoordsFromBackups(vm.offlineBackups).toMutableMap()
-                                val r = vm.repeater
-                                val lat = vm.repeaterSettings["lat"]?.replace(',', '.')?.toDoubleOrNull()
-                                val lon = vm.repeaterSettings["lon"]?.replace(',', '.')?.toDoubleOrNull()
-                                if (r != null && lat != null && lon != null && (lat != 0.0 || lon != 0.0)) {
-                                    map[hex(r.publicKey).lowercase(Locale.ROOT)] = lat to lon
+                            val hasUnknown = vm.neighbors.any { it.resolvedName == null }
+                            if (hasUnknown) {
+                                OutlinedButton(
+                                    onClick = { vm.resolveUnknownNeighbors() },
+                                    enabled = !vm.busy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(stringResource(R.string.neighbors_resolve_btn))
                                 }
-                                map
                             }
-                            val selfCoords = remember(coordsByPrefix, vm.repeater) {
-                                val selfKey = vm.repeater?.let { hex(it.publicKey).lowercase(Locale.ROOT) }
-                                if (selfKey == null) null
-                                else coordsByPrefix.entries.firstOrNull { (k, _) ->
-                                    k.startsWith(selfKey) || selfKey.startsWith(k)
-                                }?.value
+                            val coordsByPrefix by remember(vm) {
+                                derivedStateOf {
+                                    val map = MeshGeoTopology.extractCoordsFromBackups(vm.offlineBackups).toMutableMap()
+                                    val r = vm.repeater
+                                    val lat = vm.repeaterSettings["lat"]?.replace(',', '.')?.toDoubleOrNull()
+                                    val lon = vm.repeaterSettings["lon"]?.replace(',', '.')?.toDoubleOrNull()
+                                    if (r != null && lat != null && lon != null && (lat != 0.0 || lon != 0.0)) {
+                                        map[hex(r.publicKey).lowercase(Locale.ROOT)] = lat to lon
+                                    }
+                                    for (c in vm.repeaters) {
+                                        val cc = c.coords ?: continue
+                                        val k = hex(c.publicKey).lowercase(Locale.ROOT)
+                                        if (k !in map) map[k] = cc
+                                    }
+                                    map
+                                }
+                            }
+                            val selfCoords by remember(vm) {
+                                derivedStateOf {
+                                    val r = vm.repeater
+                                    if (r == null) null
+                                    else {
+                                        val selfKey = hex(r.publicKey).lowercase(Locale.ROOT)
+                                        coordsByPrefix.entries.firstOrNull { (k, _) ->
+                                            k.startsWith(selfKey) || selfKey.startsWith(k)
+                                        }?.value
+                                            ?: r.coords
+                                            ?: vm.lookupMapCoords(selfKey)
+                                    }
+                                }
                             }
                             for (n in vm.neighbors) {
                                 val snrColor = when {
@@ -287,15 +312,17 @@ fun NeighborsCard(vm: AppViewModel) {
                                     n.snrDb >= -8f -> if (dark) Color(0xFFFFB74D) else Color(0xFF9A5B00)
                                     else -> MaterialTheme.colorScheme.error
                                 }
-                                val geoVector = remember(selfCoords, coordsByPrefix, n.prefixHex) {
-                                    val peerPrefix = n.prefixHex.lowercase(Locale.ROOT)
+                                val geoVector = remember(selfCoords, coordsByPrefix, n.prefixHex, n.pubKeyHex, vm.mapDirectoryCount) {
+                                    val peerKey = (n.pubKeyHex ?: n.prefixHex).lowercase(Locale.ROOT)
                                     val peerCoords = coordsByPrefix.entries.firstOrNull { (k, _) ->
-                                        peerPrefix.isNotEmpty() && (k.startsWith(peerPrefix) || peerPrefix.startsWith(k))
+                                        peerKey.isNotEmpty() && (k.startsWith(peerKey) || peerKey.startsWith(k))
                                     }?.value
-                                    if (selfCoords != null && peerCoords != null) {
+                                        ?: vm.lookupMapCoords(peerKey, selfCoords)
+                                    val self = selfCoords
+                                    if (self != null && peerCoords != null) {
                                         MeshGeoTopology.distanceAndBearing(
-                                            selfCoords.first,
-                                            selfCoords.second,
+                                            self.first,
+                                            self.second,
                                             peerCoords.first,
                                             peerCoords.second,
                                         )

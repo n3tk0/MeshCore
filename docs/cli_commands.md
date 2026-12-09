@@ -152,6 +152,18 @@ On an nRF52 repeater of this fork: also opens the Bluetooth link for the app (as
 
 ---
 
+### List nearby neighbors with names
+**Usage:**
+- `neighbors.names`
+- `neighbors.names <offset>`
+
+**Parameters:**
+- `offset` (optional): Zero-based starting index into the newest-first neighbor list.
+
+**Note:** Each line is encoded as `{pubkey-prefix}:{secs_ago}:{snr*4}:{name}`. When more neighbors remain after a page, a trailing `+` line is appended so the caller can request the next page using the updated offset.
+
+---
+
 ### Remove a neighbor
 **Usage:** 
 - `neighbor.remove <pubkey_prefix>`
@@ -539,6 +551,16 @@ Refer to the node's manual for the correct settings to use.
 **Notes:** This setting only controls the power level of the LoRa chip. Some nodes have an additional power amplifier stage which increases the total output.
 Refer to the node's manual for the correct setting to use.
 **Setting a value too high may violate the laws in your country.**
+
+---
+
+#### Turn transmit on or off (our companion, from the app only)
+**Usage:**
+- `tx`
+- `tx on`
+- `tx off`
+
+**Notes:** A companion with our screen UI starts receive-only after a battery is put in, until "Antenna fitted?" is answered Yes on its screen; every send from the app gets error 4 (BAD_STATE) meanwhile. `tx` shows the state, `tx on` / `tx off` set it as that answer would (the screen's question goes away). Only over Bluetooth/USB from the app, never over the mesh. **Transmitting without an antenna can damage the radio.**
 
 ---
 

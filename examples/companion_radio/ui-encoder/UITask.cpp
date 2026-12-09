@@ -383,6 +383,7 @@ uint16_t UITask::battMilliVolts() {
 void UITask::answerAntenna(bool fitted) {
   _ask_antenna = false;
   setTransmit(fitted);
+  if (antenna_screen) antenna_screen->clear();
   if (current() == antenna_screen) pop();
   notify(UIEventType::ack);
   snprintf(_alert, sizeof(_alert), T(S_TX_FMT), fitted ? T(S_ON) : T(S_OFF));
@@ -393,6 +394,21 @@ void UITask::answerAntenna(bool fitted) {
   int8_t prof = prof_pending;
   if (prof >= 0 && (fitted || prof != ui::PROF_EMERGENCY)) profApply(this, prof);
   prof_pending = -1;
+}
+
+// a phone app tried to send while the antenna question waits (TX off, the app got error 4): the screen
+// comes on with the question, and one buzz, so the reason is in sight (also with apps that only say 'error 4')
+void UITask::onTransmitRefused() {
+  if (!_ask_antenna || _display == NULL) return;
+  if (_refused_at != 0 && millis() - _refused_at < 30000UL) return;
+  _refused_at = millis() | 1;
+  if (!_display->isOn()) wakeDisplay();
+  else _auto_off = millis() + autoOffMillis();
+  if (!_locked && current() != antenna_screen) home();   // home() puts the question on top
+  _next_refresh = 0;
+#ifdef PIN_VIBRATION
+  if (!_node_prefs->vibe_quiet) vibration.playPattern(HAPTIC_REMIND, sizeof(HAPTIC_REMIND) / sizeof(HAPTIC_REMIND[0]));
+#endif
 }
 
 void UITask::showAlert(const char* text, int duration_millis) {

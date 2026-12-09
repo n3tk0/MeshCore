@@ -252,6 +252,7 @@ class AntennaScreen : public UIScreen {
   unsigned long _nudge_until = 0;   // Enter before a choice: "Choose" in place of the answers
 public:
   AntennaScreen(UITask* task) : _task(task) { }
+  void clear() { _sel = -1; _nudge_until = 0; }   // answered elsewhere (the app's 'tx on'): no half-made choice left
   int render(DisplayDriver& d) override {
     big(d);
     d.setColor(UIColor::warning_txt);
