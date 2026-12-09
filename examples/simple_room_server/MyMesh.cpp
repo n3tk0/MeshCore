@@ -935,6 +935,9 @@ void MyMesh::onDefaultRegionChanged(const RegionEntry* r) {
 }
 
 void MyMesh::clearStats() {
+#ifndef NO_DIAGNOSE
+  diag.stop();   // the counters of a run would start over
+#endif
   radio_driver.resetStats();
   resetStats();
   ((SimpleMeshTables *)getTables())->resetStats();

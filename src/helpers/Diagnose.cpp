@@ -16,6 +16,9 @@
 // millis() wraps after 49 days: only differences are compared
 static inline bool due(uint32_t now, uint32_t t) { return (int32_t)(now - t) >= 0; }
 
+// a counter the radio or the CLI reset (`clear stats`) during a window is below its start: 0, not a huge number
+static inline uint32_t delta(uint32_t cur, uint32_t base) { return cur >= base ? cur - base : 0; }
+
 DiagnoseRunner::DiagnoseRunner(DiagnoseHost& host) : _h(host) {
   _state = DIAG_IDLE;
   _full = false;
@@ -72,8 +75,13 @@ void DiagnoseRunner::abSet(uint16_t v) {
   if (_kind == 0) _h.setAgcTemp(v); else _h.setRxGainTemp(v != 0);
 }
 
+// The original goes back, unless the user changed the tested setting itself meanwhile (app, UI): the
+// value in the settings is then no longer the one this test set, and that new value stays.
 void DiagnoseRunner::restoreAll() {
-  if (_changed) { abSet(_orig); _changed = false; }
+  if (!_changed) return;
+  uint16_t cur = _kind == 0 ? _h.agcSecs() : (_h.rxGain() ? 1 : 0);
+  abSet(cur != _alt ? cur : _orig);   // the user's value is applied again too (the radio, for rxgain)
+  _changed = false;
 }
 
 void DiagnoseRunner::stop() {
@@ -239,8 +247,8 @@ void DiagnoseRunner::endArm(Arm& a, uint16_t val) {
   a.val = val;
   a.nfa = (int16_t)samplerAvg(_smp, ok);
   a.ok = ok;
-  a.rx = _h.rxOk() - _rx0;
-  a.ce = _h.rxErrors() - _ce0;
+  a.rx = delta(_h.rxOk(), _rx0);
+  a.ce = delta(_h.rxErrors(), _ce0);
 }
 
 // both arms of a test are in: put the setting back and write them (abA/abB for agc, gA/gB for rxgain)
@@ -335,8 +343,8 @@ void DiagnoseRunner::loop() {
         _v.nfa = (int16_t)avg;
         add("nfn=%d nfa=%d nfx=%d", _smp.lo, avg, _smp.hi);
       }
-      add("rx=%lu ce=%lu dup=%lu win=%lu", (unsigned long)(_h.rxOk() - _rx0), (unsigned long)(_h.rxErrors() - _ce0),
-          (unsigned long)(_h.dups() - _dup0), (unsigned long)((now - _t0 + 500) / 1000));
+      add("rx=%lu ce=%lu dup=%lu win=%lu", (unsigned long)delta(_h.rxOk(), _rx0), (unsigned long)delta(_h.rxErrors(), _ce0),
+          (unsigned long)delta(_h.dups(), _dup0), (unsigned long)((now - _t0 + 500) / 1000));
       add("rxT=%lu ceT=%lu", (unsigned long)_h.rxOk(), (unsigned long)_h.rxErrors());
       enter(S_NBR);
     }
@@ -381,10 +389,11 @@ void DiagnoseRunner::finish() {
   if (valid && asym * 2 > valid) f |= 1 << 3;
   if (_v.nb <= 1 || (_v.have_med && _v.med < -20 && valid && weak * 2 > valid)) f |= 1 << 4;
   // an arm with the feature on that heard 20 % and at least 10 packets more than the arm with it off
+  // (only when the original setting was off: with it already on there is nothing to switch on)
   for (int k = 0; k < 2; k++) {
     const Arm& on = _ab[k][0].val ? _ab[k][0] : _ab[k][1];
     const Arm& off = _ab[k][0].val ? _ab[k][1] : _ab[k][0];
-    if (_ab[k][0].ok && _ab[k][1].ok && on.rx >= off.rx + 10 && on.rx * 5 >= off.rx * 6) f |= 1 << (5 + k);
+    if (_ab[k][0].ok && _ab[k][1].ok && _ab[k][0].val == 0 && on.rx >= off.rx + 10 && on.rx * 5 >= off.rx * 6) f |= 1 << (5 + k);
   }
   if (!_h.clockValid()) f |= 1 << 7;
   // the host's x= pieces: "i2c:ok", "qspi:bad", "ps:normal"
@@ -607,7 +616,8 @@ bool DiagnoseRunner::statusReply(char* reply) {
 
 bool DiagnoseRunner::handleCli(const char* cmd, char* reply) {
   if (strncmp(cmd, "diagnose", 8) != 0 || (cmd[8] != 0 && cmd[8] != ' ')) {
-    if (_state == DIAG_RUN && (strncmp(cmd, "set ", 4) == 0 || strncmp(cmd, "tempradio", 9) == 0)) stop();
+    if (_state == DIAG_RUN && (strncmp(cmd, "set ", 4) == 0 || strncmp(cmd, "tempradio", 9) == 0 ||
+                            strncmp(cmd, "clear stats", 11) == 0)) stop();
     return false;
   }
   const char* a = cmd + 8;

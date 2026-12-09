@@ -380,6 +380,80 @@ TEST(Diagnose, TraceModeIsQuickPlusTraceWithoutAB) {
   EXPECT_LT(h.now, 1000u + 200000u);              // about 2 min, no 3 min arms
 }
 
+// a full run on a host with nothing to trace: until the first arm B has begun (agc != the original)
+static void runIntoArmB(MockHost& h, DiagnoseRunner& r, uint16_t orig) {
+  ASSERT_TRUE(r.start(true));
+  while (r.state() == DIAG_RUN && h.agc == orig) {
+    h.run(r, 50);
+    ASSERT_LT(h.now, 1500000u);
+  }
+}
+
+TEST(Diagnose, AgcAlreadyOnIsNotFlagged) {
+  MockHost h;
+  h.agc = 12;                   // on: arm A (on) hears 5/s, arm B (off) 2/s
+  h.gain_ok = false;
+  DiagnoseRunner r(h);
+  ASSERT_TRUE(r.start(true));
+  h.runUntilDone(r);
+  ASSERT_EQ(r.state(), DIAG_DONE);
+  EXPECT_FALSE(r.hasFlag("agc")) << h.saved;
+  EXPECT_EQ(h.agc, 12);
+}
+
+TEST(Diagnose, UserChangeOfTheTestedSettingSurvivesAPrefsSave) {
+  MockHost h;
+  h.agc = 12;
+  h.gain_ok = false;
+  DiagnoseRunner r(h);
+  runIntoArmB(h, r, 12);
+  ASSERT_EQ(h.agc, 0);
+  h.agc = 20;                   // the user writes a new value (app), then the prefs are saved
+  r.onPrefsSave();
+  EXPECT_EQ(r.state(), DIAG_STOPPED);
+  EXPECT_EQ(h.agc, 20);         // not put back to 12
+}
+
+TEST(Diagnose, PrefsSaveWithoutUserChangeRestoresTheOriginal) {
+  MockHost h;
+  h.agc = 12;
+  h.gain_ok = false;
+  DiagnoseRunner r(h);
+  runIntoArmB(h, r, 12);
+  r.onPrefsSave();
+  EXPECT_EQ(h.agc, 12);
+}
+
+TEST(Diagnose, ClearStatsStopsTheRunAndCounterResetIsSafe) {
+  MockHost h;
+  DiagnoseRunner r(h);
+  ASSERT_TRUE(r.start(false));
+  h.run(r, 30000);             // into the noise window
+  EXPECT_EQ(cmd(r, "clear stats"), "(not ours)");
+  EXPECT_EQ(r.state(), DIAG_STOPPED);
+  // a reset that the run does not see: the deltas are 0, not 4 billion
+  h.rx = 1000;
+  ASSERT_TRUE(r.start(false));
+  h.run(r, 5000);
+  h.rx = 3;
+  h.ce = 0;
+  h.runUntilDone(r);
+  ASSERT_EQ(r.state(), DIAG_DONE);
+  EXPECT_LT(r.keyInt("rx", -1), 1000000) << h.saved;
+}
+
+TEST(Diagnose, DeafAgcOffStillFlagsAgcWhenOnHearsMore) {
+  MockHost h;
+  h.agc = 0;
+  h.gain_ok = false;
+  h.rx_per_s_agc_off = 0;
+  h.rx_per_s_agc_on = 1;        // 180 s: 180 vs 0
+  DiagnoseRunner r(h);
+  ASSERT_TRUE(r.start(true));
+  h.runUntilDone(r);
+  EXPECT_TRUE(r.hasFlag("agc")) << h.saved;
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

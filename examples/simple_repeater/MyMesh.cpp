@@ -1802,6 +1802,9 @@ void MyMesh::saveIdentity(const mesh::LocalIdentity &new_id) {
 }
 
 void MyMesh::clearStats() {
+#ifndef NO_DIAGNOSE
+  diag.stop();   // the counters of a run would start over
+#endif
   radio_driver.resetStats();
 #ifdef WITH_TELEMETRY_HISTORY
   history_rx = 0;

@@ -3620,7 +3620,7 @@ bool MyMesh::DiagHost::busyForDiag() {
 
 int MyMesh::DiagHost::fsFreeKb() {
   uint32_t total = m._store->getStorageTotalKb(), used = m._store->getStorageUsedKb();
-  return total > used ? (int)(total - used) : -1;
+  return total > 0 && total >= used ? (int)(total - used) : -1;
 }
 
 // the data store writes through a temporary file on nRF52 (saveFileSafely)

@@ -197,13 +197,23 @@ class DiagnoseTest {
 
     @Test
     fun agcWithTooFewPacketsIsNotEnoughData() {
-        val f = find("agc=0 abA=0:9:0:-100 abB=8:30:0:-100", "agc_nodata")!!
+        val f = find("agc=0 abA=0:3:0:-100 abB=8:9:0:-100", "agc_nodata")!!   // both arms small
         assertEquals(DiagSeverity.OK, f.severity)
         assertNull(f.recommendation)
-        assertNull(find("agc=0 abA=0:9:0:-100 abB=8:30:0:-100", "agc"))
-        assertNotNull(find("agc=0 abA=0:30:0:-100 abB=8:9:0:-100", "agc_nodata"))
+        assertNull(find("agc=0 abA=0:3:0:-100 abB=8:9:0:-100", "agc"))
+        assertNotNull(find("agc=0 abA=0:9:0:-100 abB=8:3:0:-100", "agc_nodata"))
         assertNotNull(find("agc=0 abA=0:10:0:-100 abB=8:11:0:-100", "agc_ok"))   // exactly 10 is enough
         assertNotNull(find("agc=0 abA=0:- abB=8:50", "agc_nodata"))
+    }
+
+    @Test
+    fun aDeafAgcOffArmStillGivesTheVerdict() {
+        // agc=0 hears 0-3, agc=8 hears 30: enough data (one arm has 10), and a clear gain
+        assertNotNull(find("agc=0 abA=0:2:0:-100 abB=8:30:0:-100", "agc")?.recommendation)
+        assertNull(find("agc=0 abA=0:2:0:-100 abB=8:30:0:-100", "agc_nodata"))
+        // 20 % AND 10 packets more, as in the firmware: 100 vs 105 is no gain
+        assertNotNull(find("agc=0 abA=0:100:0:-100 abB=8:105:0:-100", "agc_ok"))
+        assertNotNull(find("rxg=0 gA=0:0:2:-100 gB=1:12:2:-100", "rxgain"))
     }
 
     @Test
@@ -248,7 +258,7 @@ class DiagnoseTest {
         assertNotNull(find("rxg=1 gA=1:130:2:-100 gB=0:100:2:-100", "rxgain_on"))
         assertNull(find("rxg=1 gA=1:130:2:-100 gB=0:100:2:-100", "rxgain"))
         // not enough packets
-        val nd = find("rxg=0 gA=0:9:2:-100 gB=1:90:2:-100", "rxgain_nodata")!!
+        val nd = find("rxg=0 gA=0:3:2:-100 gB=1:9:2:-100", "rxgain_nodata")!!
         assertEquals(DiagSeverity.OK, nd.severity); assertNull(nd.recommendation)
         // a board without the gain has no such keys: nothing at all
         assertTrue(codes(QUIET).none { it.startsWith("rxgain") })

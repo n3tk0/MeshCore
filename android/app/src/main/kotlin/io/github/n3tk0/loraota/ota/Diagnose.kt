@@ -254,7 +254,6 @@ object DiagRules {
     const val CRC_PERCENT = 20.0
     const val CRC_MIN_FRAMES = 20
     const val MIN_ARM_PACKETS = 10
-    const val AB_GAIN = 1.2                 // 20 % more packets
     const val ASYMMETRY_X4 = 40             // 10 dB
     const val WEAK_SNR_X4 = -20             // -5 dB
     const val FEW_NEIGHBOURS = 1
@@ -307,9 +306,10 @@ object DiagRules {
         }
     }
 
-    /** The same test of one setting: the arm that has the setting on and the one with it off, both with enough packets. */
+    /** The same test of one setting: the arm that has the setting on and the one with it off, at least one of them with enough packets (a deaf arm may hear next to nothing). */
     private class Ab(val on: DiagArm, val off: DiagArm, val enoughData: Boolean) {
-        val gain: Double get() = on.rx!!.toDouble() / maxOf(off.rx!!, 1)
+        /** As the firmware's flag: 20 % and at least 10 packets more with the setting on. */
+        val gives: Boolean get() = on.rx!! >= off.rx!! + MIN_ARM_PACKETS && on.rx!! * 5L >= off.rx!! * 6L
     }
 
     /** [isOn] says whether an arm's setting is the "on" one. Null when the run had no such test. */
@@ -317,7 +317,7 @@ object DiagRules {
         if (a == null || b == null || a.setting == null || b.setting == null) return null
         val on = listOf(a, b).firstOrNull { isOn(it.setting!!) } ?: return null
         val off = listOf(a, b).firstOrNull { !isOn(it.setting!!) } ?: return null
-        val enough = (a.rx ?: 0) >= MIN_ARM_PACKETS && (b.rx ?: 0) >= MIN_ARM_PACKETS
+        val enough = maxOf(a.rx ?: 0, b.rx ?: 0) >= MIN_ARM_PACKETS
         return Ab(on, off, enough && on.rx != null && off.rx != null)
     }
 
@@ -329,10 +329,10 @@ object DiagRules {
         when {
             test != null && !test.enoughData ->
                 out += DiagFinding("agc_nodata", DiagGroup.RADIO, DiagSeverity.OK, R.string.diag_f_agc_nodata_t, R.string.diag_f_nodata_x)
-            test != null && test.gain >= AB_GAIN && agcOff ->
+            test != null && test.gives && agcOff ->
                 out += DiagFinding("agc", DiagGroup.RADIO, DiagSeverity.WARN, R.string.diag_f_agc_t, R.string.diag_f_agc_x,
                     listOf(test.off.rx ?: 0, test.on.rx ?: 0, test.on.setting ?: 8), agcRec)
-            test != null && test.gain >= AB_GAIN ->
+            test != null && test.gives ->
                 out += DiagFinding("agc_on", DiagGroup.RADIO, DiagSeverity.OK, R.string.diag_f_agc_on_t, R.string.diag_f_agc_on_x)
             test != null ->
                 out += DiagFinding("agc_ok", DiagGroup.RADIO, DiagSeverity.OK, R.string.diag_f_agc_ok_t, R.string.diag_f_agc_ok_x)
@@ -350,10 +350,10 @@ object DiagRules {
         when {
             gTest != null && !gTest.enoughData ->
                 out += DiagFinding("rxgain_nodata", DiagGroup.RADIO, DiagSeverity.OK, R.string.diag_f_rxgain_nodata_t, R.string.diag_f_nodata_x)
-            gTest != null && gTest.gain >= AB_GAIN && gainOff ->
+            gTest != null && gTest.gives && gainOff ->
                 out += DiagFinding("rxgain", DiagGroup.RADIO, DiagSeverity.WARN, R.string.diag_f_rxgain_t, R.string.diag_f_rxgain_x,
                     listOf(gTest.off.rx ?: 0, gTest.on.rx ?: 0), gainRec)
-            gTest != null && gTest.gain >= AB_GAIN ->
+            gTest != null && gTest.gives ->
                 out += DiagFinding("rxgain_on", DiagGroup.RADIO, DiagSeverity.OK, R.string.diag_f_rxgain_on_t, R.string.diag_f_rxgain_on_x)
             gTest != null ->
                 out += DiagFinding("rxgain_ok", DiagGroup.RADIO, DiagSeverity.OK, R.string.diag_f_rxgain_ok_t, R.string.diag_f_rxgain_ok_x)

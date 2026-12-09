@@ -4011,7 +4011,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            "Err - ${e.message ?: e}"
+            null   // a failed exchange (Bluetooth, radio) is no answer: not a firmware "Err" reply
         }
     }
 
@@ -4041,16 +4041,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             val st = diagAsk(kind, DiagStatus.COMMAND)?.let { DiagStatus.parse(it) }
             when (st) {
-                null -> {}   // no answer now: the stored result stays, Run tells if it does not work
+                // no answer now (a transport failure, retryable): the stored result stays, not "unsupported"
+                null -> { diagResult?.let { diagLoadTrend(kind, it) }; setDiagNote(str(R.string.health_no_answer), true) }
                 is DiagStatus.Unsupported, is DiagStatus.Error -> diagUnsupported = true
                 is DiagStatus.Run -> { diagUnsupported = false; diagPoll(kind, key, st) }
                 is DiagStatus.Done -> {
                     diagUnsupported = false
                     val stored = diagRuns.lastOrNull()?.time
                     if (diagResult == null || DiagStatus.isStale(stored, st, System.currentTimeMillis())) diagFetch(kind, key)
-                    else diagPhase = DiagPhase.DONE
+                    else { diagPhase = DiagPhase.DONE; diagResult?.let { diagLoadTrend(kind, it) } }   // a current stored result: the trend too
                 }
-                else -> { diagUnsupported = false; if (diagResult != null) diagPhase = DiagPhase.DONE }
+                else -> { diagUnsupported = false; if (diagResult != null) { diagPhase = DiagPhase.DONE; diagLoadTrend(kind, diagResult!!) } }
             }
         }
     }
