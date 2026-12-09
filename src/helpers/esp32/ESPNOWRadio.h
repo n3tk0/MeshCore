@@ -39,8 +39,14 @@ public:
    * These two functions do nothing for ESP-NOW, but are needed for the
    * Radio interface.
    */
+  virtual bool supportsRxBoostedGain() const { return false; }
   virtual bool setRxBoostedGainMode(bool) { return false; }
   virtual bool getRxBoostedGainMode() const { return false; }
+
+  // what `diagnose` asks of a LoRa radio: nothing to measure here
+  uint32_t getTxRepairs() const { return 0; }
+  uint16_t getLastDeviceErrors() const { return 0; }
+  bool sampleIdleRSSI(float&) { return false; }
 
   uint32_t intID();
   void setTxPower(uint8_t dbm);

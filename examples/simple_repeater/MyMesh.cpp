@@ -1475,6 +1475,7 @@ void MyMesh::begin(FILESYSTEM *fs) {
 #endif
   mesh::Mesh::begin();
   _fs = fs;
+  diag_host.setFs(fs);
   // load persisted prefs
   _cli.loadPrefs(_fs);
   acl.load(_fs, self_id);
@@ -1854,6 +1855,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
 
   while (*command == ' ') command++; // skip leading spaces
 
+  if (diag.handleCli(command, reply)) return;   // `diagnose ...`; any `set ...` or `tempradio` first stops a run
+
   // handle ACL related commands
   if (memcmp(command, "setperm ", 8) == 0) {   // format:  setperm {pubkey-hex} {permissions-int8}
     char* hex = &command[8];
@@ -2126,6 +2129,7 @@ void MyMesh::loop() {
 #ifdef WITH_MAILBOX
   mailboxLoop();
 #endif
+  diag.loop();
   powerSaveLoop();
 #ifdef WITH_TELEMETRY_HISTORY
   historyLoop();
@@ -2847,6 +2851,7 @@ void MyMesh::applyPowerStage(uint8_t old_stage) {
   if (st == PSAVE_NORMAL && mailbox_save_at) mailbox_save_at = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
 #endif
   if (st == PSAVE_OFF) {
+    diag.stop();   // the radio goes off: no test value may stay in the settings
     // nothing must be lost while the radio is off
     acl.save(_fs);
 #ifdef WITH_MAILBOX
@@ -3593,6 +3598,89 @@ void MyMesh::formatSelfTest(char* reply) {
   uint32_t up = uptime_millis / 1000;
   ST_ADD(" ps=%s up=%lud%02luh", PowerSaver::name(psave.stage()),
          (unsigned long)(up / 86400), (unsigned long)(up % 86400 / 3600));
+}
+
+/* ------------------------------- diagnose ------------------------------- */
+
+MyMesh::DiagHost::DiagHost(MyMesh& mesh)
+  : DiagnoseHostBase(&mesh, (SimpleMeshTables*)mesh.getTables(), mesh.getRTCClock(), &mesh._prefs.agc_reset_interval,
+                     &mesh._prefs.rx_boosted_gain, &mesh._prefs.interference_threshold, &mesh._prefs.tx_power_dbm),
+    m(mesh) { }
+
+uint16_t MyMesh::DiagHost::battMv() { return battMilliVolts(); }
+
+uint32_t MyMesh::DiagHost::uptimeS() { return (uint32_t)(m.uptime_millis / 1000); }   // millis() wraps after 49 days
+
+bool MyMesh::DiagHost::sendZeroHopAdvert() {
+  mesh::Packet* pkt = m.createSelfAdvert();
+  if (!pkt) return false;
+  m.sendZeroHop(pkt);
+  return true;
+}
+
+int MyMesh::DiagHost::neighbours(DiagNeighbour* out, int max, uint32_t max_age_s) {
+#if MAX_NEIGHBOURS
+  uint32_t now = m.getRTCClock()->getCurrentTime();
+  int kept = 0, total = 0;
+  for (int i = 0; i < MAX_NEIGHBOURS; i++) {
+    const NeighbourInfo& n = m.neighbours[i];
+    if (n.heard_timestamp == 0) continue;   // empty slot
+    uint32_t age = now > n.heard_timestamp ? now - n.heard_timestamp : 0;
+    if (age > max_age_s) continue;
+    DiagNeighbour e = { n.id.pub_key[0], n.snr, age };
+    total++;
+    diagOfferNeighbour(out, kept, max, e);
+  }
+  return total;
+#else
+  (void)out; (void)max; (void)max_age_s;
+  return 0;
+#endif
+}
+
+bool MyMesh::DiagHost::sendTrace1(uint8_t hash, uint32_t& tag) {
+  m.getRNG()->random((uint8_t*)&tag, sizeof(tag));
+  mesh::Packet* pkt = m.createTrace(tag, 0, 0);   // flags 0: 1-byte path hashes
+  if (!pkt) return false;
+  m.sendDirect(pkt, &hash, 1);
+  return true;
+}
+
+// the answer to a trace this node sent (`diagnose full`): the one hop's SNR out, and how we hear it back
+void MyMesh::onTraceRecv(mesh::Packet* packet, uint32_t tag, uint32_t auth_code, uint8_t flags, const uint8_t* path_snrs,
+                         const uint8_t* path_hashes, uint8_t path_len) {
+  if (path_len == 1 && (flags & 3) == 0) diag.onTraceResult(tag, (int8_t)path_snrs[0], (int8_t)(packet->getSNR() * 4));
+}
+
+// OTA, a temporary radio, or a radio that is off: the test values would be in the way
+bool MyMesh::DiagHost::busyForDiag() {
+  if (m.set_radio_at || m.revert_radio_at || m.psave_radio_off || m.isPowerOff()) return true;
+#ifdef WITH_LORA_OTA
+  if (m.lora_ota.isActive() || m.ota_radio_away) return true;
+#endif
+  return false;
+}
+
+// "i2c:ok,qspi:ok,mail:3,ota:on,ps:normal": what the self test checks, without the numbers
+void MyMesh::DiagHost::extraStatus(char* out, int max) {
+  int n = 0;
+#define DX(...) do { if (n < max) n += snprintf(out + n, max - n, __VA_ARGS__); if (n >= max) n = max - 1; } while (0)
+  int i2c_off = i2cOffCount();
+  if (i2cAnyBusStuck()) DX("i2c:stuck");
+  else if (i2c_off) DX("i2c:off%d", i2c_off);
+  else DX("i2c:ok");
+#if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
+  DX(",qspi:%s", qspi.ok() ? "ok" : "bad");
+#endif
+#ifdef WITH_MAILBOX
+  if (m.mailbox.isEnabled()) DX(",mail:%d", m.mailbox.count());
+  else DX(",mail:off");
+#endif
+#ifdef WITH_LORA_OTA
+  DX(",ota:%s", m.lora_ota.isEnabled() ? "on" : "off");
+#endif
+  DX(",ps:%s", PowerSaver::name(m.psave.stage()));
+#undef DX
 }
 
 /* ------------------------- Telemetry history ------------------------- */

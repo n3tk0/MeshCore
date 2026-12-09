@@ -690,6 +690,7 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   region_load_active = false;
   set_radio_at = revert_radio_at = 0;
   recv_pkt_region = NULL;
+  memset(diag_nbr, 0, sizeof(diag_nbr));
 
   // defaults
   _prefs.airtime_factor = 1.0;
@@ -744,6 +745,7 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
 void MyMesh::begin(FILESYSTEM *fs) {
   mesh::Mesh::begin();
   _fs = fs;
+  diag_host.setFs(fs);
   // load persisted prefs
   _cli.loadPrefs(_fs);
 
@@ -991,6 +993,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     command += 3;
   }
 
+  if (diag.handleCli(command, reply)) return;   // `diagnose ...`; any `set ...` or `tempradio` first stops a run
+
   // handle ACL related commands
   if (memcmp(command, "setperm ", 8) == 0) {   // format:  setperm {pubkey-hex} {permissions-int8}
     char* hex = &command[8];
@@ -1045,12 +1049,81 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   }
 }
 
+/* ------------------------------- diagnose ------------------------------- */
+
+MyMesh::DiagHost::DiagHost(MyMesh& mesh)
+  : DiagnoseHostBase(&mesh, (SimpleMeshTables*)mesh.getTables(), mesh.getRTCClock(), &mesh._prefs.agc_reset_interval,
+                     &mesh._prefs.rx_boosted_gain, &mesh._prefs.interference_threshold, &mesh._prefs.tx_power_dbm),
+    m(mesh) { }
+
+uint16_t MyMesh::DiagHost::battMv() { return board.getBattMilliVolts(); }
+
+uint32_t MyMesh::DiagHost::uptimeS() { return (uint32_t)(m.uptime_millis / 1000); }   // millis() wraps after 49 days
+
+bool MyMesh::DiagHost::sendZeroHopAdvert() {
+  mesh::Packet* pkt = m.createSelfAdvert();
+  if (!pkt) return false;
+  m.sendZeroHop(pkt);
+  return true;
+}
+
+int MyMesh::DiagHost::neighbours(DiagNeighbour* out, int max, uint32_t max_age_s) {
+  int kept = 0, total = 0;
+  for (int i = 0; i < 8; i++) {
+    const DiagNbr& n = m.diag_nbr[i];
+    if (!n.heard) continue;
+    uint32_t age = (millis() - n.heard) / 1000;
+    if (age > max_age_s) continue;
+    DiagNeighbour e = { n.hash, n.snr4, age };
+    total++;
+    diagOfferNeighbour(out, kept, max, e);
+  }
+  return total;
+}
+
+bool MyMesh::DiagHost::sendTrace1(uint8_t hash, uint32_t& tag) {
+  m.getRNG()->random((uint8_t*)&tag, sizeof(tag));
+  mesh::Packet* pkt = m.createTrace(tag, 0, 0);   // flags 0: 1-byte path hashes
+  if (!pkt) return false;
+  m.sendDirect(pkt, &hash, 1);
+  return true;
+}
+
+bool MyMesh::DiagHost::busyForDiag() {
+  return m.set_radio_at || m.revert_radio_at;   // a temporary radio setting
+}
+
+void MyMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp, const uint8_t* app_data,
+                          size_t app_data_len) {
+  mesh::Mesh::onAdvertRecv(packet, id, timestamp, app_data, app_data_len);
+  // a repeater heard with no hop between (not via 'Share'): a neighbour a trace can go to
+  if (packet->getPathHashCount() != 0) return;
+  if (packet->hasTransportCodes() && packet->transport_codes[0] == 0 && packet->transport_codes[1] == 0) return;
+  AdvertDataParser parser(app_data, app_data_len);
+  if (!parser.isValid() || parser.getType() != ADV_TYPE_REPEATER) return;
+  int slot = 0;   // the same one, else an empty one, else the oldest
+  for (int i = 0; i < 8; i++) {
+    if (diag_nbr[i].heard && diag_nbr[i].hash == id.pub_key[0]) { slot = i; break; }
+    if (diag_nbr[slot].heard && (!diag_nbr[i].heard || millis() - diag_nbr[i].heard > millis() - diag_nbr[slot].heard)) slot = i;
+  }
+  diag_nbr[slot].hash = id.pub_key[0];
+  diag_nbr[slot].snr4 = (int8_t)(packet->getSNR() * 4);
+  diag_nbr[slot].heard = millis() ? millis() : 1;
+}
+
+// the answer to a trace this node sent (`diagnose full`): the one hop's SNR out, and how we hear it back
+void MyMesh::onTraceRecv(mesh::Packet* packet, uint32_t tag, uint32_t auth_code, uint8_t flags, const uint8_t* path_snrs,
+                         const uint8_t* path_hashes, uint8_t path_len) {
+  if (path_len == 1 && (flags & 3) == 0) diag.onTraceResult(tag, (int8_t)path_snrs[0], (int8_t)(packet->getSNR() * 4));
+}
+
 bool MyMesh::saveFilter(ClientInfo* client) {
   return client->isAdmin();    // only save Admins
 }
 
 void MyMesh::loop() {
   mesh::Mesh::loop();
+  diag.loop();
 
 #ifdef WITH_PACKET_FILTER
   filter.tick(millis());   // the advert limiter's uptime clock must see every millis() wrap

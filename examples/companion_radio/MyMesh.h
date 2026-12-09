@@ -31,6 +31,7 @@
 #include <helpers/IdentityStore.h>
 #include <helpers/SimpleMeshTables.h>
 #include <helpers/StaticPoolPacketManager.h>
+#include <helpers/DiagnoseHostBase.h>
 #include <target.h>
 
 /* ---------------------------------- CONFIGURATION ------------------------------------- */
@@ -134,6 +135,7 @@ public:
   void enterCLIRescue() override;
   void saveBeforePowerOff() override { flushPendingWrites(); saveOfflineQueue(); }
   void savePrefs() override {
+    diag.onPrefsSave();   // a `diagnose` test value must not be written
     _prefs.node_lat = sensors.node_lat;
     _prefs.node_lon = sensors.node_lon;
     _store->savePrefs(_prefs);
@@ -304,6 +306,9 @@ public:
   }
 #endif
 
+  // `diagnose` (CLI, and the UI's Hardware menu): what the engine needs from this node
+  DiagnoseRunner& diagnose() { return diag; }
+
   // To check if there is pending work
   bool hasPendingWork() const;
   // write contact changes still waiting for the lazy save (before reboot or power off)
@@ -315,6 +320,23 @@ public:
   }
 
 private:
+  class DiagHost : public DiagnoseHostBase {
+    MyMesh& m;
+  public:
+    DiagHost(MyMesh& mesh);
+    uint16_t battMv() override;
+    bool sendZeroHopAdvert() override;
+    int neighbours(DiagNeighbour* out, int max, uint32_t max_age_s) override;
+    bool sendTrace1(uint8_t hash, uint32_t& tag) override;
+    void extraStatus(char* out, int max) override { out[0] = 0; }
+    bool busyForDiag() override;
+    int fsFreeKb() override;
+    void saveResult(const char* text) override;
+    bool loadResult(char* out, int max) override;
+  };
+  DiagHost diag_host{*this};
+  DiagnoseRunner diag{diag_host};
+
   // the same message again (a sender's retry, or a copy a repeater kept for us): sender key + timestamp
   #define RECENT_MSG_TABLE_SIZE  32
   struct RecentMsg { uint8_t key[4]; uint32_t timestamp; };

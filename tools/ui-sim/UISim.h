@@ -12,6 +12,7 @@
 #include <helpers/CompanionNodePrefs.h>
 #include <helpers/ContactInfo.h>
 #include <helpers/ChannelDetails.h>
+#include <helpers/Diagnose.h>
 
 #define FIRMWARE_VERSION     "v1.9.0-sim"
 #define FIRMWARE_BUILD_DATE  "11 Oct 2026"
@@ -113,6 +114,7 @@ public:
   const TelemetryHistory& getHistory() const { return history; }
   void saveHistoryNow() { }
   void enterCLIRescue() { }
+  DiagnoseRunner& diagnose();   // fixed readings (sim_main.cpp): the Hardware > Diagnose screens
   void resetContactPath(ContactInfo& c) { c.out_path_len = OUT_PATH_UNKNOWN; }
   void setContactFav(ContactInfo& c, bool fav) { c.flags = (c.flags & ~0x01) | (fav ? 1 : 0); }
   // block list: the real filter class, kept in RAM only

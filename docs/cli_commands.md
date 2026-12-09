@@ -8,6 +8,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - [Neighbors](#neighbors-repeater-only)
 - [Posts](#posts-room-server-only)
 - [Statistics](#statistics)
+  - [Diagnose](#diagnose-repeater-room-server-companion)
 - [Logging](#logging)
 - [Information](#info)
 - [Packet filter](#packet-filter-filter)
@@ -356,6 +357,55 @@ For the xiao-solar-lite v0.6 (CN3791) board in `Xiao_nrf52_solar_repeater` (`-D 
 - The LoRa OTA app reads it for its Health page and keeps every result on the phone.
 - The app also reads `battsave` and, when `day=` shows an INA219, `battery capacity` for its battery card.
 - `qspi=bad` adds `qe=` with where the boot probe failed: `init:N` (nrfx error of the init, 5 = timeout), `xfer:N` (the ID read failed), `id:XXXXXX` (wrong or no JEDEC ID), `qe:XXXXXX` (the chip answered with this ID but its Quad Enable bit could not be set; Puya, Zetta and Macronix get QE set once at boot so WP#/HOLD# cannot put the flash on hold).
+
+---
+
+### Diagnose (repeater, room server, companion)
+**Usage:**
+- `diagnose start quick|full`
+- `diagnose` (progress or last result)
+- `diagnose result [page]`
+- `diagnose stop`
+
+A measuring run that tells why a node hears or reaches badly. It never blocks the radio, keeps everything in RAM until the end and then saves the result in `/diag_last` (a power cut leaves the old result or none). The same engine runs on repeaters, room servers and companions (Faketec UI: Settings > Input > Hardware > Diagnose).
+
+- `quick` (about 80 s): reset reason, clock, free flash; battery before and during one zero-hop advert (the sag); chip state (`de`, `txr`, tx power, rxgain, agc, int.thresh); 60 s of idle RSSI once a second with the receive, CRC-error and duplicate counts of that minute; the repeaters heard directly in the last hour; the repeater's self test pieces.
+- `full` (about 15 min) is `quick` plus a zero-hop trace to up to 3 of the best neighbours (10 s each, skipped when the duty-cycle budget is nearly used up) and two A/B tests of 3 min per arm: `agc.reset.interval` (arm A = the current value, arm B = 8 s if it is 0, else 0) and `radio.rxgain` (only on SX126x radios: arm B = the other value). The test value is only in RAM (never saved) and is put back when the test ends, on `diagnose stop`, on any abort and by a restart.
+- While a run is under way **any `set ...` command, `tempradio`, an OTA that starts, a power step that switches the radio off and a save of the settings by anything else first stops the run** and puts the settings back, so a test value can never be written by another command.
+
+**Replies:**
+- `diagnose start quick` / `full`: `OK - quick ~80 s`, `OK - full ~15 min`, `Err - running`, `Err - not now` (an OTA or a temporary radio setting is active)
+- `diagnose`: `run quick 4/6 noise 25s` (step number / steps, step name, seconds left in it; the steps are snap, power, chip, noise, nbr, extra, and for `full` also trace and agcA, agcB, gainA, gainB as step 8), `done quick 2w 1h` (2 warnings, run started 1 h ago; no age without a valid clock), `idle` (nothing stored), `stopped`
+- `diagnose result [page]`: `d<page>/<pages>|k=v k=v ...`, every reply at most 150 characters, whole `k=v` words only; page 1 by default. `Err - no result`, `Err - running`, `Err - bad page`
+- `diagnose stop`: `OK - stopped`
+
+**Example:** `diagnose result` gives `d1/3|v=1 m=f t=1799990000 up=86400 rr=power-on_reset clk=1 fs=84 bm=4012 btx=3880 sag=132 de=0 txr=0 txp=22 rxg=1 agc=0 it=0 nfn=-117 nfa=-113 nfx=-99`, then pages 2 and 3.
+
+**Result keys** (`v=1`, a key that is unknown or not available on the device is left out):
+
+| Key | Meaning |
+|---|---|
+| `m` `t` `up` | `q`/`f`; start of the run (unix, 0 = no clock); uptime in s |
+| `rr` `clk` `fs` | reset reason (short); clock valid; free flash in KB |
+| `bm` `btx` `sag` | battery idle, lowest during the advert, difference (mV) |
+| `de` `txr` `txp` | radio device errors (hex), TX repairs, tx power (dBm) |
+| `rxg` `agc` `it` | rxgain (0/1, only where the radio has it), agc interval (s), int.thresh |
+| `nfn` `nfa` `nfx` | idle RSSI of the minute: lowest, average, highest (dBm) |
+| `rx` `ce` `dup` `win` | received, CRC errors, duplicates in the window; window (s) |
+| `rxT` `ceT` | totals since start |
+| `nb` `sb` `sm` | repeaters heard directly in the last hour; best and median SNR (x 4) |
+| `tr` | `hh:there:back,...` SNR x 4 (there = how the neighbour heard us, back = how we heard it, `-:-` = no answer), `skip`, `none` |
+| `abA` `abB` | agc test: `agc:rx:ce:nfa` of arm A and B |
+| `gA` `gB` | rxgain test: `0/1:rx:ce:nfa` |
+| `x` | the self test pieces without spaces: `i2c:ok,qspi:ok,mail:3,ota:on,ps:normal` (repeater only) |
+| `w` | the firmware's own short flags, or `-` |
+
+**Flags in `w`:** `noise` (nfa above -95 dBm), `power` (sag over 300 mV, or a brownout reset), `tx` (txr over 0 or de not 0), `txlink` (on most traces we are heard 10 dB or more worse there than we hear back), `antenna` (1 neighbour or none, or a median SNR under -5 dB with both directions of most traces under -5 dB), `agc` / `rxgain` (the arm with the feature on got 20 % and at least 10 packets more than the arm with it off), `clock` (no valid clock), `i2c`, `qspi`, `batt` (from `x`). The app has its own thresholds and texts.
+
+**Notes:**
+- Needs `neighbors` data: a repeater or room server hears neighbours from their zero-hop adverts; a companion from adverts and flood traffic. Without a battery reading (`bm` missing) no advert is sent for the sag.
+- Radio counters, noise samples and the A/B tests only see what the radio hears while the test runs; a quiet band gives few packets per arm. Under 10 packets per arm do not draw a conclusion.
+- The remote reply has to fit one packet: use `diagnose result 2`, `3`... for the rest.
 
 ---
 

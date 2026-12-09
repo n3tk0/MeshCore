@@ -250,6 +250,9 @@ enum StrId {
   S_SET_HOME_SZ, S_SYNC, S_SET_CLOCK, S_TIME_SET,
   // favourites, range graph, profiles
   S_FAV_YES, S_FAV_NO, S_GRAPH, S_BUZZ_YES, S_BUZZ_NO, S_PROFILE, S_PROF_NORMAL, S_PROF_QUIET, S_PROF_STEALTH, S_PROF_EMERG,
+  // Settings > Hardware > Diagnose
+  S_DIAG, S_DIAG_QUICK, S_DIAG_FULL, S_DIAG_STEP_FMT, S_DIAG_LEFT_FMT, S_DIAG_RESULT_FMT, S_DIAG_BUSY,
+  S_DG_OK, S_DG_NOISE, S_DG_POWER, S_DG_TX, S_DG_TXLINK, S_DG_ANTENNA, S_DG_AGC, S_DG_GAIN, S_DG_CLOCK, S_DG_OTHER,
   S_COUNT
 };
 
@@ -563,6 +566,24 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Тих", "Quiet" },
   { "Невидим", "Stealth" },
   { "Авариен", "SOS" },
+  // Settings > Hardware > Diagnose: the run, then one line per finding in plain words
+  { "Диагностика", "Diagnose" },
+  { "Бърза ~1 мин", "Quick ~1 min" },
+  { "Пълна ~15 мин", "Full ~15 min" },
+  { "Стъпка %d/%d %s", "Step %d/%d %s" },
+  { "Остават %d с", "%d s left" },
+  { "Резултат: %d", "Result: %d" },
+  { "Не сега", "Not now" },
+  { "Всичко е наред", "All good" },
+  { "Шум висок", "High noise" },
+  { "Слаба батерия при TX", "Weak battery at TX" },
+  { "Проблем при TX", "TX problem" },
+  { "Слаб сигнал навън", "Weak signal out" },
+  { "Провери антената", "Check antenna" },
+  { "AGC помага: agc %d s", "AGC helps: agc %d s" },
+  { "RX gain помага", "RX gain helps" },
+  { "Часът не е сверен", "Clock not set" },
+  { "Внимание: %s", "Warning: %s" },
 };
 
 // built-in quick replies, used until the user edits one in Settings

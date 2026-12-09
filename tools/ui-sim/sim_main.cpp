@@ -29,6 +29,48 @@ SimRotary sim_rotary;
 RotaryInput& rotary_input = sim_rotary;
 SimMesh the_mesh;
 
+// `diagnose` with fixed readings: a run goes by the sim's clock like on the device, and nothing is sent
+struct SimDiagHost : DiagnoseHost {
+  std::string saved;
+  uint32_t nowMs() override { return millis(); }
+  bool idleRssi(float& d) override { d = -108; return true; }
+  int noiseFloor() override { return -108; }
+  uint32_t rxOk() override { return 40; }
+  uint32_t rxErrors() override { return 2; }
+  uint32_t dups() override { return 5; }
+  uint32_t txCount() override { return 0; }
+  bool transmitting() override { return false; }
+  uint16_t deviceErrors() override { return 0; }
+  uint32_t txRepairs() override { return 0; }
+  int txPowerDbm() override { return 20; }
+  bool rxGainSupported() override { return false; }
+  bool rxGain() override { return false; }
+  void setRxGainTemp(bool) override { }
+  uint16_t agcSecs() override { return 0; }
+  void setAgcTemp(uint16_t) override { }
+  int intThresh() override { return 0; }
+  uint16_t battMv() override { return 0; }
+  bool sendZeroHopAdvert() override { return false; }
+  int neighbours(DiagNeighbour*, int, uint32_t) override { return 0; }
+  bool sendTrace1(uint8_t, uint32_t&) override { return false; }
+  bool airtimeLow() override { return false; }
+  const char* resetReason() override { return "cold_boot"; }
+  bool clockValid() override { return true; }
+  uint32_t unixTime() override { return 1800000000u; }
+  int fsFreeKb() override { return 100; }
+  uint32_t uptimeS() override { return millis() / 1000; }
+  void extraStatus(char* out, int) override { out[0] = 0; }
+  bool busyForDiag() override { return false; }
+  void saveResult(const char* t) override { saved = t; }
+  bool loadResult(char* out, int max) override { if (saved.empty()) return false; snprintf(out, max, "%s", saved.c_str()); return true; }
+};
+
+DiagnoseRunner& SimMesh::diagnose() {
+  static SimDiagHost host;
+  static DiagnoseRunner runner(host);
+  return runner;
+}
+
 static UITask* ui_task = NULL;
 
 // NodePrefs' radio part: the CLI side is not used by the screens
