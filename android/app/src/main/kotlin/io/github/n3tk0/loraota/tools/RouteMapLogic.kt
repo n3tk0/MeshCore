@@ -98,6 +98,81 @@ object RouteMapLogic {
         return PathMapModel(points, segments, schematic)
     }
 
+    /**
+     * Coordinates of one hop: my own repeaters first (a hash shared by several of them is ambiguous: unknown), else
+     * the directory, but only when [directory] reports an unambiguous match (coordinates, ambiguous flag).
+     */
+    fun resolveHopCoords(
+        own: List<Pair<Double, Double>?>,
+        directory: () -> Pair<Pair<Double, Double>?, Boolean>?,
+    ): Pair<Double, Double>? {
+        if (own.size > 1) return null
+        own.singleOrNull()?.let { validCoords(it)?.let { c -> return c } }
+        val (c, ambiguous) = directory() ?: return null
+        return if (ambiguous) null else validCoords(c)
+    }
+
+    /** Web-mercator tile column and row of a place at [zoom]. */
+    fun tileXY(lat: Double, lon: Double, zoom: Int): Pair<Int, Int> {
+        val n = 1 shl zoom
+        val la = Math.toRadians(lat.coerceIn(-85.05, 85.05))
+        val x = ((lon + 180.0) / 360.0 * n).toInt().coerceIn(0, n - 1)
+        val y = ((1.0 - Math.log(Math.tan(la) + 1.0 / Math.cos(la)) / Math.PI) / 2.0 * n).toInt().coerceIn(0, n - 1)
+        return x to y
+    }
+
+    /** Tiles (zoom, x, y) covering the box of [points], at most about [maxPerZoom] per zoom level (evenly sampled). */
+    fun tilesCovering(points: List<PathPoint>, zooms: IntRange, maxPerZoom: Int = 64): List<Triple<Int, Int, Int>> {
+        if (points.isEmpty()) return emptyList()
+        val minLat = points.minOf { it.lat }
+        val maxLat = points.maxOf { it.lat }
+        val minLon = points.minOf { it.lon }
+        val maxLon = points.maxOf { it.lon }
+        val out = ArrayList<Triple<Int, Int, Int>>()
+        for (z in zooms) {
+            val (x0, y1) = tileXY(minLat, minLon, z)
+            val (x1, y0) = tileXY(maxLat, maxLon, z)
+            val w = x1 - x0 + 1
+            val h = y1 - y0 + 1
+            val step = if (w.toLong() * h <= maxPerZoom) 1 else Math.ceil(Math.sqrt(w.toDouble() * h / maxPerZoom)).toInt()
+            var x = x0
+            while (x <= x1) {
+                var y = y0
+                while (y <= y1) { out.add(Triple(z, x, y)); y += step }
+                x += step
+            }
+            // always the corners too, so a sampled grid cannot miss the stops themselves
+            for (pt in points) tileXY(pt.lat, pt.lon, z).let { out.add(Triple(z, it.first, it.second)) }
+        }
+        return out.distinct()
+    }
+
+    /**
+     * Schematic layout: every stop as (x, y) in an [innerW] x [innerH] area, the box of the stops centred in both axes
+     * (a tiny span is padded to [minSpan] around the midpoint, so a single place sits in the middle).
+     */
+    fun schematicLayout(
+        points: List<PathPoint>,
+        innerW: Double,
+        innerH: Double,
+        minSpan: Double = 0.02,
+    ): List<Pair<Double, Double>> {
+        if (points.isEmpty()) return emptyList()
+        val minLat = points.minOf { it.lat }
+        val maxLat = points.maxOf { it.lat }
+        val minLon = points.minOf { it.lon }
+        val maxLon = points.maxOf { it.lon }
+        val midLat = (minLat + maxLat) / 2
+        val midLon = (minLon + maxLon) / 2
+        val cosLat = Math.cos(Math.toRadians(midLat)).coerceAtLeast(0.2)
+        val spanX = ((maxLon - minLon) * cosLat).coerceAtLeast(minSpan)
+        val spanY = (maxLat - minLat).coerceAtLeast(minSpan)
+        val scale = minOf(innerW / spanX, innerH / spanY)
+        return points.map { p ->
+            (innerW / 2 + (p.lon - midLon) * cosLat * scale) to (innerH / 2 + (midLat - p.lat) * scale)
+        }
+    }
+
     private fun place(given: List<Pair<Double, Double>?>, knownIdx: List<Int>): List<Pair<Double, Double>> {
         val first = knownIdx.first()
         val last = knownIdx.last()

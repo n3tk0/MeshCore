@@ -241,7 +241,7 @@ internal fun LinkCard(vm: AppViewModel) {
                     for ((i, h) in routeView.route.hops.withIndex()) HopRow(names[i], names[i + 1], h.out, h.inn)
                 }
             }
-            if (rep != null) PathMapMini(vm, rep)
+            if (rep != null) PathMapMini(vm, rep, hideNoneText = hops == null)   // the state line below already says "not direct, unknown"
             val state = when {
                 hops == null -> stringResource(R.string.link_not_direct_unknown)
                 vm.linkState == LinkState.NOT_DIRECT -> pluralStringResource(R.plurals.link_not_direct, hops, hops)

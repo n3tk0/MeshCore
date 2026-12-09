@@ -118,4 +118,60 @@ class RouteMapLogicTest {
         val m = RouteMapLogic.build("Me", me, listOf(hop("01", "A", 42.0 to 23.1)), "R", rep, snr)
         assertTrue(m.segments.all { it.tier == SegmentTier.NONE })
     }
+
+    @Test fun ownSingleRepeaterWinsOverDirectory() {
+        val c = RouteMapLogic.resolveHopCoords(listOf(42.1 to 23.2)) { (1.0 to 2.0) to false }
+        assertEquals(42.1 to 23.2, c)
+    }
+
+    @Test fun severalOwnRepeatersWithSameHashAreUnknown() {
+        val c = RouteMapLogic.resolveHopCoords(listOf(42.1 to 23.2, 42.5 to 23.9)) { (1.0 to 2.0) to false }
+        assertEquals(null, c)
+    }
+
+    @Test fun ambiguousDirectoryMatchIsUnknownAndUnambiguousIsUsed() {
+        assertEquals(null, RouteMapLogic.resolveHopCoords(emptyList()) { (42.1 to 23.2) to true })
+        assertEquals(42.1 to 23.2, RouteMapLogic.resolveHopCoords(emptyList()) { (42.1 to 23.2) to false })
+        assertEquals(null, RouteMapLogic.resolveHopCoords(emptyList()) { null })
+        // own repeater without a position falls back to the directory
+        assertEquals(42.1 to 23.2, RouteMapLogic.resolveHopCoords(listOf(null)) { (42.1 to 23.2) to false })
+    }
+
+    @Test fun ambiguousHopBecomesDashedQuestionMark() {
+        val c = RouteMapLogic.resolveHopCoords(emptyList()) { (42.1 to 23.2) to true }
+        val m = RouteMapLogic.build("Me", me, listOf(hop("a4", "X", c)), "R", rep, null)
+        assertEquals("? A4", m.points[1].label)
+        assertTrue(m.segments.all { it.dashed })
+    }
+
+    @Test fun schematicLayoutCentresSmallSpanInBothAxes() {
+        val pts = listOf(
+            PathPoint(PathPointKind.SELF, "a", 42.0, 23.0, true),
+            PathPoint(PathPointKind.TARGET, "b", 42.0, 23.0, true),
+        )
+        val (x, y) = RouteMapLogic.schematicLayout(pts, 200.0, 100.0)[0]
+        assertEquals(100.0, x, 1e-6)
+        assertEquals(50.0, y, 1e-6)
+    }
+
+    @Test fun schematicLayoutCentresTheBox() {
+        val pts = listOf(
+            PathPoint(PathPointKind.SELF, "a", 42.00, 23.00, true),
+            PathPoint(PathPointKind.TARGET, "b", 42.01, 23.01, true),
+        )
+        val l = RouteMapLogic.schematicLayout(pts, 200.0, 200.0)
+        assertEquals(200.0 - l[1].first, l[0].first, 1e-6)
+        assertEquals(200.0 - l[1].second, l[0].second, 1e-6)
+    }
+
+    @Test fun tilesCoveringIncludesEachStopTile() {
+        val pts = listOf(
+            PathPoint(PathPointKind.SELF, "a", 42.0, 23.0, true),
+            PathPoint(PathPointKind.TARGET, "b", 42.3, 23.4, true),
+        )
+        val t = RouteMapLogic.tilesCovering(pts, 8..9)
+        val (x, y) = RouteMapLogic.tileXY(42.0, 23.0, 8)
+        assertTrue(t.contains(Triple(8, x, y)))
+        assertTrue(t.all { it.first in 8..9 })
+    }
 }

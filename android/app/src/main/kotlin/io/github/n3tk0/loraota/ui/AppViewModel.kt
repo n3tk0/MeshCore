@@ -1811,6 +1811,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return linkRoute?.route?.hops?.map { it.out to it.inn }
     }
 
+    /** The target's place from the same sources as [referenceCoords]: its settings (when it is the open repeater), contact, backups, directory. */
+    private fun pathTargetCoords(c: Contact, keyHex: String): Pair<Double, Double>? {
+        if (repeaterSettingsLoaded && sameRepeater(c)) {
+            val lat = repeaterSettings["lat"]?.replace(',', '.')?.toDoubleOrNull()
+            val lon = repeaterSettings["lon"]?.replace(',', '.')?.toDoubleOrNull()
+            if (lat != null && lon != null) {
+                io.github.n3tk0.loraota.tools.RouteMapLogic.validCoords(lat to lon)?.let { return it }
+            }
+        }
+        c.coords?.let { return it }
+        if (offlineBackups.isNotEmpty()) {
+            io.github.n3tk0.loraota.tools.MeshGeoTopology.extractCoordsFromBackups(offlineBackups).entries
+                .firstOrNull { (k, _) -> k.startsWith(keyHex) || keyHex.startsWith(k) }?.value?.let { return it }
+        }
+        return lookupMapCoords(keyHex)
+    }
+
     suspend fun buildPathMapAsync(c: Contact, snr: List<Pair<Double?, Double?>>?): io.github.n3tk0.loraota.tools.PathMapModel? =
         withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { buildPathMap(c, snr) }.getOrNull() }
 
@@ -1822,9 +1839,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val hops = route.hops.mapIndexed { i, h ->
             val hh = hex(h).lowercase(java.util.Locale.ROOT)
             val name = names.getOrNull(i)?.takeUnless { PathNameResolver.isUnresolved(it, hh) }
-            // my own repeaters first (their advertised position), then the public directory near me
+            // my own repeaters first (their advertised position), then the public directory near me; a hash that
+            // several own repeaters share, or that matches several directory repeaters, has no place (shown as "? A4")
             val mine = repeaters.filter { it.isRepeater && hex(it.publicKey).lowercase(java.util.Locale.ROOT).startsWith(hh) }
-            val coords = mine.singleOrNull()?.coords ?: lookupMapCoords(hh, ref)
+            val coords = io.github.n3tk0.loraota.tools.RouteMapLogic.resolveHopCoords(mine.map { it.coords }) {
+                val dir = fleetState.mapDirectory
+                if (dir.size == 0) null
+                else dir.findEntryDetailed(hh, ref?.first, ref?.second)?.let { m ->
+                    (m.entry.lat?.let { la -> m.entry.lon?.let { lo -> la to lo } }) to m.ambiguous
+                }
+            }
             io.github.n3tk0.loraota.tools.PathHopInput(hh, name, coords)
         }
         val key = hex(c.publicKey).lowercase(java.util.Locale.ROOT)
@@ -1833,7 +1857,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             selfCoords = companion.selfCoords(),
             hops = hops,
             targetLabel = c.name.ifBlank { key.take(8).uppercase(java.util.Locale.ROOT) },
-            targetCoords = c.coords ?: lookupMapCoords(key),
+            targetCoords = pathTargetCoords(c, key),
             snr = snr,
         )
     }

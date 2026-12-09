@@ -210,7 +210,6 @@ class RouteMapPickerConfig(
 fun NetworkMapDialog(
     data: NetworkMapData,
     routePicker: RouteMapPickerConfig? = null,
-    pathView: io.github.n3tk0.loraota.tools.PathMapModel? = null,
     onDismiss: () -> Unit,
 ) {
     Dialog(
@@ -222,7 +221,7 @@ fun NetworkMapDialog(
         ),
     ) {
         Surface(Modifier.fillMaxSize()) {
-            NetworkMapContent(data, onDismiss, routePicker, pathView = pathView)
+            NetworkMapContent(data, onDismiss, routePicker)
         }
     }
 }
@@ -235,13 +234,7 @@ internal fun NetworkMapContent(
     routePicker: RouteMapPickerConfig? = null,
     schematicPreview: Boolean = false,
     initialSelectedLink: MapLink? = null,
-    /** Not null: the read-only view of one path (see [PathMapScreen]); the other parameters are not used. */
-    pathView: io.github.n3tk0.loraota.tools.PathMapModel? = null,
 ) {
-    if (pathView != null) {
-        PathMapScreen(pathView, onBack)
-        return
-    }
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var selected by remember { mutableStateOf(initialSelectedLink) }

@@ -44,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -86,6 +87,12 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import java.util.Locale
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.modules.SqlTileWriter
+import org.osmdroid.util.MapTileIndex
+import io.github.n3tk0.loraota.tools.RouteMapLogic
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -108,19 +115,52 @@ private fun pointArgb(p: PathPoint): Int = when {
     else -> AColor.rgb(0x45, 0x5A, 0x64)
 }
 
-/** True when the phone has a working internet connection (tiles can load); false in previews. */
+private fun hasValidatedInternet(cm: ConnectivityManager): Boolean = runCatching {
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+    caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+}.getOrDefault(false)
+
+/** True while the phone has a working internet connection (tiles can load); follows changes live; false in previews. */
 @Composable
 internal fun rememberHasInternet(): Boolean {
     if (LocalInspectionMode.current) return false
     val ctx = LocalContext.current
-    return remember(ctx) {
-        runCatching {
-            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-            caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        }.getOrDefault(false)
+    val state = remember(ctx) { mutableStateOf(false) }
+    DisposableEffect(ctx) {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm == null) {
+            onDispose { }
+        } else {
+            state.value = hasValidatedInternet(cm)
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) { state.value = hasValidatedInternet(cm) }
+                override fun onLost(network: android.net.Network) { state.value = hasValidatedInternet(cm) }
+                override fun onCapabilitiesChanged(network: android.net.Network, caps: NetworkCapabilities) {
+                    state.value = hasValidatedInternet(cm)
+                }
+            }
+            val ok = runCatching { cm.registerDefaultNetworkCallback(cb) }.isSuccess
+            onDispose { if (ok) runCatching { cm.unregisterNetworkCallback(cb) } }
+        }
     }
+    return state.value
+}
+
+/** True when osmdroid's tile cache holds any tile over the path's box (zoom 8-14); reads the cache DB off the main thread. */
+private suspend fun hasCachedTiles(ctx: Context, model: PathMapModel): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        initOsmdroid(ctx)
+        val writer = SqlTileWriter()
+        try {
+            val src = TileSourceFactory.MAPNIK
+            RouteMapLogic.tilesCovering(model.points, 8..14).any { (z, x, y) ->
+                writer.exists(src, MapTileIndex.getTileIndex(z, x, y))
+            }
+        } finally {
+            writer.onDetach()
+        }
+    }.getOrDefault(false)
 }
 
 /** The path map in the card: loads off the main thread, taps open the full-screen view. */
@@ -130,10 +170,11 @@ internal fun PathMapMini(
     rep: Contact,
     online: Boolean = rememberHasInternet(),
     previewModel: PathMapModel? = null,   // screenshots: the model without waiting for the background build
+    hideNoneText: Boolean = false,        // the caller already says there is no path
 ) {
     val route = ManualRoutes.routeOf(rep.frame)
     if (route == null) {
-        Text(
+        if (!hideNoneText) Text(
             stringResource(R.string.path_map_none), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -174,7 +215,7 @@ internal fun PathMapMini(
 @Composable
 internal fun PathMapHost(vm: AppViewModel, c: Contact) {
     val route = ManualRoutes.routeOf(c.frame)
-    val tag = ManualRoutes.hex(c.publicKey) + "|" + (route?.hopsHex() ?: "-")
+    val tag = ManualRoutes.hex(c.publicKey) + "|" + (route?.hopsHex() ?: "-") + "|" + (route?.hashSize ?: 0)
     val snr = vm.pathSnrFor(c)
     val stamp = vm.routeInputsStamp
     val latest by rememberUpdatedState(c)
@@ -184,11 +225,7 @@ internal fun PathMapHost(vm: AppViewModel, c: Contact) {
     val model = result?.takeIf { it.first == tag }?.second
     Surface(Modifier.fillMaxSize()) {
         if (model != null) {
-            NetworkMapContent(
-                data = io.github.n3tk0.loraota.tools.NetworkMapData(emptyList(), emptyList()),
-                onBack = { vm.pathMapFor = null },
-                pathView = model,
-            )
+            PathMapScreen(model, onBack = { vm.pathMapFor = null })
         } else {
             BackHandler { vm.pathMapFor = null }
             PathMapFrame(c.name, onBack = { vm.pathMapFor = null }, actions = {}) {
@@ -230,7 +267,7 @@ private fun PathMapFrame(
     ) { inner -> Box(Modifier.padding(inner).fillMaxSize()) { content() } }
 }
 
-/** The read-only full-screen path map (the 'view' mode of [NetworkMapContent]); Back closes it. */
+/** The read-only full-screen path map; Back closes it. */
 @Composable
 internal fun PathMapScreen(model: PathMapModel, onBack: () -> Unit) {
     BackHandler { onBack() }
@@ -262,7 +299,7 @@ internal fun PathMapScreen(model: PathMapModel, onBack: () -> Unit) {
                 Surface(
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f), shape = RoundedCornerShape(10.dp),
                     tonalElevation = 2.dp,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp).padding(bottom = 22.dp),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(10.dp).padding(top = 44.dp),
                 ) {
                     Text(
                         stringResource(R.string.path_map_guess), style = MaterialTheme.typography.bodySmall,
@@ -278,7 +315,13 @@ internal fun PathMapScreen(model: PathMapModel, onBack: () -> Unit) {
 /** Tiles when online (and some stop has a place), else the schematic paper-map look. */
 @Composable
 internal fun PathMapBody(model: PathMapModel, interactive: Boolean, online: Boolean, fitTick: Int, compact: Boolean) {
-    if (online && !model.schematic) {
+    val ctx = LocalContext.current
+    val preview = LocalInspectionMode.current
+    // offline: tiles still work when the cache has some over this path; else the schematic
+    val cached by produceState(false, model, online) {
+        value = !online && !model.schematic && !preview && hasCachedTiles(ctx, model)
+    }
+    if ((online || cached) && !model.schematic) {
         Box(Modifier.fillMaxSize()) {
             PathOsm(model, interactive, fitTick, compact)
             Text(
@@ -304,23 +347,10 @@ private fun PathSchematic(model: PathMapModel, compact: Boolean, modifier: Modif
         val padTop = (if (compact) 30f else 36f) * density
         val padBottom = 14f * density
         val pts = model.points
-        val minLat = pts.minOf { it.lat }
-        val maxLat = pts.maxOf { it.lat }
-        val minLon = pts.minOf { it.lon }
-        val maxLon = pts.maxOf { it.lon }
-        val cosLat = cos(Math.toRadians((minLat + maxLat) / 2)).coerceAtLeast(0.2)
-        val spanX = ((maxLon - minLon) * cosLat).coerceAtLeast(0.02)
-        val spanY = (maxLat - minLat).coerceAtLeast(0.02)
         val innerW = (maxW - 2 * padX).coerceAtLeast(1f)
         val innerH = (maxH - padTop - padBottom).coerceAtLeast(1f)
-        val scale = min(innerW / spanX, innerH / spanY)
-        val offX = padX + (innerW - spanX * scale) / 2
-        val offY = padTop + (innerH - spanY * scale) / 2
-        val screen = pts.map { p ->
-            Offset(
-                (offX + (p.lon - minLon) * cosLat * scale).toFloat(),
-                (offY + (maxLat - p.lat) * scale).toFloat(),
-            )
+        val screen = RouteMapLogic.schematicLayout(pts, innerW.toDouble(), innerH.toDouble()).map { (x, y) ->
+            Offset((padX + x).toFloat(), (padTop + y).toFloat())
         }
         Canvas(Modifier.fillMaxSize()) {
             drawSchematicBackdrop()
@@ -400,7 +430,7 @@ private fun PathOsm(model: PathMapModel, interactive: Boolean, fitTick: Int, com
                         outlinePaint.strokeCap = Paint.Cap.BUTT
                         outlinePaint.pathEffect = DashPathEffect(floatArrayOf(10f * d, 7f * d), 0f)
                     }
-                    isEnabled = interactive
+                    setOnClickListener { _, _, _ -> false }   // no info window; (isEnabled = false would hide the line)
                 },
             )
         }
