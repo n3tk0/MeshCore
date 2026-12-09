@@ -157,6 +157,8 @@ object CliHelper {
         val head = words[0]
         if (head == "clock") return words.size == 1
         if (head == "ota") return words.getOrNull(1) == "status"
+        // `diagnose` and `diagnose result [page]` read; start and stop change the run (and the settings it tries)
+        if (head == "diagnose") return words.size == 1 || (words[1] == "result" && words.size <= 3)
         // read-only when asked without an argument: with one they set (`charger ichg 500`, `powersaving on`, `gps off` ...)
         if (head in READ_ONLY_PLAIN) return words.size == 1
         if (head == "mailbox") return words.size == 1 || (words.size == 2 && words[1] == "list")
