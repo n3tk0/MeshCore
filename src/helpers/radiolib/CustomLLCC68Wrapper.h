@@ -3,6 +3,7 @@
 #include "CustomLLCC68.h"
 #include "RadioLibWrappers.h"
 #include "SX126xReset.h"
+#include "SX126xRxDuty.h"
 
 class CustomLLCC68Wrapper : public RadioLibWrapper {
 public:
@@ -32,8 +33,8 @@ public:
   float getCurrentRSSI() override {
     return ((CustomLLCC68 *)_radio)->getRSSI(false);
   }
-  float getLastRSSI() const override { return ((CustomLLCC68 *)_radio)->getRSSI(); }
-  float getLastSNR() const override { return ((CustomLLCC68 *)_radio)->getSNR(); }
+  float getLastRSSI() const override { return _rxps_cached ? _rxps_rssi : ((CustomLLCC68 *)_radio)->getRSSI(); }
+  float getLastSNR() const override { return _rxps_cached ? _rxps_snr : ((CustomLLCC68 *)_radio)->getSNR(); }
 
   float packetScore(float snr, int packet_len) override {
     int sf = ((CustomLLCC68 *)_radio)->spreadingFactor;
@@ -52,6 +53,19 @@ public:
   }
 
   void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); }
+
+  // rx power save (receive duty cycle, `set radio.rxps`)
+  bool supportsRxPowerSave() const override { return true; }
+  bool rxDutyInputs(uint8_t& sf, float& bw_khz, uint32_t& transition_us) override {
+    sf = ((CustomLLCC68 *)_radio)->spreadingFactor;
+    bw_khz = ((CustomLLCC68 *)_radio)->bandwidthKhz;
+    transition_us = sx126xRxDutyTransitionUs((SX126x *)_radio);
+    return true;
+  }
+  int16_t startRxDutyCycle(uint32_t rx_us, uint32_t sleep_us) override {
+    return sx126xStartRxDutyCycle((SX126x *)_radio, rx_us, sleep_us);
+  }
+  bool radioIsInRx() override { return sx126xIsInRx((SX126x *)_radio); }
 
   bool supportsRxBoostedGain() const override { return true; }
   bool setRxBoostedGainMode(bool en) override {

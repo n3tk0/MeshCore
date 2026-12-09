@@ -37,7 +37,8 @@ a subset (see the end of this page). Every command prints a short reply (under 1
 | `filter reset` | all settings back to the defaults (off) |
 | `filter dryrun [on\|off]` | count only |
 | `filter hash <1-3>` | minimal path hash size (1 = off); smaller is dropped |
-| `filter advert <hours>` | one flood advert per origin and window, 0-720 hours (0 = off); `filter advert clear` empties the cache |
+| `filter advert <hours>` | one flood advert per origin and window, 0-720 hours (0 = off); `filter advert clear` empties the cache. Keyed on the full public key in 8 time buckets of Bloom sets (4 KB, about 2048 nodes per window, ~2% of new nodes held back by a false hit); a node is held for the window plus at most window/7 |
+| `filter snr <dB>\|off` | do not relay floods heard below this SNR (-30..20 dB, quarter steps; off by default) |
 | `filter path list [page]\|add\|remove <hex>` | drop flood packets whose path holds this repeater prefix (2-8 hex digits, 8 entries; a prefix longer than the packet's path hash is compared on the bytes the path holds, so a full ID from the app also catches 1-byte paths) |
 | `filter channel list [page]\|add\|remove <#name\|Public>` | drop group texts of a channel (16 entries); a group text is dropped only when it decrypts with that channel's own key, not by the 1-byte channel hash alone (`Public` in any case) |
 | `filter watch list [page]\|add\|remove <#name>` | channels (besides Public) that are decrypted for the checks below (4 entries) |
@@ -48,7 +49,7 @@ a subset (see the end of this page). Every command prints a short reply (under 1
 | `filter block list [page] [full]\|add\|remove\|clear <hex>` | the block list |
 | `filter ingress <n> [secs] [soft]` / `off` | flood limit per entry repeater |
 | `filter newkey <hours> [mins]` / `off` / `clear` | quota for new keys |
-| `filter stats <topic>` | topics: `hash path advert channel malformed age sender text block ingress newkey air top reset` (the companion has `malformed age path sender text block`) |
+| `filter stats <topic>` | topics: `hash path advert channel malformed age sender text block ingress newkey snr air top reset` (the companion has `malformed age path sender text block`) |
 
 Sender and text rules, `malformed` and `age` need the plaintext of a group text, so the node
 decrypts the packet once. This works for **Public** and for channels added with `filter watch`.

@@ -953,6 +953,7 @@ void SensorMesh::begin(FILESYSTEM* fs) {
 
   radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
   radio_driver.setTxPower(_prefs.tx_power_dbm);
+  radio_driver.setRxPowerSave(_prefs.rx_powersave);   // 0 = off: continuous receive as before
 
   board.attachDynamicPrefs(_prefs.getCustom());
 
