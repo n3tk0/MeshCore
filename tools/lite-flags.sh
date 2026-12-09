@@ -13,6 +13,8 @@
 #   WITH_MAILBOX         repeater mailbox for direct messages
 #   WITH_LORA_OTA        repeater LoRa OTA
 #   WITH_DEBUG           debug logs (MESH_DEBUG etc.)
+# A lite repeater / room server always leaves out `diagnose` (-D NO_DIAGNOSE: engine, CLI command, neighbour
+# table of the room server); a lite companion keeps it (its menu row and `diagnose` CLI).
 # A board with a sensor built in (not a plug-in) says so in its env build_flags with one marker per sensor:
 #   -D LITE_KEEP_INA260 -D LITE_KEEP_MLX90614
 # (the macro is unused by the code, it only marks). Such a sensor is never undefined here and the I2C scan
@@ -139,6 +141,11 @@ if ! keep WITH_DEBUG; then
           -URADIOLIB_DEBUG_PROTOCOL)
   removed+=("debug logs")
 fi
+
+case "$LITE_ENV" in
+  *_companion_radio_*) ;;
+  *) flags+=("-DNO_DIAGNOSE"); removed+=("diagnose") ;;
+esac
 
 if [ -n "$LITE_REMOVED" ]; then
   : > "$LITE_REMOVED"

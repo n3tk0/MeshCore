@@ -1,4 +1,5 @@
 #include "Diagnose.h"
+#ifndef NO_DIAGNOSE   // lite builds: -D NO_DIAGNOSE leaves the whole engine out
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@ static inline bool due(uint32_t now, uint32_t t) { return (int32_t)(now - t) >= 
 DiagnoseRunner::DiagnoseRunner(DiagnoseHost& host) : _h(host) {
   _state = DIAG_IDLE;
   _full = false;
+  _trace = false;
   _step = S_END;
   _t0 = _end = 0;
   _len = 0;
@@ -46,9 +48,10 @@ void DiagnoseRunner::add(const char* fmt, ...) {
   _len += n;
 }
 
-bool DiagnoseRunner::start(bool full) {
+bool DiagnoseRunner::start(bool full, bool trace) {
   if (_state == DIAG_RUN || _h.busyForDiag()) return false;
-  _full = full;
+  _full = full && !trace;
+  _trace = trace;
   _state = DIAG_RUN;
   _buf_ok = false;
   _len = 0;
@@ -60,7 +63,7 @@ bool DiagnoseRunner::start(bool full) {
   _tr_wait = false;
   _nb_n = _tr_n = _tr_i = 0;
   _nb_total = 0;
-  add("v=1 m=%c t=%lu", full ? 'f' : 'q', (unsigned long)(_h.clockValid() ? _h.unixTime() : 0));
+  add("v=1 m=%c t=%lu", _trace ? 't' : (_full ? 'f' : 'q'), (unsigned long)(_h.clockValid() ? _h.unixTime() : 0));
   enter(S_SNAP);
   return true;
 }
@@ -195,15 +198,15 @@ void DiagnoseRunner::enter(Step s) {
     x[sizeof(x) - 1] = 0;
     for (char* p = x; *p; p++) if (*p == ' ') *p = ',';
     if (x[0]) add("x=%s", x);
-    if (_full) enter(S_TRACE); else enter(S_END);
+    if (_full || _trace) enter(S_TRACE); else enter(S_END);
     break;
   }
   case S_TRACE:
     _tr_n = _nb_n < DIAG_TRACES ? _nb_n : DIAG_TRACES;
     _tr_i = 0;
     _tr_wait = false;
-    if (_nb_n == 0) { add("tr=none"); enter(S_AB_A); break; }
-    if (_h.airtimeLow()) { add("tr=skip"); enter(S_AB_A); break; }
+    if (_nb_n == 0) { add("tr=none"); enter(afterTrace()); break; }
+    if (_h.airtimeLow()) { add("tr=skip"); enter(afterTrace()); break; }
     nextTrace();
     break;
   case S_AB_A:
@@ -257,6 +260,9 @@ void DiagnoseRunner::endAB() {
   }
 }
 
+// the trace mode ends with the traces; a full run goes on to the A/B tests
+DiagnoseRunner::Step DiagnoseRunner::afterTrace() const { return _trace ? S_END : S_AB_A; }
+
 void DiagnoseRunner::nextTrace() {
   if (_tr_i >= _tr_n) { endTraces(); return; }
   Trace& t = _tr[_tr_i];
@@ -280,7 +286,7 @@ void DiagnoseRunner::endTraces() {
     else n += snprintf(&t[n], sizeof(t) - n, "%s%02x:-:-", i ? "," : "", _tr[i].hash);
   }
   add("tr=%s", t);
-  enter(S_AB_A);
+  enter(afterTrace());
 }
 
 bool DiagnoseRunner::onTraceResult(uint32_t tag, int8_t there_x4, int8_t back_x4) {
@@ -551,6 +557,8 @@ uint8_t DiagnoseRunner::stepNo() const {
   }
 }
 
+const char* DiagnoseRunner::modeName() const { return _trace ? "trace" : (_full ? "full" : "quick"); }
+
 const char* DiagnoseRunner::stepName() const {
   static const char* const names[] = { "snap", "power", "chip", "noise", "nbr", "extra", "trace",
                                        "agcA", "agcB", "gainA", "gainB", "end" };
@@ -577,14 +585,14 @@ void DiagnoseRunner::ageText(char* out, int max) {
 bool DiagnoseRunner::statusReply(char* reply) {
   switch (state()) {
   case DIAG_RUN:
-    sprintf(reply, "run %s %u/%u %s %us", _full ? "full" : "quick", (unsigned)stepNo(), (unsigned)stepCount(),
+    sprintf(reply, "run %s %u/%u %s %us", modeName(), (unsigned)stepNo(), (unsigned)stepCount(),
             stepName(), (unsigned)stepSecsLeft());
     break;
   case DIAG_DONE: {
     char m[4], age[12];
     if (!getKey("m", m, sizeof(m))) m[0] = 0;
     ageText(age, sizeof(age));
-    sprintf(reply, "done %s %dw%s%s", m[0] == 'f' ? "full" : "quick", warnCount(), age[0] ? " " : "", age);
+    sprintf(reply, "done %s %dw%s%s", m[0] == 'f' ? "full" : (m[0] == 't' ? "trace" : "quick"), warnCount(), age[0] ? " " : "", age);
     break;
   }
   case DIAG_STOPPED:
@@ -608,15 +616,15 @@ bool DiagnoseRunner::handleCli(const char* cmd, char* reply) {
   if (strncmp(a, "start", 5) == 0 && (a[5] == 0 || a[5] == ' ')) {
     const char* m = a + 5;
     while (*m == ' ') m++;
-    bool full = strcmp(m, "full") == 0;
-    if (!full && strcmp(m, "quick") != 0) {
-      strcpy(reply, "Err - usage: diagnose start quick|full");
+    bool full = strcmp(m, "full") == 0, trace = strcmp(m, "trace") == 0;
+    if (!full && !trace && strcmp(m, "quick") != 0) {
+      strcpy(reply, "Err - usage: diagnose start quick|full|trace");
     } else if (_state == DIAG_RUN) {
       strcpy(reply, "Err - running");
-    } else if (!start(full)) {
+    } else if (!start(full, trace)) {
       strcpy(reply, "Err - not now");
     } else {
-      strcpy(reply, full ? "OK - full ~15 min" : "OK - quick ~80 s");
+      strcpy(reply, full ? "OK - full ~15 min" : (trace ? "OK - trace ~2 min" : "OK - quick ~80 s"));
     }
     return true;
   }
@@ -641,6 +649,8 @@ bool DiagnoseRunner::handleCli(const char* cmd, char* reply) {
     else if (!page(n, reply, DIAG_PAGE_MAX + 1)) strcpy(reply, "Err - bad page");
     return true;
   }
-  strcpy(reply, "Err - usage: diagnose [start quick|full|result [n]|stop]");
+  strcpy(reply, "Err - usage: diagnose [start quick|full|trace|result [n]|stop]");
   return true;
 }
+
+#endif   // NO_DIAGNOSE

@@ -23,7 +23,9 @@
 #include <helpers/ReplyEchoGuard.h>
 #include <helpers/RegionMap.h>
 #include <helpers/RoutingPolicy.h>
+#ifndef NO_DIAGNOSE
 #include <helpers/DiagnoseHostBase.h>
+#endif
 #include <RTClib.h>
 #include <target.h>
 
@@ -131,6 +133,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   static uint32_t filterAirtime(void* ctx, int raw_len);
 #endif
 
+#ifndef NO_DIAGNOSE
   // `diagnose`: the engine is shared (helpers/Diagnose.h); these are the parts only this node knows
   class DiagHost : public DiagnoseHostBase {
     MyMesh& m;
@@ -149,6 +152,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   // repeaters heard with no hop between (their advert), for `diagnose`: 1-byte hash, SNR x 4, millis heard (0 = empty)
   struct DiagNbr { uint8_t hash; int8_t snr4; unsigned long heard; };
   DiagNbr diag_nbr[8];
+#endif
 
   void addPost(ClientInfo* client, const char* postData);
   void storePost(const mesh::Identity& author, const char* postData);
@@ -188,8 +192,10 @@ protected:
   }
 
   mesh::DispatcherAction onRecvPacket(mesh::Packet* pkt) override;
+#ifndef NO_DIAGNOSE
   void onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp, const uint8_t* app_data, size_t app_data_len) override;
   void onTraceRecv(mesh::Packet* packet, uint32_t tag, uint32_t auth_code, uint8_t flags, const uint8_t* path_snrs, const uint8_t* path_hashes, uint8_t path_len) override;
+#endif
 
   bool allowPacketForward(const mesh::Packet* packet) override;
   void onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret, const mesh::Identity& sender, uint8_t* data, size_t len) override;
@@ -229,7 +235,9 @@ public:
   }
 
   void savePrefs() override {
+#ifndef NO_DIAGNOSE
     diag.onPrefsSave();   // a `diagnose` test value must not be written
+#endif
     _cli.savePrefs(_fs);
   }
 

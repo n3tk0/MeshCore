@@ -58,6 +58,7 @@ import io.github.n3tk0.loraota.ota.DiagSeverity
 private fun modeName(m: DiagMode?) = when (m) {
     DiagMode.QUICK -> R.string.diag_mode_quick
     DiagMode.FULL -> R.string.diag_mode_full
+    DiagMode.TRACE -> R.string.diag_mode_trace
     null -> R.string.diag_mode_quick
 }
 
@@ -190,7 +191,7 @@ private fun Controls(vm: AppViewModel, running: Boolean) {
         }
     }
     Text(
-        stringResource(if (vm.diagMode == DiagMode.QUICK) R.string.diag_quick_hint else R.string.diag_full_hint),
+        stringResource(when (vm.diagMode) { DiagMode.QUICK -> R.string.diag_quick_hint; DiagMode.FULL -> R.string.diag_full_hint; DiagMode.TRACE -> R.string.diag_trace_hint }),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     if (vm.healthKind == DeviceKind.REPEATER && vm.diagMode == DiagMode.FULL) {
@@ -285,10 +286,18 @@ private fun Results(vm: AppViewModel, findings: List<DiagFinding>, hasRecs: Bool
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     f.recommendation?.let { rec ->
-                        OutlinedButton(
-                            onClick = { onApply(rec) },
-                            enabled = !vm.busy && !vm.diagApplying,
-                        ) { Text(stringResource(R.string.diag_apply_rec, stringResource(rec.label))) }
+                        if (DiagRules.isRun(rec)) {
+                            // starts a trace run (compared with this result afterwards), nothing is changed: no confirmation
+                            OutlinedButton(
+                                onClick = { vm.diagStart(DiagMode.TRACE, compare = true) },
+                                enabled = !vm.busy && !vm.diagApplying,
+                            ) { Text(stringResource(rec.label)) }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onApply(rec) },
+                                enabled = !vm.busy && !vm.diagApplying,
+                            ) { Text(stringResource(R.string.diag_apply_rec, stringResource(rec.label))) }
+                        }
                     }
                 }
             }

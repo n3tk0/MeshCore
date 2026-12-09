@@ -690,7 +690,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   region_load_active = false;
   set_radio_at = revert_radio_at = 0;
   recv_pkt_region = NULL;
+#ifndef NO_DIAGNOSE
   memset(diag_nbr, 0, sizeof(diag_nbr));
+#endif
 
   // defaults
   _prefs.airtime_factor = 1.0;
@@ -745,7 +747,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
 void MyMesh::begin(FILESYSTEM *fs) {
   mesh::Mesh::begin();
   _fs = fs;
+#ifndef NO_DIAGNOSE
   diag_host.setFs(fs);
+#endif
   // load persisted prefs
   _cli.loadPrefs(_fs);
 
@@ -993,7 +997,9 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     command += 3;
   }
 
+#ifndef NO_DIAGNOSE
   if (diag.handleCli(command, reply)) return;   // `diagnose ...`; any `set ...` or `tempradio` first stops a run
+#endif
 
   // handle ACL related commands
   if (memcmp(command, "setperm ", 8) == 0) {   // format:  setperm {pubkey-hex} {permissions-int8}
@@ -1050,6 +1056,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
 }
 
 /* ------------------------------- diagnose ------------------------------- */
+
+#ifndef NO_DIAGNOSE
 
 MyMesh::DiagHost::DiagHost(MyMesh& mesh)
   : DiagnoseHostBase(&mesh, (SimpleMeshTables*)mesh.getTables(), mesh.getRTCClock(), &mesh._prefs.agc_reset_interval,
@@ -1116,6 +1124,7 @@ void MyMesh::onTraceRecv(mesh::Packet* packet, uint32_t tag, uint32_t auth_code,
                          const uint8_t* path_hashes, uint8_t path_len) {
   if (path_len == 1 && (flags & 3) == 0) diag.onTraceResult(tag, (int8_t)path_snrs[0], (int8_t)(packet->getSNR() * 4));
 }
+#endif   // NO_DIAGNOSE
 
 bool MyMesh::saveFilter(ClientInfo* client) {
   return client->isAdmin();    // only save Admins
@@ -1123,7 +1132,9 @@ bool MyMesh::saveFilter(ClientInfo* client) {
 
 void MyMesh::loop() {
   mesh::Mesh::loop();
+#ifndef NO_DIAGNOSE
   diag.loop();
+#endif
 
 #ifdef WITH_PACKET_FILTER
   filter.tick(millis());   // the advert limiter's uptime clock must see every millis() wrap

@@ -4000,8 +4000,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 companion.cli(cmd).removePrefix("> ").trim()
             } else {
                 val r = repeater ?: return@diagExclusive null
+                // a remote node gets the phone's own time as the Tools page's clock button sends it (`time <epoch>`, syncRepeaterClock)
+                val sent = if (cmd == DiagRules.CMD_CLOCK) "time ${System.currentTimeMillis() / 1000L}" else cmd
                 try {
-                    RepeaterBackup.ask(companion, r, cmd)?.removePrefix("> ")?.trim()?.also { noteCliCommand(r, cmd) }
+                    RepeaterBackup.ask(companion, r, sent)?.removePrefix("> ")?.trim()?.also { noteCliCommand(r, sent) }
                 } finally {
                     withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
                 }
@@ -4125,7 +4127,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 else -> {}
             }
             // the mode the device says it runs (an already running full run may be what "Run quick" met)
-            val limit = if (diagMode == DiagMode.FULL) 40 * 60_000L else 6 * 60_000L
+            val limit = when (diagMode) { DiagMode.FULL -> 40 * 60_000L; DiagMode.TRACE -> 4 * 60_000L; DiagMode.QUICK -> 6 * 60_000L }
             if (System.currentTimeMillis() - t0 > limit) {
                 diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
                 setDiagNote(str(R.string.diag_lost), true)
@@ -4207,6 +4209,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val reply = diagAsk(kind, command)
                 when {
                     reply == null -> setDiagNote(str(R.string.health_no_answer), true)
+                    reply.contains("cannot go backwards", ignoreCase = true) -> setDiagNote(str(R.string.qa_clock_already_ahead))
                     reply.startsWith("Err", ignoreCase = true) -> setDiagNote(reply, true)
                     else -> setDiagNote(str(R.string.diag_applied, command, reply.ifEmpty { "OK" }))
                 }

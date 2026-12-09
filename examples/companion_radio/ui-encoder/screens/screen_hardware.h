@@ -85,6 +85,7 @@ public:
 static EncoderTestScreen* encoder_test;
 static DisplayTestScreen* display_test;
 
+#ifndef NO_DIAGNOSE
 // Settings > Hardware > Diagnose: the firmware's `diagnose` (helpers/Diagnose.h). It runs on in the
 // background when this screen is left; the result stays until the next run (and over a restart).
 class DiagResultScreen : public ListScreen {
@@ -132,21 +133,21 @@ public:
 
 static DiagResultScreen* diag_result;
 
-// quick / full, then the step and the seconds left with a stop row, then the same menu with a result row
+// quick / full / trace, then the step and the seconds left with a stop row, then the same menu with a result row
 class DiagnoseScreen : public ListScreen {
   bool running() { return the_mesh.diagnose().state() == DIAG_RUN; }
 protected:
   bool isContent() override { return true; }
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_DIAG)); }
-  int count() override { return running() || the_mesh.diagnose().hasResult() ? 3 : 2; }
+  int count() override { return running() ? 3 : (the_mesh.diagnose().hasResult() ? 4 : 3); }
   void label(int i, char* buf, size_t n) override {
     DiagnoseRunner& dg = the_mesh.diagnose();
     if (running()) {
       if (i == 0) snprintf(buf, n, T(S_DIAG_STEP_FMT), dg.stepNo(), dg.stepCount(), dg.stepName());
       else if (i == 1) snprintf(buf, n, T(S_DIAG_LEFT_FMT), dg.stepSecsLeft());
       else snprintf(buf, n, "%s", T(S_STOP));
-    } else if (i < 2) {
-      snprintf(buf, n, "%s", T(i ? S_DIAG_FULL : S_DIAG_QUICK));
+    } else if (i < 3) {
+      snprintf(buf, n, "%s", T(i == 0 ? S_DIAG_QUICK : (i == 1 ? S_DIAG_FULL : S_DIAG_TRACE)));
     } else {
       snprintf(buf, n, T(S_DIAG_RESULT_FMT), dg.warnCount());
     }
@@ -155,8 +156,8 @@ protected:
     DiagnoseRunner& dg = the_mesh.diagnose();
     if (running()) {
       if (i == 2) dg.stop();
-    } else if (i < 2) {
-      if (!dg.start(i == 1)) _task->showAlert(T(S_DIAG_BUSY), 1500);
+    } else if (i < 3) {
+      if (!dg.start(i == 1, i == 2)) _task->showAlert(T(S_DIAG_BUSY), 1500);
     } else {
       diag_result->open();
       _task->push(diag_result);
@@ -173,10 +174,15 @@ public:
 };
 
 static DiagnoseScreen* diag_screen;
+#endif   // NO_DIAGNOSE
 
 // Settings > Hardware > Readings: live readings (the tests are rows of the Hardware group)
 class HardwareScreen : public ListScreen {
+#ifndef NO_DIAGNOSE
   enum { H_DIAG, H_FIRST_INFO };
+#else
+  enum { H_FIRST_INFO };
+#endif
   char _lines[8][40];
   int _n = 0;
   __attribute__((noinline)) void build() {   // else GCC copies it into render() as well (900 bytes)
@@ -198,14 +204,21 @@ protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_HARDWARE)); }
   int count() override { return H_FIRST_INFO + _n; }
   void label(int i, char* buf, size_t n) override {
+#ifndef NO_DIAGNOSE
     if (i == H_DIAG) snprintf(buf, n, "%s", T(S_DIAG));
-    else snprintf(buf, n, "%s", _lines[i - H_FIRST_INFO]);
+    else
+#endif
+    snprintf(buf, n, "%s", _lines[i - H_FIRST_INFO]);
   }
   bool onEnter(int i) override {
+#ifndef NO_DIAGNOSE
     if (i == H_DIAG) {
       diag_screen->reset();
       _task->push(diag_screen);
     }
+#else
+    (void)i;
+#endif
     return true;   // the rest are readings only
   }
 public:

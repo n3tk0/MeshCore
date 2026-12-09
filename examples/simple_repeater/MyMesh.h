@@ -37,7 +37,9 @@
 #include <helpers/TxtDataHelpers.h>
 #include <helpers/RegionMap.h>
 #include <helpers/RoutingPolicy.h>
+#ifndef NO_DIAGNOSE
 #include <helpers/DiagnoseHostBase.h>
+#endif
 #include "RateLimiter.h"
 #ifndef NO_MAILBOX
   #define WITH_MAILBOX           // every repeater of this fork; off until 'mailbox learn' / 'mailbox on'
@@ -232,6 +234,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   void handleChargerCommand(char* args, char* reply);
 #endif
   void formatSelfTest(char* reply);
+#ifndef NO_DIAGNOSE
   // `diagnose`: the engine is shared (helpers/Diagnose.h); these are the parts only this node knows
   class DiagHost : public DiagnoseHostBase {
     MyMesh& m;
@@ -247,6 +250,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   };
   DiagHost diag_host{*this};
   DiagnoseRunner diag{diag_host};
+#endif
 #ifdef WITH_TELEMETRY_HISTORY
   TelemetryHistory history;
   unsigned long history_next;           // millis: the next 10-minute sample
@@ -328,7 +332,9 @@ protected:
   void onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_idx, const uint8_t* secret, uint8_t* data, size_t len) override;
   bool onPeerPathRecv(mesh::Packet* packet, int sender_idx, const uint8_t* secret, uint8_t* path, uint8_t path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len) override;
   void onControlDataRecv(mesh::Packet* packet) override;
+#ifndef NO_DIAGNOSE
   void onTraceRecv(mesh::Packet* packet, uint32_t tag, uint32_t auth_code, uint8_t flags, const uint8_t* path_snrs, const uint8_t* path_hashes, uint8_t path_len) override;
+#endif
 
   void sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size);
 
@@ -349,7 +355,9 @@ public:
   }
 
   void savePrefs() override {
+#ifndef NO_DIAGNOSE
     diag.onPrefsSave();   // a `diagnose` test value must not be written
+#endif
     _cli.savePrefs(_fs);
   }
 

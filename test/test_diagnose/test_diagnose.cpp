@@ -348,13 +348,36 @@ TEST(Diagnose, UsageAndOtherCommands) {
   DiagnoseRunner r(h);
   EXPECT_EQ(cmd(r, "get radio"), "(not ours)");
   EXPECT_EQ(cmd(r, "diagnosex"), "(not ours)");
-  EXPECT_EQ(cmd(r, "diagnose start"), "Err - usage: diagnose start quick|full");
+  EXPECT_EQ(cmd(r, "diagnose start"), "Err - usage: diagnose start quick|full|trace");
   EXPECT_EQ(cmd(r, "diagnose bogus").substr(0, 11), "Err - usage");
   EXPECT_EQ(cmd(r, "diagnose stop"), "OK - stopped");
   EXPECT_EQ(cmd(r, "diagnose"), "idle");
   EXPECT_EQ(cmd(r, "diagnose start full"), "OK - full ~15 min");
   EXPECT_EQ(cmd(r, "diagnose result"), "Err - running");
   EXPECT_EQ(cmd(r, "diagnose").substr(0, 9), "run full ");
+}
+
+TEST(Diagnose, TraceModeIsQuickPlusTraceWithoutAB) {
+  MockHost h;
+  h.nbs = 2;
+  h.nb[0] = { 0x31, -4, 10 };
+  h.nb[1] = { 0x32, -8, 10 };
+  DiagnoseRunner r(h);
+  EXPECT_EQ(cmd(r, "diagnose start trace"), "OK - trace ~2 min");
+  EXPECT_EQ(cmd(r, "diagnose start trace"), "Err - running");
+  EXPECT_EQ(r.stepCount(), 7);
+  while (r.state() == DIAG_RUN && h.traces == 0) h.run(r, 50);
+  EXPECT_EQ(cmd(r, "diagnose").substr(0, 15), "run trace 7/7 t");
+  EXPECT_TRUE(r.onTraceResult(h.last_tag, -12, -4));
+  h.runUntilDone(r);                              // the second one is not answered
+  ASSERT_EQ(r.state(), DIAG_DONE);
+  EXPECT_NE(h.saved.find(" m=t "), std::string::npos) << h.saved;
+  EXPECT_NE(h.saved.find(" tr=31:-12:-4,32:-:-"), std::string::npos) << h.saved;
+  EXPECT_EQ(h.saved.find("abA="), std::string::npos);
+  EXPECT_EQ(h.agc_sets, 0);
+  EXPECT_EQ(h.gain_sets, 0);
+  EXPECT_EQ(cmd(r, "diagnose").substr(0, 13), "done trace 0w");
+  EXPECT_LT(h.now, 1000u + 200000u);              // about 2 min, no 3 min arms
 }
 
 int main(int argc, char** argv) {

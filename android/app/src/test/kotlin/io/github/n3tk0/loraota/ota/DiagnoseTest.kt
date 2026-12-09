@@ -312,12 +312,49 @@ class DiagnoseTest {
 
     @Test
     fun weakMedianNeedsWeakTracesToo() {
-        assertNotNull(find("nb=3 sm=-21", "weak_snr"))                       // no traces to doubt it
-        assertNull(find("nb=3 sm=-20", "weak_snr"))                          // exactly -5 dB
+        assertNull(find("nb=3 sm=-21", "weak_snr"))                          // no traces: only a maybe (below)
+        assertNull(find("nb=3 sm=-20", "weak_snr_maybe"))                    // exactly -5 dB
         assertNotNull(find("nb=3 sm=-24 tr=1a:-24:-30", "weak_snr"))
         assertNull(find("nb=3 sm=-24 tr=1a:-24:8", "weak_snr"))              // one direction is fine
         assertNull(find("nb=3 sm=-24 tr=skip", "weak_nb"))
         assertTrue(codes("nb=3 sm=-24 tr=1a:-24:-30").contains("weak_snr"))
+    }
+
+    @Test
+    fun weakMedianAloneIsAWarnWithATraceButton() {
+        val f = find("nb=3 sm=-21", "weak_snr_maybe")!!   // a quick run: no traces
+        assertEquals(DiagSeverity.WARN, f.severity)
+        assertEquals(DiagGroup.ANTENNA, f.group)
+        assertNotNull(f.recommendation)
+        assertEquals("diagnose start trace", f.recommendation!!.command)
+        assertTrue(DiagRules.isRun(f.recommendation!!))
+        // the trace was tried but nobody answered (or skipped / none): still a maybe, but no second button
+        for (tr in listOf("tr=1a:-:-", "tr=skip", "tr=none")) {
+            val g = find("nb=3 sm=-24 $tr", "weak_snr_maybe")!!
+            assertEquals(DiagSeverity.WARN, g.severity)
+            assertNull(g.recommendation)
+        }
+        // with traces the existing rules decide: weak both ways = the sure finding, one good direction = nothing
+        assertNull(find("nb=3 sm=-24 tr=1a:-24:-30", "weak_snr_maybe"))
+        assertNotNull(find("nb=3 sm=-24 tr=1a:-24:-30", "weak_snr"))
+        assertNull(find("nb=3 sm=-24 tr=1a:-24:8", "weak_snr_maybe"))
+        // the phone's own trace counts as one too
+        assertNull(find("nb=3 sm=-24", "weak_snr_maybe", DiagContext(appOutDb = -8.0, appInDb = -9.0)))
+        // a trace is not a setting: the card does not ask to apply it
+        assertTrue(DiagRules.recommendations(DiagRules.analyze(r("nb=3 sm=-21"))).any { DiagRules.isRun(it) })
+    }
+
+    @Test
+    fun traceModeParsesAndCompares() {
+        assertEquals(DiagMode.TRACE, r("v=1 m=t nb=3 tr=1a:-20:-12").mode)
+        val run = DiagStatus.parse("run trace 7/7 trace 8s") as DiagStatus.Run
+        assertEquals(DiagMode.TRACE, run.mode); assertEquals(7, run.steps); assertEquals("trace", run.stepName)
+        assertEquals(DiagMode.TRACE, (DiagStatus.parse("done trace 1w 2m") as DiagStatus.Done).mode)
+        assertEquals("diagnose start trace", DiagStatus.start(DiagMode.TRACE))
+        assertTrue(DiagStatus.started("OK - trace ~2 min"))
+        val rows = DiagCompare.rows(r("v=1 m=q nb=3 sm=-24"), r("v=1 m=t nb=3 sm=-24 tr=1a:-20:-12,1b:-8:-4"))
+        val tr = rows.first { it.label == io.github.n3tk0.loraota.R.string.diag_c_trace }
+        assertEquals("-", tr.before); assertEquals("-2.0", tr.after)
     }
 
     @Test

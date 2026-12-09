@@ -1100,7 +1100,9 @@ void MyMesh::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code,
     return;
   }
   // the answer to a trace `diagnose full` sent: for it, not for the app
+#ifndef NO_DIAGNOSE
   if (path_len == 1 && path_sz == 0 && diag.onTraceResult(tag, (int8_t)path_snrs[0], (int8_t)(packet->getSNR() * 4))) return;
+#endif
   // a trace to a repeater next to us (ours, the UI's or the app's): a signal reading. A longer one that
   // comes back the way it went (the app's out + repeater + reversed path) measures the first hop too:
   // that node heard us at the first SNR, and we heard it at the final one.
@@ -1261,7 +1263,9 @@ bool MyMesh::deepSleepDue() const {
 }
 
 void MyMesh::setDeepSleep(bool on) {
+#ifndef NO_DIAGNOSE
   if (on) diag.stop();   // the radio is off: no test is under way when it comes back
+#endif
   _deep_sleep = on;
   _wake_requested = false;
   if (!on) {
@@ -2647,7 +2651,9 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     command += 3;
   }
 
+#ifndef NO_DIAGNOSE
   if (diag.handleCli(command, reply)) return true;   // `diagnose ...`; any `set ...` or `tempradio` first stops a run
+#endif
 
 #ifdef WITH_PACKET_FILTER
   if (CompanionFilter::isCommand(command)) {
@@ -3240,7 +3246,9 @@ void MyMesh::loop() {
 
   pollUserActivity();
   signalLoop();
+#ifndef NO_DIAGNOSE
   diag.loop();
+#endif
 
   if (_cli_rescue) {
     checkCLIRescueCmd();
@@ -3572,6 +3580,8 @@ void MyMesh::loadOfflineQueue() {
 
 /* ------------------------------- diagnose ------------------------------- */
 
+#ifndef NO_DIAGNOSE
+
 MyMesh::DiagHost::DiagHost(MyMesh& mesh)
   : DiagnoseHostBase(&mesh, (SimpleMeshTables*)mesh.getTables(), mesh.getRTCClock(), &mesh._prefs.agc_reset_interval,
                      &mesh._prefs.rx_boosted_gain, &mesh._prefs.interference_threshold, &mesh._prefs.tx_power_dbm),
@@ -3624,6 +3634,7 @@ bool MyMesh::DiagHost::loadResult(char* out, int max) {
   out[n] = 0;
   return true;
 }
+#endif   // NO_DIAGNOSE
 
 bool MyMesh::advert(bool flood) {
   if (!_tx_allowed) return false;

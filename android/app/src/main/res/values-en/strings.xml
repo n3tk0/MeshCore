@@ -1387,8 +1387,10 @@
     <string name="diag_unsupported">This device does not know the diagnose command yet. Update its firmware to use diagnostics.</string>
     <string name="diag_mode_quick">Quick</string>
     <string name="diag_mode_full">Full</string>
+    <string name="diag_mode_trace">Trace</string>
     <string name="diag_quick_hint">About a minute and a half. It only listens to the air and sends one short signal. Nothing is changed.</string>
     <string name="diag_full_hint">About 15 minutes. It does the same, then briefly tries other settings (AGC, receiver gain) and sends a few more short signals. Afterwards everything is put back as it was.</string>
+    <string name="diag_trace_hint">About 2 minutes. Like the quick check, then it sends a short signal to the nearest neighbours and measures the link in both directions. Nothing is changed.</string>
     <string name="diag_airtime_note">A full check of a remote repeater uses some air time and keeps the repeater busy for about 15 minutes. Do not run it while the network depends on it.</string>
     <string name="diag_run">Run check</string>
     <string name="diag_stop">Stop</string>
@@ -1439,11 +1441,13 @@ Press \'Check again\' to see the effect.</string>
     <string name="diag_c_sag">Voltage sag (mV)</string>
     <string name="diag_c_nb">Neighbours</string>
     <string name="diag_c_snr">Signal to neighbours, median (dB)</string>
+    <string name="diag_c_trace">Trace, best answer (dB)</string>
     <string name="diag_c_agc">AGC interval (s)</string>
     <string name="diag_c_rxgain">Receiver gain</string>
     <string name="diag_rec_agc">Turn on a periodic AGC reset every 8 seconds.</string>
     <string name="diag_rec_rxgain">Turn the receiver gain on.</string>
     <string name="diag_rec_clock">Set the clock from the phone.</string>
+    <string name="diag_rec_trace">Run trace</string>
     <string name="diag_f_nodata_x">Too few packets came in (under 10 in each part of the test) to say for sure. Try again when the network is busier.</string>
     <string name="diag_f_sag_t">The battery sags while sending</string>
     <string name="diag_f_sag_x">The voltage dropped by %1$d mV while sending. Over 300 mV means a weak or worn battery, thin or loose wires, or a bad contact. Check the battery and the connections.</string>
@@ -1483,6 +1487,8 @@ Press \'Check again\' to see the effect.</string>
     <string name="diag_f_weak_nb_x">In the last hour it heard %1$d neighbours directly. If the spot is lonely on purpose, that is normal. Otherwise check the antenna and the placement: higher and more open usually helps.</string>
     <string name="diag_f_weak_snr_t">The signal to neighbours is weak</string>
     <string name="diag_f_weak_snr_x">A typical neighbour is heard at only %1$s dB in both directions. Check the antenna, the connector and its placement: higher and more open usually helps.</string>
+    <string name="diag_f_weak_snr_maybe_t">Signal to neighbours may be weak</string>
+    <string name="diag_f_weak_snr_maybe_x">A typical neighbour is heard at only %1$s dB, but this is not certain: it is measured from what we received only, with no link test in both directions. Run a trace to see whether the antenna is the problem or the neighbours are just far away.</string>
     <string name="diag_f_antenna_ok_t">The link to neighbours is good</string>
     <string name="diag_f_antenna_ok_x">It hears %1$d neighbours directly, the best at %2$s dB.</string>
     <string name="diag_f_noise_t">The noise on the air is high</string>

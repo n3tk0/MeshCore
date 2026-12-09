@@ -1475,7 +1475,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
 #endif
   mesh::Mesh::begin();
   _fs = fs;
+#ifndef NO_DIAGNOSE
   diag_host.setFs(fs);
+#endif
   // load persisted prefs
   _cli.loadPrefs(_fs);
   acl.load(_fs, self_id);
@@ -1855,7 +1857,9 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
 
   while (*command == ' ') command++; // skip leading spaces
 
+#ifndef NO_DIAGNOSE
   if (diag.handleCli(command, reply)) return;   // `diagnose ...`; any `set ...` or `tempradio` first stops a run
+#endif
 
   // handle ACL related commands
   if (memcmp(command, "setperm ", 8) == 0) {   // format:  setperm {pubkey-hex} {permissions-int8}
@@ -2129,7 +2133,9 @@ void MyMesh::loop() {
 #ifdef WITH_MAILBOX
   mailboxLoop();
 #endif
+#ifndef NO_DIAGNOSE
   diag.loop();
+#endif
   powerSaveLoop();
 #ifdef WITH_TELEMETRY_HISTORY
   historyLoop();
@@ -2851,7 +2857,9 @@ void MyMesh::applyPowerStage(uint8_t old_stage) {
   if (st == PSAVE_NORMAL && mailbox_save_at) mailbox_save_at = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
 #endif
   if (st == PSAVE_OFF) {
+#ifndef NO_DIAGNOSE
     diag.stop();   // the radio goes off: no test value may stay in the settings
+#endif
     // nothing must be lost while the radio is off
     acl.save(_fs);
 #ifdef WITH_MAILBOX
@@ -3602,6 +3610,8 @@ void MyMesh::formatSelfTest(char* reply) {
 
 /* ------------------------------- diagnose ------------------------------- */
 
+#ifndef NO_DIAGNOSE
+
 MyMesh::DiagHost::DiagHost(MyMesh& mesh)
   : DiagnoseHostBase(&mesh, (SimpleMeshTables*)mesh.getTables(), mesh.getRTCClock(), &mesh._prefs.agc_reset_interval,
                      &mesh._prefs.rx_boosted_gain, &mesh._prefs.interference_threshold, &mesh._prefs.tx_power_dbm),
@@ -3682,6 +3692,7 @@ void MyMesh::DiagHost::extraStatus(char* out, int max) {
   DX(",ps:%s", PowerSaver::name(m.psave.stage()));
 #undef DX
 }
+#endif   // NO_DIAGNOSE
 
 /* ------------------------- Telemetry history ------------------------- */
 

@@ -362,7 +362,7 @@ For the xiao-solar-lite v0.6 (CN3791) board in `Xiao_nrf52_solar_repeater` (`-D 
 
 ### Diagnose (repeater, room server, companion)
 **Usage:**
-- `diagnose start quick|full`
+- `diagnose start quick|full|trace`
 - `diagnose` (progress or last result)
 - `diagnose result [page]`
 - `diagnose stop`
@@ -370,12 +370,13 @@ For the xiao-solar-lite v0.6 (CN3791) board in `Xiao_nrf52_solar_repeater` (`-D 
 A measuring run that tells why a node hears or reaches badly. It never blocks the radio, keeps everything in RAM until the end and then saves the result in `/diag_last` (a power cut leaves the old result or none). The same engine runs on repeaters, room servers and companions (Faketec UI: Settings > Input > Hardware > Diagnose).
 
 - `quick` (about 80 s): reset reason, clock, free flash; battery before and during one zero-hop advert (the sag); chip state (`de`, `txr`, tx power, rxgain, agc, int.thresh); 60 s of idle RSSI once a second with the receive, CRC-error and duplicate counts of that minute; the repeaters heard directly in the last hour; the repeater's self test pieces.
+- `trace` (about 2 min) is `quick` plus only the trace step below (no A/B tests, nothing is changed): the way to check a weak median SNR, which `quick` alone cannot tell from neighbours that are just far away.
 - `full` (about 15 min) is `quick` plus a zero-hop trace to up to 3 of the best neighbours (10 s each, skipped when the duty-cycle budget is nearly used up) and two A/B tests of 3 min per arm: `agc.reset.interval` (arm A = the current value, arm B = 8 s if it is 0, else 0) and `radio.rxgain` (only on SX126x radios: arm B = the other value). The test value is only in RAM (never saved) and is put back when the test ends, on `diagnose stop`, on any abort and by a restart.
 - While a run is under way **any `set ...` command, `tempradio`, an OTA that starts, a power step that switches the radio off and a save of the settings by anything else first stops the run** and puts the settings back, so a test value can never be written by another command.
 
 **Replies:**
-- `diagnose start quick` / `full`: `OK - quick ~80 s`, `OK - full ~15 min`, `Err - running`, `Err - not now` (an OTA or a temporary radio setting is active)
-- `diagnose`: `run quick 4/6 noise 25s` (step number / steps, step name, seconds left in it; the steps are snap, power, chip, noise, nbr, extra, and for `full` also trace and agcA, agcB, gainA, gainB as step 8), `done quick 2w 1h` (2 warnings, run started 1 h ago; no age without a valid clock), `idle` (nothing stored), `stopped`
+- `diagnose start quick` / `full` / `trace`: `OK - quick ~80 s`, `OK - full ~15 min`, `OK - trace ~2 min`, `Err - usage: diagnose start quick|full|trace`, `Err - running`, `Err - not now` (an OTA or a temporary radio setting is active)
+- `diagnose`: `run quick 4/6 noise 25s` (step number / steps, step name, seconds left in it; the steps are snap, power, chip, noise, nbr, extra, and for `trace` also trace as step 7 of 7, for `full` trace and agcA, agcB, gainA, gainB as step 8), `done quick 2w 1h` (`done trace ...` after a trace run) (2 warnings, run started 1 h ago; no age without a valid clock), `idle` (nothing stored), `stopped`
 - `diagnose result [page]`: `d<page>/<pages>|k=v k=v ...`, every reply at most 150 characters, whole `k=v` words only; page 1 by default. `Err - no result`, `Err - running`, `Err - bad page`
 - `diagnose stop`: `OK - stopped`
 
@@ -385,7 +386,7 @@ A measuring run that tells why a node hears or reaches badly. It never blocks th
 
 | Key | Meaning |
 |---|---|
-| `m` `t` `up` | `q`/`f`; start of the run (unix, 0 = no clock); uptime in s |
+| `m` `t` `up` | `q`/`f`/`t`; start of the run (unix, 0 = no clock); uptime in s |
 | `rr` `clk` `fs` | reset reason (short); clock valid; free flash in KB |
 | `bm` `btx` `sag` | battery idle, lowest during the advert, difference (mV) |
 | `de` `txr` `txp` | radio device errors (hex), TX repairs, tx power (dBm) |
@@ -406,6 +407,7 @@ A measuring run that tells why a node hears or reaches badly. It never blocks th
 - Needs `neighbors` data: a repeater or room server hears neighbours from their zero-hop adverts; a companion from adverts and flood traffic. Without a battery reading (`bm` missing) no advert is sent for the sag.
 - Radio counters, noise samples and the A/B tests only see what the radio hears while the test runs; a quiet band gives few packets per arm. Under 10 packets per arm do not draw a conclusion.
 - The remote reply has to fit one packet: use `diagnose result 2`, `3`... for the rest.
+- Build flag `NO_DIAGNOSE` compiles `diagnose` out completely (engine, CLI command, host code, the Faketec menu row, the room server's neighbour table); the command is then unknown, as before. The lite builds of repeaters and room servers (`tools/lite-flags.sh`) use it.
 
 ---
 

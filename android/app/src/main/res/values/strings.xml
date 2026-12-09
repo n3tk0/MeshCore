@@ -1387,8 +1387,10 @@
     <string name="diag_unsupported">Това устройство още не знае командата diagnose. Обнови фърмуера му, за да ползваш диагностиката.</string>
     <string name="diag_mode_quick">Бърза</string>
     <string name="diag_mode_full">Пълна</string>
+    <string name="diag_mode_trace">Trace</string>
     <string name="diag_quick_hint">Около минута и половина. Само слуша ефира и изпраща един кратък сигнал. Нищо не се сменя.</string>
     <string name="diag_full_hint">Около 15 минути. Прави същото, а после за кратко пробва други настройки (AGC, усилване на приемника) и изпраща още няколко кратки сигнала. След теста всичко се връща както си е.</string>
+    <string name="diag_trace_hint">Около 2 минути. Като бързата проверка, а после изпраща кратък сигнал до най-близките съседи и мери връзката в двете посоки. Нищо не се сменя.</string>
     <string name="diag_airtime_note">Пълната проверка на далечен рипитър ползва от ефирното време и за около 15 минути рипитърът е зает. Не я пускай, докато той е нужен на мрежата.</string>
     <string name="diag_run">Пусни проверка</string>
     <string name="diag_stop">Спри</string>
@@ -1439,11 +1441,13 @@
     <string name="diag_c_sag">Спад на напрежението (mV)</string>
     <string name="diag_c_nb">Съседи</string>
     <string name="diag_c_snr">Сигнал до съседи, средно (dB)</string>
+    <string name="diag_c_trace">Trace, най-добър отговор (dB)</string>
     <string name="diag_c_agc">AGC интервал (с)</string>
     <string name="diag_c_rxgain">Усилване на приемника</string>
     <string name="diag_rec_agc">Включи периодично нулиране на AGC на 8 секунди.</string>
     <string name="diag_rec_rxgain">Включи усилването на приемника.</string>
     <string name="diag_rec_clock">Нагласи часовника от телефона.</string>
+    <string name="diag_rec_trace">Направи trace</string>
     <string name="diag_f_nodata_x">Събраха се твърде малко пакети (под 10 във всяка част на теста), затова не мога да кажа сигурно. Опитай пак, когато в мрежата има повече движение.</string>
     <string name="diag_f_sag_t">Батерията „пада“ при предаване</string>
     <string name="diag_f_sag_x">При изпращане напрежението падна със %1$d mV. Над 300 mV значи слаба или изхабена батерия, тънки или разхлабени проводници, или лош контакт. Провери батерията и връзките.</string>
@@ -1483,6 +1487,8 @@
     <string name="diag_f_weak_nb_x">За последния час директно е чул %1$d съседа. Ако мястото е самотно нарочно, е нормално. Иначе провери антената и мястото: по-високо и по-открито обикновено помага.</string>
     <string name="diag_f_weak_snr_t">Сигналът до съседите е слаб</string>
     <string name="diag_f_weak_snr_x">Типичният съсед се чува само с %1$s dB и в двете посоки. Провери антената, конектора и мястото ѝ: по-високо и по-открито обикновено помага.</string>
+    <string name="diag_f_weak_snr_maybe_t">Възможно слаб сигнал до съседите</string>
+    <string name="diag_f_weak_snr_maybe_x">Типичният съсед се чува само с %1$s dB, но това не е сигурно: мерено е само от получените им съобщения, без тест на връзката в двете посоки. Направи trace, за да се види дали проблемът е в антената или само съседите са далече.</string>
     <string name="diag_f_antenna_ok_t">Връзката със съседите е добра</string>
     <string name="diag_f_antenna_ok_x">Чува %1$d съседа директно, най-добрият с %2$s dB.</string>
     <string name="diag_f_noise_t">Шумът в ефира е висок</string>

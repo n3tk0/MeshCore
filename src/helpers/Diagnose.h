@@ -80,7 +80,7 @@ class DiagnoseRunner {
 public:
   explicit DiagnoseRunner(DiagnoseHost& host);
 
-  bool start(bool full);          // false: already running, or not now (host busy)
+  bool start(bool full, bool trace = false);   // trace: the quick steps and the trace step (no A/B). false: already running, or not now (host busy)
   void stop();                    // also what a guard does; settings are back when it returns
   void loop();
   // the answer to a trace sent by sendTrace1(); true = it was ours (not for the app)
@@ -94,8 +94,10 @@ public:
   // status, for the UI and the CLI
   DiagState state();              // reads the stored result on first use
   bool isFull() const { return _full; }
+  bool isTrace() const { return _trace; }
+  const char* modeName() const;         // quick | full | trace
   uint8_t stepNo() const;
-  uint8_t stepCount() const { return _full ? 8 : 6; }
+  uint8_t stepCount() const { return _full ? 8 : (_trace ? 7 : 6); }
   const char* stepName() const;
   uint16_t stepSecsLeft() const;
   // the result (the last stored one when no run is under way)
@@ -115,7 +117,7 @@ private:
 
   DiagnoseHost& _h;
   DiagState _state;
-  bool _full;
+  bool _full, _trace;
   Step _step;
   uint32_t _t0, _end;                   // millis: the step began, its deadline
   char _buf[DIAG_RESULT_MAX];
@@ -152,6 +154,7 @@ private:
   } _v;
 
   void add(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+  Step afterTrace() const;
   void enter(Step s);
   void arm();
   void abSet(uint16_t v);

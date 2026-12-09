@@ -7,9 +7,9 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** The two kinds of run the firmware has: `diagnose start quick|full`. */
+/** The kinds of run the firmware has: `diagnose start quick|full|trace` (trace = the quick steps and the link test, no A/B). */
 enum class DiagMode(val word: String, val code: Char) {
-    QUICK("quick", 'q'), FULL("full", 'f');
+    QUICK("quick", 'q'), FULL("full", 'f'), TRACE("trace", 't');
 
     companion object {
         fun fromWord(w: String?) = entries.firstOrNull { it.word == w }
@@ -154,6 +154,9 @@ class DiagResult(val values: Map<String, String>) {
             }
         }
 
+    /** The best (strongest) answered trace, how the neighbour heard us, 1/4 dB. */
+    val bestTraceX4: Int? get() = traces.mapNotNull { it.there }.maxOrNull()
+
     private fun arm(k: String): DiagArm? {
         val v = values[k] ?: return null
         val p = v.split(':')
@@ -259,6 +262,10 @@ object DiagRules {
     const val CMD_AGC = "set agc.reset.interval 8"
     const val CMD_RXGAIN = "set radio.rxgain on"
     const val CMD_CLOCK = "clock sync"
+    /** Not a setting: the button that runs it starts a trace run (no confirmation, no `Apply`). */
+    val CMD_TRACE = DiagStatus.start(DiagMode.TRACE)
+    /** Is this recommendation the start of a run, not a command that changes a setting? */
+    fun isRun(rec: DiagRecommendation) = rec.command == CMD_TRACE
 
     private fun db(x4: Int) = String.format(Locale.ROOT, "%.1f", x4 / 4.0)
 
@@ -379,6 +386,11 @@ object DiagRules {
         if (nb != null && nb <= FEW_NEIGHBOURS) {
             problem = true
             out += DiagFinding("weak_nb", DiagGroup.ANTENNA, DiagSeverity.WARN, R.string.diag_f_weak_nb_t, R.string.diag_f_weak_nb_x, listOf(nb))
+        } else if (median != null && median < WEAK_SNR_X4 && pairs.isEmpty()) {
+            // the median alone (a quick run, no trace answered): a hint, not proof: only WARN, and a trace run to find out
+            problem = true
+            out += DiagFinding("weak_snr_maybe", DiagGroup.ANTENNA, DiagSeverity.WARN, R.string.diag_f_weak_snr_maybe_t, R.string.diag_f_weak_snr_maybe_x,
+                listOf(db(median)), if ("tr" in r.values) null else DiagRecommendation(CMD_TRACE, R.string.diag_rec_trace))
         } else if (median != null && median < WEAK_SNR_X4 && allWeak) {
             problem = true
             out += DiagFinding("weak_snr", DiagGroup.ANTENNA, DiagSeverity.WARN, R.string.diag_f_weak_snr_t, R.string.diag_f_weak_snr_x, listOf(db(median)))
@@ -487,6 +499,9 @@ object DiagCompare {
         cmp(R.string.diag_c_sag, before.sagMv, after.sagMv, false),
         cmp(R.string.diag_c_nb, before.neighbours, after.neighbours, true),
         cmp(R.string.diag_c_snr, before.medianSnrX4?.let { it / 4.0 }, after.medianSnrX4?.let { it / 4.0 }, true) {
+            String.format(Locale.ROOT, "%.1f", it.toDouble())
+        },
+        cmp(R.string.diag_c_trace, before.bestTraceX4?.let { it / 4.0 }, after.bestTraceX4?.let { it / 4.0 }, true) {
             String.format(Locale.ROOT, "%.1f", it.toDouble())
         },
         cmp(R.string.diag_c_agc, before.agcSecs, after.agcSecs, null),
