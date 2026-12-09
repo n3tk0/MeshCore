@@ -1101,11 +1101,13 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
 #endif
   }
 
+#ifndef NO_MESH_CLOCK
   // mesh clock sync: every verified advert (Mesh checked the signature) is a time sample, except a
   // shared contact, which may be a stale re-send
   if (mesh_clock.isEnabled() && !isShare(packet)) {
     if (mesh_clock.addSample(id.pub_key, timestamp, (uint32_t)(uptime_millis / 1000))) checkMeshClock();
   }
+#endif
 }
 
 void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, const uint8_t *secret,
@@ -1375,9 +1377,11 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
       _cli(board, rtc, sensors, region_map, acl, &_prefs, this),
       telemetry(MAX_PACKET_PAYLOAD - 4),
       discover_limiter(4, 120),  // max 4 every 2 minutes
-      anon_limiter(4, 180),  // max 4 every 3 minutes
+      anon_limiter(4, 180)   // max 4 every 3 minutes
+#ifndef NO_MESH_CLOCK
       // advert stamps from before this firmware was built are not plausible
-      mesh_clock(DateTime(__DATE__, __TIME__).unixtime() - 86400)
+      , mesh_clock(DateTime(__DATE__, __TIME__).unixtime() - 86400)
+#endif
 #if defined(WITH_RS232_BRIDGE)
       , bridge(&_prefs, WITH_RS232_BRIDGE, _mgr, &rtc)
 #endif
@@ -1390,7 +1394,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
 {
   last_millis = 0;
   uptime_millis = 0;
+#ifndef NO_MESH_CLOCK
   next_mesh_clock_check = 0;
+#endif
   next_local_advert = next_flood_advert = 0;
   dirty_contacts_expiry = 0;
   last_read_time = 0;
@@ -1497,7 +1503,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
 #endif
   // load persisted prefs
   _cli.loadPrefs(_fs);
+#ifndef NO_MESH_CLOCK
   applyMeshClockPrefs();
+#endif
   acl.load(_fs, self_id);
 #ifdef WITH_PACKET_FILTER
   { uint32_t s; getRNG()->random((uint8_t*)&s, sizeof(s)); filter.seed(s); }   // per-boot advert limiter salt
@@ -2045,6 +2053,7 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     repeater_ble.close();
     strcpy(reply, "OK");
 #endif
+#ifndef NO_MESH_CLOCK
   } else if (memcmp(command, "clock mesh", 10) == 0 && (command[10] == 0 || command[10] == ' ')) {
     handleMeshClockCommand(&command[10], reply);
   } else{
@@ -2053,8 +2062,14 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
     if (sets_clock && memcmp(reply, "OK", 2) == 0) mesh_clock.markExternal(MeshClock::SRC_ADMIN);
   }
+#else
+  } else{
+    _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
+  }
+#endif
 }
 
+#ifndef NO_MESH_CLOCK
 void MyMesh::applyMeshClockPrefs() {
   // out-of-range stored values fall back to the defaults
   if (!mesh_clock.setQuorum(_prefs.clock_mesh_quorum)) _prefs.clock_mesh_quorum = mesh_clock.getQuorum();
@@ -2154,6 +2169,7 @@ void MyMesh::handleMeshClockCommand(const char* args, char* reply) {
     strcpy(reply, "Err - clock mesh [on|off|quorum N|window secs|timeout mins]");
   }
 }
+#endif   // NO_MESH_CLOCK
 
 #ifdef WITH_REPEATER_BLE
 void MyMesh::bleCli(char* command, char* reply) {
@@ -2324,11 +2340,13 @@ void MyMesh::loop() {
     dirty_contacts_expiry = 0;
   }
 
+#ifndef NO_MESH_CLOCK
   // mesh clock sync: notice a clock set elsewhere, re-sync for drift
   if (mesh_clock.isEnabled() && millisHasNowPassed(next_mesh_clock_check)) {
     checkMeshClock();
     next_mesh_clock_check = futureMillis(60000);
   }
+#endif
 
   // update uptime
   uint32_t now = millis();
@@ -3082,11 +3100,17 @@ void MyMesh::handlePowerSaveCommand(char* args, char* reply) {
   if (*args == 0) {
     uint16_t mv = battMilliVolts();
     // the app (Health.kt) reads the start of this up to 'off N'; later fields only go after it
+#ifndef NO_PSAVE_NORELAY
     sprintf(reply, "%s, step %s, %u mV%s; low %u crit %u off %u norelay %u held %lu", c.enabled ? "on" : "off",
             PowerSaver::name(psave.stage()), mv, extPowered() ? " ext" : "",
             c.low_mv, c.crit_mv, c.off_mv, c.norelay_mv, (unsigned long)psave_held);
+#else
+    sprintf(reply, "%s, step %s, %u mV%s; low %u crit %u off %u", c.enabled ? "on" : "off",
+            PowerSaver::name(psave.stage()), mv, extPowered() ? " ext" : "", c.low_mv, c.crit_mv, c.off_mv);
+#endif
     return;
   }
+#ifndef NO_PSAVE_NORELAY   // 256 KB STM32: no room; the step stays unused (0)
   if (memcmp(args, "norelay", 7) == 0 && (args[7] == 0 || args[7] == ' ')) {
     const char* v = &args[7];
     while (*v == ' ') v++;
@@ -3111,6 +3135,7 @@ void MyMesh::handlePowerSaveCommand(char* args, char* reply) {
     psave_next_check = 0;   // apply at once
     return;
   }
+#endif
   if (strcmp(args, "on") == 0 || strcmp(args, "off") == 0) {
     uint8_t old_stage = psave.stage();
     c.enabled = args[1] == 'n';

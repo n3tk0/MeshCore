@@ -161,6 +161,9 @@ void RadioLibWrapper::loop() {
 
 bool RadioLibWrapper::tryStartRxDuty() {
   _rx_duty = false;
+#ifdef NO_RX_POWERSAVE
+  return false;
+#else
   if (_rxps_level == RXPS_LEVEL_OFF) return false;
 
   RxDutyTiming t;
@@ -173,9 +176,13 @@ bool RadioLibWrapper::tryStartRxDuty() {
   _rx_duty = true;
   state = STATE_RX;
   return true;
+#endif
 }
 
 RxDutyResult RadioLibWrapper::getRxPowerSaveTiming(RxDutyTiming* t) {
+#ifdef NO_RX_POWERSAVE
+  return RXPS_ERR_PARAMS;
+#endif
   uint8_t sf; float bw; uint32_t transition_us;
   if (_rxps_level == RXPS_LEVEL_OFF || !rxDutyInputs(sf, bw, transition_us)) return RXPS_ERR_PARAMS;
   // the preamble every MeshCore node sends at this SF
@@ -183,6 +190,9 @@ RxDutyResult RadioLibWrapper::getRxPowerSaveTiming(RxDutyTiming* t) {
 }
 
 bool RadioLibWrapper::setRxPowerSave(uint8_t level) {
+#ifdef NO_RX_POWERSAVE
+  return level == RXPS_LEVEL_OFF;
+#endif
   if (level > RXPS_LEVEL_MAX) return false;
   if (level != RXPS_LEVEL_OFF && !supportsRxPowerSave()) return false;
   _rxps_level = level;
@@ -214,6 +224,9 @@ bool RadioLibWrapper::setRxPowerSave(uint8_t level) {
 // (recvRaw() re-arms afterwards).
 void RadioLibWrapper::rxpsNoiseFloorBurst() {
   _rxps_cal_due = false;
+#ifdef NO_RX_POWERSAVE
+  return;
+#endif
   if (_radio->startReceive() != RADIOLIB_ERR_NONE) {
     _rx_duty = false;
     state = STATE_IDLE;   // recvRaw() retries

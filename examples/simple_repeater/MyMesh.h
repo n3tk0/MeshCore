@@ -47,7 +47,9 @@
 #endif
 
 #include <helpers/PowerSaver.h>
-#include <helpers/MeshClock.h>
+#ifndef NO_MESH_CLOCK
+  #include <helpers/MeshClock.h>
+#endif
 #ifdef SOLAR_MPPT_PWM_PIN
   #include <helpers/sensors/SolarMppt.h>
 #endif
@@ -198,11 +200,13 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   static bool filterKnowsKey(void* ctx, const uint8_t* key4);
   static uint32_t filterAirtime(void* ctx, int raw_len);
 #endif
+#ifndef NO_MESH_CLOCK
   MeshClock mesh_clock;                 // `clock mesh`: the time from signed adverts (off by default)
   unsigned long next_mesh_clock_check;  // millis
   void applyMeshClockPrefs();
   void checkMeshClock();
   void handleMeshClockCommand(const char* args, char* reply);
+#endif
   PowerSaver psave;
   uint32_t psave_held;                  // packets not relayed in the 'norelay' step (since boot)
   unsigned long psave_next_check;       // millis

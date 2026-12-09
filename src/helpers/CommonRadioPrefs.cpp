@@ -18,6 +18,7 @@ bool looksLikeANumber(const char* s) {
   return isdigit((unsigned char)*s) || *s == '.';
 }
 
+#ifndef NO_RX_POWERSAVE
 // "<level>, listen 41.5% (rx 46 ms, sleep 65 ms)" for the live radio settings
 void formatRxPowerSave(char* dest, uint8_t level) {
   if (level == RXPS_LEVEL_OFF) {
@@ -34,6 +35,8 @@ void formatRxPowerSave(char* dest, uint8_t level) {
     sprintf(dest, "%d, inactive: preamble too short at these radio settings", (int)level);
   }
 }
+
+#endif
 
 }  // namespace
 
@@ -170,6 +173,7 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
 
+#ifndef NO_RX_POWERSAVE
   if (strcmp(command, "get radio.rxps") == 0) {
     if (!hasRxPowerSave() || !radio_driver.supportsRxPowerSave()) {
       strcpy(reply, "> unsupported");
@@ -194,6 +198,7 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
 
+#endif
   if (memcmp(command, "get tx", 6) == 0 && (command[6] == 0 || command[6] == ' ')) {
     sprintf(reply, "> %d", (int32_t) getTxPower());
     return true;
