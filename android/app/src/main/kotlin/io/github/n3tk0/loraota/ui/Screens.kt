@@ -373,7 +373,7 @@ fun AppScreen(
             Surface(Modifier.fillMaxSize()) {
                 NetworkMapContent(
                     data = mapData,
-                    onBack = { vm.routeMapOpen = false },
+                    onBack = { vm.leaveRoutePicker() },
                     routePicker = RouteMapPickerConfig(
                         targetKeyHex = key,
                         targetName = c.name.ifEmpty { key.take(8).uppercase(Locale.ROOT) },
@@ -382,12 +382,14 @@ fun AppScreen(
                         hashSize = hashSize,
                         initialHopsText = draftText,
                         directKeys = vm.directRepeaterKeys(),
-                        onApplyHopsText = { vm.updateRouteDraft(key, nowHex, it) },
+                        onApplyHopsText = { vm.routePickerApplied(key, nowHex, it) },
+                        onShowList = { vm.routeMapOpen = false },
                     ),
                 )
             }
         }
     }
+    vm.pathMapFor?.let { PathMapHost(vm, it) }
     }
 }
 

@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.layout
@@ -199,12 +200,18 @@ class RouteMapPickerConfig(
     val initialHopsText: String,
     val directKeys: Set<String>,
     val onApplyHopsText: (String) -> Unit,
+    /** 'List': hands the draft over (via [onApplyHopsText]) and shows the path sheet instead of the map; null: no such button. */
+    val onShowList: (() -> Unit)? = null,
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Suppress("DEPRECATION")
 @Composable
-fun NetworkMapDialog(data: NetworkMapData, routePicker: RouteMapPickerConfig? = null, onDismiss: () -> Unit) {
+fun NetworkMapDialog(
+    data: NetworkMapData,
+    routePicker: RouteMapPickerConfig? = null,
+    onDismiss: () -> Unit,
+) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -464,6 +471,14 @@ internal fun NetworkMapContent(
                         )
                     },
                     actions = {
+                        routePicker?.onShowList?.let { showList ->
+                            TextButton(
+                                onClick = {
+                                    routePicker.onApplyHopsText(draftText)
+                                    showList()
+                                },
+                            ) { Text(stringResource(R.string.route_map_list), maxLines = 1) }
+                        }
                         TextButton(onClick = { fit() }) {
                             Text(stringResource(R.string.map_fit_short), maxLines = 1)
                         }
@@ -824,72 +839,7 @@ private fun SchematicMapPreview(
             val w = size.width
             val h = size.height
 
-            // Topographic hill/forest contour shapes
-            val forestColor = Color(0xFFDDEBD3)
-            val contourColor = Color(0xFFCFE3C1)
-            val hillWest = Path().apply {
-                moveTo(w * -0.05f, h * 0.34f)
-                cubicTo(w * 0.16f, h * 0.28f, w * 0.36f, h * 0.40f, w * 0.42f, h * 0.56f)
-                cubicTo(w * 0.46f, h * 0.72f, w * 0.25f, h * 0.86f, w * -0.05f, h * 0.82f)
-                close()
-            }
-            drawPath(hillWest, color = forestColor)
-            val hillWestInner = Path().apply {
-                moveTo(w * 0.04f, h * 0.44f)
-                cubicTo(w * 0.18f, h * 0.40f, w * 0.30f, h * 0.48f, w * 0.32f, h * 0.60f)
-                cubicTo(w * 0.33f, h * 0.70f, w * 0.16f, h * 0.76f, w * 0.02f, h * 0.72f)
-                close()
-            }
-            drawPath(hillWestInner, color = contourColor.copy(alpha = 0.7f))
-
-            val hillEast = Path().apply {
-                moveTo(w * 0.54f, h * 0.46f)
-                cubicTo(w * 0.72f, h * 0.40f, w * 0.94f, h * 0.48f, w * 1.04f, h * 0.62f)
-                lineTo(w * 1.04f, h * 0.98f)
-                cubicTo(w * 0.78f, h * 1.02f, w * 0.52f, h * 0.88f, w * 0.50f, h * 0.68f)
-                close()
-            }
-            drawPath(hillEast, color = forestColor)
-
-            // River curve
-            val river = Path().apply {
-                moveTo(w * -0.05f, h * 0.19f)
-                cubicTo(w * 0.28f, h * 0.24f, w * 0.54f, h * 0.14f, w * 0.76f, h * 0.30f)
-                cubicTo(w * 0.90f, h * 0.40f, w * 0.96f, h * 0.50f, w * 1.05f, h * 0.54f)
-            }
-            drawPath(river, color = Color(0xFFC2DFF3), style = Stroke(width = 18f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-
-            // OSM-style white road curves with subtle casing
-            val road1 = Path().apply {
-                moveTo(w * 0.08f, h * -0.02f)
-                cubicTo(w * 0.24f, h * 0.22f, w * 0.52f, h * 0.38f, w * 0.98f, h * 0.80f)
-            }
-            val road2 = Path().apply {
-                moveTo(w * -0.04f, h * 0.60f)
-                cubicTo(w * 0.30f, h * 0.54f, w * 0.62f, h * 0.42f, w * 1.04f, h * 0.20f)
-            }
-            val road3 = Path().apply {
-                moveTo(w * 0.46f, h * -0.02f)
-                cubicTo(w * 0.44f, h * 0.32f, w * 0.50f, h * 0.66f, w * 0.58f, h * 1.02f)
-            }
-            val roadCasing = Color(0xFFE0DACB)
-            for (r in listOf(road1, road2, road3)) {
-                drawPath(r, color = roadCasing, style = Stroke(width = 11f, cap = StrokeCap.Round))
-                drawPath(r, color = Color.White, style = Stroke(width = 7f, cap = StrokeCap.Round))
-            }
-
-            // Faint coordinate grid
-            val gridColor = Color(0xFF8D99A6).copy(alpha = 0.16f)
-            val cols = 6
-            val rows = 10
-            for (i in 1 until cols) {
-                val gx = w * i / cols
-                drawLine(gridColor, Offset(gx, 0f), Offset(gx, h), strokeWidth = 1.25f)
-            }
-            for (j in 1 until rows) {
-                val gy = h * j / rows
-                drawLine(gridColor, Offset(0f, gy), Offset(w, gy), strokeWidth = 1.25f)
-            }
+            drawSchematicBackdrop()
             if (!hasCoords) return@Canvas
 
             // Mesh SNR links
@@ -1029,8 +979,81 @@ private fun SchematicMapPreview(
     }
 }
 
+/** The paper-map look of the offline map (hills, river, roads, grid) for a canvas of any size. */
+internal fun DrawScope.drawSchematicBackdrop() {
+    val w = size.width
+    val h = size.height
+
+    // Topographic hill/forest contour shapes
+    val forestColor = Color(0xFFDDEBD3)
+    val contourColor = Color(0xFFCFE3C1)
+    val hillWest = Path().apply {
+        moveTo(w * -0.05f, h * 0.34f)
+        cubicTo(w * 0.16f, h * 0.28f, w * 0.36f, h * 0.40f, w * 0.42f, h * 0.56f)
+        cubicTo(w * 0.46f, h * 0.72f, w * 0.25f, h * 0.86f, w * -0.05f, h * 0.82f)
+        close()
+    }
+    drawPath(hillWest, color = forestColor)
+    val hillWestInner = Path().apply {
+        moveTo(w * 0.04f, h * 0.44f)
+        cubicTo(w * 0.18f, h * 0.40f, w * 0.30f, h * 0.48f, w * 0.32f, h * 0.60f)
+        cubicTo(w * 0.33f, h * 0.70f, w * 0.16f, h * 0.76f, w * 0.02f, h * 0.72f)
+        close()
+    }
+    drawPath(hillWestInner, color = contourColor.copy(alpha = 0.7f))
+
+    val hillEast = Path().apply {
+        moveTo(w * 0.54f, h * 0.46f)
+        cubicTo(w * 0.72f, h * 0.40f, w * 0.94f, h * 0.48f, w * 1.04f, h * 0.62f)
+        lineTo(w * 1.04f, h * 0.98f)
+        cubicTo(w * 0.78f, h * 1.02f, w * 0.52f, h * 0.88f, w * 0.50f, h * 0.68f)
+        close()
+    }
+    drawPath(hillEast, color = forestColor)
+
+    // River curve
+    val river = Path().apply {
+        moveTo(w * -0.05f, h * 0.19f)
+        cubicTo(w * 0.28f, h * 0.24f, w * 0.54f, h * 0.14f, w * 0.76f, h * 0.30f)
+        cubicTo(w * 0.90f, h * 0.40f, w * 0.96f, h * 0.50f, w * 1.05f, h * 0.54f)
+    }
+    drawPath(river, color = Color(0xFFC2DFF3), style = Stroke(width = 18f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+    // OSM-style white road curves with subtle casing
+    val road1 = Path().apply {
+        moveTo(w * 0.08f, h * -0.02f)
+        cubicTo(w * 0.24f, h * 0.22f, w * 0.52f, h * 0.38f, w * 0.98f, h * 0.80f)
+    }
+    val road2 = Path().apply {
+        moveTo(w * -0.04f, h * 0.60f)
+        cubicTo(w * 0.30f, h * 0.54f, w * 0.62f, h * 0.42f, w * 1.04f, h * 0.20f)
+    }
+    val road3 = Path().apply {
+        moveTo(w * 0.46f, h * -0.02f)
+        cubicTo(w * 0.44f, h * 0.32f, w * 0.50f, h * 0.66f, w * 0.58f, h * 1.02f)
+    }
+    val roadCasing = Color(0xFFE0DACB)
+    for (r in listOf(road1, road2, road3)) {
+        drawPath(r, color = roadCasing, style = Stroke(width = 11f, cap = StrokeCap.Round))
+        drawPath(r, color = Color.White, style = Stroke(width = 7f, cap = StrokeCap.Round))
+    }
+
+    // Faint coordinate grid
+    val gridColor = Color(0xFF8D99A6).copy(alpha = 0.16f)
+    val cols = 6
+    val rows = 10
+    for (i in 1 until cols) {
+        val gx = w * i / cols
+        drawLine(gridColor, Offset(gx, 0f), Offset(gx, h), strokeWidth = 1.25f)
+    }
+    for (j in 1 until rows) {
+        val gy = h * j / rows
+        drawLine(gridColor, Offset(0f, gy), Offset(w, gy), strokeWidth = 1.25f)
+    }
+}
+
 @Composable
-private fun LegendDot(color: Color, label: String) {
+internal fun LegendDot(color: Color, label: String) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically,

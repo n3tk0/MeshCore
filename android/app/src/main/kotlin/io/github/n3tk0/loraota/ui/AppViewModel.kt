@@ -1211,6 +1211,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var routeSheet by mutableStateOf<Contact?>(null)   // the repeater whose Route sheet is open (with its path as the companion has it)
     var routeMapOpen by mutableStateOf(false)
+    /** The picker was opened straight from the Path card: leaving it without applying closes the sheet too. */
+    var routeMapFromCard by mutableStateOf(false)
+    /** The repeater whose path is shown on the read-only full-screen map (nothing is sent to show it). */
+    var pathMapFor by mutableStateOf<Contact?>(null)
     private var routeDraftKey by mutableStateOf("")
     private var routeDraftNowHex by mutableStateOf("")
     private var routeDraftValue by mutableStateOf("")
@@ -1234,6 +1238,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         routeRefreshJob = null
         routeSheet = null
         routeMapOpen = false
+        routeMapFromCard = false
+        pathMapFor = null
         routeDraftKey = ""
         routeDraftNowHex = ""
         routeDraftValue = ""
@@ -1260,6 +1266,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val i = repeaters.indexOfFirst { it.publicKey.contentEquals(c.publicKey) }
         if (i >= 0) repeaters[i] = c
         if (routeSheet?.publicKey?.contentEquals(c.publicKey) == true) routeSheet = c
+        // the read-only path map follows the path the companion has now, not the one it was opened with
+        if (pathMapFor?.publicKey?.contentEquals(c.publicKey) == true) pathMapFor = c
         if (routeDraftKey == ManualRoutes.hex(c.publicKey)) {
             val newNowHex = ManualRoutes.routeOf(c.frame)?.hopsHex() ?: "-"
             if (routeDraftNowHex != newNowHex) routeDraftNowHex = newNowHex
@@ -1763,6 +1771,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         message = ""
         routeTrace = null
         routeMapOpen = false
+        routeMapFromCard = false
         routeDraftKey = ""
         routeDraftNowHex = ""
         routeDraftValue = ""
@@ -1771,6 +1780,86 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val fresh = try { companion.contact(c.publicKey) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
             if (isActive && fresh != null) patchContact(fresh)
         }
+    }
+
+    /** 'Set path' on the Path card: the same state as the sheet (draft, refresh), but the map picker opens straight away. */
+    fun openRoutePicker(c: Contact) {
+        if (busy || reconnecting) return
+        openRoute(c)
+        if (routeSheet?.publicKey?.contentEquals(c.publicKey) == true) {
+            routeMapFromCard = true
+            routeMapOpen = true
+        }
+    }
+
+    /** The picker's Back / Cancel: from the card it closes everything, from the sheet it returns to the sheet. */
+    fun leaveRoutePicker() {
+        if (routeMapFromCard) closeRoute() else routeMapOpen = false
+    }
+
+    /** The picker handed its hops over (Apply, Save, List): the sheet is where the route is set from now on. */
+    fun routePickerApplied(key: String, nowHex: String, text: String) {
+        updateRouteDraft(key, nowHex, text)
+        routeMapFromCard = false
+    }
+
+    /** The traced SNR (out, in) per link of [c]'s path, only while [c] is the repeater that trace belongs to. */
+    fun pathSnrFor(c: Contact): List<Pair<Double?, Double?>>? {
+        if (!sameRepeater(c)) return null
+        val n = ManualRoutes.routeOf(c.frame)?.hops?.size ?: return null
+        if (n == 0) return if (linkOut != null || linkIn != null) listOf(linkOut to linkIn) else null
+        return linkRoute?.route?.hops?.map { it.out to it.inn }
+    }
+
+    /** The target's place from the same sources as [referenceCoords]: its settings (when it is the open repeater), contact, backups, directory. */
+    private fun pathTargetCoords(c: Contact, keyHex: String): Pair<Double, Double>? {
+        if (repeaterSettingsLoaded && sameRepeater(c)) {
+            val lat = repeaterSettings["lat"]?.replace(',', '.')?.toDoubleOrNull()
+            val lon = repeaterSettings["lon"]?.replace(',', '.')?.toDoubleOrNull()
+            if (lat != null && lon != null) {
+                io.github.n3tk0.loraota.tools.RouteMapLogic.validCoords(lat to lon)?.let { return it }
+            }
+        }
+        c.coords?.let { return it }
+        if (offlineBackups.isNotEmpty()) {
+            io.github.n3tk0.loraota.tools.MeshGeoTopology.extractCoordsFromBackups(offlineBackups).entries
+                .firstOrNull { (k, _) -> k.startsWith(keyHex) || keyHex.startsWith(k) }?.value?.let { return it }
+        }
+        return lookupMapCoords(keyHex)
+    }
+
+    suspend fun buildPathMapAsync(c: Contact, snr: List<Pair<Double?, Double?>>?): io.github.n3tk0.loraota.tools.PathMapModel? =
+        withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { buildPathMap(c, snr) }.getOrNull() }
+
+    /** The path the companion has for [c] as map points; null: no route (flood). Coordinates from contacts, else the directory. */
+    fun buildPathMap(c: Contact, snr: List<Pair<Double?, Double?>>?): io.github.n3tk0.loraota.tools.PathMapModel? {
+        val route = ManualRoutes.routeOf(c.frame) ?: return null
+        val ref = referenceCoords(c)
+        val names = routeHopNames(c, route.hops)
+        val hops = route.hops.mapIndexed { i, h ->
+            val hh = hex(h).lowercase(java.util.Locale.ROOT)
+            val name = names.getOrNull(i)?.takeUnless { PathNameResolver.isUnresolved(it, hh) }
+            // my own repeaters first (their advertised position), then the public directory near me; a hash that
+            // several own repeaters share, or that matches several directory repeaters, has no place (shown as "? A4")
+            val mine = repeaters.filter { it.isRepeater && hex(it.publicKey).lowercase(java.util.Locale.ROOT).startsWith(hh) }
+            val coords = io.github.n3tk0.loraota.tools.RouteMapLogic.resolveHopCoords(mine.map { it.coords }) {
+                val dir = fleetState.mapDirectory
+                if (dir.size == 0) null
+                else dir.findEntryDetailed(hh, ref?.first, ref?.second)?.let { m ->
+                    (m.entry.lat?.let { la -> m.entry.lon?.let { lo -> la to lo } }) to m.ambiguous
+                }
+            }
+            io.github.n3tk0.loraota.tools.PathHopInput(hh, name, coords)
+        }
+        val key = hex(c.publicKey).lowercase(java.util.Locale.ROOT)
+        return io.github.n3tk0.loraota.tools.RouteMapLogic.build(
+            selfLabel = str(R.string.route_me),
+            selfCoords = companion.selfCoords(),
+            hops = hops,
+            targetLabel = c.name.ifBlank { key.take(8).uppercase(java.util.Locale.ROOT) },
+            targetCoords = pathTargetCoords(c, key),
+            snr = snr,
+        )
     }
 
     fun closeRoute() {

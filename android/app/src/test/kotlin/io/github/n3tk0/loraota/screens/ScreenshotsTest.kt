@@ -49,6 +49,8 @@ import io.github.n3tk0.loraota.ui.RepeaterTab
 import io.github.n3tk0.loraota.ui.Step
 import io.github.n3tk0.loraota.ui.SweepEntry
 import io.github.n3tk0.loraota.ui.SweepStatus
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
@@ -286,6 +288,30 @@ class ScreenshotsTest {
         vm.directState = LinkState.NO_REPLY
         vm.linkCardExpanded = true
         app(vm)
+    }
+
+    /** The mini map of the Path card in schematic mode (no tiles): one hop without a known place, dashed, with the trace colours. */
+    @Test fun pathMapMiniSchematic() {
+        phone(700)
+        val vm = newVm()
+        loggedIn(vm, r3)
+        val rep = vm.repeater!!
+        val model = io.github.n3tk0.loraota.tools.RouteMapLogic.build(
+            selfLabel = "Аз", selfCoords = 42.55 to 23.20,
+            hops = listOf(
+                io.github.n3tk0.loraota.tools.PathHopInput("a4", "Витоша", 42.60 to 23.30),
+                io.github.n3tk0.loraota.tools.PathHopInput("7f", null, null),
+            ),
+            targetLabel = rep.name, targetCoords = 42.70 to 23.55,
+            snr = listOf(8.0 to 6.5, 4.5 to -2.0, -9.0 to 1.5),
+        )
+        shot {
+            MaterialTheme {
+                androidx.compose.material3.Card(Modifier.padding(12.dp)) {
+                    Box(Modifier.padding(8.dp)) { io.github.n3tk0.loraota.ui.PathMapMini(vm, rep, online = false, previewModel = model) }
+                }
+            }
+        }
     }
 
     @Test fun repeaterSettings() {
