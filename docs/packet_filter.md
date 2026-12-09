@@ -38,7 +38,7 @@ a subset (see the end of this page). Every command prints a short reply (under 1
 | `filter dryrun [on\|off]` | count only |
 | `filter hash <1-3>` | minimal path hash size (1 = off); smaller is dropped |
 | `filter advert <hours>` | one flood advert per origin and window, 0-720 hours (0 = off); `filter advert clear` empties the cache |
-| `filter path list [page]\|add\|remove <hex>` | drop flood packets whose path holds this repeater prefix (2-8 hex digits, 8 entries) |
+| `filter path list [page]\|add\|remove <hex>` | drop flood packets whose path holds this repeater prefix (2-8 hex digits, 8 entries; a prefix longer than the packet's path hash is compared on the bytes the path holds, so a full ID from the app also catches 1-byte paths) |
 | `filter channel list [page]\|add\|remove <#name\|Public>` | drop group texts of a channel (16 entries); a group text is dropped only when it decrypts with that channel's own key, not by the 1-byte channel hash alone (`Public` in any case) |
 | `filter watch list [page]\|add\|remove <#name>` | channels (besides Public) that are decrypted for the checks below (4 entries) |
 | `filter malformed [on\|off]` | drop group texts with a bad timestamp, empty text or invalid UTF-8 (Public only) |

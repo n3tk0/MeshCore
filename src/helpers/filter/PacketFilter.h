@@ -456,8 +456,8 @@ public:
       if (n == 2) {
         snprintf(reply, cap, "> Filter: minimal %d bytes path hash size", p.min_hash);
       } else {
-        int v = atoi(parts[2]);
-        if (v < 1 || v > 3) {
+        long v = 0;
+        if (!FilterRules::parseUint(parts[2], 3, &v) || v < 1) {   // "abc" is an error, not 0
           snprintf(reply, cap, "> Filter: error hash bytes range is 1-3");
         } else {
           p.min_hash = (uint8_t)v;

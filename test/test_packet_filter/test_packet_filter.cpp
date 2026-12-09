@@ -762,6 +762,7 @@ TEST_F(PacketFilterTest, CliBasics) {
   EXPECT_NE(std::string::npos, cli(f, "filter").find("(dry-run)"));
   EXPECT_EQ("> Filter: command error", cli(f, "filter bogus"));
   EXPECT_NE(std::string::npos, cli(f, "filter hash 9").find("error"));
+  EXPECT_NE(std::string::npos, cli(f, "filter hash abc").find("error")) << "not a number";
   cli(f, "filter hash 2");
   EXPECT_EQ(2, f.p.min_hash);
   EXPECT_NE(std::string::npos, cli(f, "filter advert 9999").find("error"));

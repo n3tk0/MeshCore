@@ -260,6 +260,26 @@ public:
     return false;
   }
 
+  // True when Mesh::onRecvPacket() would itself ask its duplicate table about this flood: an ANON_REQ,
+  // GRP_TXT or GRP_DATA long enough to parse, or an ADVERT that is complete and not our own. Only then may
+  // the hook ask in its place: wasSeen() counts a duplicate, and a seen copy released here is never asked
+  // about again by the mesh, so the count stays the same. (Dutch-MeshCore 59fd6f16)
+  static bool meshChecksSeen(const mesh::Packet* packet, const uint8_t* self_pub_key) {
+    if (packet == nullptr) return false;
+    switch (packet->getPayloadType()) {
+      case PAYLOAD_TYPE_GRP_TXT:
+      case PAYLOAD_TYPE_GRP_DATA:
+        return packet->payload_len > PATH_HASH_SIZE + 2;          // "incomplete data packet" otherwise
+      case PAYLOAD_TYPE_ANON_REQ:
+        return packet->payload_len > 1 + PUB_KEY_SIZE + 2;
+      case PAYLOAD_TYPE_ADVERT:
+        if (packet->payload_len < PUB_KEY_SIZE + 4 + SIGNATURE_SIZE) return false;   // incomplete advert
+        return self_pub_key == nullptr || memcmp(packet->payload, self_pub_key, PUB_KEY_SIZE) != 0;
+      default:
+        return false;
+    }
+  }
+
   // ---- CLI -----------------------------------------------------------------------------------
 
   static bool isCommand(const char* command) {

@@ -225,14 +225,21 @@ TEST(PathBlockMatch, ReturnsMinusOneWhenNothingMatches) {
   EXPECT_EQ(-1, FilterPath::findMatch(path, 1, 0, list, 1)) << "empty path";
 }
 
-TEST(PathBlockMatch, NeverMatchesAPrefixLongerThanThePathHashes) {
+TEST(PathBlockMatch, AWiderPrefixMatchesOnTheBytesThePathHolds) {
   const uint8_t path[] = { 0xA1, 0xB2 };   // two 1-byte hashes: A1, B2
   PathPrefix list[1];
   const char* hex[] = { "A1B2" };
   ASSERT_EQ(1, slots(list, 1, hex));
 
-  EXPECT_EQ(-1, FilterPath::findMatch(path, 1, 2, list, 1))
-      << "A1B2 is one 2-byte ID, not the two 1-byte IDs A1 then B2";
+  EXPECT_EQ(0, FilterPath::findMatch(path, 1, 2, list, 1))
+      << "a full ID A1B2 on a 1-byte path is the entry A1 (all the packet says about it)";
+
+  const uint8_t other[] = { 0xB2, 0xA2 };
+  EXPECT_EQ(-1, FilterPath::findMatch(other, 1, 2, list, 1))
+      << "A1B2 is not B2 then A1: entries are compared one at a time";
+
+  const uint8_t two[] = { 0xA1, 0xB3 };   // one 2-byte hash A1B3
+  EXPECT_EQ(-1, FilterPath::findMatch(two, 2, 1, list, 1)) << "2-byte path: both bytes must agree";
 }
 
 TEST(PathBlockMatch, ComparesAlignedToTheHashSize) {
