@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.n3tk0.loraota.R
+import io.github.n3tk0.loraota.ota.hex
 import io.github.n3tk0.loraota.tools.CliCommandInfo
 import io.github.n3tk0.loraota.tools.CliCommands
 import io.github.n3tk0.loraota.tools.CliHelper
@@ -91,12 +92,14 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
     var confirmClear by remember { mutableStateOf(false) }
 
     // the repeater console shows the logged-in repeater's own saved transcript and commands
-    val repeaterKey = vm.repeater?.publicKey?.contentHashCode()
+    val repeaterKey = vm.repeater?.publicKey?.let { hex(it) }
     LaunchedEffect(isCompanion, repeaterKey) {
-        if (!isCompanion) vm.bindRepeaterCli()
+        historyIdx = -1   // the arrows' list is another device's now
+        if (isCompanion) vm.loadCompanionCli() else vm.bindRepeaterCli()
     }
 
-    val lines = if (isCompanion) vm.companionCliLog else vm.repeaterCliLog
+    // another repeater's lines never show, not even for the frame before the saved ones are read
+    val lines = if (isCompanion) vm.companionCliLog else vm.shownRepeaterCliLog
     val quickCmds = if (isCompanion) CliHelper.COMPANION_QUICK_COMMANDS else CliHelper.REPEATER_QUICK_COMMANDS
     val history = vm.cliHistory(isCompanion)
     val suggestions = remember(input, isCompanion) {
@@ -348,7 +351,7 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
         )
         IconButton(
             onClick = {
-                CliHistory.older(history.size, historyIdx)?.let { historyIdx = it; input = history[it] }
+                CliHistory.older(history.size, historyIdx)?.let { i -> history.getOrNull(i)?.let { historyIdx = i; input = it } }
             },
             enabled = !vm.busy && history.isNotEmpty(),
         ) {
@@ -358,7 +361,7 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
             onClick = {
                 val next = CliHistory.newer(historyIdx)
                 historyIdx = next
-                input = if (next >= 0) history[next] else ""
+                input = if (next >= 0) history.getOrNull(next) ?: "" else ""
             },
             enabled = !vm.busy && historyIdx >= 0,
         ) {

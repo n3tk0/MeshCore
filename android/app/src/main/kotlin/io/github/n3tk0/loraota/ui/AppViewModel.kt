@@ -2018,6 +2018,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repeaterTab = tab
         repeaterHealthLoadedFor = null
         toolsState.clearForNewRepeater()
+        // the console's saved lines follow the repeater at once (not only when the console is shown)
+        val cliFor = hex((learned ?: contact).publicKey)
+        viewModelScope.launch { toolsState.bindRepeaterCli(cliFor) }
         settingsCachedMin = null
         restoreCachedMin = null
         firmwareTab = 0
@@ -4576,7 +4579,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearCliLog(isCompanion: Boolean) = toolsState.clearCliLog(isCompanion)
 
     /** Shows the logged-in repeater's saved console transcript and commands (none when no one is logged in). */
-    fun bindRepeaterCli() = toolsState.bindRepeaterCli(repeater?.let { hex(it.publicKey) } ?: "")
+    suspend fun bindRepeaterCli() = toolsState.bindRepeaterCli(repeater?.let { hex(it.publicKey) } ?: "")
+
+    suspend fun loadCompanionCli() = toolsState.loadCompanionCli()
+
+    /** The repeater console's lines, only while they are the logged-in repeater's own. */
+    val shownRepeaterCliLog: List<CliLine>
+        get() = if (toolsState.repeaterCliShows(repeater?.let { hex(it.publicKey) } ?: "")) repeaterCliLog else emptyList()
 
     fun addCliSnippet(cmd: String) = toolsState.addSnippet(cmd)
 
@@ -4596,7 +4605,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (cmd.isEmpty()) return@work
         // the repeater the command goes to: its replies are saved for it even if another one is open by then
         val target = if (isCompanion) null else repeater?.let { hex(it.publicKey) } ?: return@work
-        if (target != null) toolsState.bindRepeaterCli(target)
+        if (target != null) toolsState.bindRepeaterCli(target) else toolsState.loadCompanionCli()
         toolsState.addCliHistory(isCompanion, cmd)
         toolsState.appendCli(isCompanion, cmd, CliLineKind.COMMAND)
         working = cmd
@@ -6871,7 +6880,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repeaterName = repeater?.name,
         repeaterIdent = info?.ident,
         logs = log.toList(),
-        cliHistory = (CliLogCodec.redactForStorage(companionCliLog) + CliLogCodec.redactForStorage(repeaterCliLog))
+        cliHistory = (CliLogCodec.redactForStorage(companionCliLog) + CliLogCodec.redactForStorage(shownRepeaterCliLog))
             .filter { it.kind != CliLineKind.SESSION }
             .map { "[${it.kind}] ${it.text}" },
     )

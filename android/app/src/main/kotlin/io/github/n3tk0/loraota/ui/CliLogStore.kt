@@ -46,6 +46,8 @@ object CliLogCodec {
             val d = if (o.has("d")) o.optLong("d").takeIf { it > 0L } else null
             out.add(CliLine(t, o.optString("x"), kind, d))
         }
+        // a separator only ever comes right before a command: one left at the end (a cut file) is dropped
+        while (out.isNotEmpty() && out.last().kind == CliLineKind.SESSION) out.removeAt(out.lastIndex)
         return trim(out)
     }
 
@@ -88,41 +90,51 @@ object CliLogCodec {
 
 /**
  * Saves each console's transcript (commands and replies) per device under filesDir/cli_logs, secrets hidden.
- * Writes run on one background thread, newest snapshot last, each through a temp file and a rename.
+ * Every read and write runs on one background thread in call order, each write through a temp file and a rename.
+ * [load] blocks its caller until the queued writes are done: call it off the main thread.
  */
-class CliLogStore(ctx: Context) {
-    private val dir = File(ctx.filesDir, "cli_logs")
+class CliLogStore(private val dir: File) {
+    constructor(ctx: Context) : this(File(ctx.filesDir, "cli_logs"))
+
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "cli-log").apply { isDaemon = true } }
 
     fun load(device: String): List<CliLine> {
         val name = CliLogCodec.fileName(device) ?: return emptyList()
-        // read on the writer thread, after any save still queued for this device (a few KB: a short wait)
-        return runCatching {
-            writer.submit<List<CliLine>> {
-                val f = File(dir, name)
-                if (f.isFile) CliLogCodec.decode(f.readText()) else emptyList()
-            }.get()
-        }.getOrDefault(emptyList())
+        return runCatching { writer.submit<List<CliLine>> { read(name) }.get() }.getOrDefault(emptyList())
     }
 
     fun save(device: String, lines: List<CliLine>) {
         val name = CliLogCodec.fileName(device) ?: return
         val snapshot = lines.toList()
-        writer.execute {
-            runCatching {
-                dir.mkdirs()
-                val tmp = File(dir, "$name.tmp")
-                tmp.writeText(CliLogCodec.encode(snapshot))
-                if (!tmp.renameTo(File(dir, name))) {
-                    File(dir, name).delete()
-                    tmp.renameTo(File(dir, name))
-                }
-            }
-        }
+        writer.execute { write(name, snapshot) }
+    }
+
+    /** Adds one line to a device's saved transcript without showing it (read, add and write on the writer thread). */
+    fun append(device: String, line: CliLine) {
+        val name = CliLogCodec.fileName(device) ?: return
+        writer.execute { write(name, CliLogCodec.trim(read(name) + line)) }
     }
 
     fun delete(device: String) {
         val name = CliLogCodec.fileName(device) ?: return
         writer.execute { runCatching { File(dir, name).delete() } }
+    }
+
+    private fun read(name: String): List<CliLine> = runCatching {
+        val f = File(dir, name)
+        if (f.isFile) CliLogCodec.decode(f.readText()) else emptyList()
+    }.getOrDefault(emptyList())
+
+    private fun write(name: String, lines: List<CliLine>) {
+        runCatching {
+            dir.mkdirs()
+            val tmp = File(dir, "$name.tmp")
+            tmp.writeText(CliLogCodec.encode(lines))
+            val target = File(dir, name)
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                tmp.renameTo(target)
+            }
+        }
     }
 }

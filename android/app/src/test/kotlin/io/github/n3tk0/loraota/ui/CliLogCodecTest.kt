@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.file.Files
 import java.util.Calendar
 
 class CliLogCodecTest {
@@ -74,5 +75,34 @@ class CliLogCodecTest {
         assertNull(CliLogCodec.fileName(""))
         assertNull(CliLogCodec.fileName("../x"))
         assertNull(CliLogCodec.fileName("00FF"))
+    }
+
+    @Test fun loneSeparatorAtTheEndIsDropped() {
+        assertTrue(CliLogCodec.decode("""[{"t":5,"k":"SESSION","x":""}]""").isEmpty())
+        val raw = """[{"t":5,"k":"SESSION","x":""},{"t":6,"k":"COMMAND","x":"ver"},{"t":7,"k":"SESSION","x":""}]"""
+        assertEquals(listOf(sep(5L), cmd(6L, "ver")), CliLogCodec.decode(raw))
+    }
+
+    @Test fun storeSavesLoadsAppendsAndDeletesInOrder() {
+        val dir = Files.createTempDirectory("cli_logs").toFile()
+        try {
+            val store = CliLogStore(dir)
+            val key = "00ff"
+            val lines = listOf(sep(1L), cmd(2L, "ver"), reply(3L, "v1", 500L))
+            store.save(key, lines)
+            assertEquals(lines, store.load(key))          // the queued save is done before the read
+            // a late reply for a repeater that is not shown is added to its file
+            store.append(key, reply(4L, "late"))
+            assertEquals(lines + reply(4L, "late"), store.load(key))
+            assertTrue(store.load("companion").isEmpty())
+            assertFalse(java.io.File(dir, "r_$key.json.tmp").exists())
+            store.delete(key)
+            assertTrue(store.load(key).isEmpty())
+            // a key that is no file name is ignored
+            store.save("../x", lines)
+            assertTrue(store.load("../x").isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

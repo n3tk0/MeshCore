@@ -17,6 +17,10 @@ import io.github.n3tk0.loraota.tools.ConfigProfileLogic
 import io.github.n3tk0.loraota.tools.FilterConfig
 import io.github.n3tk0.loraota.tools.NeighborEntry
 import io.github.n3tk0.loraota.tools.PingSample
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -195,37 +199,79 @@ class RepeaterToolsState(ctx: Context) {
     private val historyStore = CliHistoryStore(ctx)
 
     private val logStore = CliLogStore(ctx)
+    private val cliLoadLock = Mutex()
 
     /** The repeater whose console is shown (public key hex), "" when none: its saved transcript and commands. */
     var repeaterCliDevice = ""
         private set
+    /** The device whose saved transcript is in [repeaterCliLog] (until then nothing is saved over the file). */
+    private var repeaterCliLoaded by mutableStateOf("")   // state: the console shows the lines once it is set
+    private var companionCliLoaded = false
     private var repeaterSessionStarted = false
     private var companionSessionStarted = false
 
     val repeaterCliLog = mutableStateListOf<CliLine>()
-    val companionCliLog = mutableStateListOf<CliLine>().apply { addAll(logStore.load(CliLogCodec.COMPANION)) }
+    val companionCliLog = mutableStateListOf<CliLine>()
     val repeaterCliHistory = mutableStateListOf<String>()
-    val companionCliHistory = mutableStateListOf<String>().apply { addAll(historyStore.load(CliLogCodec.COMPANION)) }
+    val companionCliHistory = mutableStateListOf<String>()
 
     fun cliHistory(isCompanion: Boolean) = if (isCompanion) companionCliHistory else repeaterCliHistory
 
-    /** Shows [device]'s saved transcript and commands in the repeater console ("" empties it). */
-    fun bindRepeaterCli(device: String) {
-        if (device == repeaterCliDevice) return
-        repeaterCliDevice = device
-        repeaterSessionStarted = false
-        repeaterCliLog.clear()
-        repeaterCliHistory.clear()
-        if (device.isNotEmpty()) {
-            repeaterCliLog.addAll(logStore.load(device))
-            repeaterCliHistory.addAll(historyStore.load(device))
+    /** The repeater console holds [device]'s saved lines (checked before they go into a report). */
+    fun repeaterCliShows(device: String) = device.isNotEmpty() && repeaterCliLoaded == device
+
+    /**
+     * Shows [device]'s saved transcript and commands in the repeater console ("" empties it). The old lines go at
+     * once; the saved ones are read off the main thread and come in when read. Returns after they are in.
+     */
+    suspend fun bindRepeaterCli(device: String) {
+        if (device != repeaterCliDevice) {
+            repeaterCliDevice = device
+            repeaterCliLoaded = ""
+            repeaterSessionStarted = false
+            repeaterCliLog.clear()
+            repeaterCliHistory.clear()
         }
+        if (device.isEmpty()) return
+        cliLoadLock.withLock {
+            if (repeaterCliDevice != device || repeaterCliLoaded == device) return
+            val (log, hist) = withContext(Dispatchers.IO) { logStore.load(device) to historyStore.load(device) }
+            if (repeaterCliDevice != device) return
+            repeaterCliLog.clear()
+            repeaterCliLog.addAll(log)
+            repeaterCliHistory.clear()
+            repeaterCliHistory.addAll(hist)
+            repeaterCliLoaded = device
+        }
+    }
+
+    /** Reads the companion console's saved transcript and commands (once, off the main thread). */
+    suspend fun loadCompanionCli() {
+        if (companionCliLoaded) return
+        cliLoadLock.withLock {
+            if (companionCliLoaded) return
+            val (log, hist) = withContext(Dispatchers.IO) {
+                logStore.load(CliLogCodec.COMPANION) to historyStore.load(CliLogCodec.COMPANION)
+            }
+            companionCliLog.clear()
+            companionCliLog.addAll(log)
+            companionCliHistory.clear()
+            companionCliHistory.addAll(hist)
+            companionCliLoaded = true
+        }
+    }
+
+    /** The device a console saves to, "" while its saved lines are not read yet (nothing is saved then). */
+    private fun saveTarget(isCompanion: Boolean): String = when {
+        isCompanion -> if (companionCliLoaded) CliLogCodec.COMPANION else ""
+        repeaterCliLoaded == repeaterCliDevice -> repeaterCliDevice
+        else -> ""
     }
 
     /** Remembers a sent command (newest first, 50 per device; passwords and keys are skipped). */
     fun addCliHistory(isCompanion: Boolean, cmd: String) {
         val list = cliHistory(isCompanion)
-        val device = if (isCompanion) CliLogCodec.COMPANION else repeaterCliDevice
+        val device = saveTarget(isCompanion)
         if (CliHistory.add(list, cmd) && device.isNotEmpty()) historyStore.save(device, list)
     }
 
@@ -361,10 +407,7 @@ class RepeaterToolsState(ctx: Context) {
     fun appendCli(isCompanion: Boolean, text: String, kind: CliLineKind, durationMs: Long? = null, device: String? = null) {
         val now = System.currentTimeMillis()
         if (!isCompanion && device != null && device != repeaterCliDevice) {
-            if (device.isEmpty()) return
-            val other = logStore.load(device).toMutableList()
-            other.add(CliLine(now, text, kind, durationMs))
-            logStore.save(device, CliLogCodec.trim(other))
+            if (device.isNotEmpty()) logStore.append(device, CliLine(now, text, kind, durationMs))
             return
         }
         val list = if (isCompanion) companionCliLog else repeaterCliLog
@@ -376,7 +419,7 @@ class RepeaterToolsState(ctx: Context) {
         list.add(CliLine(now, text, kind, durationMs))
         val extra = list.size - CliLogCodec.trim(list).size
         repeat(extra.coerceAtLeast(0)) { list.removeAt(0) }
-        val saveAs = if (isCompanion) CliLogCodec.COMPANION else repeaterCliDevice
+        val saveAs = saveTarget(isCompanion)
         if (saveAs.isNotEmpty()) logStore.save(saveAs, list)
     }
 
