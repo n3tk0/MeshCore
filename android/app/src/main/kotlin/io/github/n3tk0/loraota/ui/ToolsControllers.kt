@@ -85,6 +85,105 @@ class CliHistoryStore(ctx: Context) {
     }
 }
 
+/**
+ * Persists named repeater configuration profiles (radio/tx/advert/loop templates without identity/passwords).
+ */
+class ConfigProfileStore(ctx: Context) {
+    private val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun load(): List<ConfigProfile> {
+        val raw = prefs.getString(KEY, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = ArrayList<ConfigProfile>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val name = o.optString("name").trim()
+                val sObj = o.optJSONObject("settings")
+                if (name.isNotEmpty() && sObj != null) {
+                    val map = LinkedHashMap<String, String>()
+                    for (k in sObj.keys()) map[k] = sObj.optString(k)
+                    val clean = ConfigProfileLogic.extractTemplateSettings(map)
+                    if (clean.isNotEmpty()) out.add(ConfigProfile(name, clean))
+                }
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    fun save(list: List<ConfigProfile>) {
+        val arr = JSONArray()
+        for (p in list) {
+            val sObj = JSONObject()
+            for ((k, v) in ConfigProfileLogic.extractTemplateSettings(p.settings)) sObj.put(k, v)
+            arr.put(JSONObject().put("name", p.name).put("settings", sObj))
+        }
+        prefs.edit().putString(KEY, arr.toString()).apply()
+    }
+
+    private companion object {
+        const val PREFS = "config_profiles"
+        const val KEY = "items"
+    }
+}
+
+/**
+ * Persists last-known neighbor lists per repeater (`observerKeyHex -> List<NeighborEntry>`)
+ * so the Offline Mesh Topology / SNR asymmetry matrix works even when disconnected.
+ */
+class ObservedNeighborsStore(ctx: Context) {
+    private val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun load(): Map<String, List<NeighborEntry>> {
+        val raw = prefs.getString(KEY, null) ?: return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val out = LinkedHashMap<String, List<NeighborEntry>>()
+            for (k in root.keys()) {
+                val arr = root.optJSONArray(k) ?: continue
+                val list = ArrayList<NeighborEntry>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    list.add(
+                        NeighborEntry(
+                            prefixHex = o.optString("hex"),
+                            secsAgo = o.optLong("secs", 0L),
+                            snrDb = o.optDouble("snr", 0.0).toFloat(),
+                            resolvedName = o.optString("name").takeIf { it.isNotBlank() },
+                            pubKeyHex = o.optString("key").lowercase(java.util.Locale.ROOT).takeIf { it.length == 64 },
+                        )
+                    )
+                }
+                if (list.isNotEmpty()) out[k] = list
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    fun save(map: Map<String, List<NeighborEntry>>) {
+        val root = JSONObject()
+        for ((k, list) in map) {
+            val arr = JSONArray()
+            for (n in list) {
+                arr.put(
+                    JSONObject()
+                        .put("hex", n.prefixHex)
+                        .put("secs", n.secsAgo)
+                        .put("snr", n.snrDb.toDouble())
+                        .put("name", n.resolvedName ?: "")
+                        .put("key", n.pubKeyHex ?: "")
+                )
+            }
+            root.put(k, arr)
+        }
+        prefs.edit().putString(KEY, root.toString()).apply()
+    }
+
+    private companion object {
+        const val PREFS = "observed_neighbors"
+        const val KEY = "by_node"
+    }
+}
 
 /**
  * Encapsulates state for interactive CLI console, quick actions, neighbors, live link ping test,
@@ -276,7 +375,7 @@ class RepeaterToolsState(ctx: Context) {
         }
         list.add(CliLine(now, text, kind, durationMs))
         val extra = list.size - CliLogCodec.trim(list).size
-        if (extra > 0) list.removeRange(0, extra)
+        repeat(extra.coerceAtLeast(0)) { list.removeAt(0) }
         val saveAs = if (isCompanion) CliLogCodec.COMPANION else repeaterCliDevice
         if (saveAs.isNotEmpty()) logStore.save(saveAs, list)
     }
