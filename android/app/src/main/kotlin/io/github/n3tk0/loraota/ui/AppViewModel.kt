@@ -1266,6 +1266,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val i = repeaters.indexOfFirst { it.publicKey.contentEquals(c.publicKey) }
         if (i >= 0) repeaters[i] = c
         if (routeSheet?.publicKey?.contentEquals(c.publicKey) == true) routeSheet = c
+        // the read-only path map follows the path the companion has now, not the one it was opened with
+        if (pathMapFor?.publicKey?.contentEquals(c.publicKey) == true) pathMapFor = c
         if (routeDraftKey == ManualRoutes.hex(c.publicKey)) {
             val newNowHex = ManualRoutes.routeOf(c.frame)?.hopsHex() ?: "-"
             if (routeDraftNowHex != newNowHex) routeDraftNowHex = newNowHex
