@@ -199,7 +199,7 @@ internal fun LinkCard(vm: AppViewModel) {
                 if (rep != null && vm.isRouteLocked(rep)) RouteLockBadge()
                 Spacer(Modifier.weight(1f))
                 if (rep != null) {
-                    TextButton(onClick = { vm.openRoute(rep) }, enabled = !vm.busy && !vm.following && !vm.reconnecting) {
+                    TextButton(onClick = { vm.openRoutePicker(rep) }, enabled = !vm.busy && !vm.following && !vm.reconnecting) {
                         Text(stringResource(R.string.route_edit))
                     }
                 }
@@ -241,6 +241,7 @@ internal fun LinkCard(vm: AppViewModel) {
                     for ((i, h) in routeView.route.hops.withIndex()) HopRow(names[i], names[i + 1], h.out, h.inn)
                 }
             }
+            if (rep != null) PathMapMini(vm, rep)
             val state = when {
                 hops == null -> stringResource(R.string.link_not_direct_unknown)
                 vm.linkState == LinkState.NOT_DIRECT -> pluralStringResource(R.plurals.link_not_direct, hops, hops)

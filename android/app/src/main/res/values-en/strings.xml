@@ -1292,6 +1292,13 @@
     <!-- the Route sheet: a path set by hand -->
     <string name="route_title">Path</string>
     <string name="route_menu_open">Path…</string>
+    <string name="route_menu_map">Path on map</string>
+    <string name="path_map_title">Path on map</string>
+    <string name="path_map_desc">Path map, tap for full screen</string>
+    <string name="path_map_none">No known path (flood), nothing to show on the map.</string>
+    <string name="route_map_list">List</string>
+    <string name="path_map_legend_none">no data</string>
+    <string name="path_map_guess">Dashed line: position unknown, places are approximate</string>
     <string name="route_menu_reset">Reset path (flood)</string>
     <string name="route_me">Me</string>
     <string name="route_current">Now</string>

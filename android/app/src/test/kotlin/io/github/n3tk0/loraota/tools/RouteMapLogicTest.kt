@@ -1,0 +1,121 @@
+package io.github.n3tk0.loraota.tools
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RouteMapLogicTest {
+    private fun hop(hex: String, name: String? = null, c: Pair<Double, Double>? = null) = PathHopInput(hex, name, c)
+    private val me = 42.0 to 23.0
+    private val rep = 42.0 to 23.4
+
+    @Test fun directPathIsTwoPointsOneSegment() {
+        val m = RouteMapLogic.build("Me", me, emptyList(), "R", rep, null)
+        assertEquals(2, m.points.size)
+        assertEquals(1, m.segments.size)
+        assertEquals(PathPointKind.SELF, m.points[0].kind)
+        assertEquals(PathPointKind.TARGET, m.points[1].kind)
+        assertFalse(m.segments[0].dashed)
+        assertEquals(SegmentTier.NONE, m.segments[0].tier)
+        assertFalse(m.schematic)
+    }
+
+    @Test fun knownHopKeepsNameAndCoords() {
+        val m = RouteMapLogic.build("Me", me, listOf(hop("a4", "Vitosha", 42.1 to 23.2)), "R", rep, null)
+        assertEquals("Vitosha", m.points[1].label)
+        assertTrue(m.points[1].known)
+        assertEquals(42.1, m.points[1].lat, 1e-9)
+        assertTrue(m.segments.none { it.dashed })
+    }
+
+    @Test fun knownHopWithoutNameShowsHexUppercase() {
+        val m = RouteMapLogic.build("Me", me, listOf(hop("a4", null, 42.1 to 23.2)), "R", rep, null)
+        assertEquals("A4", m.points[1].label)
+    }
+
+    @Test fun unknownHopIsInterpolatedAndDashed() {
+        val m = RouteMapLogic.build("Me", me, listOf(hop("a4")), "R", rep, null)
+        val p = m.points[1]
+        assertFalse(p.known)
+        assertEquals("? A4", p.label)
+        assertEquals(42.0, p.lat, 1e-9)
+        assertEquals(23.2, p.lon, 1e-9)
+        assertTrue(m.segments.all { it.dashed })
+    }
+
+    @Test fun twoUnknownHopsSplitTheGapEvenly() {
+        val m = RouteMapLogic.build("Me", 42.0 to 23.0, listOf(hop("01"), hop("0b")), "R", 42.3 to 23.9, null)
+        assertEquals(42.1, m.points[1].lat, 1e-9)
+        assertEquals(23.3, m.points[1].lon, 1e-9)
+        assertEquals(42.2, m.points[2].lat, 1e-9)
+        assertEquals(23.6, m.points[2].lon, 1e-9)
+        assertEquals("? 0B", m.points[2].label)
+    }
+
+    @Test fun onlyTheDashedSegmentsTouchTheUnknownHop() {
+        val m = RouteMapLogic.build(
+            "Me", me, listOf(hop("a4", "A", 42.1 to 23.1), hop("b5"), hop("c6", "C", 42.1 to 23.3)), "R", rep, null,
+        )
+        assertEquals(listOf(false, true, true, false), m.segments.map { it.dashed })
+    }
+
+    @Test fun unknownAtTheEndIsPlacedBeyondTheKnownPartByTheSameStep() {
+        // me unknown, hop and target known 0.2 apart: me goes 0.2 before the hop
+        val m = RouteMapLogic.build("Me", null, listOf(hop("a4", "A", 42.0 to 23.2)), "R", 42.0 to 23.4, null)
+        assertFalse(m.points[0].known)
+        assertEquals(23.0, m.points[0].lon, 1e-9)
+        assertTrue(m.segments[0].dashed)
+        assertFalse(m.segments[1].dashed)
+    }
+
+    @Test fun singleKnownPointGetsADefaultStep() {
+        val m = RouteMapLogic.build("Me", me, listOf(hop("a4")), "R", null, null)
+        assertFalse(m.schematic)
+        assertEquals(23.0, m.points[0].lon, 1e-9)
+        assertTrue(m.points[1].lon > 23.0)
+        assertTrue(m.points[2].lon > m.points[1].lon)
+    }
+
+    @Test fun nothingKnownIsSchematic() {
+        val m = RouteMapLogic.build("Me", null, listOf(hop("a4"), hop("b5")), "R", null, null)
+        assertTrue(m.schematic)
+        assertEquals(4, m.points.size)
+        assertTrue(m.points.none { it.known })
+        assertEquals(4, m.points.map { it.lat to it.lon }.distinct().size)
+        assertTrue(m.segments.all { it.dashed })
+    }
+
+    @Test fun nullIslandAndOutOfRangeCountAsUnknown() {
+        assertEquals(null, RouteMapLogic.validCoords(0.0 to 0.0))
+        assertEquals(null, RouteMapLogic.validCoords(91.0 to 10.0))
+        assertEquals(null, RouteMapLogic.validCoords(Double.NaN to 10.0))
+        val m = RouteMapLogic.build("Me", me, listOf(hop("a4", "A", 0.0 to 0.0)), "R", rep, null)
+        assertFalse(m.points[1].known)
+        assertEquals("? A4", m.points[1].label)
+    }
+
+    @Test fun tiersFollowTheWorseDirectionAndTheBarSteps() {
+        assertEquals(SegmentTier.GOOD, RouteMapLogic.tier(10.0, 12.0))
+        assertEquals(SegmentTier.GOOD, RouteMapLogic.tier(5.0, 8.0))
+        assertEquals(SegmentTier.FAIR, RouteMapLogic.tier(8.0, 4.9))
+        assertEquals(SegmentTier.FAIR, RouteMapLogic.tier(0.0, 9.0))
+        assertEquals(SegmentTier.FAIR, RouteMapLogic.tier(-7.5, 9.0))
+        assertEquals(SegmentTier.BAD, RouteMapLogic.tier(9.0, -7.6))
+        assertEquals(SegmentTier.GOOD, RouteMapLogic.tier(7.0, null))
+        assertEquals(SegmentTier.BAD, RouteMapLogic.tier(null, -20.0))
+        assertEquals(SegmentTier.NONE, RouteMapLogic.tier(null, null))
+    }
+
+    @Test fun segmentsGetTheirTraceTier() {
+        val snr = listOf<Pair<Double?, Double?>>(8.0 to 6.5, 4.5 to -2.0, -9.0 to 1.5)
+        val m = RouteMapLogic.build("Me", me, listOf(hop("01", "A", 42.0 to 23.1), hop("02", "B", 42.0 to 23.2)), "R", rep, snr)
+        assertEquals(listOf(SegmentTier.GOOD, SegmentTier.FAIR, SegmentTier.BAD), m.segments.map { it.tier })
+    }
+
+    @Test fun traceOfAnotherPathIsIgnored() {
+        val snr = listOf<Pair<Double?, Double?>>(8.0 to 6.5)
+        val m = RouteMapLogic.build("Me", me, listOf(hop("01", "A", 42.0 to 23.1)), "R", rep, snr)
+        assertTrue(m.segments.all { it.tier == SegmentTier.NONE })
+    }
+}

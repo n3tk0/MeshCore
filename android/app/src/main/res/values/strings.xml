@@ -1292,6 +1292,13 @@
     <!-- the Route sheet: a path set by hand -->
     <string name="route_title">Път</string>
     <string name="route_menu_open">Път…</string>
+    <string name="route_menu_map">Път на картата</string>
+    <string name="path_map_title">Път на картата</string>
+    <string name="path_map_desc">Карта на пътя, докосни за цял екран</string>
+    <string name="path_map_none">Няма известен път (flood) — няма какво да се покаже на картата.</string>
+    <string name="route_map_list">Списък</string>
+    <string name="path_map_legend_none">няма данни</string>
+    <string name="path_map_guess">Прекъсната линия: позицията е неизвестна, местата са приблизителни</string>
     <string name="route_menu_reset">Нулирай път (flood)</string>
     <string name="route_me">Аз</string>
     <string name="route_current">Сега</string>

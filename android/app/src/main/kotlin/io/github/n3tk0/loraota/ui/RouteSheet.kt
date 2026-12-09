@@ -69,6 +69,10 @@ internal fun RouteMenuItems(vm: AppViewModel, c: Contact, close: () -> Unit) {
         onClick = { close(); vm.openRoute(c) },
     )
     DropdownMenuItem(
+        text = { Text(stringResource(R.string.route_menu_map)) },
+        onClick = { close(); vm.pathMapFor = c },
+    )
+    DropdownMenuItem(
         text = { Text(stringResource(R.string.route_menu_reset)) },
         onClick = { close(); vm.resetRoute(c) },
     )
