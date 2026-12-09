@@ -120,6 +120,9 @@ void RadioLibWrapper::wakeRadio() {
   _noise_floor = 0;
   _num_floor_samples = 0;
   _floor_sample_sum = 0;
+#ifndef NO_RX_POWERSAVE
+  _rxps_next_cal = millis();   // duty-cycled receive: measure the noise floor again at once, not in 60 s
+#endif
 }
 
 bool RadioLibWrapper::sampleIdleRSSI(float& rssi) {

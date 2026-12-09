@@ -187,7 +187,7 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     uint8_t level;
     if (!parseRxDutyLevel(&command[15], &level)) {
       strcpy(reply, "Error, must be off or 1-3");
-    } else if (level != RXPS_LEVEL_OFF && (!hasRxPowerSave() || !radio_driver.supportsRxPowerSave())) {
+    } else if (!hasRxPowerSave() || !radio_driver.supportsRxPowerSave()) {   // same check as get
       strcpy(reply, "Error: unsupported");
     } else {
       setRxPowerSave(level);
