@@ -80,6 +80,11 @@ public:
   uint8_t extra_sf[4];
   float tz_offset = 0;          // local time zone, hours (-12..+14, half hours allowed): the companion's tz.offset register
   uint8_t tz_dst = 0;           // 1 = EU summer time on top of tz_offset
+  // mesh clock sync (repeater, `clock mesh`): set an unset clock from the timestamps of signed adverts
+  uint8_t clock_mesh = 0;            // 0 = off (opt-in)
+  uint8_t clock_mesh_quorum = 5;     // distinct origins that must agree
+  uint16_t clock_mesh_window = 300;  // agreement window around the median, seconds
+  uint16_t clock_mesh_timeout = 360; // a sample drops out of the batch after this, minutes
 
 private:
   class RadioPrefs : public CommonRadioPrefs {
@@ -243,6 +248,20 @@ private:
   };
   RoomPrefs room;
 
+  class ClockPrefs : public ConfigSerializer {
+    NodePrefs* _parent;
+  protected:
+    void structure() override {
+      def("mesh", _parent->clock_mesh);
+      def("quorum", _parent->clock_mesh_quorum);
+      def("window", _parent->clock_mesh_window);
+      def("timeout", _parent->clock_mesh_timeout);
+    }
+  public:
+    ClockPrefs(NodePrefs* parent) : _parent(parent) { }
+  };
+  ClockPrefs clock;
+
   DynamicConfigSerializer custom;
 
 protected:
@@ -261,6 +280,7 @@ protected:
     def("gps", gps);
     def("repeat", repeat);
     def("room", room);
+    def("clock", clock);
     def("power", power);
     def("tz", tz_offset);
     def("tz_dst", tz_dst);
@@ -268,7 +288,7 @@ protected:
   }
 
 public:
-  NodePrefs() : ConfigSerializer(), bridge(this), gps(this), radio(this), power(this), repeat(this), room(this), custom(&radio) {
+  NodePrefs() : ConfigSerializer(), bridge(this), gps(this), radio(this), power(this), repeat(this), room(this), clock(this), custom(&radio) {
     node_name[0] = 0;
     password[0] = 0;
     guest_password[0] = 0;

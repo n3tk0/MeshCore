@@ -118,6 +118,22 @@ MyMesh the_mesh(radio_driver, fast_rng, rtc_clock, tables, store);
 
 /* END GLOBAL OBJECTS */
 
+// nRF52 hardware watchdog (see Watchdog.h): a hang, e.g. LittleFS stuck on a damaged /adv_blobs, restarts
+// the companion instead of leaving USB and Bluetooth dead. 0 leaves it off. A board that starts its own
+// (Faketec, 30 s) keeps it.
+#if defined(NRF52_PLATFORM)
+  #include <helpers/nrf52/Watchdog.h>
+  #ifndef COMPANION_WATCHDOG_SECS
+    #define COMPANION_WATCHDOG_SECS 60
+  #endif
+#endif
+
+static inline void watchdogFeed() {
+#if defined(NRF52_PLATFORM)
+  NrfWatchdog::feed();
+#endif
+}
+
 // fatal start-up error: say so, then power off instead of spinning (a stuck CPU drains a battery
 // with no protection circuit). The board starts again on reset or USB power.
 void halt(const char* reason) {
@@ -132,7 +148,7 @@ void halt(const char* reason) {
   }
 #endif
   // a watchdog left running by a soft reset keeps counting: feed it while the message shows
-  for (int i = 0; i < 600; i++) { board.loop(); delay(100); }
+  for (int i = 0; i < 600; i++) { board.loop(); watchdogFeed(); delay(100); }
   board.powerOff();
   while (1) ;
 }
@@ -346,11 +362,15 @@ void setup() {
 #endif
 
   board.onBootComplete();
+#if defined(NRF52_PLATFORM)
+  NrfWatchdog::start(COMPANION_WATCHDOG_SECS);   // after setup: a first-boot format may take a while
+#endif
 }
 
 // Work that must keep running even while the UI is blocked (e.g. by an e-ink refresh).
 // Called from loop() and from the display busy hook, so both always run the same set.
 static void loopCore() {
+  watchdogFeed();
   the_mesh.loop();
   interface_manager.loop();
   sensors.loop();
@@ -389,6 +409,7 @@ static void leaveDeepSleep() {
 }
 
 static void deepSleepLoop() {
+  watchdogFeed();
   ui_task.loop();
   the_mesh.pollUserActivity();
   rtc_clock.tick();
