@@ -746,6 +746,9 @@
     <string name="cli_copied">Copied</string>
     <string name="cli_share">Share</string>
     <string name="cli_clear">Clear</string>
+    <string name="cli_clear_title">Clear the history?</string>
+    <string name="cli_clear_body_repeater">The saved commands and replies for this repeater will be deleted from the phone. The commands behind the arrows stay.</string>
+    <string name="cli_clear_body_companion">The saved commands and replies for the companion will be deleted from the phone. The commands behind the arrows stay.</string>
     <string name="cli_empty_repeater">Ready for repeater commands. Pick a quick command or type below.</string>
     <string name="cli_empty_companion">Local companion CLI console. Pick a command or type below.</string>
     <string name="cli_sent_no_reply">Command sent (device does not return a reply).</string>

@@ -151,7 +151,7 @@ class RouteTraceView(val state: LinkState, val names: List<String>, val route: L
 class HopChoice(val name: String, val keyHex: String)
 
 /** One line in the interactive CLI console transcript (durationMs set on replies to show link RTT). */
-enum class CliLineKind { COMMAND, REPLY, INFO, ERROR }
+enum class CliLineKind { COMMAND, REPLY, INFO, ERROR, SESSION }
 data class CliLine(val timeMs: Long, val text: String, val kind: CliLineKind, val durationMs: Long? = null)
 
 /** Status of one repeater inside a batch Health Sweep. */
@@ -2027,6 +2027,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repeaterTab = tab
         repeaterHealthLoadedFor = null
         toolsState.clearForNewRepeater()
+        // the console's saved lines follow the repeater at once (not only when the console is shown)
+        val cliFor = hex((learned ?: contact).publicKey)
+        viewModelScope.launch { toolsState.bindRepeaterCli(cliFor) }
         settingsCachedMin = null
         restoreCachedMin = null
         firmwareTab = 0
@@ -4868,9 +4871,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         step = cliReturn
     }
 
-    fun clearCliLog(isCompanion: Boolean) {
-        if (isCompanion) toolsState.companionCliLog.clear() else toolsState.repeaterCliLog.clear()
-    }
+    fun clearCliLog(isCompanion: Boolean) = toolsState.clearCliLog(isCompanion)
+
+    /** Shows the logged-in repeater's saved console transcript and commands (none when no one is logged in). */
+    suspend fun bindRepeaterCli() = toolsState.bindRepeaterCli(repeater?.let { hex(it.publicKey) } ?: "")
+
+    suspend fun loadCompanionCli() = toolsState.loadCompanionCli()
+
+    /** The repeater console's lines, only while they are the logged-in repeater's own. */
+    val shownRepeaterCliLog: List<CliLine>
+        get() = if (toolsState.repeaterCliShows(repeater?.let { hex(it.publicKey) } ?: "")) repeaterCliLog else emptyList()
 
     fun addCliSnippet(cmd: String) = toolsState.addSnippet(cmd)
 
@@ -4888,6 +4898,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun sendCliCommand(rawCommand: String, isCompanion: Boolean) = work {
         val cmd = rawCommand.trim()
         if (cmd.isEmpty()) return@work
+        // the repeater the command goes to: its replies are saved for it even if another one is open by then
+        val target = if (isCompanion) null else repeater?.let { hex(it.publicKey) } ?: return@work
+        if (target != null) toolsState.bindRepeaterCli(target) else toolsState.loadCompanionCli()
         toolsState.addCliHistory(isCompanion, cmd)
         toolsState.appendCli(isCompanion, cmd, CliLineKind.COMMAND)
         working = cmd
@@ -4927,13 +4940,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (cmd.equals("reboot", ignoreCase = true) || cmd.equals("clkreboot", ignoreCase = true)) {
                 toolsState.needsRelogin = true
             }
-            toolsState.appendCli(false, str(R.string.cli_sent_no_reply), CliLineKind.INFO)
+            toolsState.appendCli(false, str(R.string.cli_sent_no_reply), CliLineKind.INFO, device = target)
             return@work
         }
         if (canReadRepeater != true) {
             // Stock companion firmware: fire-and-forget command without captured reply
             companion.sendRemoteCli(r, cmd)
-            toolsState.appendCli(false, str(R.string.cli_sent_stock_companion), CliLineKind.INFO)
+            toolsState.appendCli(false, str(R.string.cli_sent_stock_companion), CliLineKind.INFO, device = target)
             return@work
         }
         val reply = try {
@@ -4943,9 +4956,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val rtt = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
         if (reply == null) {
-            toolsState.appendCli(false, str(R.string.cli_timeout), CliLineKind.ERROR, durationMs = rtt)
+            toolsState.appendCli(false, str(R.string.cli_timeout), CliLineKind.ERROR, durationMs = rtt, device = target)
         } else {
-            toolsState.appendCli(false, reply.trim(), CliLineKind.REPLY, durationMs = rtt)
+            toolsState.appendCli(false, reply.trim(), CliLineKind.REPLY, durationMs = rtt, device = target)
             // the repeater took the new admin password: keep the saved one in step with it
             val newPw = CliHelper.newPasswordOf(cmd)
             if (newPw != null && reply.trim().removePrefix("> ").startsWith("password now", ignoreCase = true) &&
@@ -7162,7 +7175,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repeaterName = repeater?.name,
         repeaterIdent = info?.ident,
         logs = log.toList(),
-        cliHistory = (companionCliLog + repeaterCliLog).map { "[${it.kind}] ${it.text}" },
+        cliHistory = (CliLogCodec.redactForStorage(companionCliLog) + CliLogCodec.redactForStorage(shownRepeaterCliLog))
+            .filter { it.kind != CliLineKind.SESSION }
+            .map { "[${it.kind}] ${it.text}" },
     )
 
     companion object {

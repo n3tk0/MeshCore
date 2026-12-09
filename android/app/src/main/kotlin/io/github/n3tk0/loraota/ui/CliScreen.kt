@@ -59,9 +59,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.n3tk0.loraota.R
+import io.github.n3tk0.loraota.ota.hex
 import io.github.n3tk0.loraota.tools.CliCommandInfo
 import io.github.n3tk0.loraota.tools.CliCommands
 import io.github.n3tk0.loraota.tools.CliHelper
@@ -73,7 +75,8 @@ import java.util.Locale
 /**
  * Interactive CLI console for both the logged-in repeater (remote tagged CLI) and the connected companion (local CLI).
  * Features RTT badges, tap-to-copy/refill transcript lines, custom pinned snippets, history, autocomplete,
- * dangerous-command confirmation, and redacted copy/share.
+ * dangerous-command confirmation, and redacted copy/share. The transcript is saved per device (last 200 lines,
+ * secrets hidden) with a date line at the start of each session.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,8 +89,17 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
     var copiedLineNotice by remember { mutableStateOf(false) }
     var showAddSnippet by remember { mutableStateOf(false) }
     var newSnippetText by remember { mutableStateOf("") }
+    var confirmClear by remember { mutableStateOf(false) }
 
-    val lines = if (isCompanion) vm.companionCliLog else vm.repeaterCliLog
+    // the repeater console shows the logged-in repeater's own saved transcript and commands
+    val repeaterKey = vm.repeater?.publicKey?.let { hex(it) }
+    LaunchedEffect(isCompanion, repeaterKey) {
+        historyIdx = -1   // the arrows' list is another device's now
+        if (isCompanion) vm.loadCompanionCli() else vm.bindRepeaterCli()
+    }
+
+    // another repeater's lines never show, not even for the frame before the saved ones are read
+    val lines = if (isCompanion) vm.companionCliLog else vm.shownRepeaterCliLog
     val quickCmds = if (isCompanion) CliHelper.COMPANION_QUICK_COMMANDS else CliHelper.REPEATER_QUICK_COMMANDS
     val history = vm.cliHistory(isCompanion)
     val suggestions = remember(input, isCompanion) {
@@ -99,6 +111,7 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
         (known + extra).take(5)
     }
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.ROOT) }
+    val sessionFmt = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.ROOT) }
     val transcriptScroll = rememberScrollState()
 
     LaunchedEffect(lines.size) {
@@ -126,15 +139,15 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
     }
 
     fun transcriptText(): String {
-        val redacted = CliHelper.redactCliEntries(lines.map { (it.kind == CliLineKind.COMMAND) to it.text })
-        return lines.zip(redacted).joinToString("\n") { (line, safeText) ->
+        return CliLogCodec.redactForStorage(lines).joinToString("\n") { line ->
             val prefix = when (line.kind) {
                 CliLineKind.COMMAND -> "> "
                 CliLineKind.REPLY -> "  "
                 CliLineKind.INFO -> "# "
                 CliLineKind.ERROR -> "! "
+                CliLineKind.SESSION -> return@joinToString "--- ${sessionFmt.format(Date(line.timeMs))} ---"
             }
-            "[${timeFmt.format(Date(line.timeMs))}] $prefix$safeText${formatRtt(line.durationMs)}"
+            "[${timeFmt.format(Date(line.timeMs))}] $prefix${line.text}${formatRtt(line.durationMs)}"
         }
     }
 
@@ -231,15 +244,27 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
                     style = MaterialTheme.typography.bodySmall,
                 )
             } else {
-                val redactedLines = remember(lines.size, lines.lastOrNull()) {
-                    CliHelper.redactCliEntries(lines.map { (it.kind == CliLineKind.COMMAND) to it.text })
+                val redactedLines = remember(lines.size, lines.firstOrNull(), lines.lastOrNull()) {
+                    CliLogCodec.redactForStorage(lines).map { it.text }
                 }
                 for ((idx, line) in lines.withIndex()) {
+                    if (line.kind == CliLineKind.SESSION) {
+                        Text(
+                            "— ${sessionFmt.format(Date(line.timeMs))} —",
+                            color = Color(0xFF8C97A8),
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(top = if (idx == 0) 0.dp else 6.dp),
+                        )
+                        continue
+                    }
                     val (prefix, color) = when (line.kind) {
                         CliLineKind.COMMAND -> "> " to Color(0xFF7CC4FA)
                         CliLineKind.REPLY -> "" to Color(0xFFE6EDF3)
                         CliLineKind.INFO -> "# " to Color(0xFFFFC168)
                         CliLineKind.ERROR -> "! " to Color(0xFFFF7B72)
+                        CliLineKind.SESSION -> "" to Color(0xFF8C97A8)
                     }
                     val isSecretCmd = line.kind == CliLineKind.COMMAND && CliHelper.isSecretWriteCommand(line.text)
                     val shownText = if (isSecretCmd) {
@@ -326,7 +351,7 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
         )
         IconButton(
             onClick = {
-                CliHistory.older(history.size, historyIdx)?.let { historyIdx = it; input = history[it] }
+                CliHistory.older(history.size, historyIdx)?.let { i -> history.getOrNull(i)?.let { historyIdx = i; input = it } }
             },
             enabled = !vm.busy && history.isNotEmpty(),
         ) {
@@ -336,7 +361,7 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
             onClick = {
                 val next = CliHistory.newer(historyIdx)
                 historyIdx = next
-                input = if (next >= 0) history[next] else ""
+                input = if (next >= 0) history.getOrNull(next) ?: "" else ""
             },
             enabled = !vm.busy && historyIdx >= 0,
         ) {
@@ -381,7 +406,7 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
         }
         Spacer(Modifier.weight(1f))
         TextButton(
-            onClick = { vm.clearCliLog(isCompanion); copiedNotice = false; copiedLineNotice = false },
+            onClick = { confirmClear = true },
             enabled = lines.isNotEmpty(),
         ) {
             Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp))
@@ -421,6 +446,30 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
             },
             dismissButton = {
                 TextButton(onClick = { showAddSnippet = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    // Clearing deletes the saved transcript of this device: asked first
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text(stringResource(R.string.cli_clear_title)) },
+            text = {
+                Text(stringResource(if (isCompanion) R.string.cli_clear_body_companion else R.string.cli_clear_body_repeater))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    vm.clearCliLog(isCompanion)
+                    copiedNotice = false
+                    copiedLineNotice = false
+                }) {
+                    Text(stringResource(R.string.cli_clear), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }

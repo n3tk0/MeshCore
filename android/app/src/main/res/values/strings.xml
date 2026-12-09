@@ -746,6 +746,9 @@
     <string name="cli_copied">Копирано</string>
     <string name="cli_share">Сподели</string>
     <string name="cli_clear">Изчисти</string>
+    <string name="cli_clear_title">Изчисти историята?</string>
+    <string name="cli_clear_body_repeater">Записаните команди и отговори за този рипитър ще бъдат изтрити от телефона. Командите за стрелките остават.</string>
+    <string name="cli_clear_body_companion">Записаните команди и отговори за companion-а ще бъдат изтрити от телефона. Командите за стрелките остават.</string>
     <string name="cli_empty_repeater">Готово за команди към рипитъра. Избери бърза команда или напиши долу.</string>
     <string name="cli_empty_companion">Локална CLI конзола на companion-а. Избери команда или напиши долу.</string>
     <string name="cli_sent_no_reply">Командата е изпратена (устройството не връща отговор).</string>

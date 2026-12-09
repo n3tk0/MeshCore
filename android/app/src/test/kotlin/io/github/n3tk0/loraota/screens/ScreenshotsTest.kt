@@ -318,11 +318,14 @@ class ScreenshotsTest {
         vm.toolsState.toolSection = 0
         vm.toolsState.customCliSnippets.add("get radio")
         val t = vm.toolsState
+        // the console shows the logged-in repeater's saved transcript: bound first, so the lines below stay
+        kotlinx.coroutines.runBlocking { t.bindRepeaterCli(vm.repeater?.publicKey?.joinToString("") { "%02x".format(it) } ?: "") }
         var clock = 1_782_000_000_000L   // fixed, so the picture does not change from run to run
         fun line(text: String, kind: CliLineKind, ms: Long? = null) {
             clock += 4_000
             t.repeaterCliLog.add(CliLine(clock, text, kind, ms))
         }
+        line("", CliLineKind.SESSION)
         line("ver", CliLineKind.COMMAND)
         line("v1.3.0-4f2a9c1 (Build: 20 Oct 2026)", CliLineKind.REPLY, 640)
         line("get radio", CliLineKind.COMMAND)
