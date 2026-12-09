@@ -85,9 +85,104 @@ public:
 static EncoderTestScreen* encoder_test;
 static DisplayTestScreen* display_test;
 
+#ifndef NO_DIAGNOSE
+// Settings > Hardware > Diagnose: the firmware's `diagnose` (helpers/Diagnose.h). It runs on in the
+// background when this screen is left; the result stays until the next run (and over a restart).
+class DiagResultScreen : public ListScreen {
+  char _lines[10][40];
+  int _n = 0;
+  // the value of the arm of the agc test that had it on (abA / abB: agc:rx:ce:nf)
+  static int agcOn() {
+    DiagnoseRunner& dg = the_mesh.diagnose();
+    char v[24];
+    if (dg.getKey("abA", v, sizeof(v)) && atoi(v) > 0) return atoi(v);
+    if (dg.getKey("abB", v, sizeof(v)) && atoi(v) > 0) return atoi(v);
+    return 0;
+  }
+  __attribute__((noinline)) void build() {
+    DiagnoseRunner& dg = the_mesh.diagnose();
+    static const StrId IDS[] = { S_DG_NOISE, S_DG_POWER, S_DG_TX, S_DG_TXLINK, S_DG_ANTENNA, S_DG_AGC, S_DG_GAIN, S_DG_CLOCK };
+    static const char* const FLAGS[] = { "noise", "power", "tx", "txlink", "antenna", "agc", "rxgain", "clock" };
+    _n = 0;
+    char w[80];
+    if (dg.getKey("w", w, sizeof(w)) && w[0] != '-') {
+      for (char* p = w; *p && _n < 10;) {
+        char* e = strchr(p, ',');
+        if (e) *e = 0;
+        int f = 0;
+        while (f < 8 && strcmp(p, FLAGS[f]) != 0) f++;
+        if (f == 5) snprintf(_lines[_n++], 40, T(IDS[f]), agcOn());
+        else if (f < 8) snprintf(_lines[_n++], 40, "%s", T(IDS[f]));
+        else snprintf(_lines[_n++], 40, T(S_DG_OTHER), p);   // i2c, qspi, batt: no words of their own
+        if (!e) break;
+        p = e + 1;
+      }
+    }
+    if (_n == 0) snprintf(_lines[_n++], 40, "%s", T(S_DG_OK));
+  }
+protected:
+  bool isContent() override { return true; }
+  void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_DIAG)); }
+  int count() override { return _n; }
+  void label(int i, char* buf, size_t n) override { snprintf(buf, n, "%s", _lines[i]); }
+public:
+  DiagResultScreen(UITask* task) : ListScreen(task) { }
+  int render(DisplayDriver& d) override { build(); return ListScreen::render(d); }
+  void open() { build(); reset(); }
+};
+
+static DiagResultScreen* diag_result;
+
+// quick / full / trace, then the step and the seconds left with a stop row, then the same menu with a result row
+class DiagnoseScreen : public ListScreen {
+  bool running() { return the_mesh.diagnose().state() == DIAG_RUN; }
+protected:
+  bool isContent() override { return true; }
+  void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_DIAG)); }
+  int count() override { return running() ? 3 : (the_mesh.diagnose().hasResult() ? 4 : 3); }
+  void label(int i, char* buf, size_t n) override {
+    DiagnoseRunner& dg = the_mesh.diagnose();
+    if (running()) {
+      if (i == 0) snprintf(buf, n, T(S_DIAG_STEP_FMT), dg.stepNo(), dg.stepCount(), dg.stepName());
+      else if (i == 1) snprintf(buf, n, T(S_DIAG_LEFT_FMT), dg.stepSecsLeft());
+      else snprintf(buf, n, "%s", T(S_STOP));
+    } else if (i < 3) {
+      snprintf(buf, n, "%s", T(i == 0 ? S_DIAG_QUICK : (i == 1 ? S_DIAG_FULL : S_DIAG_TRACE)));
+    } else {
+      snprintf(buf, n, T(S_DIAG_RESULT_FMT), dg.warnCount());
+    }
+  }
+  bool onEnter(int i) override {
+    DiagnoseRunner& dg = the_mesh.diagnose();
+    if (running()) {
+      if (i == 2) dg.stop();
+    } else if (i < 3) {
+      if (!dg.start(i == 1, i == 2)) _task->showAlert(T(S_DIAG_BUSY), 1500);
+    } else {
+      diag_result->open();
+      _task->push(diag_result);
+    }
+    _task->haptic(UI_HAPTIC_ACK_MS);
+    return true;
+  }
+public:
+  DiagnoseScreen(UITask* task) : ListScreen(task) { }
+  int render(DisplayDriver& d) override {
+    int next = ListScreen::render(d);
+    return running() && next > 1000 ? 1000 : next;   // the seconds tick
+  }
+};
+
+static DiagnoseScreen* diag_screen;
+#endif   // NO_DIAGNOSE
+
 // Settings > Hardware > Readings: live readings (the tests are rows of the Hardware group)
 class HardwareScreen : public ListScreen {
+#ifndef NO_DIAGNOSE
+  enum { H_DIAG, H_FIRST_INFO };
+#else
   enum { H_FIRST_INFO };
+#endif
   char _lines[8][40];
   int _n = 0;
   __attribute__((noinline)) void build() {   // else GCC copies it into render() as well (900 bytes)
@@ -109,10 +204,22 @@ protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_HARDWARE)); }
   int count() override { return H_FIRST_INFO + _n; }
   void label(int i, char* buf, size_t n) override {
+#ifndef NO_DIAGNOSE
+    if (i == H_DIAG) snprintf(buf, n, "%s", T(S_DIAG));
+    else
+#endif
     snprintf(buf, n, "%s", _lines[i - H_FIRST_INFO]);
   }
   bool onEnter(int i) override {
-    return true;   // readings only
+#ifndef NO_DIAGNOSE
+    if (i == H_DIAG) {
+      diag_screen->reset();
+      _task->push(diag_screen);
+    }
+#else
+    (void)i;
+#endif
+    return true;   // the rest are readings only
   }
 public:
   HardwareScreen(UITask* task) : ListScreen(task) { }

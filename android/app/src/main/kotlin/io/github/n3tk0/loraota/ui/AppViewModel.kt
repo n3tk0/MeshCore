@@ -85,6 +85,15 @@ import io.github.n3tk0.loraota.ota.SideRadio
 import io.github.n3tk0.loraota.ota.hex
 import io.github.n3tk0.loraota.ota.BattCapacity
 import io.github.n3tk0.loraota.ota.BattSave
+import io.github.n3tk0.loraota.ota.AgcTrend
+import io.github.n3tk0.loraota.ota.DiagContext
+import io.github.n3tk0.loraota.ota.DiagMode
+import io.github.n3tk0.loraota.ota.DiagPage
+import io.github.n3tk0.loraota.ota.DiagResult
+import io.github.n3tk0.loraota.ota.DiagRules
+import io.github.n3tk0.loraota.ota.DiagStatus
+import io.github.n3tk0.loraota.ota.DiagStore
+import io.github.n3tk0.loraota.ota.DiagTrend
 import io.github.n3tk0.loraota.ota.HealthCheck
 import io.github.n3tk0.loraota.ota.OtaQueueState
 import io.github.n3tk0.loraota.ota.QueueEntry
@@ -851,7 +860,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun work(block: suspend () -> Unit) {
-        if (busy || reconnecting) return
+        if (busy || reconnecting || diagIo) return
         stopFollow()   // a trace is not run beside other work
         busy = true
         message = ""
@@ -3713,6 +3722,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeHealth() {
         job?.cancel()
+        diagLeave()
         queuedHistoryKeys.clear()
         loadingHistoryKey = null
         if (step == Step.UPDATE) {
@@ -3923,6 +3933,291 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } ?: return null
         historyCache[ring to field] = s
         return s
+    }
+
+
+    // ---- diagnose: the device's own test run (`diagnose`), polled while the card is on screen ----
+
+    private val diagStore by lazy { DiagStore(ctx.filesDir) }
+    var diagPhase by mutableStateOf(DiagPhase.IDLE)
+    var diagMode by mutableStateOf(DiagMode.QUICK)
+    var diagStatus by mutableStateOf<DiagStatus.Run?>(null)
+    var diagResult by mutableStateOf<DiagResult?>(null)
+    var diagResultTime by mutableStateOf(0L)
+    var diagRuns by mutableStateOf<List<DiagStore.Run>>(emptyList())
+    /** The run to compare the next result with (set by "Check again"); null: no comparison. */
+    var diagBefore by mutableStateOf<DiagResult?>(null)
+    var diagNote by mutableStateOf("")
+    var diagNoteError by mutableStateOf(false)
+    var diagUnsupported by mutableStateOf(false)
+    var diagTrend by mutableStateOf(AgcTrend.NONE)
+    var diagApplying by mutableStateOf(false)
+    /** A console exchange of the diagnose card is on the air: other work waits (and this waits for other work). */
+    private var diagIo by mutableStateOf(false)
+    private var diagJob: Job? = null
+    private var diagKey = ""
+
+    enum class DiagPhase { IDLE, STARTING, RUNNING, FETCHING, DONE }
+
+    /** The phone's companion's own test of the repeater (the link card's one-hop trace) in a form the rules take. */
+    val diagContext get() = DiagContext(
+        appOutDb = directOut.takeIf { directState == LinkState.OK && healthKind == DeviceKind.REPEATER },
+        appInDb = directIn.takeIf { directState == LinkState.OK && healthKind == DeviceKind.REPEATER },
+        agcTrend = diagTrend,
+    )
+
+    private fun setDiagNote(text: String, error: Boolean = false) {
+        diagNote = text
+        diagNoteError = error
+    }
+
+    /** Waits for other work, then one exclusive piece of talking to the device; null when it never got its turn. */
+    private suspend fun <T> diagExclusive(block: suspend () -> T): T? {
+        var waited = 0
+        while (busy || reconnecting || diagIo) {
+            if (waited++ > 60) return null
+            delay(250)
+        }
+        diagIo = true
+        try {
+            return block()
+        } finally {
+            diagIo = false
+        }
+    }
+
+    /**
+     * One console command to the device of the Health page and its reply (without the "> "); null: no answer.
+     * The local companion answers at once over Bluetooth, a repeater over the air.
+     */
+    private suspend fun diagAsk(kind: DeviceKind, cmd: String): String? = diagExclusive {
+        try {
+            if (kind == DeviceKind.COMPANION && cmd == DiagRules.CMD_CLOCK) {
+                // the companion's console has no `clock sync`: its clock is set by its own command, from the phone
+                companion.setDeviceTime(System.currentTimeMillis() / 1000L)
+                "OK - clock set"
+            } else if (kind == DeviceKind.COMPANION) {
+                companion.cli(cmd).removePrefix("> ").trim()
+            } else {
+                val r = repeater ?: return@diagExclusive null
+                // a remote node gets the phone's own time as the Tools page's clock button sends it (`time <epoch>`, syncRepeaterClock)
+                val sent = if (cmd == DiagRules.CMD_CLOCK) "time ${System.currentTimeMillis() / 1000L}" else cmd
+                try {
+                    RepeaterBackup.ask(companion, r, sent)?.removePrefix("> ")?.trim()?.also { noteCliCommand(r, sent) }
+                } finally {
+                    withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null   // a failed exchange (Bluetooth, radio) is no answer: not a firmware "Err" reply
+        }
+    }
+
+    /** The card came on screen (or the device changed): what is stored, then what the device says. */
+    fun diagEnter() {
+        val kind = healthKind
+        val key = deviceKey(kind)
+        if (key.isEmpty()) return
+        diagJob?.cancel()
+        if (key != diagKey) {
+            diagKey = key
+            diagPhase = DiagPhase.IDLE
+            diagStatus = null
+            diagResult = null
+            diagResultTime = 0
+            diagBefore = null
+            diagTrend = AgcTrend.NONE
+            diagUnsupported = false
+            setDiagNote("")
+        }
+        diagJob = viewModelScope.launch {
+            diagRuns = withContext(Dispatchers.IO) { diagStore.runs(key) }
+            if (diagResult == null) diagRuns.lastOrNull()?.let { diagResult = it.result; diagResultTime = it.time }
+            if (kind == DeviceKind.REPEATER) {
+                if (canReadRepeater == null) canReadRepeater = probeCanReadRepeater()
+                if (canReadRepeater == false) { diagUnsupported = true; return@launch }
+            }
+            val st = diagAsk(kind, DiagStatus.COMMAND)?.let { DiagStatus.parse(it) }
+            when (st) {
+                // no answer now (a transport failure, retryable): the stored result stays, not "unsupported"
+                null -> { diagResult?.let { diagLoadTrend(kind, it) }; setDiagNote(str(R.string.health_no_answer), true) }
+                is DiagStatus.Unsupported, is DiagStatus.Error -> diagUnsupported = true
+                is DiagStatus.Run -> { diagUnsupported = false; diagPoll(kind, key, st) }
+                is DiagStatus.Done -> {
+                    diagUnsupported = false
+                    val stored = diagRuns.lastOrNull()?.time
+                    if (diagResult == null || DiagStatus.isStale(stored, st, System.currentTimeMillis())) diagFetch(kind, key)
+                    else { diagPhase = DiagPhase.DONE; diagResult?.let { diagLoadTrend(kind, it) } }   // a current stored result: the trend too
+                }
+                else -> { diagUnsupported = false; if (diagResult != null) { diagPhase = DiagPhase.DONE; diagLoadTrend(kind, diagResult!!) } }
+            }
+        }
+    }
+
+    /** The card left the screen (or Health closed): polling ends, the run goes on in the device, the result stays there. */
+    fun diagLeave() {
+        diagJob?.cancel()
+        diagJob = null
+        if (diagPhase != DiagPhase.DONE) diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
+        diagStatus = null
+    }
+
+    /** [compare]: "Check again" - the shown result is what the new one is set against. */
+    fun diagStart(mode: DiagMode, compare: Boolean = false) {
+        if (diagPhase == DiagPhase.STARTING || diagPhase == DiagPhase.RUNNING || diagPhase == DiagPhase.FETCHING) return
+        val kind = healthKind
+        val key = deviceKey(kind)
+        if (key.isEmpty() || busy || reconnecting) return
+        diagJob?.cancel()
+        stopFollow()
+        diagMode = mode
+        diagBefore = if (compare) diagResult else null
+        setDiagNote("")
+        diagPhase = DiagPhase.STARTING
+        diagJob = viewModelScope.launch {
+            val reply = diagAsk(kind, DiagStatus.start(mode))
+            when {
+                reply == null -> { diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE; setDiagNote(str(R.string.health_no_answer), true) }
+                DiagStatus.started(reply) || DiagStatus.alreadyRunning(reply) -> {
+                    diagUnsupported = false
+                    diagPoll(kind, key, null)
+                }
+                DiagStatus.notNow(reply) -> { diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE; setDiagNote(str(R.string.diag_not_now), true) }
+                else -> { diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE; setDiagNote(reply, true) }
+            }
+        }
+    }
+
+    /** `diagnose` every 3 s from the local companion, every 20 s over the air, until it is done; gives up after 3 lost answers. */
+    private suspend fun diagPoll(kind: DeviceKind, key: String, first: DiagStatus.Run?) {
+        diagPhase = DiagPhase.RUNNING
+        diagStatus = first
+        first?.mode?.let { diagMode = it }
+        val interval = if (kind == DeviceKind.COMPANION) 3_000L else 20_000L
+        val t0 = System.currentTimeMillis()
+        var lost = 0
+        while (true) {
+            delay(interval)
+            val st = diagAsk(kind, DiagStatus.COMMAND)?.let { DiagStatus.parse(it) }
+            if (st == null || st is DiagStatus.Unsupported) {
+                if (++lost >= 3) {
+                    diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
+                    setDiagNote(str(R.string.diag_lost), true)
+                    return
+                }
+                continue
+            }
+            lost = 0
+            when (st) {
+                is DiagStatus.Run -> { diagStatus = st; st.mode?.let { diagMode = it } }
+                is DiagStatus.Done -> { diagFetch(kind, key); return }
+                is DiagStatus.Stopped, is DiagStatus.Idle -> {
+                    diagStatus = null
+                    diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
+                    setDiagNote(str(R.string.diag_stopped))
+                    return
+                }
+                is DiagStatus.Error -> {
+                    diagStatus = null
+                    diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
+                    setDiagNote(st.text, true)
+                    return
+                }
+                else -> {}
+            }
+            // the mode the device says it runs (an already running full run may be what "Run quick" met)
+            val limit = when (diagMode) { DiagMode.FULL -> 40 * 60_000L; DiagMode.TRACE -> 4 * 60_000L; DiagMode.QUICK -> 6 * 60_000L }
+            if (System.currentTimeMillis() - t0 > limit) {
+                diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
+                setDiagNote(str(R.string.diag_lost), true)
+                return
+            }
+        }
+    }
+
+    /** `diagnose result [page]`, page by page (each asked for twice at most), kept on the phone. */
+    private suspend fun diagFetch(kind: DeviceKind, key: String) {
+        diagPhase = DiagPhase.FETCHING
+        diagStatus = null
+        val pages = ArrayList<DiagPage>()
+        var total = 1
+        var p = 1
+        while (p <= total && p <= DiagResult.MAX_PAGES) {
+            var page: DiagPage? = null
+            for (attempt in 1..2) {
+                val line = diagAsk(kind, DiagStatus.resultPage(p))
+                page = line?.let { DiagResult.parsePage(it) }
+                if (page != null || (line != null && p == 1 && line.startsWith("Err"))) break
+            }
+            if (page == null) break
+            total = page.pages
+            pages += page
+            p++
+        }
+        val res = DiagResult.fromPages(pages)
+        if (res == null) {
+            diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
+            setDiagNote(str(R.string.diag_no_result), true)
+            return
+        }
+        if (pages.size < total) setDiagNote(str(R.string.diag_partial), true) else setDiagNote("")
+        val now = System.currentTimeMillis()
+        diagRuns = withContext(Dispatchers.IO) {
+            diagStore.add(key, res.toBody(), now)
+            diagStore.runs(key)
+        }
+        diagResult = res
+        diagResultTime = now
+        res.mode?.let { diagMode = it }
+        diagPhase = DiagPhase.DONE
+        diagLoadTrend(kind, res)
+    }
+
+    /** The week's rx per hour from the telemetry history, only when AGC is off and the device has been up for a day. */
+    private suspend fun diagLoadTrend(kind: DeviceKind, res: DiagResult) {
+        diagTrend = AgcTrend.NONE
+        if (res.agcSecs != 0 || (res.uptimeS ?: 0) < DiagTrend.MIN_UPTIME_H * 3600L || historyMissing || healthKind != kind) return
+        val key = HistorySeries.RING_WEEK to HistorySeries.F_RX
+        val s = historyCache[key] ?: diagExclusive {
+            try { loadSeries(key.first, key.second) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        } ?: return
+        diagTrend = DiagTrend.agc(s.values, res.uptimeS, s.intervalMinutes)
+    }
+
+    /** Stop: the run ends and the device puts back what it tried. */
+    fun diagStop() {
+        val kind = healthKind
+        diagJob?.cancel()
+        diagJob = viewModelScope.launch {
+            val reply = diagAsk(kind, DiagStatus.STOP)
+            diagStatus = null
+            diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
+            if (reply == null) setDiagNote(str(R.string.health_no_answer), true) else setDiagNote(str(R.string.diag_stopped))
+        }
+    }
+
+    /** A recommendation's command, after the person confirmed it: the reply is shown, then "Check again" is the next step. */
+    fun diagApply(command: String) {
+        val kind = healthKind
+        if (diagApplying || busy || reconnecting) return
+        if (diagPhase != DiagPhase.DONE && diagPhase != DiagPhase.IDLE) return
+        diagApplying = true
+        diagJob?.cancel()
+        diagJob = viewModelScope.launch {
+            try {
+                val reply = diagAsk(kind, command)
+                when {
+                    reply == null -> setDiagNote(str(R.string.health_no_answer), true)
+                    reply.contains("cannot go backwards", ignoreCase = true) -> setDiagNote(str(R.string.qa_clock_already_ahead))
+                    reply.startsWith("Err", ignoreCase = true) -> setDiagNote(reply, true)
+                    else -> setDiagNote(str(R.string.diag_applied, command, reply.ifEmpty { "OK" }))
+                }
+            } finally {
+                diagApplying = false
+            }
+        }
     }
 
     // ---- backups of the settings ----

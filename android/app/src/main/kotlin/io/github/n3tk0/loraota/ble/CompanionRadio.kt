@@ -68,6 +68,7 @@ class NoAnswerError : CompanionError("no answer from the repeater")
 class CompanionRadio(private val link: CompanionLink) {
     private companion object {
         const val CMD_APP_START = 1
+        const val CMD_SET_DEVICE_TIME = 6
         const val CMD_SEND_TXT_MSG = 2
         const val CMD_GET_CONTACTS = 4
         const val CMD_DEVICE_QUERY = 22
@@ -514,6 +515,9 @@ class CompanionRadio(private val link: CompanionLink) {
             contact.publicKey.copyOfRange(0, 6) + text.toByteArray()
         command(f, 5000, RESP_SENT)
     }
+
+    /** The companion's clock from [epochSecs] (it has no `clock sync` console command); an error when that would set it back. */
+    suspend fun setDeviceTime(epochSecs: Long) = ok(byteArrayOf(CMD_SET_DEVICE_TIME.toByte()) + le(epochSecs.toInt()))
 
     suspend fun cli(command: String): String {
         val f = command(byteArrayOf(CMD_RUN_CLI_COMMAND.toByte()) + command.toByteArray(), 5000, RESP_CLI_REPLY)

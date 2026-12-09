@@ -106,6 +106,7 @@ fun HealthScreen(vm: AppViewModel) {
         Icons.Default.Info, MaterialTheme.colorScheme.onSurfaceVariant, stringResource(R.string.health_not_checked), null, null, null,
     )
     vm.bootloaderInfo?.takeIf { it.kind != BootloaderInfo.Kind.NOT_NRF52 }?.let { BootloaderCard(it) }
+    DiagnoseCard(vm)
     HistorySection(vm, defaultExpanded = !repeater || vm.canReadRepeater == false)
     if (repeater && vm.healthRecords.size > 1) PastChecks(vm)
     if (repeater) {

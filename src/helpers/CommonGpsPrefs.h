@@ -30,5 +30,9 @@ public:
   static void onClockSetManually(SensorManager& sensors);
   bool setGpsPeriod(SensorManager& sensors, uint32_t seconds);
   bool apply(SensorManager& sensors) const;
+#ifdef NO_GPS_CLI   // lite build with no GPS: the `gps ...` commands are unknown
+  bool handleCommand(const char*, SensorManager&, char*) { return false; }
+#else
   bool handleCommand(const char* command, SensorManager& sensors, char* reply);
+#endif
 };

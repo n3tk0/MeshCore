@@ -1099,6 +1099,10 @@ void MyMesh::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code,
     MESH_DEBUG_PRINTLN("onTraceRecv(), path_len is too long: %d", (uint32_t)path_len);
     return;
   }
+  // the answer to a trace `diagnose full` sent: for it, not for the app
+#ifndef NO_DIAGNOSE
+  if (path_len == 1 && path_sz == 0 && diag.onTraceResult(tag, (int8_t)path_snrs[0], (int8_t)(packet->getSNR() * 4))) return;
+#endif
   // a trace to a repeater next to us (ours, the UI's or the app's): a signal reading. A longer one that
   // comes back the way it went (the app's out + repeater + reversed path) measures the first hop too:
   // that node heard us at the first SNR, and we heard it at the final one.
@@ -1259,6 +1263,9 @@ bool MyMesh::deepSleepDue() const {
 }
 
 void MyMesh::setDeepSleep(bool on) {
+#ifndef NO_DIAGNOSE
+  if (on) diag.stop();   // the radio is off: no test is under way when it comes back
+#endif
   _deep_sleep = on;
   _wake_requested = false;
   if (!on) {
@@ -2644,6 +2651,10 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     command += 3;
   }
 
+#ifndef NO_DIAGNOSE
+  if (diag.handleCli(command, reply)) return true;   // `diagnose ...`; any `set ...` or `tempradio` first stops a run
+#endif
+
 #ifdef WITH_PACKET_FILTER
   if (CompanionFilter::isCommand(command)) {
     if (_cfilter.handleCommand(command, reply, getRTCClock()->getCurrentTime())) saveFilter();
@@ -3235,6 +3246,9 @@ void MyMesh::loop() {
 
   pollUserActivity();
   signalLoop();
+#ifndef NO_DIAGNOSE
+  diag.loop();
+#endif
 
   if (_cli_rescue) {
     checkCLIRescueCmd();
@@ -3563,6 +3577,64 @@ void MyMesh::loadOfflineQueue() {
   fs->remove(OFFLINE_QUEUE_FILE);   // once only: a later crash must not bring them back again
 #endif
 }
+
+/* ------------------------------- diagnose ------------------------------- */
+
+#ifndef NO_DIAGNOSE
+
+MyMesh::DiagHost::DiagHost(MyMesh& mesh)
+  : DiagnoseHostBase(&mesh, (SimpleMeshTables*)mesh.getTables(), mesh.getRTCClock(), &mesh._prefs.agc_reset_interval,
+                     &mesh._prefs.rx_boosted_gain, &mesh._prefs.interference_threshold, &mesh._prefs.tx_power_dbm),
+    m(mesh) { }
+
+uint16_t MyMesh::DiagHost::battMv() { return board.getBattMilliVolts(); }
+
+bool MyMesh::DiagHost::sendZeroHopAdvert() { return m.advert(false); }
+
+int MyMesh::DiagHost::neighbours(DiagNeighbour* out, int max, uint32_t max_age_s) {
+  int kept = 0, total = 0;
+  for (int i = 0; i < NEIGHBOURS_MAX; i++) {
+    const Neighbour& n = m._nbr[i];
+    if (!n.heard) continue;
+    uint32_t age = (millis() - n.heard) / 1000;
+    if (age > max_age_s) continue;
+    DiagNeighbour e = { n.hash, n.snr4, age };
+    total++;
+    diagOfferNeighbour(out, kept, max, e);
+  }
+  return total;
+}
+
+bool MyMesh::DiagHost::sendTrace1(uint8_t hash, uint32_t& tag) {
+  uint32_t timeout;
+  return m.sendTrace(&hash, 1, tag, timeout);
+}
+
+// a temporary radio (the OTA side channel), an update under way, or the radio asleep
+bool MyMesh::DiagHost::busyForDiag() {
+#ifdef WITH_COMPANION_OTA
+  if (lora_ota.isActive() || m.ota_commit_at) return true;
+#endif
+  return m.temp_radio_until || m._deep_sleep;
+}
+
+int MyMesh::DiagHost::fsFreeKb() {
+  uint32_t total = m._store->getStorageTotalKb(), used = m._store->getStorageUsedKb();
+  return total > 0 && total >= used ? (int)(total - used) : -1;
+}
+
+// the data store writes through a temporary file on nRF52 (saveFileSafely)
+void MyMesh::DiagHost::saveResult(const char* text) {
+  m._store->saveSmallFile(DIAG_FILE, (const uint8_t*)text, strlen(text));
+}
+
+bool MyMesh::DiagHost::loadResult(char* out, int max) {
+  int n = m._store->loadSmallFile(DIAG_FILE, (uint8_t*)out, max - 1);
+  if (n <= 0) return false;
+  out[n] = 0;
+  return true;
+}
+#endif   // NO_DIAGNOSE
 
 bool MyMesh::advert(bool flood) {
   if (!_tx_allowed) return false;

@@ -4,7 +4,7 @@ name: Build Firmware for Boards
 # - pick a board from the Repeater / Companion / Room server lists (one from each at most), and/or
 #   type more env names from platformio.ini in `boards`; a group adds all its boards (`filter` narrows only
 #   the group, the picked boards are always built)
-# - light by default: each part is left out unless its box is ticked (mailbox and LoRa OTA stay unless
+# - light by default: each part is left out unless its box is ticked (packet filter included; mailbox and LoRa OTA stay unless
 #   unticked); files then get "-lite" after the board name and the run summary lists what was left out
 # - `ui` (on by default): our UI (the Faketec menu, examples/companion_radio/ui-encoder) in place of companion-new, on
 #   companion boards with a 128x64 OLED and a joystick (tools/ui_select.py; a companion keeps its screen then); unticked: the
@@ -482,6 +482,10 @@ on:
         description: 'LoRa OTA (repeater)'
         type: boolean
         default: true
+      packet_filter:
+        description: 'Packet filter (филтър на пакети)'
+        type: boolean
+        default: false
       debug:
         description: 'Debug логове'
         type: boolean
@@ -582,6 +586,7 @@ jobs:
           MESHCORE_UI: ${{ inputs.ui && 'encoder' || 'upstream' }}   # tools/ui_select.py
           WITH_MAILBOX: ${{ inputs.mailbox }}
           WITH_LORA_OTA: ${{ inputs.lora_ota }}
+          WITH_PACKET_FILTER: ${{ inputs.packet_filter }}
           WITH_DEBUG: ${{ inputs.debug }}
         run: |
           set -o pipefail

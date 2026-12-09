@@ -78,6 +78,7 @@ static bool parseDuration(const char* text, uint32_t& seconds) {
   return true;
 }
 
+#ifndef NO_GPS_CLI
 bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, char* reply) {
   if (strcmp(command, "gps") == 0) {
     LocationProvider* location = sensors.getLocationProvider();
@@ -317,3 +318,4 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
   }
   return false;
 }
+#endif

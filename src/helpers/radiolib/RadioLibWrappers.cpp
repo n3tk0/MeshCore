@@ -104,6 +104,12 @@ void RadioLibWrapper::wakeRadio() {
   _floor_sample_sum = 0;
 }
 
+bool RadioLibWrapper::sampleIdleRSSI(float& rssi) {
+  if (state != STATE_RX || isReceivingPacket()) return false;
+  rssi = getCurrentRSSI();
+  return true;
+}
+
 void RadioLibWrapper::loop() {
   if (state == STATE_RX && _num_floor_samples < NUM_NOISE_FLOOR_SAMPLES) {
     if (!isReceivingPacket()) {

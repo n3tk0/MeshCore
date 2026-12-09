@@ -1736,6 +1736,7 @@ private fun optionLabel(input: WorkflowInput): String {
         "display" -> R.string.opt_display
         "mailbox" -> R.string.opt_mailbox
         "lora_ota" -> R.string.opt_lora_ota
+        "packet_filter" -> R.string.opt_packet_filter
         "debug" -> R.string.opt_debug
         "release" -> R.string.opt_release
         else -> null

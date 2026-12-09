@@ -152,6 +152,10 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   range_graph = new RangeGraphScreen(this);
   target_pick = new TargetPickScreen(this);
   hardware_screen = new HardwareScreen(this);
+#ifndef NO_DIAGNOSE
+  diag_screen = new DiagnoseScreen(this);
+  diag_result = new DiagResultScreen(this);
+#endif
   encoder_test = new EncoderTestScreen(this);
   display_test = new DisplayTestScreen();
   range_test.interval_idx = 1;   // 30 s
