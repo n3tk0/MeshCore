@@ -10,17 +10,22 @@
 static const uint32_t HOUR_MS = 3600UL * 1000UL;
 
 static void origin(uint8_t* key, uint32_t n) {
+  memset(key, 0x5A, ADVERT_KEY_LEN);
   key[0] = (uint8_t)(n >> 24);
   key[1] = (uint8_t)(n >> 16);
   key[2] = (uint8_t)(n >> 8);
   key[3] = (uint8_t)n;
+  key[31] = (uint8_t)(n * 7);
 }
+
+// an origin is held for the window plus at most one bucket span: ADVERT_BUCKETS spans in all
+static uint32_t held(const AdvertLimiter& lim) { return (uint32_t)(lim.getSpanMs() * ADVERT_BUCKETS); }
 
 // ---- AdvertLimiter -----------------------------------------------------------
 
 TEST(AdvertLimiter, IsOffByDefaultAndRecordsNothing) {
   AdvertLimiter lim;
-  uint8_t key[4];
+  uint8_t key[ADVERT_KEY_LEN];
   origin(key, 1);
 
   EXPECT_EQ(0u, lim.getWindowHours());
@@ -32,7 +37,7 @@ TEST(AdvertLimiter, IsOffByDefaultAndRecordsNothing) {
 TEST(AdvertLimiter, FirstAdvertFromAnOriginPassesAndIsRemembered) {
   AdvertLimiter lim;
   lim.setWindowHours(1);
-  uint8_t key[4];
+  uint8_t key[ADVERT_KEY_LEN];
   origin(key, 1);
 
   EXPECT_TRUE(lim.allow(key, 1000));
@@ -42,32 +47,32 @@ TEST(AdvertLimiter, FirstAdvertFromAnOriginPassesAndIsRemembered) {
 TEST(AdvertLimiter, RepeatWithinWindowIsDropped) {
   AdvertLimiter lim;
   lim.setWindowHours(1);
-  uint8_t key[4];
+  uint8_t key[ADVERT_KEY_LEN];
   origin(key, 1);
   ASSERT_TRUE(lim.allow(key, 1000));
 
   EXPECT_FALSE(lim.allow(key, 1000 + HOUR_MS - 1));
-  EXPECT_EQ(1, lim.getCount()) << "a dropped repeat must not take a new cache slot";
+  EXPECT_EQ(1, lim.getCount()) << "a dropped repeat is not recorded again";
 }
 
 TEST(AdvertLimiter, RepeatAfterWindowPassesAndRestartsTheWindow) {
   AdvertLimiter lim;
   lim.setWindowHours(1);
-  uint8_t key[4];
+  uint8_t key[ADVERT_KEY_LEN];
   origin(key, 1);
   ASSERT_TRUE(lim.allow(key, 1000));
 
-  EXPECT_TRUE(lim.allow(key, 1000 + HOUR_MS));
-  EXPECT_FALSE(lim.allow(key, 1000 + HOUR_MS + 10)) << "the pass must start a fresh window";
-  EXPECT_EQ(1, lim.getCount());
+  EXPECT_TRUE(lim.allow(key, 1000 + held(lim) + 1));
+  EXPECT_FALSE(lim.allow(key, 1000 + held(lim) + 10)) << "the pass must start a fresh window";
 }
 
-TEST(AdvertLimiter, OriginsAreIndependent) {
+TEST(AdvertLimiter, OriginsAreIndependentOnTheFullKey) {
   AdvertLimiter lim;
   lim.setWindowHours(1);
-  uint8_t a[4], b[4];
+  uint8_t a[ADVERT_KEY_LEN], b[ADVERT_KEY_LEN];
   origin(a, 1);
-  origin(b, 2);
+  memcpy(b, a, ADVERT_KEY_LEN);
+  b[20] ^= 0x01;   // same first 4 bytes: still another node
   ASSERT_TRUE(lim.allow(a, 1000));
 
   EXPECT_TRUE(lim.allow(b, 1001));
@@ -76,42 +81,46 @@ TEST(AdvertLimiter, OriginsAreIndependent) {
   EXPECT_EQ(2, lim.getCount());
 }
 
-TEST(AdvertLimiter, OverwritesTheOldestOriginWhenTheCacheIsFull) {
+TEST(AdvertLimiter, NeverForgetsARepeatInABusyNetwork) {
   AdvertLimiter lim;
-  lim.setWindowHours(1);
-  uint8_t key[4];
-
-  for (uint32_t n = 0; n < ADVERT_CACHE_SIZE + 1; n++) {
-    origin(key, n);
-    ASSERT_TRUE(lim.allow(key, 1000 + n));
+  lim.setWindowHours(24);
+  uint8_t key[ADVERT_KEY_LEN];
+  const uint32_t n = ADVERT_NOMINAL;          // 2048 origins in the window (the old ring held 256)
+  const uint32_t step = 23 * HOUR_MS / n;     // spread over 23 hours
+  static bool passed[ADVERT_NOMINAL];
+  int count = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    origin(key, i);
+    passed[i] = lim.allow(key, 1000 + i * step);
+    if (passed[i]) count++;
   }
-  EXPECT_EQ(ADVERT_CACHE_SIZE, lim.getCount());
-
-  origin(key, 0);
-  EXPECT_TRUE(lim.allow(key, 2000)) << "origin 0 was evicted, so it passes again";
-  origin(key, 2);
-  EXPECT_FALSE(lim.allow(key, 2002)) << "origin 2 is still cached (re-adding 0 evicted only origin 1)";
+  EXPECT_GT(count, (int)(n * 95 / 100)) << "few false hits at the nominal load";
+  for (uint32_t i = 0; i < n; i++) {
+    if (!passed[i]) continue;
+    origin(key, i);
+    ASSERT_FALSE(lim.allow(key, 1000 + n * step + i, false)) << "origin " << i << " repeated inside the window";
+  }
 }
 
 TEST(AdvertLimiter, SurvivesMillisWrapAround) {
   AdvertLimiter lim;
   lim.setWindowHours(1);
-  uint8_t key[4];
+  uint8_t key[ADVERT_KEY_LEN];
   origin(key, 7);
   ASSERT_TRUE(lim.allow(key, 0xFFFFFFFFu - 1000));
 
   EXPECT_FALSE(lim.allow(key, 500)) << "1500 ms later, across the wrap, is still inside the window";
-  EXPECT_TRUE(lim.allow(key, HOUR_MS));
+  EXPECT_TRUE(lim.allow(key, held(lim)));
 }
 
 TEST(AdvertLimiter, AnEntryOlderThanTheMillisWrapIsNotRecentAgain) {
   AdvertLimiter lim;
   lim.setWindowHours(24);
-  uint8_t key[4];
+  uint8_t key[ADVERT_KEY_LEN];
   origin(key, 3);
   uint32_t ms = 1000;
   ASSERT_TRUE(lim.allow(key, ms));
-  // 60 days pass with a packet every day; millis wraps at 49.7 days
+  // 60 days pass with a tick every day; millis wraps at 49.7 days
   for (int day = 1; day <= 60; day++) {
     ms += 24u * 3600u * 1000u;   // unsigned wrap is intended
     lim.tick(ms);
@@ -123,7 +132,7 @@ TEST(AdvertLimiter, AnEntryOlderThanTheMillisWrapIsNotRecentAgain) {
 TEST(AdvertLimiter, LookingDoesNotRecord) {
   AdvertLimiter lim;
   lim.setWindowHours(1);
-  uint8_t key[4];
+  uint8_t key[ADVERT_KEY_LEN];
   origin(key, 9);
   EXPECT_TRUE(lim.allow(key, 1000, false));
   EXPECT_EQ(0, lim.getCount());
@@ -132,23 +141,23 @@ TEST(AdvertLimiter, LookingDoesNotRecord) {
   EXPECT_FALSE(lim.allow(key, 1003, false));
 }
 
-TEST(AdvertLimiter, ClearForgetsEveryOrigin) {
+TEST(AdvertLimiter, ClearAndSaltForgetEveryOrigin) {
   AdvertLimiter lim;
   lim.setWindowHours(1);
-  uint8_t key[4];
+  uint8_t key[ADVERT_KEY_LEN];
   origin(key, 1);
   ASSERT_TRUE(lim.allow(key, 1000));
-
   lim.clear();
-
   EXPECT_EQ(0, lim.getCount());
   EXPECT_TRUE(lim.allow(key, 1001));
+  lim.setSalt(1234);
+  EXPECT_TRUE(lim.allow(key, 1002));
 }
 
 TEST(AdvertLimiter, TurningTheWindowOffStopsDropping) {
   AdvertLimiter lim;
   lim.setWindowHours(1);
-  uint8_t key[4];
+  uint8_t key[ADVERT_KEY_LEN];
   origin(key, 1);
   ASSERT_TRUE(lim.allow(key, 1000));
 

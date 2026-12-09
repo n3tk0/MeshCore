@@ -386,7 +386,7 @@ TEST_F(PacketFilterTest, AdvertWindowDropsTheRepeat) {
   cli(f, "filter advert 1");
   EXPECT_TRUE(allow(f, advertFrom(KEY_A), 1000));
   EXPECT_FALSE(allow(f, advertFrom(KEY_A), 2000));
-  EXPECT_TRUE(allow(f, advertFrom(KEY_A), 1000 + 3600UL * 1000 + 1));
+  EXPECT_TRUE(allow(f, advertFrom(KEY_A), 1000 + (uint32_t)(f.advert.getSpanMs() * ADVERT_BUCKETS) + 1)) << "held for the window plus at most one bucket span";
   EXPECT_EQ(1u, f.c.cnt.advert);
 }
 
@@ -831,6 +831,7 @@ TEST_F(PacketFilterTest, PrefsSurviveASaveAndLoad) {
   cli(f, "filter text add buy");
   cli(f, "filter ingress 25 30 10");
   cli(f, "filter newkey 12 45");
+  cli(f, "filter snr -7.5");
   f.c.addBlockKey(KEY_A);
   cli(f, "filter block add DEADBEEF");
 
@@ -863,6 +864,61 @@ TEST_F(PacketFilterTest, PrefsSurviveASaveAndLoad) {
   EXPECT_EQ(ch.hash, g.p.blocked_ch[0].hash) << "the key is derived again, never read from the file";
   EXPECT_STREQ("#ops", g.p.watch_ch[0].name);
   EXPECT_EQ("Spam* throttle 10s 50%", cli(g, "filter sender list"));
+  EXPECT_EQ(-30, g.p.snr_min);
+}
+
+TEST_F(PacketFilterTest, ReadsAVersion1FileWithoutTheSnrByte) {
+  PacketFilter f;
+  f.p.enabled = true;
+  cli(f, "filter snr 3");
+  MemSink out;
+  f.writePrefs(out);
+  std::vector<uint8_t> v1(out.v.begin(), out.v.end() - 1);   // a file from before `filter snr`
+  v1[3] = 1;
+  PacketFilter g;
+  MemSrc in(v1);
+  ASSERT_TRUE(g.readPrefs(in));
+  EXPECT_TRUE(g.p.enabled);
+  EXPECT_EQ(FILTER_SNR_OFF, g.p.snr_min);
+}
+
+TEST_F(PacketFilterTest, MinimumSnrDropsWeakFloodsOnly) {
+  PacketFilter f;
+  f.p.enabled = true;
+  EXPECT_EQ("> Filter: minimum SNR off", cli(f, "filter snr"));
+  EXPECT_NE(std::string::npos, cli(f, "filter snr -31").find("syntax")) << "below -30 dB";
+  EXPECT_NE(std::string::npos, cli(f, "filter snr abc").find("syntax"));
+  int saves = 0;
+  EXPECT_EQ("> Filter: minimum SNR -5 dB", cli(f, "filter snr -5", &saves));
+  EXPECT_EQ(PacketFilter::SAVE_PREFS, saves);
+
+  mesh::Packet p = floodAck(1, 0x55);
+  p._snr = -21;   // -5.25 dB
+  EXPECT_FALSE(allow(f, p));
+  p._snr = -20;   // -5 dB: at the minimum, relayed
+  EXPECT_TRUE(allow(f, p));
+  mesh::Packet d = makePacket(ROUTE_TYPE_DIRECT, PAYLOAD_TYPE_TXT_MSG);
+  d._snr = -80;
+  EXPECT_TRUE(allow(f, d)) << "direct packets are never filtered";
+  EXPECT_EQ(1u, f.c.cnt.snr);
+  EXPECT_EQ("> SNR minimum -5 dB: dropped 1", cli(f, "filter stats snr"));
+  cli(f, "filter snr off");
+  p._snr = -100;
+  EXPECT_TRUE(allow(f, p));
+}
+
+TEST(SnrGateParse, RoundsDownToQuarterSteps) {
+  int8_t q;
+  ASSERT_TRUE(SnrGate::parse("4.25", &q)); EXPECT_EQ(17, q);
+  ASSERT_TRUE(SnrGate::parse("-7.5", &q)); EXPECT_EQ(-30, q);
+  ASSERT_TRUE(SnrGate::parse("-0.1", &q)); EXPECT_EQ(-1, q);
+  ASSERT_TRUE(SnrGate::parse("20", &q)); EXPECT_EQ(80, q);
+  EXPECT_FALSE(SnrGate::parse("21", &q));
+  EXPECT_FALSE(SnrGate::parse("1.", &q));
+  EXPECT_FALSE(SnrGate::parse("1.234", &q));
+  char out[12];
+  SnrGate::format(out, sizeof(out), -30); EXPECT_STREQ("-7.5", out);
+  SnrGate::format(out, sizeof(out), 17); EXPECT_STREQ("4.25", out);
 }
 
 TEST_F(PacketFilterTest, WritesOnlyWhenSomethingChanged) {

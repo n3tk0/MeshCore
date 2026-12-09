@@ -755,6 +755,7 @@ void MyMesh::begin(FILESYSTEM *fs) {
 
   acl.load(_fs, self_id);
 #ifdef WITH_PACKET_FILTER
+  { uint32_t s; getRNG()->random((uint8_t*)&s, sizeof(s)); filter.seed(s); }   // per-boot advert limiter salt
   FilterStore::begin(_fs, filter, millis(), getRTCClock()->getCurrentTime());
 #endif
   region_map.load(_fs);
