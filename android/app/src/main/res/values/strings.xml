@@ -1092,7 +1092,7 @@
     <string name="map_save_failed">Изтеглянето не успя напълно. Опитайте пак с връзка към интернет.</string>
     <string name="map_no_nodes">Няма рипитъри с GPS координати (lat/lon = 0 се пропускат).</string>
     <string name="map_save_confirm">Ще се изтеглят %1$d плочки (мащаб %2$d–%3$d) от OpenStreetMap за текущия видим район. Продължавате ли?</string>
-    <string name="map_save_too_many">Районът е твърде голям: %1$d плочки (максимум %2$d). Приближете картата и опитайте пак.</string>
+    <string name="map_save_too_many">Районът е твърде голям: %1$d плочки (най-много %2$d наведнъж). Приближете картата или изберете по-малък район и опитайте пак.</string>
 
     <!-- link quality (trace) -->
     <string name="working_link">Измервам връзката…</string>

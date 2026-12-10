@@ -104,6 +104,9 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+internal const val TILE_CACHE_MAX_BYTES = 100L * 1024 * 1024
+internal const val TILE_CACHE_TRIM_BYTES = 80L * 1024 * 1024
+
 /** osmdroid keeps its tiles inside the app's own storage (no storage permission); the user agent carries no personal data. */
 internal fun initOsmdroid(ctx: Context) {
     val cfg = Configuration.getInstance()
@@ -111,6 +114,9 @@ internal fun initOsmdroid(ctx: Context) {
     val base = File(ctx.filesDir, "osmdroid").apply { mkdirs() }
     cfg.osmdroidBasePath = base
     cfg.osmdroidTileCache = File(base, "tiles").apply { mkdirs() }
+    // the tile cache stays small: osmdroid trims it to the second figure when it grows past the first
+    cfg.tileFileSystemCacheMaxBytes = TILE_CACHE_MAX_BYTES
+    cfg.tileFileSystemCacheTrimBytes = TILE_CACHE_TRIM_BYTES
 }
 
 private fun linkColor(c: SnrClass): Int = when (c) {
@@ -489,8 +495,9 @@ internal fun NetworkMapContent(
                                     val mv = mapView ?: return@TextButton
                                     val bb = mv.boundingBox
                                     val minZ = mv.zoomLevelDouble.toInt().coerceIn(3, 19)
-                                    val maxZ = (minZ + 3).coerceAtMost(19)
-                                    val n = TileMath.tileCount(MapBounds(bb.latNorth, bb.latSouth, bb.lonEast, bb.lonWest), minZ, maxZ)
+                                    val area = MapBounds(bb.latNorth, bb.latSouth, bb.lonEast, bb.lonWest)
+                                    val maxZ = TileMath.deepestAllowed(area, minZ)
+                                    val n = TileMath.tileCount(area, minZ, maxZ)
                                     dl = if (TileMath.allowed(n)) DlState.Confirm(n, minZ, maxZ, bb) else DlState.TooMany(n)
                                 },
                             ) {

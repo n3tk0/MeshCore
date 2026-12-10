@@ -132,7 +132,8 @@ object NetworkMapLogic {
 
 /** Slippy-map tile counting for the offline-area download guard. */
 object TileMath {
-    const val MAX_TILES = 2500
+    /** One download request: more tiles than this are refused (the user zooms in or picks a smaller area). */
+    const val MAX_TILES = 250
 
     private fun x(lon: Double, z: Int): Int =
         floor((lon + 180.0) / 360.0 * (1 shl z)).toInt().coerceIn(0, (1 shl z) - 1)
@@ -153,4 +154,17 @@ object TileMath {
         (min(minZoom, maxZoom)..max(minZoom, maxZoom)).sumOf { tilesAtZoom(b, it) }
 
     fun allowed(count: Long) = count in 1..MAX_TILES.toLong()
+
+    /**
+     * The deepest zoom in [minZoom]..[minZoom]+[depth] (at most [limit]) whose tiles for [b] still fit [MAX_TILES]
+     * all together; [minZoom] itself when even that is too many (the caller then refuses the area).
+     */
+    fun deepestAllowed(b: MapBounds, minZoom: Int, depth: Int = 3, limit: Int = 19): Int {
+        var best = minZoom
+        for (z in minZoom + 1..min(minZoom + depth, limit)) {
+            if (tileCount(b, minZoom, z) > MAX_TILES) break
+            best = z
+        }
+        return best
+    }
 }

@@ -1092,7 +1092,7 @@
     <string name="map_save_failed">The download did not fully succeed. Try again with an internet connection.</string>
     <string name="map_no_nodes">No repeaters with GPS coordinates (lat/lon = 0 are skipped).</string>
     <string name="map_save_confirm">%1$d tiles (zoom %2$d–%3$d) will be downloaded from OpenStreetMap for the visible area. Continue?</string>
-    <string name="map_save_too_many">The area is too large: %1$d tiles (maximum %2$d). Zoom in and try again.</string>
+    <string name="map_save_too_many">The area is too large: %1$d tiles (at most %2$d at a time). Zoom in or pick a smaller area and try again.</string>
 
     <!-- link quality (trace) -->
     <string name="working_link">Measuring the link…</string>
