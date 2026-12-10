@@ -44,6 +44,7 @@ LilyGo_T3S3_sx1262_repeater	LilyGo T3-S3 (SX1262)
 LilyGo_T3S3_sx1276_repeater	LilyGo T3-S3 (SX1276)
 LilyGo_T_Impulse_Plus_repeater	LilyGo T-Impulse Plus
 LilyGo_TBeam_1W_repeater	LilyGo T-Beam 1W
+LilyGo_TBeam_1W_companion_radio_ble	LilyGo T-Beam 1W · Bluetooth	Since the December 2026 builds: 16 MB flash layout (6.25 MB app slots). Coming from an older release: one full USB flash of -merged.bin at 0x0 (settings and identity are erased: back up first); LoRa/Wi-Fi OTA cannot change the layout.	От изданията от декември 2026: 16 MB разпределение на флаша (слотове 6.25 MB). От по-старо издание: един пълен USB запис на -merged.bin на адрес 0x0 (настройките и самоличността се трият: направете backup); LoRa/Wi-Fi OTA не може да смени разпределението.
 LilyGo_TDeck_repeater	LilyGo T-Deck
 LilyGo_TETH_Elite_sx1262_repeater	LilyGo T-ETH Elite (SX1262)
 LilyGo_TLora_V2_1_1_6_repeater	LilyGo T-LoRa V2.1-1.6
@@ -67,10 +68,10 @@ RAK_3x72_repeater	RAKwireless WisBlock RAK3172 (STM32WL)
 RAK_4631_repeater	RAKwireless WisBlock RAK4631
 RAK_WisMesh_Tag_repeater	RAK WisMesh Tag
 SenseCap_Solar_repeater	Seeed SenseCAP Solar P1
-Station_G2_logging_repeater	B&Q Station G2 (logging)
-Station_G2_repeater	B&Q Station G2
-Station_G3_ESP32_logging_repeater	B&Q Station G3 (ESP32, logging)
-Station_G3_ESP32_repeater	B&Q Station G3 (ESP32)
+Station_G2_logging_repeater	B&Q Station G2 (logging)	Since the December 2026 builds: 16 MB flash layout (6.25 MB app slots). Coming from an older release: one full USB flash of -merged.bin at 0x0 (settings and identity are erased: back up first); LoRa/Wi-Fi OTA cannot change the layout.	От изданията от декември 2026: 16 MB разпределение на флаша (слотове 6.25 MB). От по-старо издание: един пълен USB запис на -merged.bin на адрес 0x0 (настройките и самоличността се трият: направете backup); LoRa/Wi-Fi OTA не може да смени разпределението.
+Station_G2_repeater	B&Q Station G2	Since the December 2026 builds: 16 MB flash layout (6.25 MB app slots). Coming from an older release: one full USB flash of -merged.bin at 0x0 (settings and identity are erased: back up first); LoRa/Wi-Fi OTA cannot change the layout.	От изданията от декември 2026: 16 MB разпределение на флаша (слотове 6.25 MB). От по-старо издание: един пълен USB запис на -merged.bin на адрес 0x0 (настройките и самоличността се трият: направете backup); LoRa/Wi-Fi OTA не може да смени разпределението.
+Station_G3_ESP32_logging_repeater	B&Q Station G3 (ESP32, logging)	Since the December 2026 builds: 16 MB flash layout (6.25 MB app slots). Coming from an older release: one full USB flash of -merged.bin at 0x0 (settings and identity are erased: back up first); LoRa/Wi-Fi OTA cannot change the layout.	От изданията от декември 2026: 16 MB разпределение на флаша (слотове 6.25 MB). От по-старо издание: един пълен USB запис на -merged.bin на адрес 0x0 (настройките и самоличността се трият: направете backup); LoRa/Wi-Fi OTA не може да смени разпределението.
+Station_G3_ESP32_repeater	B&Q Station G3 (ESP32)	Since the December 2026 builds: 16 MB flash layout (6.25 MB app slots). Coming from an older release: one full USB flash of -merged.bin at 0x0 (settings and identity are erased: back up first); LoRa/Wi-Fi OTA cannot change the layout.	От изданията от декември 2026: 16 MB разпределение на флаша (слотове 6.25 MB). От по-старо издание: един пълен USB запис на -merged.bin на адрес 0x0 (настройките и самоличността се трият: направете backup); LoRa/Wi-Fi OTA не може да смени разпределението.
 t1000e_repeater	Seeed SenseCAP Card Tracker T1000-E
 T_Beam_S3_Supreme_SX1262_repeater	LilyGo T-Beam S3 Supreme
 Tbeam_SX1262_repeater	LilyGo T-Beam (SX1262)
