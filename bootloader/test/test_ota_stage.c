@@ -14,6 +14,7 @@
 
 void ota_stage_run(void);
 bool ota_stage_boot_rescue(bool app_valid);
+void ota_stage_dfu_entry(void);
 fake_power_t fake_power;
 
 #define FLASH_LO   0x26000u
@@ -672,6 +673,22 @@ static void test_rescue(void) {
   CHECK(!start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_RESCUE_NOW, 1));
 }
 
+static void test_dfu_entry(void) {
+  printf("DFU asked for by the app: an armed counter is cleared, other values stay\n");
+  for (uint32_t g = 0; g < 256; g++) {
+    fake_power.GPREGRET2 = g;
+    ota_stage_dfu_entry();
+    uint32_t want = ota_boot_armed(g) ? 0 : g;
+    if (fake_power.GPREGRET2 != want) { printf("  FAIL GPREGRET2 %02x -> %02x\n", (unsigned) g, (unsigned) fake_power.GPREGRET2); failures++; }
+  }
+  // the start after such a DFU is no crash
+  reset_node();
+  put_rescue(1);
+  fake_power.GPREGRET2 = OTA_BOOT_ARMED + 2;
+  ota_stage_dfu_entry();
+  CHECK(!start(POWER_RESETREAS_SREQ_Msk, fake_power.GPREGRET2, 1) && fake_power.GPREGRET2 == 0);
+}
+
 static void test_rescue_limits_app(void) {
   printf("rescue: a staged image may not run over it\n");
   reset_node();
@@ -715,6 +732,7 @@ int main(void) {
   test_heal_power_cuts();
   test_rescue();
   test_rescue_limits_app();
+  test_dfu_entry();
   test_power_cuts("install from internal flash", 0, 0);
   test_power_cuts("install from QSPI", 1, 0);
   test_power_cuts("rollback from QSPI", 1, 1);

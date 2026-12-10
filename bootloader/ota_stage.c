@@ -485,6 +485,14 @@ bool ota_stage_boot_rescue(bool app_valid) {
   return rescue;
 }
 
+// A DFU the app asked for (GPREGRET is one of the DFU magics: USB, serial, the 1200 baud touch, BLE), where
+// ota_stage_boot_rescue() is not called. An armed counter then stays as the app left it, and the next start
+// (the new image, after the reset the DFU ends with) would count as a crash: it is cleared.
+void ota_stage_dfu_entry(void) {
+  uint32_t g = NRF_POWER->GPREGRET2 & 0xFFu;
+  if (ota_boot_armed(g)) NRF_POWER->GPREGRET2 = 0;
+}
+
 #ifndef OTA_STAGE_HOST_TEST
 #include "nrf_sdm.h"
 #include "bootloader_util.h"
