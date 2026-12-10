@@ -55,6 +55,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import org.junit.Rule
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancel
 import org.junit.rules.RuleChain
 import org.junit.rules.TestRule
 import org.junit.runners.model.Statement
@@ -189,7 +191,19 @@ class ScreenshotsTest {
         ) + extraPrefs
         val app = FakeApp(paparazzi.context, dir, prefs)
         prepare(dir)
-        return AppViewModel(app)
+        return AppViewModel(app).also { vms += it }
+    }
+
+    /** Every view model of this test: its background work stops before the renderer is torn down. */
+    private val vms = mutableListOf<AppViewModel>()
+
+    // A view model's coroutines (Dispatchers.IO/Default) read strings through the renderer's context; still
+    // running after the teardown they recreate the system Resources, and the next test fails to set up
+    // ("initSystem called twice"). @After runs inside the Paparazzi rule, so before its teardown.
+    @org.junit.After fun stopViewModels() {
+        vms.forEach { it.viewModelScope.cancel() }
+        vms.clear()
+        Thread.sleep(200)   // let work already inside a blocking call finish against the live renderer
     }
 
     /** Sets a state of the view model that has a private setter. */
