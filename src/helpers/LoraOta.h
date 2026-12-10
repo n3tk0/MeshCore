@@ -73,6 +73,12 @@ extern "C" {
 #define OTA_BEGIN_IN_PLACE     0x01
 #define OTA_BEGIN_RESCUE       0x02
 
+// SHA-256 of no bytes: the old image of a delta for the rescue firmware (OTA_BEGIN_RESCUE) and of one the rescue
+// firmware takes (its INFO says img_size 0 and this hash)
+static const uint8_t OTA_NOTHING_SHA[32] = {
+  0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+  0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55 };
+
 #define OTA_STATE_IDLE         0
 #define OTA_STATE_RECEIVING    1
 #define OTA_STATE_READY        2    // new image written and checked, about to boot into it
@@ -226,6 +232,12 @@ private:
     if (_img_sha_ok) return true;
     _img_size = _target->imageSize();
     if (_img_size == 0 && !_target->fromNothing()) return false;
+    if (_img_size == 0) {   // deltas from no bytes (the rescue firmware): the SHA-256 of nothing, nothing to keep
+      memcpy(_img_sha, OTA_NOTHING_SHA, 32);
+      _img_sha_ok = true;
+      _img_sha_kept = false;
+      return true;
+    }
     // A kept hash that does not match the image only lets BEGIN accept a delta that then fails the check of
     // the new image at the end, so a wrong one is harmless; the owner's key keeps it strict anyway.
     _img_sha_kept = false;
@@ -359,10 +371,7 @@ private:
       return n;
     }
     if (!_enabled) return reply(out, OTA_OP_BEGIN, OTA_ERR_DISABLED);
-    // SHA-256 of no bytes: what a side image's delta (OTA_BEGIN_RESCUE) is made from
-    static const uint8_t NOTHING_SHA[32] = {
-      0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
-      0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55 };
+    const uint8_t* NOTHING_SHA = OTA_NOTHING_SHA;
     bool side_img = (begin_flags & OTA_BEGIN_RESCUE) != 0;
     if (side_img && _side_target == NULL) return reply(out, OTA_OP_BEGIN, OTA_ERR_UNSUPPORTED);
     bool resume = false;

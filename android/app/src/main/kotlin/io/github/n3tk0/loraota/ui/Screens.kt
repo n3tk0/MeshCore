@@ -1218,6 +1218,10 @@ private fun LoraTab(vm: AppViewModel) {
         }
     }
 
+    if (info.rescue) WarningCard(stringResource(R.string.rescue_running_hint))
+    else if (info.rescueOk) Text(stringResource(R.string.rescue_ok_note), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+
     val continuing = info.state == OtaProtocol.STATE_PAUSED || vm.resumable
     // a message about the cut-short update already says what to do
     if (continuing && vm.message.isEmpty()) WarningCard(stringResource(R.string.paused_hint))
@@ -1275,6 +1279,7 @@ private fun LoraTab(vm: AppViewModel) {
     if (vm.inPlace()) InPlaceWarning(detail = true)
     if (vm.nrfCopy()) CopyNote()
     if (vm.done) InfoCard(stringResource(R.string.done_hint))
+    if (vm.installingRescue) InfoCard(stringResource(R.string.rescue_installing))
 
     if (vm.confirmUpdate) {
         val p = vm.patch
@@ -1285,6 +1290,10 @@ private fun LoraTab(vm: AppViewModel) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.confirm_text, vm.newImage?.name ?: "", (p?.size ?: 0) / 1024.0,
                         vm.estimateMinutes() ?: 0.0, vm.sideRadio().let { "${it.label()} (${it.cliArgs()})" }))
+                    vm.rescuePlan?.let { plan ->
+                        Text(stringResource(R.string.rescue_first, plan.file.rescue, plan.patch.size / 1024.0, vm.rescueMinutes() ?: 0.0))
+                    }
+                    if (vm.rescueMissing) Text(stringResource(R.string.rescue_missing), color = MaterialTheme.colorScheme.error)
                     if (vm.inPlace()) InPlaceWarning(detail = false)
                     if (vm.nrfCopy()) CopyNote()
                     if (vm.ignoreAirLimit) Text(stringResource(R.string.ignore_air_limit_warning), color = MaterialTheme.colorScheme.error)

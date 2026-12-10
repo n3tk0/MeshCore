@@ -2236,6 +2236,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         info = i
         if (i != null) rememberRunning(r, i) else pendingUpdate = null   // no OTA answer: nothing to pick
+        // the rescue firmware runs: the update is the whole image, a delta from no bytes, for the board it names
+        if (i != null && i.rescue) oldImage = rescueOld(i)
         otaChecked = true
         resumable = i?.state == OtaProtocol.STATE_PAUSED
         if (i != null) { if (i.state == OtaProtocol.STATE_PAUSED) markPaused(r) else clearPaused(r) }
@@ -2915,6 +2917,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return kotlin.math.ceil(estimateMinutes(sideRadio(), budget, left)).toInt()
     }
 
+    // ---- the rescue firmware (nRF52 repeaters without QSPI flash, our bootloader mcota3) ----
+
+    /** The rescue firmware, its whole image and the delta from no bytes that carries it. */
+    class RescuePlan(val file: FirmwareFile, val data: ByteArray, val patch: ByteArray)
+
+    /** Put on the repeater before the update in the 'are you sure' (null: nothing to put first). */
+    var rescuePlan by mutableStateOf<RescuePlan?>(null)
+    /** The repeater takes a rescue firmware and has none, but no release has one for its board. */
+    var rescueMissing by mutableStateOf(false)
+    /** The rescue firmware is being sent (before the update itself). */
+    var installingRescue by mutableStateOf(false)
+
+    /**
+     * The rescue firmware to send before an update to [env]: the repeater ([i]) takes one (bootloader mcota3, no QSPI
+     * flash) and has none. The one of the release with the new image ([newSha]), else the newest for the board.
+     */
+    fun rescueFile(i: OtaProtocol.Info?, env: String?, newSha: String?): FirmwareFile? {
+        if (i == null || i.rescue || !i.rescueCan || i.rescueOk || env == null) return null
+        val all = allFirmware.filter { it.env == env && it.hasRescue }
+        return all.firstOrNull { it.sha256 == newSha } ?: all.maxByOrNull { it.publishedMillis }
+    }
+
+    private suspend fun prepareRescue(f: FirmwareFile): RescuePlan {
+        val data = withContext(Dispatchers.IO) { Releases.downloadRescue(f, ctx.filesDir) }
+        val p = withContext(Dispatchers.Default) { DeltaGenerator.create(ByteArray(0), data) }
+        return RescuePlan(f, data, p)
+    }
+
+    /** Sends the rescue firmware (to its own place, the repeater runs on); returns the repeater's INFO after. */
+    private suspend fun installRescue(r: Contact, plan: RescuePlan): OtaProtocol.Info {
+        log.add("rescue firmware first: ${plan.file.rescue} (${plan.data.size} B, ${plan.patch.size} B on air)")
+        return session(r).run(ByteArray(0), plan.data, plan.patch, rescue = true)
+    }
+
+    /** What the rescue firmware "runs": no bytes, for the board its ident names (its env). */
+    private fun rescueOld(i: OtaProtocol.Info): Image {
+        val env = OtaProtocol.parseIdent(i.ident).board.substringBefore(' ').takeIf { it.isNotEmpty() }
+        return Image(str(R.string.rescue_running_name), ByteArray(0), env)
+    }
+
+    /** Minutes for the rescue firmware on the side channel as set. */
+    fun rescueMinutes(): Double? {
+        val plan = rescuePlan ?: return null
+        budget.duty = duty()
+        return estimateMinutes(sideRadio(), budget, plan.patch.size)
+    }
+
     /** 'Update' / 'Continue': makes the delta if needed, then asks before it starts. */
     fun update() = work {
         val old = oldImage ?: return@work
@@ -2926,6 +2975,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (patch == null) {
             patch = withContext(Dispatchers.Default) { DeltaGenerator.create(old.data, new.data) }
         }
+        rescuePlan = null
+        rescueMissing = false
+        val rf = rescueFile(i, new.env ?: old.env, new.sha)
+        if (rf != null) rescuePlan = prepareRescue(rf)
+        else rescueMissing = i != null && i.rescueCan && !i.rescueOk && !i.rescue
         updateBackupNote = autoBackup(DeviceKind.REPEATER)
         confirmUpdate = true
     }
@@ -2942,6 +2996,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             OtaService.start(ctx, notifyTitle(), str(R.string.phase_start))
             settingsCache.invalidate(hex(r.publicKey))   // the settings may change with the firmware
             val after = try {
+                rescuePlan?.let { plan ->
+                    installingRescue = true
+                    try {
+                        info = installRescue(r, plan)
+                    } finally {
+                        installingRescue = false
+                    }
+                    rescuePlan = null
+                }
                 session(r).run(old.data, new.data, p, inPlace())
             } catch (e: OtaFailed) {
                 resumable = e.resumable
@@ -3764,6 +3827,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val noBackup = autoBackup(DeviceKind.REPEATER)
             settingsCache.invalidate(hex(r.publicKey))
             val after = try {
+                rescueFile(i, target.env, target.sha256)?.let { f ->
+                    installingRescue = true
+                    try {
+                        info = installRescue(r, prepareRescue(f))
+                    } finally {
+                        installingRescue = false
+                    }
+                }
                 session(r).run(old, new, p, false)
             } catch (x: OtaFailed) {
                 val why = str(x.res, *x.args.toTypedArray())

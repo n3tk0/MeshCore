@@ -3,6 +3,7 @@
 #include <helpers/LoraOta.h>
 #include <helpers/OtaIdent.h>
 #include "fixture.h"
+#include "fixture_rescue.h"
 
 // The node's flash, in RAM: the running image and the slot for the new one.
 class RamTarget : public OtaTarget {
@@ -93,7 +94,8 @@ protected:
     uint8_t h[32];
     sha(fixture_new, sizeof(fixture_new), h);
     a.insert(a.end(), h, h + 32);
-    sha(old_img, old_len, h);
+    if (old_len == 0) memcpy(h, OTA_NOTHING_SHA, 32);   // the real one (SHA256 is a mock here)
+    else sha(old_img, old_len, h);
     a.insert(a.end(), h, h + 32);
     a.push_back(CHUNK);
     put32(a, freq_khz);
@@ -540,6 +542,126 @@ static std::string ident(const char* ver, const char* commit, const char* env, c
   char buf[61];
   formatOtaIdent(buf, sizeof(buf), ver, "21-Nov-2026", commit, env, manuf);
   return buf;
+}
+
+// The rescue firmware's place (OTA_BEGIN_RESCUE) or, in the rescue firmware, the app's: deltas come from no bytes.
+class NothingTarget : public RamTarget {
+public:
+  bool side_committed = false, side_ok = true;
+  uint32_t imageSize() override { return 0; }
+  bool fromNothing() override { return true; }
+  bool commitSide() override { side_committed = true; return side_ok; }
+};
+
+TEST_F(LoraOtaTest, RescueGoesToItsOwnPlaceAndTheNodeRunsOn) {
+  NothingTarget side;
+  auto args = beginArgs(869470, fixture_old, 0, sizeof(fixture_rescue_patch), OTA_BEGIN_RESCUE);
+  ASSERT_GT(send(ADMIN, args), 0);
+  EXPECT_EQ(OTA_ERR_UNSUPPORTED, out[1]);   // no place for it here
+  ota.setSideTarget(&side);
+  ota.setInfoFlags(OTA_FLAG_RESCUE_CAN);
+  // a delta from the running firmware is not one from nothing
+  send(ADMIN, beginArgs(869470, fixture_old, sizeof(fixture_old), sizeof(fixture_patch), OTA_BEGIN_RESCUE));
+  EXPECT_EQ(OTA_ERR_OLD_IMAGE, out[1]);
+
+  ASSERT_EQ(3, send(ADMIN, args));
+  EXPECT_EQ(OTA_OK, out[1]);
+  EXPECT_EQ(LoraOta::ACT_SIDE_RADIO, ota.takeAction());
+  for (int s = 0; s < chunks(sizeof(fixture_rescue_patch)); s++) sendData(fixture_rescue_patch, sizeof(fixture_rescue_patch), s);
+  ASSERT_EQ(2, send(ADMIN, { OTA_OP_END }));
+  EXPECT_EQ(OTA_OK, out[1]);
+  EXPECT_EQ(LoraOta::ACT_COMMIT, ota.takeAction());
+  ASSERT_EQ(sizeof(fixture_new), side.next.size());
+  EXPECT_EQ(0, memcmp(fixture_new, side.next.data(), sizeof(fixture_new)));
+  EXPECT_TRUE(target.next.empty());
+
+  ota.commit();   // returns: the node runs on with its firmware
+  EXPECT_TRUE(side.side_committed);
+  EXPECT_FALSE(target.committed);
+  EXPECT_FALSE(side.committed);
+
+  // INFO: idle again, still the running firmware, and the owner's flags
+  ASSERT_GT(send(ADMIN, { OTA_OP_INFO }), 49);
+  EXPECT_EQ(OTA_STATE_IDLE, out[3]);
+  EXPECT_EQ(OTA_FLAG_ENABLED | OTA_FLAG_RESCUE_CAN, out[4]);
+  uint32_t size;
+  memcpy(&size, &out[5], 4);
+  EXPECT_EQ(sizeof(fixture_old), size);
+
+  // and a normal update goes to the app's place again
+  ASSERT_EQ(3, send(ADMIN, beginArgs()));
+  EXPECT_EQ(OTA_OK, out[1]);
+  for (int s = 0; s < chunks(sizeof(fixture_patch)); s++) sendData(fixture_patch, sizeof(fixture_patch), s);
+  ASSERT_EQ(2, send(ADMIN, { OTA_OP_END }));
+  ASSERT_EQ(sizeof(fixture_new), target.next.size());
+}
+
+TEST_F(LoraOtaTest, RescueThatFailsToGoInPlaceSaysSo) {
+  NothingTarget side;
+  side.side_ok = false;
+  ota.setSideTarget(&side);
+  ASSERT_EQ(3, send(ADMIN, beginArgs(0, fixture_old, 0, sizeof(fixture_rescue_patch), OTA_BEGIN_RESCUE)));
+  for (int s = 0; s < chunks(sizeof(fixture_rescue_patch)); s++) sendData(fixture_rescue_patch, sizeof(fixture_rescue_patch), s);
+  ASSERT_EQ(2, send(ADMIN, { OTA_OP_END }));
+  ota.takeAction();
+  ota.commit();
+  send(ADMIN, { OTA_OP_STATUS });
+  EXPECT_EQ(OTA_STATE_FAILED, out[2]);
+  EXPECT_EQ(OTA_ERR_FLASH, out[1]);
+}
+
+TEST(LoraOtaRescue, TheRescueFirmwareTakesAWholeImage) {
+  NothingTarget slot;
+  LoraOta ota(&slot);
+  ota.setIdent("rescue-v1|Board");
+  ota.setEnabled(true);
+  ota.setInfoFlags(OTA_FLAG_RESCUE);
+  uint8_t out[200];
+  std::vector<uint8_t> req = { OTA_REQ_TYPE, OTA_OP_INFO };
+  while (req.size() % 16) req.push_back(0);
+  int n = ota.handleRequest(ADMIN, true, req.data(), req.size(), out, 1000);
+  ASSERT_GT(n, 49);
+  EXPECT_EQ(OTA_OK, out[1]);
+  EXPECT_EQ(OTA_FLAG_ENABLED | OTA_FLAG_RESCUE, out[4]);
+  uint32_t size;
+  memcpy(&size, &out[5], 4);
+  EXPECT_EQ(0u, size);
+  uint8_t h[32];
+  memcpy(h, OTA_NOTHING_SHA, 32);
+  EXPECT_EQ(0, memcmp(h, &out[9], 32));   // the SHA-256 of no bytes: what the app makes the delta from
+
+  // BEGIN with that as the old image, no flag: the whole image to the app's place
+  std::vector<uint8_t> a = { OTA_REQ_TYPE, OTA_OP_BEGIN };
+  auto put32 = [&](uint32_t x) { for (int i = 0; i < 4; i++) a.push_back((x >> (8 * i)) & 0xff); };
+  put32(sizeof(fixture_rescue_patch));
+  put32(sizeof(fixture_new));
+  uint8_t nh[32];
+  sha(fixture_new, sizeof(fixture_new), nh);
+  a.insert(a.end(), nh, nh + 32);
+  a.insert(a.end(), h, h + 32);
+  a.push_back(CHUNK);
+  put32(0); put32(0); a.push_back(0); a.push_back(0);
+  a.push_back(60); a.push_back(0);
+  a.push_back(0);
+  while (a.size() % 16) a.push_back(0);
+  ASSERT_EQ(3, ota.handleRequest(ADMIN, true, a.data(), a.size(), out, 1000));
+  EXPECT_EQ(OTA_OK, out[1]);
+  for (int s = 0; s < (int)((sizeof(fixture_rescue_patch) + CHUNK - 1) / CHUNK); s++) {
+    std::vector<uint8_t> d = { OTA_REQ_TYPE, OTA_OP_DATA, (uint8_t)(s & 0xff), (uint8_t)(s >> 8) };
+    size_t off = (size_t)s * CHUNK, len = sizeof(fixture_rescue_patch) - off < (size_t)CHUNK ? sizeof(fixture_rescue_patch) - off : CHUNK;
+    d.insert(d.end(), fixture_rescue_patch + off, fixture_rescue_patch + off + len);
+    while (d.size() % 16) d.push_back(0);
+    ASSERT_EQ(0, ota.handleRequest(ADMIN, true, d.data(), d.size(), out, 1000));   // DATA has no reply
+  }
+  std::vector<uint8_t> e = { OTA_REQ_TYPE, OTA_OP_END };
+  while (e.size() % 16) e.push_back(0);
+  ASSERT_EQ(2, ota.handleRequest(ADMIN, true, e.data(), e.size(), out, 1000));
+  EXPECT_EQ(OTA_OK, out[1]);
+  EXPECT_EQ(LoraOta::ACT_COMMIT, ota.takeAction());
+  ASSERT_EQ(sizeof(fixture_new), slot.next.size());
+  EXPECT_EQ(0, memcmp(fixture_new, slot.next.data(), sizeof(fixture_new)));
+  ota.commit();
+  EXPECT_TRUE(slot.committed);
 }
 
 TEST(OtaIdent, ReleaseBuildKeepsVersionAndEnv) {

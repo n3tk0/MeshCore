@@ -3,6 +3,7 @@
 # sources are swapped for the rescue firmware's, it links at 0xCD000 (boards/nrf52840_rescue.ld), and the
 # screen code goes (-UDISPLAY_CLASS). The board's variant code (target.cpp: board, radio) stays as it is.
 import os
+import re
 
 Import("env")
 
@@ -20,6 +21,8 @@ if os.environ.get("RESCUE_FIRMWARE") == "1":
                          % env["PIOENV"])
     src = src.replace("+<../examples/simple_repeater>", "+<../examples/rescue_repeater>")
     src = src.replace("+<helpers/ui/server>", "")
+    # no screen: a display driver in the filter still pulls its library in (TFT_eSPI on the Heltec T096 / T1, 23 KB)
+    src = re.sub(r"\+<helpers/ui/[A-Za-z0-9_]*Display\.cpp>", "", src)
     env.Replace(SRC_FILTER=src)
     env.Append(BUILD_FLAGS=["-UDISPLAY_CLASS", "-DRESCUE_FIRMWARE=1", "-UUSE_CC310_HW_CRYPTO", "-UUSE_TINYUSB",
                             "-DRADIOLIB_EXCLUDE_DIRECT_RECEIVE=1"])
@@ -31,3 +34,4 @@ if os.environ.get("RESCUE_FIRMWARE") == "1":
     env.Replace(LDSCRIPT_PATH=ld)
     fw = env.PioPlatform().get_package_dir("framework-arduinoadafruitnrf52")
     env.Append(LIBPATH=[os.path.join(fw, "cores", "nRF5", "linker")])   # nrf52_common.ld
+    env.Append(LINKFLAGS=["-Wl,-Map," + os.path.join(env.subst("$BUILD_DIR"), "rescue.map")])   # what takes the room

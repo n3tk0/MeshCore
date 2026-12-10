@@ -149,8 +149,8 @@ static inline void formatBootloaderInfo(const BootloaderInfo& bi, char* out, siz
   if (bi.kind == BL_OTHER) BL_ADD(" at=%05lX", (unsigned long)bi.start);
   if (bi.softdevice[0]) BL_ADD(" sd=%s", bi.softdevice);
   if (bi.kind == BL_OURS) {
-    BL_ADD(" feat=%s%s%s", (bi.features & 1) ? "staged" : "-", (bi.features & 2) ? ",rollback" : "",
-           (bi.features & 4) ? ",dblble" : "");
+    BL_ADD(" feat=%s%s%s%s%s", (bi.features & 1) ? "staged" : "-", (bi.features & 2) ? ",rollback" : "",
+           (bi.features & 4) ? ",dblble" : "", (bi.features & 8) ? ",rescue" : "", (bi.features & 16) ? ",heal" : "");
   }
 #undef BL_ADD
 }

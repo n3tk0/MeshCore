@@ -26,8 +26,15 @@ object OtaProtocol {
     const val FLAG_ENABLED = 1
     const val FLAG_UNCONFIRMED = 2
     const val FLAG_FSK = 4   // the repeater's radio can run the side channel in GFSK (BEGIN with sf 0)
+    const val FLAG_RESCUE = 8         // this is the rescue firmware: image size 0, a delta from nothing (a whole image)
+    const val FLAG_RESCUE_OK = 0x10   // the rescue firmware is installed and whole
+    const val FLAG_RESCUE_CAN = 0x20  // BEGIN takes BEGIN_RESCUE (our bootloader mcota3 or newer, nRF52 without QSPI)
 
     const val BEGIN_IN_PLACE = 1   // the admin agrees to an update "in place" (see Info.inPlace)
+    const val BEGIN_RESCUE = 2     // the image is the rescue firmware: it goes to its own place, no restart
+
+    /** SHA-256 of no bytes: what a delta for the rescue firmware or from the rescue firmware starts from. */
+    val NOTHING_SHA: ByteArray = io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(ByteArray(0))
 
     const val ERR_LOW_BATTERY = 14   // END: paused until the repeater has power for the copy
 
@@ -65,6 +72,12 @@ object OtaProtocol {
         val unconfirmed get() = flags and FLAG_UNCONFIRMED != 0
         /** GFSK and SF5/SF6 on the side channel (an SX126x radio, firmware from 2026-12): see [SideProfiles]. */
         val fsk get() = flags and FLAG_FSK != 0
+        /** The repeater runs its rescue firmware (its own firmware broke): the update is a whole image. */
+        val rescue get() = flags and FLAG_RESCUE != 0
+        /** Its rescue firmware is in place. */
+        val rescueOk get() = flags and FLAG_RESCUE_OK != 0
+        /** It takes a rescue firmware (bootloader mcota3, no QSPI flash): installed before the first update. */
+        val rescueCan get() = flags and FLAG_RESCUE_CAN != 0
         /** The git commit the firmware was built from (from [ident]); null for firmware that does not tell it. */
         val commit get() = parseIdent(ident).commit
     }
@@ -105,14 +118,14 @@ object OtaProtocol {
     fun pause() = byteArrayOf(REQ_TYPE.toByte(), OP_PAUSE.toByte())
 
     fun begin(patchSize: Int, newSize: Int, newSha: ByteArray, oldSha: ByteArray, chunk: Int,
-              radio: SideRadio?, timeoutSecs: Int, inPlace: Boolean = false): ByteArray {
+              radio: SideRadio?, timeoutSecs: Int, inPlace: Boolean = false, rescue: Boolean = false): ByteArray {
         val b = le(2 + 4 + 4 + 32 + 32 + 1 + 4 + 4 + 1 + 1 + 2 + 1)
         b.put(REQ_TYPE.toByte()).put(OP_BEGIN.toByte())
         b.putInt(patchSize).putInt(newSize).put(newSha).put(oldSha).put(chunk.toByte())
         b.putInt(radio?.freqKhz ?: 0).putInt(radio?.bwHz ?: 0)
         b.put((radio?.sf ?: 0).toByte()).put((radio?.cr ?: 0).toByte())
         b.putShort(timeoutSecs.toShort())
-        b.put((if (inPlace) BEGIN_IN_PLACE else 0).toByte())
+        b.put(((if (inPlace) BEGIN_IN_PLACE else 0) or (if (rescue) BEGIN_RESCUE else 0)).toByte())
         return b.array()
     }
 

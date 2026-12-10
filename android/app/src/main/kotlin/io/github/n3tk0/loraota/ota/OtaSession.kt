@@ -58,6 +58,7 @@ class OtaSession(
         const val MIN_PACKET_GAP_SECS = 0.04
         private const val ST_BAD_ARG = 9
         const val FSK_FALLBACK_WAIT_MS = 150_000L     // a repeater lost on GFSK pauses after SESSION_TIMEOUT_SECS
+        const val RESCUE_SETTLE_MS = 20_000L          // the repeater puts the rescue firmware in place 10 s after END
 
         /** The wait after a DATA packet of [airtimeSecs]: as long again as it took, and never under [MIN_PACKET_GAP_SECS]. */
         fun packetDelaySecs(airtimeSecs: Double): Double = maxOf(airtimeSecs * PACKET_GAP, MIN_PACKET_GAP_SECS)
@@ -171,13 +172,20 @@ class OtaSession(
         }
     }
 
-    /** The whole update; returns what the repeater says after its restart (it runs the new image). */
-    suspend fun run(old: ByteArray, new: ByteArray, patch: ByteArray, inPlace: Boolean = false): OtaProtocol.Info {
-        if (ble != null && ble.alive) return runBle(ble, old, new, patch, inPlace)
-        val oldSha = io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(old)
+    /**
+     * The whole update; returns what the repeater says after its restart (it runs the new image).
+     * [rescue]: [new] is the rescue firmware ([patch] made from no bytes, [old] empty): it goes to its own place on
+     * the repeater (BEGIN_RESCUE), which runs on with its firmware; returns its INFO once it says the rescue is in place.
+     */
+    suspend fun run(old: ByteArray, new: ByteArray, patch: ByteArray, inPlace: Boolean = false,
+                    rescue: Boolean = false): OtaProtocol.Info {
+        // over Bluetooth only the repeater's own firmware (BEGIN_RESCUE goes over LoRa)
+        if (ble != null && ble.alive && !rescue) return runBle(ble, old, new, patch, inPlace)
+        val oldSha = if (rescue) OtaProtocol.NOTHING_SHA else io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(old)
         val newSha = io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(new)
         val total = (patch.size + CHUNK - 1) / CHUNK
-        makeBegin = { r -> OtaProtocol.begin(patch.size, new.size, newSha, oldSha, CHUNK, r, SESSION_TIMEOUT_SECS, inPlace) }
+        makeBegin = { r -> OtaProtocol.begin(patch.size, new.size, newSha, oldSha, CHUNK, r, SESSION_TIMEOUT_SECS,
+            inPlace && !rescue, rescue) }
         var stopped = false
         var after: OtaProtocol.Info? = null
         try {
@@ -250,6 +258,17 @@ class OtaSession(
                 throw OtaFailed(OtaProtocol.statusRes(e.status))
             }
             if (e != null || ready) begun = false   // the repeater has the new image: a Stop now must not drop it
+            if (rescue) {
+                // no restart: the repeater writes the rescue firmware's info 10 s after END and stays on its firmware
+                phase(Phase.RESTART, System.currentTimeMillis() + RESCUE_SETTLE_MS)
+                normalRadio()
+                delay(RESCUE_SETTLE_MS)
+                val i = runCatching { info(30_000) }.getOrNull() ?: runCatching { info(30_000) }.getOrNull()
+                    ?: throw OtaFailed(R.string.err_after_restart)
+                if (!i.rescueOk) throw OtaFailed(R.string.err_rescue_not_in_place)
+                log("the rescue firmware is in place")
+                return i
+            }
             phase(Phase.RESTART, System.currentTimeMillis() + 30_000)
             normalRadio()
             if (e == null) log("no answer to END, asking the repeater on the normal channel")

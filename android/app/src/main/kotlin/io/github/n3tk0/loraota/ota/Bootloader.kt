@@ -16,6 +16,10 @@ class BootloaderInfo(val kind: Kind, val values: Map<String, String>) {
     val rollback: Boolean get() = values["feat"]?.split(',')?.contains("rollback") == true
     /** mcota2: a double reset with no USB host (battery, solar) opens Bluetooth DFU for 5 minutes. */
     val doubleResetBle: Boolean get() = values["feat"]?.split(',')?.contains("dblble") == true
+    /** mcota3: starts the rescue firmware (nRF52 without QSPI) after 3 crashes or with no valid app. */
+    val rescue: Boolean get() = values["feat"]?.split(',')?.contains("rescue") == true
+    /** mcota3: checks the installed app at every start and copies it back when it is damaged. */
+    val heal: Boolean get() = values["feat"]?.split(',')?.contains("heal") == true
 
     /** GDFU takes firmware only over its GFSK radio (GDFU app + proxy): no Bluetooth DFU. Also told by its version. */
     val gdfu: Boolean get() = kind == Kind.GDFU || isGdfuVersion(version)
