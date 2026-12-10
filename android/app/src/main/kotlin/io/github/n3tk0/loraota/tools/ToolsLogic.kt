@@ -202,7 +202,7 @@ object CliHelper {
     )
 
     private val REPEATER_BASE_COMMANDS = listOf(
-        "ver", "board", "selftest", "neighbors", "neighbors.names", "clock", "clock sync",
+        "ver", "board", "selftest", "neighbors", "neighbors.names", "clock", "clock sync", "clock mesh",
         "power", "i2c", "battsave", "battery capacity", "ota status",
         "advert", "advert.zerohop", "sensor list", "region", "clear stats",
         "get ", "set ", "reboot", "poweroff",

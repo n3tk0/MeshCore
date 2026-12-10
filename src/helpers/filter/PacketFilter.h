@@ -11,6 +11,7 @@
 #include <Utils.h>
 
 #include "AdvertLimiter.h"
+#include "FilterSnr.h"
 #include "FilterCommon.h"
 #include "IngressLimiter.h"
 #include "NewKeyTracker.h"
@@ -26,7 +27,7 @@
 
 #define FILTER_PREFS_FILE    "/filter_prefs"
 #define FILTER_SEEN_FILE     "/filter_seen"
-#define FILTER_PREFS_VER     1
+#define FILTER_PREFS_VER     2   // 2: + snr_min
 #define FILTER_CHAN_NAME_LEN 24
 
 // Room the filter may use in the `reply` buffer. Over the mesh the reply is temp[166] starting at
@@ -74,6 +75,7 @@ struct FilterPrefs {
   uint16_t advert_hours = 0;                         // one flood advert per origin and window, 0 = off
   uint16_t ing_limit = 0, ing_secs = 60, ing_soft = 0;   // per ingress repeater, limit 0 = off
   uint16_t nk_hours = 0, nk_mins = 60;               // new key quota, hours 0 = off
+  int8_t snr_min = FILTER_SNR_OFF;                   // quarter dB; weaker floods are not relayed
   FilterChannel blocked_ch[FILTER_CHANNEL_COUNT] = {};
   FilterChannel watch_ch[FILTER_WATCH_COUNT] = {};
 };
@@ -129,7 +131,7 @@ public:
   void setKnownFn(KnownFn fn, void* ctx) { _known = fn; _known_ctx = ctx; }
   void setAirFn(AirFn fn, void* ctx) { _air = fn; _air_ctx = ctx; }
   void setDecryptFn(DecryptFn fn) { _decrypt = fn; }
-  void seed(uint32_t s) { _rng ^= (s << 1) | 1u; if (_rng == 0) _rng = 0xA5A5F00D; }
+  void seed(uint32_t s) { _rng ^= (s << 1) | 1u; if (_rng == 0) _rng = 0xA5A5F00D; advert.setSalt(_rng ^ 0x5EED1234UL); }   // _rng mixes every seed: a later weak seed (clock) cannot replace the random one
 
   bool enabled() const { return p.enabled; }
 
@@ -149,6 +151,7 @@ public:
     if (p.ing_soft >= p.ing_limit) p.ing_soft = 0;
     if (p.nk_hours > NEWKEY_MAX_HOURS) p.nk_hours = NEWKEY_MAX_HOURS;
     if (p.nk_mins == 0 || p.nk_mins > NEWKEY_MAX_MINS) p.nk_mins = 60;
+    if (p.snr_min != FILTER_SNR_OFF && (p.snr_min < FILTER_SNR_MIN || p.snr_min > FILTER_SNR_MAX)) p.snr_min = FILTER_SNR_OFF;
     for (int i = 0; i < FILTER_CHANNEL_COUNT; i++) {
       p.blocked_ch[i].name[FILTER_CHAN_NAME_LEN - 1] = '\0';
       if (p.blocked_ch[i].name[0] && !FilterChan::derive(p.blocked_ch[i].name, &p.blocked_ch[i])) p.blocked_ch[i].name[0] = '\0';
@@ -208,6 +211,13 @@ public:
     uint8_t type = packet->getPayloadType();
     uint8_t src = 0;
     bool have_src = srcHash(packet, &src);
+
+    // minimum SNR: a flood heard this faintly is left to repeaters closer to it (Dutch-MeshCore e4d65919)
+    if (SnrGate::tooWeak(packet->_snr, p.snr_min)) {
+      FilterStat::bump(c.cnt.snr);
+      if (have_src) FilterStat::recordSrc(c.cnt, src);
+      return drop(packet);
+    }
 
     // blocked key: its adverts and anonymous requests (logins) are not repeated
     const uint8_t* key = senderKey(packet);
@@ -409,8 +419,8 @@ public:
   // ---- the CLI ---------------------------------------------------------------------------------
 
   static const char* helpText() {
-    static_assert(sizeof("> filter [ help | on | off | reset | dryrun | hash | path | advert | channel | watch | malformed | age | sender | text | block | ingress | newkey | stats ]") <= FILTER_REPLY_SIZE, "filter help no longer fits the reply buffer");
-    return "> filter [ help | on | off | reset | dryrun | hash | path | advert | channel | watch | malformed | age | sender | text | block | ingress | newkey | stats ]";
+    static_assert(sizeof("> filter [help|on|off|reset|dryrun|hash|path|advert|channel|watch|malformed|age|sender|text|block|ingress|newkey|snr|stats]") <= FILTER_REPLY_SIZE, "filter help no longer fits the reply buffer");
+    return "> filter [help|on|off|reset|dryrun|hash|path|advert|channel|watch|malformed|age|sender|text|block|ingress|newkey|snr|stats]";
   }
 
   // `command` starts with "filter" and is edited in place. `reply` holds FILTER_REPLY_SIZE bytes.
@@ -452,12 +462,28 @@ public:
       } else {
         snprintf(reply, cap, "> Filter: syntax error 'filter dryrun <on | off>'");
       }
+    } else if (strcmp(sub, "snr") == 0) {
+      char v[12];
+      if (n == 2) {
+        SnrGate::format(v, sizeof(v), p.snr_min);
+        snprintf(reply, cap, "> Filter: minimum SNR %s%s", v, p.snr_min == FILTER_SNR_OFF ? "" : " dB");
+      } else {
+        int8_t q;
+        if (n != 3 || !SnrGate::parse(parts[2], &q)) {
+          snprintf(reply, cap, "> Filter: syntax error 'filter snr <-30..20 dB | off>'");
+        } else {
+          p.snr_min = q;
+          SnrGate::format(v, sizeof(v), q);
+          snprintf(reply, cap, "> Filter: minimum SNR %s%s", v, q == FILTER_SNR_OFF ? "" : " dB");
+          saves = SAVE_PREFS;
+        }
+      }
     } else if (strcmp(sub, "hash") == 0) {
       if (n == 2) {
         snprintf(reply, cap, "> Filter: minimal %d bytes path hash size", p.min_hash);
       } else {
-        int v = atoi(parts[2]);
-        if (v < 1 || v > 3) {
+        long v = 0;
+        if (!FilterRules::parseUint(parts[2], 3, &v) || v < 1) {   // "abc" is an error, not 0
           snprintf(reply, cap, "> Filter: error hash bytes range is 1-3");
         } else {
           p.min_hash = (uint8_t)v;
@@ -649,7 +675,7 @@ private:
   }
 
   void statsCmd(const char* const* parts, int n, char* reply, size_t cap, uint32_t now_secs) {
-    static const char HELP[] = "> filter stats [ hash | path | advert | channel | malformed | age | sender | text | block | ingress | newkey | air | top | reset ]";
+    static const char HELP[] = "> filter stats [ hash | path | advert | channel | malformed | age | sender | text | block | ingress | newkey | snr | air | top | reset ]";
     static_assert(sizeof(HELP) <= FILTER_REPLY_SIZE, "filter stats help no longer fits the reply buffer");
     if (n < 3) { snprintf(reply, cap, "%s", HELP); return; }
     const char* t = parts[2];
@@ -657,6 +683,11 @@ private:
     else if (strcmp(t, "advert") == 0) FilterStat::formatStatsAdvert(reply, cap, c.cnt, p.advert_hours, advert.getCount(), advert.getCapacity());
     else if (strcmp(t, "channel") == 0) channelList(reply, cap, p.blocked_ch, FILTER_CHANNEL_COUNT, &c.cnt, false);
     else if (strcmp(t, "top") == 0) FilterStat::formatStatsTop(reply, cap, c.cnt);
+    else if (strcmp(t, "snr") == 0) {
+      char v[12];
+      SnrGate::format(v, sizeof(v), p.snr_min);
+      snprintf(reply, cap, "> SNR minimum %s%s: dropped %lu", v, p.snr_min == FILTER_SNR_OFF ? "" : " dB", (unsigned long)c.cnt.snr);
+    }
     else if (strcmp(t, "air") == 0) FilterStat::formatStatsAir(reply, cap, c.cnt, p.dryrun);
     else if (strcmp(t, "reset") == 0) { c.cnt.reset(); snprintf(reply, cap, "> Filter: counters reset"); }
     else if (strcmp(t, "ingress") == 0) {
@@ -693,6 +724,7 @@ public:
   //   ing_soft, nk_hours, nk_mins ; 8 x path (u8 len + 4) ; 8 x sender (name 16, u16 secs, u8 prob) ;
   //   8 x text (24, u16, u8) ; u8 n, n x (u8 len, key[len]) block ; u8 n, n x name[24] channels ;
   //   u8 n, n x name[24] watch
+  //   ver 2: i8 snr_min (quarter dB, -128 = off)
 
   template <typename Sink>
   void writePrefs(Sink& w) const {
@@ -705,6 +737,8 @@ public:
     c.writeLists(w);
     putChannels(w, p.blocked_ch, FILTER_CHANNEL_COUNT);
     putChannels(w, p.watch_ch, FILTER_WATCH_COUNT);
+    uint8_t snr = (uint8_t)p.snr_min;
+    w.put(&snr, 1);
   }
 
   // Reads what writePrefs() wrote. `r.get(buf, n)` returns true when it delivered n bytes.
@@ -721,6 +755,8 @@ public:
     for (int i = 0; i < 7 && ok; i++) ok = FilterCommon::get16(r, &v[i]);
     ok = ok && c.readLists(r);
     ok = ok && getChannels(r, p.blocked_ch, FILTER_CHANNEL_COUNT) && getChannels(r, p.watch_ch, FILTER_WATCH_COUNT);
+    uint8_t snr = (uint8_t)FILTER_SNR_OFF;
+    if (ok && hdr[3] >= 2) ok = r.get(&snr, 1);
     if (!ok) {
       resetPrefs();
       return false;
@@ -731,6 +767,7 @@ public:
     c.malformed = b[3] != 0;
     p.advert_hours = v[0]; c.age_mins = v[1]; p.ing_limit = v[2]; p.ing_secs = v[3];
     p.ing_soft = v[4]; p.nk_hours = v[5]; p.nk_mins = v[6];
+    p.snr_min = (int8_t)snr;
     sanitize();
     return true;
   }

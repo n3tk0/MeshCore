@@ -755,6 +755,7 @@ void MyMesh::begin(FILESYSTEM *fs) {
 
   acl.load(_fs, self_id);
 #ifdef WITH_PACKET_FILTER
+  { uint32_t s; getRNG()->random((uint8_t*)&s, sizeof(s)); filter.seed(s); }   // per-boot advert limiter salt
   FilterStore::begin(_fs, filter, millis(), getRTCClock()->getCurrentTime());
 #endif
   region_map.load(_fs);
@@ -782,6 +783,7 @@ void MyMesh::begin(FILESYSTEM *fs) {
   radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
   radio_driver.setTxPower(_prefs.tx_power_dbm);
   radio_driver.setRxBoostedGainMode(_prefs.rx_boosted_gain);
+  radio_driver.setRxPowerSave(_prefs.rx_powersave);   // 0 = off: continuous receive as before
 
   board.attachDynamicPrefs(_prefs.getCustom());
 

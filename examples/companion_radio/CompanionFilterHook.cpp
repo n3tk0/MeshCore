@@ -53,6 +53,12 @@ bool MyMesh::cfilterFlood(mesh::Packet* packet) {
   _cfilter_hidden_set = false;
   if (!_cfilter.isEnabled()) return false;
 
+  // Already in the mesh's duplicate table: a relayed copy of something this node sent (marked seen when
+  // sent), or of something handled before and since pushed out of the filter's short memory. The mesh
+  // would only discard it, so it is neither judged nor counted again; asked only where the mesh would ask
+  // itself, so the duplicate count stays as it was.
+  if (CompanionFilter::meshChecksSeen(packet, self_id.pub_key) && getTables()->wasSeen(packet)) return true;
+
   uint8_t hash[MAX_HASH_SIZE];
   packet->calculatePacketHash(hash);
   // A relayed copy of a packet already judged: the mesh's duplicate check handles it (a dropped one was

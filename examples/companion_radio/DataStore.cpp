@@ -96,6 +96,51 @@ static bool saveFileSafely(FILESYSTEM* fs, const char* filename, Writer writer) 
   static uint32_t _ContactsChannelsTotalBlocks = 0;
 #endif
 
+#if defined(NRF52_PLATFORM)
+// A damaged /adv_blobs can hang LittleFS on every received advert (upstream MeshCore #3962); the watchdog
+// then restarts the companion, and the next advert hangs it again. A busy flag in .noinit RAM (kept
+// across a watchdog or soft reset, not zeroed at start-up) tells the next boot that the last run died
+// inside the blob store: the first time the file is removed and made again, the second time in a row
+// (no good write in between) the blob store is left alone until RAM is lost (power off). Only contact
+// share/export, which read the stored raw advert, then report not found. From Dutch-MeshCore feeafe94.
+#define BLOB_GUARD_MAGIC  0xB10B5AFEUL
+struct BlobGuard {
+  uint32_t magic;
+  uint8_t busy;      // set while /adv_blobs is being accessed
+  uint8_t hangs;     // resets that hit while busy, since the last good write
+};
+static BlobGuard _blob_guard __attribute__((section(".noinit")));
+static bool _blob_recreate = false;
+static bool _blobs_disabled = false;
+
+static void checkBlobGuard() {
+  if (_blob_guard.magic != BLOB_GUARD_MAGIC) {   // power-up: random RAM
+    _blob_guard.magic = BLOB_GUARD_MAGIC;
+    _blob_guard.busy = 0;
+    _blob_guard.hangs = 0;
+    return;
+  }
+  bool hung_now = false;   // this reset hit while busy (not a plain reboot after an earlier one)
+  if (_blob_guard.busy) {
+    _blob_guard.busy = 0;
+    if (_blob_guard.hangs < 0xFF) _blob_guard.hangs++;
+    hung_now = true;
+  }
+  if (_blob_guard.hangs == 1 && hung_now) {   // recreate once, not again on every later reboot
+    _blob_recreate = true;
+    MESH_DEBUG_PRINTLN("DataStore: reset during /adv_blobs access, recreating it");
+  } else if (_blob_guard.hangs >= 2) {
+    _blobs_disabled = true;
+    MESH_DEBUG_PRINTLN("DataStore: repeated reset during /adv_blobs access, blob store disabled");
+  }
+}
+#define BLOB_BUSY(v)  (_blob_guard.busy = (v))
+#else
+#define BLOB_BUSY(v)
+static const bool _blobs_disabled = false;
+static bool _blob_recreate __attribute__((unused)) = false;
+#endif
+
 void DataStore::begin() {
 #if defined(RP2040_PLATFORM)
   identity_store.begin();
@@ -106,7 +151,45 @@ void DataStore::begin() {
   #if defined(EXTRAFS) || defined(QSPIFLASH)
   migrateToSecondaryFS();   // first: an empty /adv_blobs made there would stop the old one moving over
   #endif
-  checkAdvBlobFile();
+  #if defined(NRF52_PLATFORM)
+  checkBlobGuard();
+    #ifdef BLOB_GUARD_TEST
+  extern const char* g_blob_guard_test;
+  // test build only (-D BLOB_GUARD_TEST): does .noinit RAM survive a reset on this board/bootloader?
+  // First boot: mark busy and reset. Next boot must report hangs=1 (recreate). Prints on USB serial.
+  {
+    uint32_t t0 = millis();
+    while (!Serial && millis() - t0 < 5000) delay(10);
+    Serial.printf("BLOB GUARD: magic %08lX busy %u hangs %u recreate %u disabled %u at %p\n",
+                  (unsigned long)_blob_guard.magic, _blob_guard.busy, _blob_guard.hangs,
+                  _blob_recreate, _blobs_disabled, (void*)&_blob_guard);
+    File f = _getContactsChannelsFS()->open("/bgtest", FILE_O_READ);
+    if (!f) {
+      File w = _getContactsChannelsFS()->open("/bgtest", FILE_O_WRITE);
+      if (w) { w.write((const uint8_t*)"1", 1); w.close(); }
+      Serial.println("BLOB GUARD: simulating a hang during /adv_blobs access, resetting in 3 s");
+      g_blob_guard_test = "Hang test: reset";
+      Serial.flush();
+      delay(3000);
+      BLOB_BUSY(1);
+      NVIC_SystemReset();
+    }
+    f.close();
+    g_blob_guard_test = _blob_recreate ? "BLOB TEST PASS" : (_blob_guard.hangs ? "BLOB TEST done" : "BLOB TEST FAIL");
+    Serial.println(_blob_recreate ? "BLOB GUARD TEST: PASS (counter survived the reset)"
+                                  : "BLOB GUARD TEST: done before (or FAIL if this is the boot right after the simulated hang)");
+  }
+    #endif
+  #endif
+  if (!_blobs_disabled) {
+    BLOB_BUSY(1);
+    if (_blob_recreate) {
+      _getContactsChannelsFS()->remove("/adv_blobs");
+      _blob_recreate = false;
+    }
+    checkAdvBlobFile();
+    BLOB_BUSY(0);
+  }
 #else
   // init 'blob store' support
   _fs->mkdir("/bl");
@@ -573,6 +656,8 @@ void DataStore::migrateToSecondaryFS() {
 }
 
 uint8_t DataStore::getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_buf[]) {
+  if (_blobs_disabled) return 0;
+  BLOB_BUSY(1);
   File file = openRead(_getContactsChannelsFS(), "/adv_blobs");
   uint8_t len = 0;  // 0 = not found
   if (file) {
@@ -586,11 +671,14 @@ uint8_t DataStore::getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_b
     }
     file.close();
   }
+  BLOB_BUSY(0);
   return len;
 }
 
 bool DataStore::putBlobByKey(const uint8_t key[], int key_len, const uint8_t src_buf[], uint8_t len) {
   if (len < PUB_KEY_SIZE+4+SIGNATURE_SIZE || len > MAX_ADVERT_PKT_LEN) return false;
+  if (_blobs_disabled) return false;
+  BLOB_BUSY(1);
   checkAdvBlobFile();
   File file = _getContactsChannelsFS()->open("/adv_blobs", FILE_O_WRITE);
   if (file) {
@@ -622,8 +710,13 @@ bool DataStore::putBlobByKey(const uint8_t key[], int key_len, const uint8_t src
     file.write((uint8_t *) &tmp, sizeof(tmp));
 
     file.close();
+    BLOB_BUSY(0);
+#if defined(NRF52_PLATFORM)
+    _blob_guard.hangs = 0;   // a good write: the store works again
+#endif
     return true;
   }
+  BLOB_BUSY(0);
   return false; // error
 }
 bool DataStore::deleteBlobByKey(const uint8_t key[], int key_len) {

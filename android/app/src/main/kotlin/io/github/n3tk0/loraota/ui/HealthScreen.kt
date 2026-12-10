@@ -453,6 +453,7 @@ private fun powerStep(s: String) = stringResource(
     when (s) {
         "low" -> R.string.ps_low
         "critical" -> R.string.ps_critical
+        "norelay" -> R.string.ps_norelay
         "off" -> R.string.ps_off
         else -> R.string.ps_normal
     }

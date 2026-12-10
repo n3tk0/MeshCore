@@ -395,3 +395,30 @@ TEST_F(CompanionFilterTest, GroupDataOfAHiddenChannelIsHidden) {
   f.dryrun = true;
   EXPECT_EQ(CFilterVerdict::PASS, f.checkGroupData(0x1234));
 }
+
+// The hook may ask the mesh's duplicate table only where Mesh::onRecvPacket() would ask it itself.
+TEST(CompanionFilterSeen, MirrorsTheMeshDuplicateChecks) {
+  uint8_t self_key[PUB_KEY_SIZE];
+  memset(self_key, 0x55, sizeof(self_key));
+
+  mesh::Packet p;
+  p.header = ROUTE_TYPE_FLOOD | (PAYLOAD_TYPE_GRP_TXT << PH_TYPE_SHIFT);
+  p.payload_len = PATH_HASH_SIZE + 2;
+  EXPECT_FALSE(CompanionFilter::meshChecksSeen(&p, self_key)) << "incomplete group text";
+  p.payload_len = 40;
+  EXPECT_TRUE(CompanionFilter::meshChecksSeen(&p, self_key));
+
+  p.header = ROUTE_TYPE_FLOOD | (PAYLOAD_TYPE_ADVERT << PH_TYPE_SHIFT);
+  p.payload_len = PUB_KEY_SIZE + 4 + SIGNATURE_SIZE;
+  memset(p.payload, 0x11, p.payload_len);
+  EXPECT_TRUE(CompanionFilter::meshChecksSeen(&p, self_key));
+  memcpy(p.payload, self_key, PUB_KEY_SIZE);
+  EXPECT_FALSE(CompanionFilter::meshChecksSeen(&p, self_key)) << "own advert: the mesh never asks";
+  p.payload_len = PUB_KEY_SIZE + 4;
+  memset(p.payload, 0x11, PUB_KEY_SIZE);
+  EXPECT_FALSE(CompanionFilter::meshChecksSeen(&p, self_key)) << "incomplete advert";
+
+  p.header = ROUTE_TYPE_FLOOD | (PAYLOAD_TYPE_ACK << PH_TYPE_SHIFT);
+  p.payload_len = 4;
+  EXPECT_FALSE(CompanionFilter::meshChecksSeen(&p, self_key));
+}

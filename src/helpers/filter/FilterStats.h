@@ -74,6 +74,7 @@ struct Counters {
   uint32_t ingress = 0;                                  // flood packets dropped by the per-ingress limit
   uint32_t newkey_advert = 0;                            // adverts of new keys dropped by their quota
   uint32_t newkey_anon = 0;                              // anonymous requests of new keys dropped by their quota
+  uint32_t snr = 0;                                      // floods heard below `filter snr`
 
   void reset() { *this = Counters(); }
 };
@@ -538,6 +539,7 @@ namespace FilterStat {
     b.add(" Key:%lu", (unsigned long)c.block);
     b.add(" Ing:%lu", (unsigned long)c.ingress);
     b.add(" New:%lu", (unsigned long)addSat(c.newkey_advert, c.newkey_anon));
+    b.add(" Snr:%lu", (unsigned long)c.snr);
     b.add(" ]");
     if (dryrun) b.add(" (dry-run)");
     b.markTruncated("..");

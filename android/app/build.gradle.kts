@@ -79,6 +79,11 @@ android {
 val paparazziRun = gradle.startParameter.taskNames.any { it.contains("paparazzi", ignoreCase = true) }
 tasks.withType<Test>().configureEach {
     if (!paparazziRun) filter.excludeTestsMatching("io.github.n3tk0.loraota.screens.*")
+    testLogging {   // a failing test shows its whole stack trace in the CI log
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showCauses = true
+        showStackTraces = true
+    }
 }
 
 dependencies {

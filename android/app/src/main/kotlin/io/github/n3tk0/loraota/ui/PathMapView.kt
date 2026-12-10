@@ -184,8 +184,10 @@ internal fun PathMapMini(
     val snr = vm.pathSnrFor(rep)
     val stamp = vm.routeInputsStamp
     val latest by rememberUpdatedState(rep)
-    val result by produceState<Pair<String, PathMapModel?>?>(null, vm, tag, snr, stamp) {
-        value = tag to vm.buildPathMapAsync(latest, snr)
+    val result by produceState<Pair<String, PathMapModel?>?>(null, vm, tag, snr, stamp, previewModel) {
+        // screenshots give the model: no background build (it reads strings off the main thread, which in the
+        // renderer raced the next test's set-up: "initSystem called twice")
+        if (previewModel == null) value = tag to vm.buildPathMapAsync(latest, snr)
     }
     // a result of the previous repeater / path is never shown for this one
     val model = previewModel ?: result?.takeIf { it.first == tag }?.second

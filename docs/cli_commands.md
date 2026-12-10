@@ -59,6 +59,22 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 ---
 
+### Mesh clock: set an unset clock from the adverts it hears (repeater, this fork)
+**Usage:**
+- `clock mesh` (state)
+- `clock mesh on|off`
+- `clock mesh quorum <3-16>` (default 5), `clock mesh window <10-3600 secs>` (default 300), `clock mesh timeout <10-1440 mins>` (default 360)
+
+**Example reply:** `> on, waiting, src 3/5 w300s t360m, last never, now 20:50 15/5/2024 UTC`
+
+**Notes:**
+- Off by default. For a repeater with no RTC, GPS or app that sets its clock: until then `filter age`, the malformed-time check and time-based limits stay inactive (the clock boots at 2024).
+- Each verified advert (signature checked) is one sample per node; stamps before the firmware build date or more than 1 year after it are refused (Dutch: 5 years). Once `quorum` nodes agree within `window` seconds of the median, and they are a majority, the clock is set to their median. Shared contacts are not used.
+- Only an unset clock is set. A clock set by `time`, `clock sync` (also by the app at login) or GPS is never touched (`standby`). After its own sync it corrects 30 s-10 min of drift every 6 h. While the clock is mesh clock's, `time` and `clock sync` may also set it back (forged adverts could have pushed it ahead); that hands the clock to the admin. A reboot that keeps the clock (RTC chip, ESP32 time backup) goes on with drift correction instead of `standby` (`own` in `/prefs.json`).
+- Advert stamps are not a root of trust (identities cost nothing): this gives a plausible time, not an authoritative one. Ported from Dutch-MeshCore. Kept in `/prefs.json` (`clock`).
+
+---
+
 ### Display current time
 **Usage:**
 - `clock`
@@ -252,12 +268,13 @@ Flags stay set until the node reboots or `clear stats` is run.
 - `battsave` (state)
 - `battsave on|off`
 - `battsave <low> <crit> <off>` (mV; 0 leaves a step out)
+- `battsave norelay <mV>|0` (this fork; 3000-4500, between `crit` and `off`; 0 = not used, the default)
 
-**Example reply:** `on, step normal, 3987 mV; low 3600 crit 3450 off 0`
+**Example reply:** `on, step normal, 3987 mV; low 3600 crit 3450 off 0 norelay 0 held 0`
 
 **Notes:**
 - Not the same as upstream's `powersaving` (the MCU sleeps between packets and the radio keeps listening); both can be on.
-- `low`: adverts half as often, the mailbox stops writing to flash. `critical`: no LoRa OTA and no mailbox. `off`: radio off, the node only checks the battery and restarts when it is 150 mV above `off` or on external power.
+- `low`: adverts half as often, the mailbox stops writing to flash. `critical`: no LoRa OTA and no mailbox. `norelay` (only when set): as `critical`, and other nodes' traffic (flood and direct) is no longer relayed, while the repeater stays reachable (adverts, admin login, CLI, status, telemetry); `held` counts the packet copies it did not relay since boot (a packet heard from several neighbours counts once per copy) (idea from Dutch-MeshCore's battery gate). `off`: radio off, the node only checks the battery and restarts when it is 150 mV above `off` or on external power.
 - Default: `low` 3600 and `critical` 3450 on, `off` not used (0). Turn it on by hand with `battsave 3600 3450 3300` once the battery reading is checked: a wrong reading would take the radio away and only a battery 150 mV above `off` brings it back. On ESP32 the node wakes every 30 min and, if the battery is still low, sleeps again before starting the radio.
 - A step down needs 3 readings in a row below it, a step up 100 mV above. External power is always `normal`. Kept in `/psave`.
 
@@ -513,8 +530,9 @@ Everything is off by default. Full description, limits and what is not possible:
 ### Path hash size, advert window
 **Usage:**
 - `filter hash <1-3>`: drop flood packets whose path hash is smaller than this (1 = off)
-- `filter advert <hours>`: one flood advert per origin and window, 0-720 (0 = off)
+- `filter advert <hours>`: one flood advert per origin and window, 0-720 (0 = off); held for the window plus at most window/7 (full 32-byte key, about 2048 nodes per window in 4 KB)
 - `filter advert clear`
+- `filter snr <dB>|off`: do not relay floods heard below this SNR (-30..20, quarter-dB steps); `filter stats snr`
 
 ---
 
@@ -555,7 +573,7 @@ A sender ending in `*` is a prefix; a text starting with `^` must start the mess
 ---
 
 ### Statistics
-**Usage:** `filter stats <hash|path|advert|channel|malformed|age|sender|text|block|ingress|newkey|air|top|reset>`
+**Usage:** `filter stats <hash|path|advert|channel|malformed|age|sender|text|block|ingress|newkey|snr|air|top|reset>`
 
 The companion has `malformed`, `age`, `path`, `sender`, `text` and `block`.
 
@@ -649,6 +667,17 @@ Refer to the node's manual for the correct settings to use.
 
 **Note:** Requires reboot to apply
 **Serial Only:** `set freq <frequency>`
+
+---
+
+#### Receive power save: listen in short windows (repeater and room server, SX1262/SX1268/LLCC68, this fork)
+**Usage:**
+- `get radio.rxps`
+- `set radio.rxps off|1|2|3`
+
+**Example reply:** `> 2, listen 42.0% (rx 47 ms, sleep 66 ms)`
+
+**Notes:** Off by default. The radio listens in windows timed so that a MeshCore preamble (32 symbols at SF5-8, 16 at SF9-12) is always caught; level 1 keeps the most margin. At SF9 and above there is hardly any room to sleep (`inactive`). Nodes older than v1.16 send a 16-symbol preamble at SF7/8 too and can be missed. The noise floor is then measured in a short burst every 60 s. Takes effect at once, kept in `/prefs.json` (`radio.rxps`). Details: [rx_power_save.md](rx_power_save.md). Ported from Dutch-MeshCore.
 
 ---
 

@@ -413,6 +413,7 @@
     <string name="ps_normal">нормално</string>
     <string name="ps_low">ниска батерия</string>
     <string name="ps_critical">критична батерия</string>
+    <string name="ps_norelay">не препраща (слаба батерия)</string>
     <string name="ps_off">радиото е спряно</string>
     <string name="hw_radio">Радиото не работи.</string>
     <string name="hw_i2c_off">Сензор е изключен след грешки на I2C (пробва се пак след време).</string>
