@@ -15,6 +15,8 @@
 //
 // 100 kbps takes ~170 kHz, so it fits the 250 kHz of 869.40-869.65 MHz centred on 869.525.
 
+#include "SideFskConfig.h"
+
 #define SIDE_FSK_MIN_KBPS       4.8f
 #define SIDE_FSK_MAX_KBPS       300.0f
 #define SIDE_FSK_PREAMBLE_BITS  32
@@ -33,12 +35,15 @@ inline float sideFskRxBwKhz(float kbps) {
 }
 
 inline bool sideFskParamsValid(float freq, float kbps) {
-  return freq >= 150.0f && freq <= 960.0f && kbps >= SIDE_FSK_MIN_KBPS - 0.01f && kbps <= SIDE_FSK_MAX_KBPS + 0.01f;
+  return SIDE_FSK && freq >= 150.0f && freq <= 960.0f && kbps >= SIDE_FSK_MIN_KBPS - 0.01f && kbps <= SIDE_FSK_MAX_KBPS + 0.01f;
 }
 
 // From LoRa (or GFSK at other settings) to GFSK. The chip must be in standby. False: some setting failed
 // (the caller goes back to LoRa).
 inline bool sx126xEnterFsk(SX126x* r, float freq, float kbps) {
+#if !SIDE_FSK
+  return false;
+#else
   uint8_t gain = 0;
   r->readRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);   // the packet type change calibrates: keep the RX gain
   int16_t st = r->config(RADIOLIB_SX126X_PACKET_TYPE_GFSK);
@@ -56,11 +61,15 @@ inline bool sx126xEnterFsk(SX126x* r, float freq, float kbps) {
   if (st == RADIOLIB_ERR_NONE) st = r->fixSensitivity();   // errata 15.1: register 0x0889 for everything but LoRa 500 kHz
   r->writeRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);
   return st == RADIOLIB_ERR_NONE;
+#endif
 }
 
 // Back to LoRa: the packet type and the LoRa settings the frequency/SF/BW/CR setters do not write. The caller
 // then sets frequency, SF, BW, CR and preamble as for any change of LoRa settings.
 inline bool sx126xLeaveFsk(SX126x* r) {
+#if !SIDE_FSK
+  return true;   // never entered
+#else
   uint8_t gain = 0;
   r->readRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);
   int16_t st = r->config(RADIOLIB_SX126X_PACKET_TYPE_LORA);
@@ -69,6 +78,7 @@ inline bool sx126xLeaveFsk(SX126x* r) {
   if (st == RADIOLIB_ERR_NONE) st = r->explicitHeader();
   r->writeRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);
   return st == RADIOLIB_ERR_NONE;
+#endif
 }
 
 // The longest a GFSK packet can be on air, for the "receiving" checks of the Custom* chips (preamble: 1 ms is

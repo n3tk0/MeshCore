@@ -1617,9 +1617,11 @@ void MyMesh::sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint3
   }
 }
 
+#if SIDE_FSK
 bool MyMesh::tempRadioSupported(float freq, float bw, uint8_t sf, uint8_t cr) {
   return radio_driver.paramsSupported(freq, bw, sf, cr);
 }
+#endif
 
 void MyMesh::applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, int timeout_mins) {
   set_radio_at = futureMillis(2000); // give CLI reply some time to be sent back, before applying temp radio params

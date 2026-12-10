@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "CommonCLI.h"
+#include "radiolib/SideFskConfig.h"
 #include <ctype.h>
 #include "TxtDataHelpers.h"
 #include "AdvertDataHelpers.h"
@@ -302,7 +303,11 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       int temp_timeout_mins  = num > 4 ? atoi(parts[4]) : 0;
       // sf 0: GFSK, bw = bit rate in kbps (cr unused), e.g. `tempradio 869.525,100,0,0,10`
       bool lora = sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f;
+#if SIDE_FSK
       bool fsk = sf == 0 && bw >= 4.8f && bw <= 300.0f && _callbacks->tempRadioSupported(freq, bw, sf, cr);
+#else
+      const bool fsk = false;   // no GFSK in this build
+#endif
       if (freq >= 150.0f && freq <= 2500.0f && (lora || fsk) && temp_timeout_mins > 0
           && temp_timeout_mins <= 28800) {   // 20 days: minutes * 60000 must fit the signed millis() compare
         _callbacks->applyTempRadioParams(freq, bw, sf, cr, temp_timeout_mins);

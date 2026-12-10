@@ -44,8 +44,9 @@ public:
     return ((CustomSX1268 *)_radio)->getRSSI(false);
   }
   float getLastRSSI() const override { return _rxps_cached ? _rxps_rssi : ((CustomSX1268 *)_radio)->getRSSI(); }
-  float getLastSNR() const override { return _fsk ? fskSnr(getLastRSSI()) : _rxps_cached ? _rxps_snr : ((CustomSX1268 *)_radio)->getSNR(); }
+  float getLastSNR() const override { return (SIDE_FSK && _fsk) ? fskSnr(getLastRSSI()) : _rxps_cached ? _rxps_snr : ((CustomSX1268 *)_radio)->getSNR(); }
 
+#if SIDE_FSK
   bool fskSupported() const override { return true; }
   bool enterFsk(float freq, float kbps) override {
     if (!sx126xEnterFsk((SX126x *)_radio, freq, kbps)) return false;
@@ -54,6 +55,7 @@ public:
     return true;
   }
   bool leaveFsk() override { return sx126xLeaveFsk((SX126x *)_radio); }
+#endif
 
   float packetScore(float snr, int packet_len) override {
     int sf = ((CustomSX1268 *)_radio)->spreadingFactor;

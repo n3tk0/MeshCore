@@ -437,6 +437,7 @@ PacketMillis RadioLibWrapper::calcMaxPacketMillis(uint8_t sf, float bw, uint8_t 
   return PacketMillis {(preamble_us + 999) / 1000, (payload_us + 999) / 1000};
 }
 
+#if SIDE_FSK
 bool RadioLibWrapper::fskSetParams(float freq, float bw, uint8_t sf, uint8_t cr) {
   if (sf == 0) {
     _fsk = true;   // also when it fails half way: the way back to LoRa then sets the packet type again
@@ -459,3 +460,4 @@ bool RadioLibWrapper::fskSetParams(float freq, float bw, uint8_t sf, uint8_t cr)
   }
   return false;
 }
+#endif

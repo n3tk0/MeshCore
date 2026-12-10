@@ -1,5 +1,7 @@
 #pragma once
 
+#include <helpers/radiolib/SideFskConfig.h>
+
 #include <Arduino.h>
 #include <Mesh.h>
 #include <RTClib.h>
@@ -379,7 +381,9 @@ public:
 
   // CommonCLICallbacks
   void applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, int timeout_mins) override;
+#if SIDE_FSK
   bool tempRadioSupported(float freq, float bw, uint8_t sf, uint8_t cr) override;
+#endif
   bool formatFileSystem() override;
   void sendSelfAdvertisement(int delay_millis, bool flood) override;
   void updateAdvertTimer() override;
