@@ -499,7 +499,7 @@ static void test_heal_internal(void) {
 }
 
 static void test_heal_qspi(void) {
-  printf("self-heal: QSPI, only after crashes; damaged -> same image, whole -> the old one\n");
+  printf("self-heal: QSPI, confirmed: damaged -> same image; whole -> left alone, the count stays\n");
   reset_node();
   stage_qspi(1);
   ota_stage_t* r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
@@ -511,7 +511,21 @@ static void test_heal_qspi(void) {
   CHECK(mem(APP + 200000)[3] == (uint8_t)(img_new[200003] ^ 0xFF));
   CHECK(crash_boot(-1) == 0 && fake_power.GPREGRET2 == OTA_BOOT_ARMED);
   CHECK(app_is(img_new, sizeof(img_new)) && r->rb_started == OTA_STAGE_UNSET);
-  // whole, still crashing: a bug in it, the old image back
+  // whole, confirmed, still crashing: never rolled back; the app is just started, the count goes on
+  for (int i = 0; i < 3; i++) {
+    CHECK(crash_boot(-1) == 0 && fake_power.GPREGRET2 == OTA_BOOT_ARMED + OTA_BOOT_CRASHES);
+    CHECK(app_is(img_new, sizeof(img_new)) && r->rb_started == OTA_STAGE_UNSET && r->failed == OTA_STAGE_UNSET);
+  }
+  fake_power.RESETREAS = POWER_RESETREAS_DOG_Msk;
+  fake_power.GPREGRET2 = OTA_BOOT_ARMED + OTA_BOOT_CRASHES;   // the count that was already there: one more
+  CHECK(ota_stage_boot_rescue(1) == 0 && fake_power.GPREGRET2 == OTA_BOOT_ARMED + OTA_BOOT_CRASHES + 1);
+  CHECK(app_is(img_new, sizeof(img_new)) && r->rb_done == OTA_STAGE_UNSET);
+
+  printf("self-heal: QSPI, on trial (not confirmed): whole and crashing -> the old one back\n");
+  reset_node();
+  stage_qspi(1);
+  r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
+  boot(-1);   // installed, first trial start used; not confirmed
   CHECK(crash_boot(-1) == 0 && fake_power.GPREGRET2 == OTA_BOOT_ARMED);
   CHECK(app_is(img_old, sizeof(img_old)) && r->rb_done == OTA_STAGE_SET);
   // the old one damaged, crashing: put back whole
@@ -522,7 +536,7 @@ static void test_heal_qspi(void) {
   CHECK(crash_boot(-1) == 0 && fake_power.GPREGRET2 == OTA_BOOT_ARMED + OTA_BOOT_CRASHES);
   CHECK(app_is(img_old, sizeof(img_old)));
 
-  printf("self-heal: QSPI, damaged and its source too -> the old image\n");
+  printf("self-heal: QSPI, damaged and its source too -> the old image (also when confirmed)\n");
   reset_node();
   stage_qspi(1);
   r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
@@ -536,13 +550,11 @@ static void test_heal_qspi(void) {
   boot(-1);   // and nothing at the next ordinary start
   CHECK(app_is(img_old, sizeof(img_old)));
 
-  printf("self-heal: whole and crashing, but the backup is damaged: nothing changes, the count stays\n");
+  printf("self-heal: on trial, whole and crashing, but the backup is damaged: nothing changes, the count stays\n");
   reset_node();
   stage_qspi(1);
   r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
   boot(-1);
-  r->confirmed = OTA_STAGE_SET;
-  snapshot_settings();
   qflash[BACKUP_AT + 20] ^= 1;
   CHECK(crash_boot(-1) == 0 && fake_power.GPREGRET2 == OTA_BOOT_ARMED + OTA_BOOT_CRASHES);
   CHECK(app_is(img_new, sizeof(img_new)) && r->failed == OTA_STAGE_SET);

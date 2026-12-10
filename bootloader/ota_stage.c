@@ -367,20 +367,27 @@ static void install(const ota_stage_t* r) {
 #ifdef OTA_STAGE_QSPI_SCK
 // After OTA_BOOT_CRASHES crashes in a row or with no valid app (QSPI boards; the others start the rescue
 // firmware): the app the last record put in place is checked. Damaged (CRC-32): the same image again from the
-// QSPI flash, else the older one. Whole: a bug in it, so the image that ran before (rollback, as at the end of a
-// trial). True when the app was changed. A normal DFU erases the records, so a new image is never undone.
+// QSPI flash, else the older one. Whole: a bug in it. An image still on trial (not confirmed) goes back to the
+// image that ran before, as at the end of a trial. A confirmed one stays: it ran well once, so the cause may be
+// the data or the hardware, and going back would lose a good update; the app is just started (the counter keeps
+// its value: nothing is written, the next crash counts on, and the app's 10 minutes up start it again).
+// True when the app was changed. A normal DFU erases the records, so a new image is never undone.
 static bool heal(void) {
   const ota_stage_t* r = ota_stage_find();
   if (r == 0 || r->failed == OTA_STAGE_SET || r->dst != DFU_BANK_0_REGION_START || r->installed != OTA_STAGE_SET
       || !(r->flags & OTA_STAGE_BACKUP)) return false;
   bool changed = false;
+  bool confirmed = r->confirmed == OTA_STAGE_SET;
   if (r->rb_done == OTA_STAGE_SET) {   // already the older one: only a damaged copy of it is put back
     if (!app_crc(r->backup_size, r->backup_crc)) changed = restore(r->flags, r->backup, r->backup_size, r->backup_crc);
-  } else if (!app_crc(r->size, r->crc) && restore(r->flags, r->src, r->size, r->crc)) {
-    changed = true;
   } else {
-    roll_back(r);
-    changed = r->rb_done == OTA_STAGE_SET;   // a damaged backup: roll_back() only marks the record failed
+    bool whole = app_crc(r->size, r->crc);
+    if (!whole && restore(r->flags, r->src, r->size, r->crc)) {
+      changed = true;
+    } else if (!(whole && confirmed)) {   // (whole and confirmed: left as it is)
+      roll_back(r);
+      changed = r->rb_done == OTA_STAGE_SET;   // a damaged backup: roll_back() only marks the record failed
+    }
   }
   qspi_end();
   return changed;

@@ -638,7 +638,8 @@ public:
   }
 
   // the bootloader went back to the image that ran before the last update: 0 no, 1 its trial ran out,
-  // 2 the new one crashed again and again after it was confirmed (mcota3), 3 `ota rollback`
+  // 2 the new one crashed again and again after it was confirmed (mcota3; later bootloaders only when it was
+  // damaged and its copy too), 3 `ota rollback`
   int rolledBack() {
     const ota_stage_t* r = ota_stage_find();
     if (r == NULL || r->rb_done != OTA_STAGE_SET) return 0;

@@ -74,7 +74,8 @@ _Static_assert(OTA_STAGE_TRIAL_BOOTS >= 1 && OTA_STAGE_TRIAL_BOOTS <= 14, "OTA_S
 // bit 2 = a double reset with no USB host falls back to BLE DFU for 5 minutes (mcota2),
 // bit 3 = starts the rescue firmware (below), bit 4 = self-heal (QSPI boards): after OTA_BOOT_CRASHES crashes in
 // a row or with no valid app, the app of the last record is checked (CRC-32) and copied again from the QSPI flash
-// when damaged, or the older image goes back when it is whole (mcota3)
+// when damaged; when it is whole, an image still on trial goes back to the older one, a confirmed one stays (mcota3;
+// mcota3 itself also rolled back a confirmed one)
 #define OTA_STAGE_FEAT_STAGED   0x01u
 #define OTA_STAGE_FEAT_QSPI     0x02u
 #define OTA_STAGE_FEAT_DBL_BLE  0x04u
