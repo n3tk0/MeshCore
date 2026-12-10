@@ -2042,14 +2042,16 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       strcpy(reply, "> not installed");
     } else {
       sprintf(reply, "> installed, %lu bytes, crc %08lx, %s, config %s", (unsigned long)ri->size, (unsigned long)ri->crc,
-              lora_ota.isActive() ? "not checked now" : NRF52RescueSlotTarget::intact() ? "intact" : "DAMAGED",
+              lora_ota.isActive() ? "not checked now" : rescueIntact(true) ? "intact" : "DAMAGED",   // checked again here
               rescueConfig() ? "ok" : "missing");
     }
-  } else if (strcmp(command, "rescue") == 0) {   // start the rescue firmware (it goes back here after 6 h)
+  } else if (strcmp(command, "rescue") == 0) {   // start the rescue firmware (it tries this one again after 30 min, then every 6 h)
     if (lora_ota.isActive()) {
       strcpy(reply, "Err - OTA in progress");
     } else if (!NRF52RescueSlotTarget::installed() || !rescueConfig()) {
       strcpy(reply, "Err - no rescue firmware");
+    } else if (!rescueIntact()) {   // the CRC from the start of this firmware (`rescue info` checks again)
+      strcpy(reply, "Err - rescue firmware damaged (see rescue info)");
     } else {
       rescue_go_at = futureMillis(3000);   // the reply goes out first
       strcpy(reply, "OK - rescue firmware in 3 s");
@@ -2283,6 +2285,9 @@ int MyMesh::bleOta(const uint8_t* req, size_t len, uint8_t* out, size_t max) {
 void MyMesh::loop() {
 #ifdef WITH_BRIDGE
   bridge.loop();
+#endif
+#ifdef OTA_RESCUE
+  if (!rescue_checked && !lora_ota.isActive()) rescueIntact();   // once, right after start (~80 ms of CRC), cached
 #endif
 
   mesh::Mesh::loop();
@@ -2845,7 +2850,7 @@ void MyMesh::otaPrepare() {
   uint8_t f = 0;
   if (NRF52RescueSlotTarget::possible()) {
     f |= OTA_FLAG_RESCUE_CAN;
-    if (NRF52RescueSlotTarget::installed() && rescueConfig()) f |= OTA_FLAG_RESCUE_OK;
+    if (NRF52RescueSlotTarget::installed() && rescueConfig() && rescueIntact()) f |= OTA_FLAG_RESCUE_OK;
   }
   lora_ota.setInfoFlags(f);
 #endif
@@ -2853,6 +2858,15 @@ void MyMesh::otaPrepare() {
 #endif
 
 #ifdef OTA_RESCUE
+// the rescue firmware is whole: its CRC-32 is read once (a CRC of 115 KB takes ~80 ms), not at every INFO
+bool MyMesh::rescueIntact(bool recheck) {
+  if (!rescue_checked || recheck) {
+    rescue_intact = NRF52RescueSlotTarget::installed() && NRF52RescueSlotTarget::intact();
+    rescue_checked = true;
+  }
+  return rescue_intact;
+}
+
 void MyMesh::syncRescueConfig() {
   if (!NRF52RescueSlotTarget::possible()) return;
   RescueConfig c;
@@ -2962,6 +2976,9 @@ void MyMesh::otaLoop() {
   #endif
     lora_ota.commit();   // does not return when it works (the rescue firmware: returns, in place now)
     if (lora_ota.getState() != OTA_STATE_IDLE) MESH_DEBUG_PRINTLN("LoRa OTA: could not boot the new image");
+  #ifdef OTA_RESCUE
+    rescue_checked = false;   // a rescue firmware may have been installed: checked again in the next pass
+  #endif
     applyOtaAction();
   }
 #ifdef OTA_RESCUE

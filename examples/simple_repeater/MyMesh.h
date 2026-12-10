@@ -201,6 +201,9 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
 #endif
 #ifdef OTA_RESCUE
   unsigned long rescue_go_at = 0;       // millis: `rescue`, the reset into the rescue firmware
+  bool rescue_checked = false;          // the rescue firmware's CRC was checked (once at start, again after an install)
+  bool rescue_intact = false;           // ... and it is whole (OTA_FLAG_RESCUE_OK, the `rescue` command)
+  bool rescueIntact(bool recheck = false);
   void syncRescueConfig();              // the settings page the rescue firmware reads (identity, password, radio)
 #endif
 #ifdef WITH_REPEATER_BLE
