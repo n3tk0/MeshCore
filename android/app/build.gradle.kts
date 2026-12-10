@@ -26,6 +26,8 @@ android {
     defaultConfig {
         applicationId = "io.github.n3tk0.loraota"
         minSdk = 24
+        // the app has Bulgarian and English only (its own language switch): no other translations of the libraries in the APK
+        resourceConfigurations += listOf("bg", "en")
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
@@ -51,7 +53,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 shrinks and obfuscates the release build; the keep rules are in proguard-rules.pro (debug stays as it is)
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // no key given (a local build, a fork): the debug key, so it still installs
             signingConfig = signingConfigs.getByName(if (keystore != null) "release" else "debug")
         }
