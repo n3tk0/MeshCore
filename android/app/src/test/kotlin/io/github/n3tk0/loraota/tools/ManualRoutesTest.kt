@@ -102,6 +102,22 @@ class ManualRoutesTest {
     }
 
     @Test
+    fun storeReadsThePreferencesOnce() {
+        var reads = 0
+        val prefs = object : android.content.SharedPreferences by MemoryPrefs() {
+            private val inner = MemoryPrefs()
+            override fun getString(key: String?, defValue: String?): String? { reads++; return inner.getString(key, defValue) }
+            override fun edit() = inner.edit()
+        }
+        val s = ManualRoutes.Store(prefs)
+        for (i in 0 until 50) s.put("k$i", ManualRoute(1, listOf(byteArrayOf(i.toByte()))))
+        for (i in 0 until 50) assertEquals("%02x".format(i), s.get("k$i")!!.hopsHex())
+        s.keys(); s.lockedKeys(); s.remove("k0")
+        assertEquals(1, reads)
+        assertEquals(49, s.keys().size)
+    }
+
+    @Test
     fun typedPathEditing() {
         assertEquals("a1", ManualRoutes.append("", "A1"))
         assertEquals("a1,b2", ManualRoutes.append("a1 ,", "b2"))

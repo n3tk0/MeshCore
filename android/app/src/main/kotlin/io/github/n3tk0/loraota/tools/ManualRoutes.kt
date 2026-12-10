@@ -148,34 +148,59 @@ object ManualRoutes {
     /** True when the companion's path in [frame] is not [saved] (the companion learns paths and overwrites them). */
     fun differs(frame: ByteArray, saved: ManualRoute): Boolean = !sameRoute(routeOf(frame), saved)
 
-    /** The saved routes, by public key (hex), on the phone: {"key":{"h":1,"p":"a1,b2","l":true}}. */
+    /**
+     * The saved routes, by public key (hex), on the phone: {"key":{"h":1,"p":"a1,b2","l":true}}. The JSON is read once
+     * into a map; a change updates the map and writes the whole text back (no re-parse of everything on every call).
+     * One instance per preferences file: the map is the truth while the app runs.
+     */
     class Store(private val prefs: SharedPreferences) {
         private companion object { const val KEY = "routes" }
 
-        private fun read(): JSONObject = runCatching { JSONObject(prefs.getString(KEY, null) ?: "{}") }.getOrDefault(JSONObject())
+        private var cache: MutableMap<String, ManualRoute>? = null
 
-        fun get(key: String): ManualRoute? {
-            val o = read().optJSONObject(key.lowercase()) ?: return null
-            val size = o.optInt("h", 1)
-            if (size !in 1..3) return null
-            val p = parse(o.optString("p"), size)
-            if (p.error != null) return null
-            return ManualRoute(size, p.hops, o.optBoolean("l", false))
+        @Synchronized
+        private fun routes(): MutableMap<String, ManualRoute> = cache ?: load().also { cache = it }
+
+        private fun load(): MutableMap<String, ManualRoute> {
+            val all = runCatching { JSONObject(prefs.getString(KEY, null) ?: "{}") }.getOrDefault(JSONObject())
+            val out = LinkedHashMap<String, ManualRoute>()
+            for (key in all.keys()) {
+                val o = all.optJSONObject(key) ?: continue
+                val size = o.optInt("h", 1)
+                if (size !in 1..3) continue
+                val p = parse(o.optString("p"), size)
+                if (p.error != null) continue
+                out[key.lowercase()] = ManualRoute(size, p.hops, o.optBoolean("l", false))
+            }
+            return out
         }
 
-        fun keys(): Set<String> = read().keys().asSequence().filter { get(it) != null }.toSet()
+        private fun save(m: Map<String, ManualRoute>) {
+            val o = JSONObject()
+            for ((k, r) in m) o.put(k, JSONObject().put("h", r.hashSize).put("p", r.hopsHex()).put("l", r.locked))
+            prefs.edit().putString(KEY, o.toString()).apply()
+        }
 
-        fun lockedKeys(): Set<String> = keys().filter { get(it)?.locked == true }.toSet()
+        @Synchronized
+        fun get(key: String): ManualRoute? = routes()[key.lowercase()]
 
+        @Synchronized
+        fun keys(): Set<String> = routes().keys.toSet()
+
+        @Synchronized
+        fun lockedKeys(): Set<String> = routes().filterValues { it.locked }.keys
+
+        @Synchronized
         fun put(key: String, route: ManualRoute) {
-            val all = read()
-            all.put(key.lowercase(), JSONObject().put("h", route.hashSize).put("p", route.hopsHex()).put("l", route.locked))
-            prefs.edit().putString(KEY, all.toString()).apply()
+            val m = routes()
+            m[key.lowercase()] = route
+            save(m)
         }
 
+        @Synchronized
         fun remove(key: String) {
-            val all = read()
-            if (all.remove(key.lowercase()) != null) prefs.edit().putString(KEY, all.toString()).apply()
+            val m = routes()
+            if (m.remove(key.lowercase()) != null) save(m)
         }
     }
 }
