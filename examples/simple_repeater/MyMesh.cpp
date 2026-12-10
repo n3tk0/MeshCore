@@ -2036,7 +2036,7 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   } else if (strcmp(command, "rescue info") == 0) {
     const ota_rescue_info_t* ri = ota_rescue_info();
     if (!NRF52RescueSlotTarget::possible()) {
-      strcpy(reply, "> not possible here (needs bootloader mcota3)");
+      strcpy(reply, "> not possible here (needs bootloader mcota3 or newer)");
     } else if (ri == NULL) {
       strcpy(reply, "> not installed");
     } else {

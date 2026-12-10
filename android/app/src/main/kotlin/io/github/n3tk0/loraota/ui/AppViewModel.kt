@@ -2917,7 +2917,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return kotlin.math.ceil(estimateMinutes(sideRadio(), budget, left)).toInt()
     }
 
-    // ---- the rescue firmware (nRF52 repeaters without QSPI flash, our bootloader mcota3) ----
+    // ---- the rescue firmware (nRF52 repeaters without QSPI flash, our bootloader mcota3 or newer) ----
 
     /** The rescue firmware, its whole image and the delta from no bytes that carries it. */
     class RescuePlan(val file: FirmwareFile, val data: ByteArray, val patch: ByteArray)
@@ -2930,7 +2930,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var installingRescue by mutableStateOf(false)
 
     /**
-     * The rescue firmware to send before an update to [env]: the repeater ([i]) takes one (bootloader mcota3, no QSPI
+     * The rescue firmware to send before an update to [env]: the repeater ([i]) takes one (bootloader mcota3 or newer, no QSPI
      * flash) and has none. The one of the release with the new image ([newSha]), else the newest for the board.
      */
     fun rescueFile(i: OtaProtocol.Info?, env: String?, newSha: String?): FirmwareFile? {

@@ -3,7 +3,7 @@ name: Build Bootloader (LoRa OTA)
 # The OTAFIX nRF52 bootloader with our staged LoRa OTA install (bootloader/, see its README.md),
 # for every board OTAFIX has.
 # - pull request / push to main that touches it, manual run: files on the workflow run (Artifacts)
-# - tag "bootloader-v*" (e.g. bootloader-v3 for mcota3): also publishes a GitHub release with the files,
+# - tag "bootloader-v*" (e.g. bootloader-v4 for mcota4): also publishes a GitHub release with the files,
 #   notes from docs/release-notes/bootloader.md, not marked Latest (the app/firmware releases keep that)
 
 permissions:

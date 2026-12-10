@@ -81,6 +81,7 @@ _Static_assert(OTA_STAGE_TRIAL_BOOTS >= 1 && OTA_STAGE_TRIAL_BOOTS <= 14, "OTA_S
 #define OTA_STAGE_FEAT_DBL_BLE  0x04u
 #define OTA_STAGE_FEAT_RESCUE   0x08u
 #define OTA_STAGE_FEAT_HEAL     0x10u
+#define OTA_STAGE_FEAT_STICKY   0x20u   // mcota4: deliberate reset token, sticky rescue, a DFU clears the crash counter
 
 // Rescue firmware (boards without QSPI flash, mcota3): a small firmware in the last 128 KB before the
 // file system that can only log in the admin and take a LoRa OTA image (zero-hop). The bootloader starts

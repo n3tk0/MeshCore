@@ -19,8 +19,9 @@
 
 // read by the app: this bootloader does staged installs (and from the QSPI flash, with rollback),
 // a double reset with no USB host falls back to BLE DFU (main.c, otafix.patch), it starts the rescue
-// firmware or (QSPI) heals / rolls back an app that crashes again and again (mcota3)
-#define FEATURES_ALL (OTA_STAGE_FEAT_STAGED | OTA_STAGE_FEAT_DBL_BLE | OTA_STAGE_FEAT_RESCUE)
+// firmware or (QSPI) heals / rolls back an app that crashes again and again (mcota3); the deliberate reset token,
+// the rescue firmware that stays over a power cut and a DFU that clears the crash counter (mcota4)
+#define FEATURES_ALL (OTA_STAGE_FEAT_STAGED | OTA_STAGE_FEAT_DBL_BLE | OTA_STAGE_FEAT_RESCUE | OTA_STAGE_FEAT_STICKY)
 #ifdef OTA_STAGE_QSPI_SCK
   #define FEATURES (FEATURES_ALL | OTA_STAGE_FEAT_QSPI | OTA_STAGE_FEAT_HEAL)
 #else

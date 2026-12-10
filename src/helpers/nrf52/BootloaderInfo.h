@@ -26,7 +26,8 @@ enum BootloaderKind : uint8_t {
 struct BootloaderInfo {
   BootloaderKind kind;
   uint32_t start;        // bootloader start address
-  uint32_t features;     // ours: bit 0 staged install, bit 1 QSPI source and rollback, bit 2 double RST -> BLE without USB
+  uint32_t features;     // ours: bit 0 staged install, bit 1 QSPI source and rollback, bit 2 double RST -> BLE without USB,
+                         // bit 3 rescue, bit 4 heal, bit 5 sticky rescue (see OtaStage.h)
   char version[40];      // "0.9.2-OTAFIX2.3-BP1.4-mcota1"
   char model[32];        // "Seeed XIAO nRF52840"
   char board[36];        // "nRF52840-SeeedXiaoSense-v1"
@@ -151,6 +152,7 @@ static inline void formatBootloaderInfo(const BootloaderInfo& bi, char* out, siz
   if (bi.kind == BL_OURS) {
     BL_ADD(" feat=%s%s%s%s%s", (bi.features & 1) ? "staged" : "-", (bi.features & 2) ? ",rollback" : "",
            (bi.features & 4) ? ",dblble" : "", (bi.features & 8) ? ",rescue" : "", (bi.features & 16) ? ",heal" : "");
+    if (bi.features & 32) BL_ADD(",sticky");
   }
 #undef BL_ADD
 }
