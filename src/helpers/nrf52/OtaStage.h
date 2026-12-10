@@ -71,7 +71,44 @@ _Static_assert(OTA_STAGE_TRIAL_BOOTS >= 1 && OTA_STAGE_TRIAL_BOOTS <= 14, "OTA_S
 #define OTA_STAGE_BL_INFO_MAGIC 0x31544F4Du   // "MOT1"
 #define OTA_STAGE_BL_INFO_ADDR  0xFD7F8u      // last 8 bytes before the bootloader config (0xFD800)
 // word at +4: features, bit 0 = staged install, bit 1 = QSPI source and rollback,
-// bit 2 = a double reset with no USB host falls back to BLE DFU for 5 minutes (mcota2)
+// bit 2 = a double reset with no USB host falls back to BLE DFU for 5 minutes (mcota2),
+// bit 3 = starts the rescue firmware (below), bit 4 = self-heal: at every start the app installed from
+// the last record is checked (CRC-32) and copied again from its source (or the backup) when it changed (mcota3)
+#define OTA_STAGE_FEAT_STAGED   0x01u
+#define OTA_STAGE_FEAT_QSPI     0x02u
+#define OTA_STAGE_FEAT_DBL_BLE  0x04u
+#define OTA_STAGE_FEAT_RESCUE   0x08u
+#define OTA_STAGE_FEAT_HEAL     0x10u
+
+// Rescue firmware (boards without QSPI flash, mcota3): a small firmware in the last 128 KB before the
+// file system that can only log in the admin and take a LoRa OTA image (zero-hop). The bootloader starts
+// it instead of the app when the app is not valid, after OTA_BOOT_CRASHES crashes in a row, or on request.
+// The app then ends at OTA_RESCUE_START (its LoRa OTA never writes past it).
+#define OTA_RESCUE_START        0xCD000u
+#define OTA_RESCUE_END          0xED000u                  // the file system (InternalFS) starts here
+#define OTA_RESCUE_INFO_ADDR    (OTA_RESCUE_END - 16u)    // ota_rescue_info_t, the region's last 16 bytes
+#define OTA_RESCUE_MAX          (OTA_RESCUE_INFO_ADDR - OTA_RESCUE_START)
+#define OTA_RESCUE_MAGIC        0x31515352u               // "RSQ1"
+
+typedef struct {
+  uint32_t magic;   // OTA_RESCUE_MAGIC, written last
+  uint32_t size;    // bytes from OTA_RESCUE_START
+  uint32_t crc;     // CRC-32 of them
+  uint32_t inv;     // ~OTA_RESCUE_MAGIC
+} ota_rescue_info_t;
+
+// Crash counter in NRF_POWER->GPREGRET2 (kept over every reset but power-on and brown-out). The app and
+// the rescue firmware "arm" it at start (OTA_BOOT_ARMED, keeping the count) and set it back to
+// OTA_BOOT_ARMED after OTA_BOOT_GOOD_MS up; before a reset they mean to do they write 0. The bootloader
+// counts a start as a crash when the counter is armed and the reset came from the watchdog, a CPU lockup
+// or a soft reset (not the reset pin, System OFF, power-on); any other reset disarms it.
+#define OTA_BOOT_ARMED          0xC0u   // + crashes in a row (0..15)
+#define OTA_BOOT_CRASHES        3u      // this many: start the rescue firmware
+#define OTA_BOOT_TRY_MAIN       0xBEu   // rescue firmware: start the app once more (one more crash: rescue)
+#define OTA_BOOT_RESCUE_NOW     0xBFu   // app (CLI `rescue`): start the rescue firmware
+#define OTA_BOOT_GOOD_MS        (10ul * 60ul * 1000ul)
+
+static inline int ota_boot_armed(uint32_t g) { return (g & 0xF0u) == OTA_BOOT_ARMED; }
 
 static inline uint32_t ota_stage_crc32(uint32_t crc, const uint8_t* p, uint32_t len) {
   crc = ~crc;
@@ -132,4 +169,11 @@ static inline uint32_t ota_stage_boots_used(const ota_stage_t* r) {
 static inline int ota_stage_on_trial(const ota_stage_t* r) {
   return (r->flags & OTA_STAGE_BACKUP) && r->installed == OTA_STAGE_SET && r->confirmed == OTA_STAGE_UNSET
          && r->rb_started == OTA_STAGE_UNSET && r->failed == OTA_STAGE_UNSET;
+}
+
+// the rescue firmware's info block says it is there (cheap; the bootloader also checks its CRC)
+static inline const ota_rescue_info_t* ota_rescue_info(void) {
+  const ota_rescue_info_t* i = (const ota_rescue_info_t*)(uintptr_t) OTA_RESCUE_INFO_ADDR;
+  return (i->magic == OTA_RESCUE_MAGIC && i->inv == ~OTA_RESCUE_MAGIC && i->size >= 256u && i->size <= OTA_RESCUE_MAX)
+         ? i : 0;
 }

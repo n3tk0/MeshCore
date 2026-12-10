@@ -13,6 +13,8 @@
 #include "fake/ota_stage.h"
 
 void ota_stage_run(void);
+bool ota_stage_boot_rescue(bool app_valid);
+fake_power_t fake_power;
 
 #define FLASH_LO   0x26000u
 #define FLASH_HI   0x100000u
@@ -458,6 +460,146 @@ static void test_bounds_overflow_alignment(void) {
   CHECK(r->failed == OTA_STAGE_SET && app_is(img_old, sizeof(img_old)));
 }
 
+
+// ---- self-heal (mcota3) ----
+static void test_heal_internal(void) {
+  printf("self-heal: internal flash source\n");
+  reset_node();
+  uint32_t src = APP + 0x50000;
+  memcpy(mem(src), img_new, sizeof(img_new));
+  const ota_stage_t* r = write_record(0, src);
+  boot(-1);
+  CHECK(app_is(img_new, sizeof(img_new)));
+  mem(APP + 5000)[0] ^= 0x10;   // a bit gone bad
+  boot(-1);
+  CHECK(app_is(img_new, sizeof(img_new)) && r->failed == OTA_STAGE_UNSET);
+  // the source changed since (e.g. the next in-place download): the app is left as it is
+  mem(src)[7] ^= 1;
+  mem(APP + 5000)[0] ^= 0x10;
+  boot(-1);
+  CHECK(mem(APP + 5000)[0] == (img_new[5000] ^ 0x10));
+}
+
+static void test_heal_qspi(void) {
+  printf("self-heal: QSPI, confirmed image; bad source -> the old image\n");
+  reset_node();
+  stage_qspi(1);
+  ota_stage_t* r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
+  boot(-1);
+  r->confirmed = OTA_STAGE_SET;
+  snapshot_settings();
+  mem(APP + 200000)[3] ^= 0xFF;
+  boot(-1);
+  CHECK(app_is(img_new, sizeof(img_new)));
+  qflash[10] ^= 1;   // the new image's source gone bad too
+  mem(APP + 1000)[0] ^= 1;
+  boot(-1);
+  CHECK(app_is(img_old, sizeof(img_old)));
+  // after a rollback: the old image is kept whole
+  reset_node();
+  stage_qspi(1);
+  r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
+  boot(-1);
+  r->rb_request = OTA_STAGE_SET;
+  snapshot_settings();
+  boot(-1);
+  CHECK(app_is(img_old, sizeof(img_old)) && r->rb_done == OTA_STAGE_SET);
+  mem(APP + 64)[0] ^= 4;
+  boot(-1);
+  CHECK(app_is(img_old, sizeof(img_old)));
+}
+
+static void test_heal_power_cuts(void) {
+  printf("power cuts: self-heal\n");
+  reset_node();
+  stage_qspi(1);
+  ota_stage_t* r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
+  boot(-1);
+  r->confirmed = OTA_STAGE_SET;
+  snapshot_settings();
+  uint8_t* saved = malloc(FLASH_HI - FLASH_LO);
+  memcpy(saved, mem(FLASH_LO), FLASH_HI - FLASH_LO);
+  uint8_t snap_w[sizeof(settings_writes)];
+  memcpy(snap_w, settings_writes, sizeof(snap_w));
+  mem(APP + 100)[0] ^= 1;
+  long total = count_ops();
+  int tested = 0;
+  for (long k = 0; k < total; k += 1 + total / 200) {
+    memcpy(mem(FLASH_LO), saved, FLASH_HI - FLASH_LO);
+    memcpy(settings_writes, snap_w, sizeof(snap_w));
+    snapshot_settings();
+    mem(APP + 100)[0] ^= 1;
+    if (!boot(k)) continue;
+    snapshot_settings();
+    boot(-1);
+    tested++;
+    if (!app_is(img_new, sizeof(img_new))) { printf("  FAIL cut at %ld of %ld\n", k, total); failures++; break; }
+  }
+  printf("  %d cuts out of %ld steps\n", tested, total);
+  free(saved);
+}
+
+// ---- rescue firmware (mcota3) ----
+#define RESCUE_SIZE 90000u
+static void put_rescue(int good) {
+  uint8_t* p = mem(OTA_RESCUE_START);
+  fill(p, RESCUE_SIZE, 3);
+  uint32_t v[2] = { 0x20040000u, OTA_RESCUE_START + 0x1235u };
+  memcpy(p, v, sizeof(v));
+  ota_rescue_info_t i = { OTA_RESCUE_MAGIC, RESCUE_SIZE, ota_stage_crc32(0, p, RESCUE_SIZE), ~OTA_RESCUE_MAGIC };
+  memcpy(mem(OTA_RESCUE_INFO_ADDR), &i, sizeof(i));
+  if (!good) p[5000] ^= 1;
+}
+
+// one start: the reset reason, the counter as the last firmware left it; returns "start rescue"
+static int start(uint32_t resetreas, uint32_t g2, int app_valid) {
+  fake_power.RESETREAS = resetreas;
+  fake_power.GPREGRET2 = g2;
+  return ota_stage_boot_rescue(app_valid);
+}
+
+static void test_rescue(void) {
+  printf("rescue: crash counter\n");
+  reset_node();
+  // no rescue firmware: never, but still counted
+  CHECK(!start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 2, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 3);
+  CHECK(!start(0, 0, 0));
+  put_rescue(1);
+  CHECK(!start(0, 0, 1) && fake_power.GPREGRET2 == 0);                          // power-on
+  CHECK(start(0, 0, 0));                                                          // no valid app
+  CHECK(!start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 1);
+  CHECK(!start(POWER_RESETREAS_LOCKUP_Msk, OTA_BOOT_ARMED + 1, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 2);
+  CHECK(start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_ARMED + 2, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 3);
+  CHECK(start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 3, 1));                   // the rescue firmware crashed too
+  CHECK(start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 15, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 15);
+  // the reset pin, a wake from System OFF: not crashes, and the count starts again
+  CHECK(!start(POWER_RESETREAS_RESETPIN_Msk, OTA_BOOT_ARMED + 2, 1) && fake_power.GPREGRET2 == 0);
+  CHECK(!start(POWER_RESETREAS_RESETPIN_Msk | POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 2, 1) && fake_power.GPREGRET2 == 0);
+  CHECK(!start(POWER_RESETREAS_OFF_Msk, 0x42, 1) && fake_power.GPREGRET2 == 0x42);   // the board's shutdown reason stays
+  // not armed (a reset the firmware meant to do): not counted
+  CHECK(!start(POWER_RESETREAS_SREQ_Msk, 0, 1) && fake_power.GPREGRET2 == 0);
+  // the rescue firmware tries the app again: one more crash and it is back
+  CHECK(!start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_TRY_MAIN, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 2);
+  CHECK(start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 2, 1));
+  // CLI `rescue`
+  CHECK(start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_RESCUE_NOW, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 3);
+  // a damaged rescue firmware is never started
+  put_rescue(0);
+  CHECK(!start(0, 0, 0));
+  CHECK(!start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 2, 1));
+  CHECK(!start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_RESCUE_NOW, 1));
+}
+
+static void test_rescue_limits_app(void) {
+  printf("rescue: a staged image may not run over it\n");
+  reset_node();
+  put_rescue(1);
+  uint32_t big = OTA_RESCUE_START - APP + 4096;
+  const ota_stage_t* r = write_custom_record(OTA_STAGE_SRC_QSPI, 0, big, 0);
+  boot(-1);
+  CHECK(r->failed == OTA_STAGE_SET && r->started == OTA_STAGE_UNSET && app_is(img_old, sizeof(img_old)));
+}
+
 int main(void) {
   void* f = mmap((void*)(uintptr_t) FLASH_LO, FLASH_HI - FLASH_LO, PROT_READ | PROT_WRITE,
                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
@@ -482,6 +624,11 @@ int main(void) {
   test_legacy_trial_rollback();
   test_overlapping_internal();
   test_bounds_overflow_alignment();
+  test_heal_internal();
+  test_heal_qspi();
+  test_heal_power_cuts();
+  test_rescue();
+  test_rescue_limits_app();
   test_power_cuts("install from internal flash", 0, 0);
   test_power_cuts("install from QSPI", 1, 0);
   test_power_cuts("rollback from QSPI", 1, 1);

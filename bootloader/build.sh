@@ -6,7 +6,7 @@ set -euo pipefail
 
 OTAFIX_REPO=https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX
 OTAFIX_COMMIT=3a75482e17680169edd86760d122a154b1620c4d   # OTAFIX 2.3 (+ 2 commits)
-OTA_VERSION=0.9.2-OTAFIX2.3-BP1.4-mcota2                          # shown in INFO_UF2.TXT
+OTA_VERSION=0.9.2-OTAFIX2.3-BP1.4-mcota3                          # shown in INFO_UF2.TXT
 
 here=$(cd "$(dirname "$0")" && pwd)
 work="$here/_work"
