@@ -143,6 +143,23 @@ jobs:
           test -f .pio/build/${{ matrix.target }}/firmware.elf
           tools/ota-manifest-entry.sh ${{ matrix.target }} "$VERSION" .pio/build/${{ matrix.target }}/firmware.elf
 
+      # nRF52 boards without QSPI flash: the rescue firmware our bootloader (mcota3) starts when the firmware is
+      # broken or keeps crashing; the app installs it over LoRa OTA (ota-manifest.json: "rescue")
+      - name: Rescue Firmware
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        env:
+          FIRMWARE_VERSION: ${{ needs.targets.outputs.version }}
+        run: |
+          shopt -s nullglob
+          entries=(out/${{ matrix.target }}[-.]*.ota.json)
+          if [ ${#entries[@]} -ne 1 ]; then echo "no manifest entry: no rescue firmware"; exit 0; fi
+          rc=0
+          bash tools/build-rescue.sh ${{ matrix.target }} out "${entries[0]}" || rc=$?
+          if [ "$rc" -eq 3 ]; then exit 0; fi
+          if [ "$rc" -ne 0 ]; then echo "::warning::${{ matrix.target }}: the rescue firmware did not build"; exit 0; fi
+          jq '{rescue, rescue_size}' "${entries[0]}"
+
       # too big for the staged OTA copy is no reason to drop the board: it is said in its description
       - name: Size Check
         if: steps.build.outcome == 'success'

@@ -9,8 +9,15 @@ Import("env")
 if os.environ.get("RESCUE_FIRMWARE") == "1":
     src = env.get("SRC_FILTER", "")
     src = " ".join(src) if isinstance(src, (list, tuple)) else str(src)
-    if "examples/simple_repeater" not in src:
-        raise SystemExit("rescue_select.py: %s is not a repeater env" % env["PIOENV"])
+    flags = []
+    for f in env.get("BUILD_FLAGS", []):
+        flags += f if isinstance(f, (list, tuple)) else str(f).split()
+    text = " ".join(str(f) for f in flags)
+    if "examples/simple_repeater" not in src or "NRF52_PLATFORM" not in text:
+        raise SystemExit("rescue_select.py: %s is not an nRF52 repeater env" % env["PIOENV"])
+    if "QSPI_STORAGE" in text:
+        raise SystemExit("rescue_select.py: %s has QSPI flash (rollback and self-heal there, no rescue firmware)"
+                         % env["PIOENV"])
     src = src.replace("+<../examples/simple_repeater>", "+<../examples/rescue_repeater>")
     src = src.replace("+<helpers/ui/server>", "")
     env.Replace(SRC_FILTER=src)
