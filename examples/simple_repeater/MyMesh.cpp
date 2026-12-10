@@ -3150,14 +3150,22 @@ void MyMesh::handlePowerSaveCommand(char* args, char* reply) {
     c.low_mv = lo; c.crit_mv = cr; c.off_mv = of;
     if (!psave.valid() || (of && of < 3000)) {
       c = old;
+#ifndef NO_PSAVE_NORELAY
       strcpy(reply, "Err - need low > crit > norelay > off, off 0 or >= 3000");
+#else
+      strcpy(reply, "Err - need low > crit > off, off 0 or >= 3000");
+#endif
       return;
     }
     strcpy(reply, savePowerSave() ? "OK" : "Err - could not save");
     psave_next_check = 0;   // apply at once
     return;
   }
+#ifndef NO_PSAVE_NORELAY
   strcpy(reply, "Err - battsave [on|off|<low> <crit> <off>|norelay <mV>]");
+#else
+  strcpy(reply, "Err - battsave [on|off|<low> <crit> <off>]");
+#endif
 }
 
 void MyMesh::loadBatteryCapacity() {

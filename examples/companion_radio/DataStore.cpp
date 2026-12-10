@@ -120,11 +120,13 @@ static void checkBlobGuard() {
     _blob_guard.hangs = 0;
     return;
   }
+  bool hung_now = false;   // this reset hit while busy (not a plain reboot after an earlier one)
   if (_blob_guard.busy) {
     _blob_guard.busy = 0;
     if (_blob_guard.hangs < 0xFF) _blob_guard.hangs++;
+    hung_now = true;
   }
-  if (_blob_guard.hangs == 1) {
+  if (_blob_guard.hangs == 1 && hung_now) {   // recreate once, not again on every later reboot
     _blob_recreate = true;
     MESH_DEBUG_PRINTLN("DataStore: reset during /adv_blobs access, recreating it");
   } else if (_blob_guard.hangs >= 2) {

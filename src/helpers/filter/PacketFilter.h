@@ -131,7 +131,7 @@ public:
   void setKnownFn(KnownFn fn, void* ctx) { _known = fn; _known_ctx = ctx; }
   void setAirFn(AirFn fn, void* ctx) { _air = fn; _air_ctx = ctx; }
   void setDecryptFn(DecryptFn fn) { _decrypt = fn; }
-  void seed(uint32_t s) { _rng ^= (s << 1) | 1u; if (_rng == 0) _rng = 0xA5A5F00D; advert.setSalt(s ^ 0x5EED1234UL); }
+  void seed(uint32_t s) { _rng ^= (s << 1) | 1u; if (_rng == 0) _rng = 0xA5A5F00D; advert.setSalt(_rng ^ 0x5EED1234UL); }   // _rng mixes every seed: a later weak seed (clock) cannot replace the random one
 
   bool enabled() const { return p.enabled; }
 

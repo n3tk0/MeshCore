@@ -168,6 +168,7 @@ static void loopDuringDisplayRefresh();
 #endif
 
 void setup() {
+  watchdogFeed();   // still running after a soft or watchdog reset; feeding a stopped one does nothing
   Serial.begin(115200);
   board.begin();
 
@@ -207,8 +208,11 @@ void setup() {
       ExtraFS.begin();
   #endif
   #endif
+  watchdogFeed();   // the watchdog keeps running through a reset: slow file steps get a full 60 s each
   store.begin();
+  watchdogFeed();
   the_mesh.begin();
+  watchdogFeed();
 #elif defined(RP2040_PLATFORM)
   LittleFS.begin();
   store.begin();
