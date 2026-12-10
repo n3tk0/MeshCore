@@ -20,7 +20,23 @@ retry() {  # retry <what> <command...>
   done
 }
 
-if gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+# nothing to upload: stop before a release is made
+nfiles=0
+for f in "$DIR"/*; do [ -f "$f" ] && nfiles=$((nfiles + 1)); done
+if [ "$nfiles" -eq 0 ]; then echo "::error::no files in $DIR"; exit 1; fi
+
+exists=0
+if info=$(gh release view "$TAG" --json isDraft,targetCommitish --jq '"\(.isDraft)\t\(.targetCommitish)"' 2>/dev/null); then
+  exists=1
+  IFS=$'\t' read -r is_draft target <<< "$info"
+  # a draft left by a run for another commit: start over, its files are not these
+  if [ "$is_draft" = "true" ] && [ "$target" != "$SHA" ]; then
+    echo "draft $TAG targets $target, not $SHA: deleting it"
+    retry "delete draft $TAG" gh release delete "$TAG" --yes
+    exists=0
+  fi
+fi
+if [ "$exists" -eq 1 ]; then
   echo "release $TAG exists: adding the missing files"
   retry "notes of $TAG" gh release edit "$TAG" --title "$TITLE" --notes-file "$BODY"
 else

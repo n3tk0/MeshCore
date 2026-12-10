@@ -157,7 +157,7 @@ jobs:
           rc=0
           bash tools/build-rescue.sh ${{ matrix.target }} out "${entries[0]}" || rc=$?
           if [ "$rc" -eq 3 ]; then exit 0; fi
-          if [ "$rc" -ne 0 ]; then echo "::warning::${{ matrix.target }}: the rescue firmware did not build"; exit 0; fi
+          if [ "$rc" -ne 0 ]; then echo "::error::${{ matrix.target }}: the rescue firmware did not build (rc $rc)"; exit 1; fi
           jq '{rescue, rescue_size}' "${entries[0]}"
 
       # too big for the staged OTA copy is no reason to drop the board: it is said in its description

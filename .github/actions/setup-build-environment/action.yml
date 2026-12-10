@@ -8,8 +8,12 @@ runs:
       with:
         path: |
           ~/.cache/pip
+          ~/.platformio/packages
+          ~/.platformio/platforms
           ~/.platformio/.cache
-        key: ${{ runner.os }}-pio
+        key: ${{ runner.os }}-pio-${{ hashFiles('platformio.ini', 'variants/**/platformio.ini') }}
+        restore-keys: |
+          ${{ runner.os }}-pio-
 
     - name: Install Python
       uses: actions/setup-python@v6
