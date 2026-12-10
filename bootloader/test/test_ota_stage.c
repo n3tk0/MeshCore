@@ -536,6 +536,17 @@ static void test_heal_qspi(void) {
   boot(-1);   // and nothing at the next ordinary start
   CHECK(app_is(img_old, sizeof(img_old)));
 
+  printf("self-heal: whole and crashing, but the backup is damaged: nothing changes, the count stays\n");
+  reset_node();
+  stage_qspi(1);
+  r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
+  boot(-1);
+  r->confirmed = OTA_STAGE_SET;
+  snapshot_settings();
+  qflash[BACKUP_AT + 20] ^= 1;
+  CHECK(crash_boot(-1) == 0 && fake_power.GPREGRET2 == OTA_BOOT_ARMED + OTA_BOOT_CRASHES);
+  CHECK(app_is(img_new, sizeof(img_new)) && r->failed == OTA_STAGE_SET);
+
   printf("self-heal: no valid app (QSPI)\n");
   reset_node();
   stage_qspi(1);

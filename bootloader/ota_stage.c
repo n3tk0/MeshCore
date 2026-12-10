@@ -380,7 +380,7 @@ static bool heal(void) {
     changed = true;
   } else {
     roll_back(r);
-    changed = true;
+    changed = r->rb_done == OTA_STAGE_SET;   // a damaged backup: roll_back() only marks the record failed
   }
   qspi_end();
   return changed;
