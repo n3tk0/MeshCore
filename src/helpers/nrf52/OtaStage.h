@@ -187,3 +187,40 @@ static inline const ota_rescue_info_t* ota_rescue_info(void) {
   return (i->magic == OTA_RESCUE_MAGIC && i->inv == ~OTA_RESCUE_MAGIC && i->size >= 256u && i->size <= OTA_RESCUE_MAX)
          ? i : 0;
 }
+
+// Sticky rescue (mcota4): when the bootloader starts the rescue firmware because of crashes (or no valid app) it
+// remembers it in flash, so a power cut or the reset pin does not start the broken app again. Eight words at the
+// end of the rescue settings page (OTA_RESCUE_CFG_ADDR + 0xFE0, erased = 0xFFFFFFFF; RescueConfig is smaller
+// and the repeater's page writes keep these words). A word is written once, with
+//   OTA_RESCUE_WANT   the rescue firmware is wanted: start it at every start, whatever the reset
+//   OTA_RESCUE_RETRY  the rescue firmware has let the app try once (OTA_BOOT_TRY_MAIN) since: the next try
+//                     is OTA_RESCUE_RETRY_LATER_MS, not OTA_RESCUE_RETRY_FIRST_MS
+// and cleared by writing 0 over it (a second write of the same word: nWRITE is 2, no erase). The next WANT
+// takes the next erased word. Cleared (and the page erased by the app, which gives the words back) when a new
+// image is installed (staged install, a LoRa OTA from the rescue firmware, any DFU) or when the app has run
+// OTA_BOOT_GOOD_MS after a try. All words used and none active: no stickiness until the app erases them.
+// Only valid when the rescue firmware is there (ota_rescue_info()): without it the page is the app's.
+#define OTA_RESCUE_WANT_ADDR    (OTA_RESCUE_CFG_ADDR + 0xFE0u)
+#define OTA_RESCUE_WANT_WORDS   8u
+#define OTA_RESCUE_WANT         0x31575352u   // "RSW1"
+#define OTA_RESCUE_RETRY        0x31525352u   // "RSR1"
+#define OTA_RESCUE_RETRY_FIRST_MS   (30ul * 60ul * 1000ul)         // the rescue firmware's first try of the app
+#define OTA_RESCUE_RETRY_LATER_MS   (6ul * 60ul * 60ul * 1000ul)   // ... and every one after it
+
+static inline volatile uint32_t* ota_rescue_want_word(uint32_t i) {
+  return (volatile uint32_t*)(uintptr_t)(OTA_RESCUE_WANT_ADDR + 4u * i);
+}
+
+// some word says kind (OTA_RESCUE_WANT, OTA_RESCUE_RETRY)
+static inline int ota_rescue_want_has(uint32_t kind) {
+  if (!ota_rescue_info()) return 0;
+  for (uint32_t i = 0; i < OTA_RESCUE_WANT_WORDS; i++) if (*ota_rescue_want_word(i) == kind) return 1;
+  return 0;
+}
+
+// some word was written (and not erased): the app erases them when none is active
+static inline int ota_rescue_want_dirty(void) {
+  if (!ota_rescue_info()) return 0;
+  for (uint32_t i = 0; i < OTA_RESCUE_WANT_WORDS; i++) if (*ota_rescue_want_word(i) != 0xFFFFFFFFu) return 1;
+  return 0;
+}

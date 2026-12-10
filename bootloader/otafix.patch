@@ -183,7 +183,7 @@ index e512c1b..20cb7b1 100644
  /* BUTTON
   *------------------------------------------------------------------*/
 diff --git a/src/main.c b/src/main.c
-index bd99713..565ce19 100644
+index bd99713..5b5c21e 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -48,6 +48,7 @@
@@ -295,15 +295,16 @@ index bd99713..565ce19 100644
    bool const just_start_app = valid_app && !dfu_start && (*dbl_reset_mem) == DFU_DBL_RESET_APP;
  
    if (!just_start_app && APP_ASKS_FOR_SINGLE_TAP_RESET()) dfu_start = 1;
-@@ -292,6 +332,7 @@ static void check_dfu_mode(void) {
+@@ -292,6 +332,8 @@ static void check_dfu_mode(void) {
  
    // Enter DFU mode accordingly to input
    if (dfu_start || !valid_app) {
 +    _rescue_boot = false;   // MeshCore: after a DFU the (new) app, as before
++    if (!_sd_inited) ota_stage_dfu_entry();   // ... and the rescue firmware is not wanted any more (sticky)
      if (_ota_dfu) {
        #ifdef DISPLAY_PIN_SCK
          board_display_init();
-@@ -307,9 +348,28 @@ static void check_dfu_mode(void) {
+@@ -307,9 +349,28 @@ static void check_dfu_mode(void) {
      }
  
      // Initiate an update of the firmware.
@@ -332,7 +333,7 @@ index bd99713..565ce19 100644
      } else {
        // No timeout if bootloader requires user action (double-reset).
        bootloader_dfu_start(_ota_dfu, 0, false);
-@@ -420,11 +480,16 @@ uint32_t proc_ble(void) {
+@@ -420,11 +481,16 @@ uint32_t proc_ble(void) {
      switch (evt->header.evt_id) {
        case BLE_GAP_EVT_CONNECTED:
          _ota_connected = true;

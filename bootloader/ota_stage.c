@@ -15,6 +15,7 @@
 
 #define PAGE            4096u
 #define SETTINGS_WORD0  (*(volatile uint32_t*) OTA_STAGE_PAGE)   // u16 bank_0, u16 bank_0_crc
+#define OTA_STAGE_APPJUM 0xB1u   // GPREGRET: the app jumped here with its SoftDevice running (main.c)
 
 // read by the app: this bootloader does staged installs (and from the QSPI flash, with rollback),
 // a double reset with no USB host falls back to BLE DFU (main.c, otafix.patch), it starts the rescue
@@ -93,6 +94,26 @@ static void no_crc_check(void) {
 // so it is left as it is rather than make that rare path more complex.
 static void no_valid_app(void) {
   if ((SETTINGS_WORD0 & 0x0000FFFFu) != 0) flash_word(&SETTINGS_WORD0, SETTINGS_WORD0 & 0xFFFF0000u);
+}
+
+// Sticky rescue (see OtaStage.h): one erased word of the want area gets kind; none left: nothing (the app erases them)
+static void want_write(uint32_t kind) {
+  if (!ota_rescue_info()) return;
+  for (uint32_t i = 0; i < OTA_RESCUE_WANT_WORDS; i++) {
+    if (*ota_rescue_want_word(i) == 0xFFFFFFFFu) {
+      flash_word(ota_rescue_want_word(i), kind);
+      return;
+    }
+  }
+}
+
+// every active word is written again, with 0: a second write, no erase (nWRITE is 2)
+static void want_clear(void) {
+  if (!ota_rescue_info()) return;
+  for (uint32_t i = 0; i < OTA_RESCUE_WANT_WORDS; i++) {
+    uint32_t v = *ota_rescue_want_word(i);
+    if (v == OTA_RESCUE_WANT || v == OTA_RESCUE_RETRY) flash_word(ota_rescue_want_word(i), 0);
+  }
 }
 
 /*------------------------------------------------------------------*/
@@ -351,6 +372,7 @@ static void install(const ota_stage_t* r) {
   no_crc_check();
   for (int tries = 0; tries < 2; tries++) {
     if (copy(r->flags, r->src, r->size) && app_crc(r->size, r->crc)) {
+      want_clear();   // a new image: the rescue firmware is not wanted any more (before the mark: a cut in between starts again)
       mark(&r->installed);
       if (backup) mark_boot(r, ota_stage_boots_used(r));   // counts the first trial start
       return;
@@ -451,13 +473,16 @@ static bool rescue_ok(void) {
 
 // After ota_stage_run(), unless a DFU was asked for. Counts crashes. After OTA_BOOT_CRASHES in a row, or with
 // no valid app: on QSPI boards the app is healed or rolled back (heal()), on the others true: start the rescue
-// firmware (it is there and whole) instead of the app.
+// firmware (it is there and whole) instead of the app. The rescue firmware stays the one that starts (sticky,
+// OTA_RESCUE_WANT) until it asks for the app (OTA_BOOT_TRY_MAIN) or a new image or a DFU comes.
 bool ota_stage_boot_rescue(bool app_valid) {
   uint32_t g = NRF_POWER->GPREGRET2 & 0xFFu, was = g;
   uint32_t rr = NRF_POWER->RESETREAS;   // the app clears it (the core's init()), so it is this reset's
-  bool now = false;
+  bool now = false, try_main = false;
   if (g == OTA_BOOT_TRY_MAIN) {
     g = OTA_BOOT_ARMED + OTA_BOOT_CRASHES - 1;   // one more crash and it is back
+    try_main = true;
+    if (!ota_rescue_want_has(OTA_RESCUE_RETRY)) want_write(OTA_RESCUE_RETRY);   // the next try is a late one
   } else if (g == OTA_BOOT_RESCUE_NOW) {
     g = OTA_BOOT_ARMED + OTA_BOOT_CRASHES;
     now = true;
@@ -479,7 +504,9 @@ bool ota_stage_boot_rescue(bool app_valid) {
     trouble = false;
   }
 #endif
-  bool rescue = (now || trouble) && rescue_ok();
+  bool sticky = !try_main && ota_rescue_want_has(OTA_RESCUE_WANT);   // a flag word read: no CRC at a normal start
+  bool rescue = (now || trouble || sticky) && rescue_ok();
+  if (rescue && trouble && !sticky && !now) want_write(OTA_RESCUE_WANT);   // so a power cut or the reset pin keeps it
   // an app with no vector table (a cut while heal() copied, nothing to heal it from): not started
   if (!rescue && !app_bootable()) no_valid_app();
   if (g != was) NRF_POWER->GPREGRET2 = g;
@@ -491,9 +518,12 @@ bool ota_stage_boot_rescue(bool app_valid) {
 // ota_stage_boot_rescue() is not called. An armed counter then stays as the app left it, and the next start
 // (the new image, after the reset the DFU ends with) would count as a crash: it is cleared. So is the
 // deliberate token the app writes before such a reset (OTA_BOOT_DELIBERATE).
+// A DFU also ends the sticky rescue: a new image may come. Not with the app's SoftDevice running
+// (DFU_MAGIC_OTA_APPJUM): it owns the flash then.
 void ota_stage_dfu_entry(void) {
   uint32_t g = NRF_POWER->GPREGRET2 & 0xFFu;
   if (ota_boot_armed(g) || g == OTA_BOOT_DELIBERATE) NRF_POWER->GPREGRET2 = 0;
+  if ((NRF_POWER->GPREGRET & 0xFFu) != OTA_STAGE_APPJUM) want_clear();
 }
 
 #ifndef OTA_STAGE_HOST_TEST

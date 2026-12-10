@@ -641,6 +641,10 @@ static int start(uint32_t resetreas, uint32_t g2, int app_valid) {
   return ota_stage_boot_rescue(app_valid);
 }
 
+// the sticky words (OtaStage.h): the rescue firmware was started because of crashes
+static void want_erase(void) { memset(mem(OTA_RESCUE_WANT_ADDR), 0xFF, OTA_RESCUE_WANT_WORDS * 4); }
+static uint32_t want_word(uint32_t i) { return *ota_rescue_want_word(i); }
+
 static void test_rescue(void) {
   printf("rescue: crash counter\n");
   reset_node();
@@ -650,11 +654,13 @@ static void test_rescue(void) {
   put_rescue(1);
   CHECK(!start(0, 0, 1) && fake_power.GPREGRET2 == 0);                          // power-on
   CHECK(start(0, 0, 0));                                                          // no valid app
+  want_erase();   // (this part is about the counter alone: no stickiness, see test_sticky())
   CHECK(!start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 1);
   CHECK(!start(POWER_RESETREAS_LOCKUP_Msk, OTA_BOOT_ARMED + 1, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 2);
   CHECK(start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_ARMED + 2, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 3);
   CHECK(start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 3, 1));                   // the rescue firmware crashed too
   CHECK(start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 15, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 15);
+  want_erase();
   // the reset pin, a wake from System OFF: not crashes, and the count starts again
   CHECK(!start(POWER_RESETREAS_RESETPIN_Msk, OTA_BOOT_ARMED + 2, 1) && fake_power.GPREGRET2 == 0);
   CHECK(!start(POWER_RESETREAS_RESETPIN_Msk | POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 2, 1) && fake_power.GPREGRET2 == 0);
@@ -664,8 +670,10 @@ static void test_rescue(void) {
   // the rescue firmware tries the app again: one more crash and it is back
   CHECK(!start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_TRY_MAIN, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 2);
   CHECK(start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 2, 1));
+  want_erase();
   // CLI `rescue`
   CHECK(start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_RESCUE_NOW, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 3);
+  CHECK(!ota_rescue_want_dirty());   // asked for by hand: not sticky
   // a damaged rescue firmware is never started
   put_rescue(0);
   CHECK(!start(0, 0, 0));
@@ -704,6 +712,144 @@ static void test_deliberate(void) {
   CHECK(start(POWER_RESETREAS_DOG_Msk, fake_power.GPREGRET2, 1));
   // with no valid app it is still the rescue firmware
   CHECK(start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_DELIBERATE, 0));
+}
+
+static void want_snapshot_check(uint32_t* snap) {   // a word only goes 1 -> 0 (no erase), 2 writes at most
+  for (uint32_t i = 0; i < OTA_RESCUE_WANT_WORDS; i++) {
+    uint32_t v = want_word(i);
+    CHECK((v & ~snap[i]) == 0);
+    CHECK(v == 0xFFFFFFFFu || v == OTA_RESCUE_WANT || v == OTA_RESCUE_RETRY || v == 0);
+    snap[i] = v;
+  }
+}
+
+static int want_count(uint32_t kind) {
+  int n = 0;
+  for (uint32_t i = 0; i < OTA_RESCUE_WANT_WORDS; i++) n += want_word(i) == kind;
+  return n;
+}
+
+static void test_sticky(void) {
+  printf("sticky rescue: crashes -> rescue stays over power cuts and the reset pin\n");
+  reset_node();
+  put_rescue(1);
+  uint32_t snap[OTA_RESCUE_WANT_WORDS];
+  memset(snap, 0xFF, sizeof(snap));
+  CHECK(!ota_rescue_want_dirty());
+  CHECK(!start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 1, 1) && !ota_rescue_want_dirty());   // 2 crashes: not yet
+  CHECK(start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 2, 1));
+  CHECK(want_count(OTA_RESCUE_WANT) == 1 && want_count(OTA_RESCUE_RETRY) == 0);
+  want_snapshot_check(snap);
+  CHECK(start(0, 0, 1) && fake_power.GPREGRET2 == 0);                                  // power cut: still the rescue
+  CHECK(start(POWER_RESETREAS_RESETPIN_Msk, 0, 1));                                    // the reset pin
+  CHECK(start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_DELIBERATE, 1));                      // a deliberate reset
+  CHECK(start(POWER_RESETREAS_OFF_Msk, 0x42, 1));                                      // a wake from System OFF
+  CHECK(want_count(OTA_RESCUE_WANT) == 1);                                             // written once
+  want_snapshot_check(snap);
+
+  printf("sticky rescue: the rescue firmware's try of the app, then a late one\n");
+  CHECK(!start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_TRY_MAIN, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 2);
+  CHECK(want_count(OTA_RESCUE_WANT) == 1 && want_count(OTA_RESCUE_RETRY) == 1);        // the step is remembered
+  want_snapshot_check(snap);
+  CHECK(start(0, 0, 1));                                                               // power cut while it tries: rescue
+  CHECK(!start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_TRY_MAIN, 1));
+  CHECK(want_count(OTA_RESCUE_RETRY) == 1);                                            // not written again
+  CHECK(start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 2, 1));                        // the app crashed again
+  CHECK(want_count(OTA_RESCUE_WANT) == 1 && want_count(OTA_RESCUE_RETRY) == 1);        // (no new word: still sticky)
+  want_snapshot_check(snap);
+
+  printf("sticky rescue: cleared by a DFU (not with the app's SoftDevice running)\n");
+  fake_power.GPREGRET = 0xB1;
+  fake_power.GPREGRET2 = 0;
+  ota_stage_dfu_entry();
+  CHECK(want_count(OTA_RESCUE_WANT) == 1);
+  fake_power.GPREGRET = 0x57;   // UF2 (a 1200 baud touch)
+  ota_stage_dfu_entry();
+  CHECK(want_count(OTA_RESCUE_WANT) == 0 && want_count(OTA_RESCUE_RETRY) == 0 && ota_rescue_want_dirty());
+  want_snapshot_check(snap);
+  CHECK(!start(0, 0, 1));                                                              // the app starts
+  fake_power.GPREGRET = 0;
+
+  printf("sticky rescue: cleared by a staged install (a cut in the install keeps it until it is done)\n");
+  want_erase();
+  memset(snap, 0xFF, sizeof(snap));
+  CHECK(start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 2, 1) && want_count(OTA_RESCUE_WANT) == 1);
+  uint8_t* saved = malloc(FLASH_HI - FLASH_LO);
+  memcpy(saved, mem(FLASH_LO), FLASH_HI - FLASH_LO);
+  uint8_t snap_w[sizeof(settings_writes)];
+  memcpy(snap_w, settings_writes, sizeof(snap_w));
+  stage_qspi(0);
+  write_record(OTA_STAGE_SRC_QSPI, 0);
+  snapshot_settings();
+  uint8_t* withrec = malloc(FLASH_HI - FLASH_LO);
+  memcpy(withrec, mem(FLASH_LO), FLASH_HI - FLASH_LO);
+  memcpy(snap_w, settings_writes, sizeof(snap_w));
+  long total = count_ops();
+  int tested = 0;
+  for (long k = 0; k < total; k += 1 + total / 120) {
+    memcpy(mem(FLASH_LO), withrec, FLASH_HI - FLASH_LO);
+    memcpy(settings_writes, snap_w, sizeof(snap_w));
+    snapshot_settings();
+    memset(snap, 0xFF, sizeof(snap));
+    snap[0] = OTA_RESCUE_WANT;
+    boot(k);
+    want_snapshot_check(snap);
+    bool done = want_count(OTA_RESCUE_WANT) == 0;
+    boot(-1);   // the next start finishes it
+    want_snapshot_check(snap);
+    CHECK(app_is(img_new, sizeof(img_new)) && want_count(OTA_RESCUE_WANT) == 0);
+    CHECK(!start(0, 0, 1));
+    (void) done;
+    tested++;
+  }
+  printf("  %d cuts out of %ld steps\n", tested, total);
+  free(saved);
+  free(withrec);
+
+  printf("sticky rescue: not for `rescue`, not with a damaged rescue firmware, not when every word is used\n");
+  reset_node();
+  put_rescue(1);
+  CHECK(start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_RESCUE_NOW, 1) && !ota_rescue_want_dirty());
+  CHECK(!start(0, 0, 1));
+  put_rescue(0);
+  CHECK(!start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 2, 1) && !ota_rescue_want_dirty());
+  put_rescue(1);
+  for (uint32_t i = 0; i < OTA_RESCUE_WANT_WORDS; i++) *ota_rescue_want_word(i) = 0;   // used up
+  CHECK(start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 2, 1));
+  CHECK(want_count(OTA_RESCUE_WANT) == 0);
+  CHECK(!start(0, 0, 1));   // as before: a power cut starts the app
+  want_erase();             // the app erased them
+  CHECK(start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 2, 1) && want_count(OTA_RESCUE_WANT) == 1);
+
+  printf("sticky rescue: no rescue firmware: the page is the app's, never read as a flag\n");
+  reset_node();
+  *ota_rescue_want_word(0) = OTA_RESCUE_WANT;
+  CHECK(!start(0, 0, 1) && !ota_rescue_want_has(OTA_RESCUE_WANT));
+  CHECK(!start(POWER_RESETREAS_DOG_Msk, OTA_BOOT_ARMED + 2, 1));
+  want_erase();
+
+  printf("sticky rescue: a power cut while the flag is written\n");
+  reset_node();
+  put_rescue(1);
+  fake_power.RESETREAS = POWER_RESETREAS_DOG_Msk;
+  fake_power.GPREGRET2 = OTA_BOOT_ARMED + 2;
+  ops = 0; cut_at = 1L << 40;
+  ota_stage_boot_rescue(1);
+  long n = ops;
+  want_erase();
+  for (long k = 0; k <= n; k++) {
+    want_erase();
+    fake_power.RESETREAS = POWER_RESETREAS_DOG_Msk;
+    fake_power.GPREGRET2 = OTA_BOOT_ARMED + 2;
+    ops = 0; cut_at = k;
+    if (setjmp(cut) == 0) ota_stage_boot_rescue(1);
+    cut_at = -1;
+    uint32_t w = want_word(0);
+    CHECK(w == 0xFFFFFFFFu || w == OTA_RESCUE_WANT);   // a word is written whole or not at all here
+    int r2 = start(0, 0, 1);                           // the power cut: the rescue firmware iff the flag got there
+    CHECK(r2 == (w == OTA_RESCUE_WANT));
+  }
+  want_erase();
 }
 
 static void test_dfu_entry(void) {
@@ -766,6 +912,7 @@ int main(void) {
   test_rescue();
   test_rescue_limits_app();
   test_deliberate();
+  test_sticky();
   test_dfu_entry();
   test_power_cuts("install from internal flash", 0, 0);
   test_power_cuts("install from QSPI", 1, 0);

@@ -38,6 +38,8 @@ struct RescueConfig {
   float airtime_factor;
   uint32_t crc;            // CRC-32 of everything above
 };
+static_assert(sizeof(RescueConfig) < 0x100, "RescueConfig: the extension record follows at +0x100");
+static_assert(0x100 + 16 <= OTA_RESCUE_WANT_ADDR - OTA_RESCUE_CFG_ADDR, "the sticky-rescue words are at the end of the page");
 
 static inline uint32_t rescueCfgCrc(const RescueConfig* c) {
   return ota_stage_crc32(0, (const uint8_t*) c, (uint32_t) offsetof(RescueConfig, crc));
@@ -59,6 +61,17 @@ static inline bool rescueConfigSave(RescueConfig& c) {
   if (flash_nrf5x_write(OTA_RESCUE_CFG_ADDR, &c, sizeof(c)) < 0) return false;
   flash_nrf5x_flush();
   return memcmp((const void*)(uintptr_t) OTA_RESCUE_CFG_ADDR, &c, sizeof(c)) == 0;
+}
+
+// The sticky-rescue words (OtaStage.h) erased: the app ran well after a try, or a new image is in place. One page
+// write; the rest of the page (RescueConfig) is kept. Nothing to do (and no write) when no word was ever written.
+static inline bool rescueWantErase() {
+  if (!ota_rescue_want_dirty()) return true;
+  uint8_t erased[OTA_RESCUE_WANT_WORDS * 4];
+  memset(erased, 0xFF, sizeof(erased));
+  if (flash_nrf5x_write(OTA_RESCUE_WANT_ADDR, erased, sizeof(erased)) < 0) return false;
+  flash_nrf5x_flush();
+  return !ota_rescue_want_dirty();
 }
 
 static inline void rescueFeedWatchdog() {
@@ -276,6 +289,7 @@ public:
     w[0] = 0x00000001u | ((uint32_t) crc << 16);
     w[2] = _size;
     if (!clearRecords()) return;
+    if (!rescueWantErase()) return;   // a new app: the rescue firmware is not wanted at every start any more
     if (flash_nrf5x_write(RESCUE_BL_SETTINGS, w, sizeof(w)) < 0) return;
     flash_nrf5x_flush();
     if (memcmp((const void*)(uintptr_t) RESCUE_BL_SETTINGS, w, sizeof(w)) != 0) return;

@@ -41,6 +41,9 @@ static unsigned long userBtnDownAt = 0;
   #include <helpers/nrf52/Watchdog.h>
   #include <helpers/nrf52/BootGuard.h>
   #include <helpers/nrf52/OtaStage.h>
+  #ifdef OTA_RESCUE
+    #include <helpers/nrf52/RescueSlot.h>
+  #endif
   static bool boot_good = false;   // ran OTA_BOOT_GOOD_MS: the bootloader's crash count starts again
   // armed before the board, the radio and the static objects start: a new firmware that crashes that early
   // (after an update the old one wrote the deliberate-reset token for its own reset) still counts
@@ -160,6 +163,9 @@ void loop() {
 #if defined(NRF52_PLATFORM)
   if (!boot_good && millis() > OTA_BOOT_GOOD_MS) {
     BootGuard::good();
+  #ifdef OTA_RESCUE
+    rescueWantErase();   // after a try from the rescue firmware: the app is the one to start again (OtaStage.h)
+  #endif
     boot_good = true;
   }
 #endif
