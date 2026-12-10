@@ -2862,7 +2862,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val fsk = sf.trim() == "0"
         return SideRadio(
             ((freqMhz.replace(',', '.').toDoubleOrNull() ?: 869.47) * 1000).toInt().coerceIn(137_000, 1_020_000),
-            ((bwKhz.replace(',', '.').toDoubleOrNull() ?: 125.0) * 1000).toInt().let { if (fsk) it.coerceIn(4_800, 300_000) else it.coerceIn(7_800, 500_000) },
+            ((bwKhz.replace(',', '.').toDoubleOrNull() ?: 125.0) * 1000).toInt().let { if (fsk) it.coerceIn(4_800, 250_000) else it.coerceIn(7_800, 500_000) },
             if (fsk) 0 else (sf.trim().toIntOrNull() ?: 7).coerceIn(5, 12),
             if (fsk) 0 else (cr.trim().toIntOrNull() ?: 5).coerceIn(5, 8),
         )
