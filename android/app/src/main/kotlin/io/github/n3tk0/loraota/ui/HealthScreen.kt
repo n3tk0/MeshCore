@@ -415,12 +415,12 @@ private fun BootloaderCard(b: BootloaderInfo) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     stringResource(
-                        when (b.kind) {
-                            BootloaderInfo.Kind.OURS -> R.string.bl_ours
-                            BootloaderInfo.Kind.OTAFIX -> R.string.bl_otafix
-                            BootloaderInfo.Kind.GDFU -> R.string.bl_gdfu
-                            BootloaderInfo.Kind.ADAFRUIT -> R.string.bl_adafruit
-                            BootloaderInfo.Kind.NONE -> R.string.bl_none
+                        when {
+                            b.gdfu -> R.string.bl_gdfu   // also by its version text
+                            b.kind == BootloaderInfo.Kind.OURS -> R.string.bl_ours
+                            b.kind == BootloaderInfo.Kind.OTAFIX -> R.string.bl_otafix
+                            b.kind == BootloaderInfo.Kind.ADAFRUIT -> R.string.bl_adafruit
+                            b.kind == BootloaderInfo.Kind.NONE -> R.string.bl_none
                             else -> R.string.bl_other
                         }
                     ),
@@ -437,10 +437,10 @@ private fun BootloaderCard(b: BootloaderInfo) {
                     stringResource(if (b.rollback) R.string.bl_feat_rollback else if (b.staged) R.string.bl_feat_staged else R.string.hv_off),
                 )
             }
-            val hint = when (b.kind) {
-                BootloaderInfo.Kind.OURS -> null
-                BootloaderInfo.Kind.OTAFIX -> R.string.bl_hint_otafix
-                BootloaderInfo.Kind.GDFU -> R.string.bl_hint_gdfu
+            val hint = when {
+                b.gdfu -> R.string.bl_hint_gdfu
+                b.kind == BootloaderInfo.Kind.OURS -> null
+                b.kind == BootloaderInfo.Kind.OTAFIX -> R.string.bl_hint_otafix
                 else -> R.string.bl_hint_other
             }
             hint?.let {

@@ -114,7 +114,7 @@ fun CliConsole(vm: AppViewModel, isCompanion: Boolean) {
     val sessionFmt = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.ROOT) }
     val transcriptScroll = rememberScrollState()
 
-    LaunchedEffect(lines.size) {
+    LaunchedEffect(lines.size, lines.lastOrNull()) {   // the list is capped: its size stops changing
         copiedNotice = false
         copiedLineNotice = false
         if (lines.isNotEmpty()) transcriptScroll.animateScrollTo(transcriptScroll.maxValue)

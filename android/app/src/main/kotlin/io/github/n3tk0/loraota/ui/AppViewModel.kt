@@ -4197,8 +4197,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         try {
             if (kind == DeviceKind.COMPANION && cmd == DiagRules.CMD_CLOCK) {
                 // the companion's console has no `clock sync`: its clock is set by its own command, from the phone
-                companion.setDeviceTime(System.currentTimeMillis() / 1000L)
-                "OK - clock set"
+                try {
+                    companion.setDeviceTime(System.currentTimeMillis() / 1000L)
+                    "OK - clock set"
+                } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
+                    "Err - cannot go backwards"   // the firmware refuses a time behind its clock; same text as a repeater
+                }
             } else if (kind == DeviceKind.COMPANION) {
                 companion.cli(cmd).removePrefix("> ").trim()
             } else {
@@ -4368,7 +4372,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (pages.size < total) setDiagNote(str(R.string.diag_partial), true) else setDiagNote("")
         val now = System.currentTimeMillis()
         diagRuns = withContext(Dispatchers.IO) {
-            diagStore.add(key, res.toBody(), now)
+            // a disk error must not crash the app: the result is still shown
+            runCatching { diagStore.add(key, res.toBody(), now) }
+                .onFailure { android.util.Log.w("AppViewModel", "diagStore.add failed", it) }
             diagStore.runs(key)
         }
         diagResult = res
@@ -7345,6 +7351,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // ESP32 repeaters share the same .bin for LoRa OTA and Wi-Fi DFU (sha256 == dfuSha256)
                     if (f.hasDfu && (!f.hasLoraOta || f.dfuSha256 != f.sha256)) {
                         runCatching { Releases.downloadDfu(f, ctx.filesDir) }
+                            .onSuccess { downloaded++ }
+                            .onFailure { if (it is CancellationException) throw it else failed++ }
+                    }
+                    // the rescue firmware the bootloader falls back to (nRF52 without QSPI flash)
+                    if (f.hasRescue) {
+                        runCatching { Releases.downloadRescue(f, ctx.filesDir) }
                             .onSuccess { downloaded++ }
                             .onFailure { if (it is CancellationException) throw it else failed++ }
                     }
