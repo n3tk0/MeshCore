@@ -641,6 +641,7 @@ class ScreenshotsTest {
         vm.healthRecords = listOf(HealthStore.Record(hoursAgo(1), healthLine(3987, 72)))
         vm.selfTest = io.github.n3tk0.loraota.ota.SelfTest.parse(healthLine(3987, 72))
         app(vm)
+        vm.diagLeave()   // the card asked the (absent) device: stop it, or it times out during a later test
     }
 
     @Test fun toolsTab() { phone(3000); val vm = newVm(); loggedIn(vm, tab = RepeaterTab.TOOLS); app(vm) }
@@ -853,6 +854,7 @@ class ScreenshotsTest {
         vm.healthRecords = listOf(HealthStore.Record(hoursAgo(1), "WARN i2c batt=3480mV/12% left=6h"))
         vm.selfTest = io.github.n3tk0.loraota.ota.SelfTest.parse("WARN i2c batt=3480mV/12% left=6h")
         app(vm)
+        vm.diagLeave()   // as in healthTab
     }
 
     @Test fun offlineHome() {
