@@ -128,6 +128,10 @@ MyMesh the_mesh(radio_driver, fast_rng, rtc_clock, tables, store);
   #endif
 #endif
 
+#ifdef BLOB_GUARD_TEST
+const char* g_blob_guard_test = nullptr;   // DataStore.cpp: the test result
+#endif
+
 static inline void watchdogFeed() {
 #if defined(NRF52_PLATFORM)
   NrfWatchdog::feed();
@@ -210,6 +214,14 @@ void setup() {
   #endif
   watchdogFeed();   // the watchdog keeps running through a reset: slow file steps get a full 60 s each
   store.begin();
+  #if defined(BLOB_GUARD_TEST) && defined(DISPLAY_CLASS)
+  if (disp && g_blob_guard_test) {   // test build: the result on screen (Faketec has no USB data)
+    disp->startFrame();
+    disp->drawTextCentered(disp->width() / 2, 28, g_blob_guard_test);
+    disp->endFrame();
+    delay(10000);
+  }
+  #endif
   watchdogFeed();
   the_mesh.begin();
   watchdogFeed();

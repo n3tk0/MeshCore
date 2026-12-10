@@ -154,6 +154,7 @@ void DataStore::begin() {
   #if defined(NRF52_PLATFORM)
   checkBlobGuard();
     #ifdef BLOB_GUARD_TEST
+  extern const char* g_blob_guard_test;
   // test build only (-D BLOB_GUARD_TEST): does .noinit RAM survive a reset on this board/bootloader?
   // First boot: mark busy and reset. Next boot must report hangs=1 (recreate). Prints on USB serial.
   {
@@ -167,12 +168,14 @@ void DataStore::begin() {
       File w = _getContactsChannelsFS()->open("/bgtest", FILE_O_WRITE);
       if (w) { w.write((const uint8_t*)"1", 1); w.close(); }
       Serial.println("BLOB GUARD: simulating a hang during /adv_blobs access, resetting in 3 s");
+      g_blob_guard_test = "Hang test: reset";
       Serial.flush();
       delay(3000);
       BLOB_BUSY(1);
       NVIC_SystemReset();
     }
     f.close();
+    g_blob_guard_test = _blob_recreate ? "BLOB TEST PASS" : (_blob_guard.hangs ? "BLOB TEST done" : "BLOB TEST FAIL");
     Serial.println(_blob_recreate ? "BLOB GUARD TEST: PASS (counter survived the reset)"
                                   : "BLOB GUARD TEST: done before (or FAIL if this is the boot right after the simulated hang)");
   }
