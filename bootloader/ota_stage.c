@@ -98,7 +98,7 @@ static void no_valid_app(void) {
 }
 
 // Sticky rescue (see OtaStage.h): one erased word of the want area gets kind; none left: nothing (the app erases them)
-static void want_write(uint32_t kind) {
+static __attribute__((noinline)) void want_write(uint32_t kind) {
   if (!ota_rescue_info()) return;
   for (uint32_t i = 0; i < OTA_RESCUE_WANT_WORDS; i++) {
     if (*ota_rescue_want_word(i) == 0xFFFFFFFFu) {
@@ -107,6 +107,9 @@ static void want_write(uint32_t kind) {
     }
   }
 }
+
+// out of line: called more than once (the T114 bootloader has no bytes to spare)
+static __attribute__((noinline)) bool want_has(uint32_t kind) { return ota_rescue_want_has(kind); }
 
 // every active word is written again, with 0: a second write, no erase (nWRITE is 2)
 static void want_clear(void) {
@@ -476,14 +479,15 @@ static bool rescue_ok(void) {
 // no valid app: on QSPI boards the app is healed or rolled back (heal()), on the others true: start the rescue
 // firmware (it is there and whole) instead of the app. The rescue firmware stays the one that starts (sticky,
 // OTA_RESCUE_WANT) until it asks for the app (OTA_BOOT_TRY_MAIN) or a new image or a DFU comes.
-bool ota_stage_boot_rescue(bool app_valid) {
+// no jump threading: it copied the tail of this function for each way through it (the T114 bootloader was full)
+__attribute__((optimize("no-thread-jumps"))) bool ota_stage_boot_rescue(bool app_valid) {
   uint32_t g = NRF_POWER->GPREGRET2 & 0xFFu, was = g;
   uint32_t rr = NRF_POWER->RESETREAS;   // the app clears it (the core's init()), so it is this reset's
   bool now = false, try_main = false;
   if (g == OTA_BOOT_TRY_MAIN) {
     g = OTA_BOOT_ARMED + OTA_BOOT_CRASHES - 1;   // one more crash and it is back
     try_main = true;
-    if (!ota_rescue_want_has(OTA_RESCUE_RETRY)) want_write(OTA_RESCUE_RETRY);   // the next try is a late one
+    if (!want_has(OTA_RESCUE_RETRY)) want_write(OTA_RESCUE_RETRY);   // the next try is a late one
   } else if (g == OTA_BOOT_RESCUE_NOW) {
     g = OTA_BOOT_ARMED + OTA_BOOT_CRASHES;
     now = true;
@@ -505,7 +509,7 @@ bool ota_stage_boot_rescue(bool app_valid) {
     trouble = false;
   }
 #endif
-  bool sticky = !try_main && ota_rescue_want_has(OTA_RESCUE_WANT);   // a flag word read: no CRC at a normal start
+  bool sticky = !try_main && want_has(OTA_RESCUE_WANT);   // a flag word read: no CRC at a normal start
   bool rescue = (now || trouble || sticky) && rescue_ok();
   if (rescue && trouble && !sticky && !now) want_write(OTA_RESCUE_WANT);   // so a power cut or the reset pin keeps it
   // an app with no vector table (a cut while heal() copied, nothing to heal it from): not started
