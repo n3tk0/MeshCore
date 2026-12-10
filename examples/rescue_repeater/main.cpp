@@ -4,8 +4,11 @@
 // (zero-hop), put a whole new firmware over the broken one with LoRa OTA. Our bootloader starts it when the
 // app is not valid, after 3 crashes in a row, or on `rescue`. It answers as the same node (the identity, admin
 // password and radio settings the repeater left in its settings page, RescueConfig), sends no adverts, does not
-// repeat, and never touches the file system. Every 6 hours with no update under way it lets the bootloader
-// try the app again (one more crash and it is back here).
+// repeat, and never touches the file system. With no update under way it lets the bootloader try the app
+// again (one more crash and it is back here): the first time after 30 minutes, then every 6 hours (the first
+// try is remembered by the bootloader, OtaStage.h; an older one: always 6 hours). It watches the battery as
+// the repeater's 'off' step does (RescueConfigExt): below the limit the radio is off and it sleeps until the
+// battery is back or there is external power.
 //
 // Console (admin, over LoRa or the USB serial port): ver, ota status, start main
 
@@ -21,6 +24,7 @@
 #include <helpers/nrf52/RescueSlot.h>
 #include <helpers/nrf52/BootGuard.h>
 #include <helpers/nrf52/Watchdog.h>
+#include <helpers/PowerSaver.h>
   // armed before the board, the radio and the static objects start: a new firmware that crashes that early
   // (after an update the old one wrote the deliberate-reset token for its own reset) still counts
   static void __attribute__((constructor(102))) boot_guard_early() { BootGuard::armEarly(); }
@@ -36,7 +40,9 @@
   #define FIRMWARE_COMMIT       "local"
 #endif
 
-#define RESCUE_RETRY_MAIN_MS   (6UL * 60UL * 60UL * 1000UL)
+#define RESCUE_BATT_CHECK_MS   30000                // the repeater's PSAVE_CHECK_EVERY
+#define RESCUE_BATT_SLEEP_MS   600000               // asleep: is the battery back? (PSAVE_OFF_CHECK_EVERY)
+#define RESCUE_BATT_WAKE_MV    150                  // ... this much above the limit (PSAVE_OFF_WAKE_MV)
 #define RESCUE_WATCHDOG_SECS   60
 #define RESCUE_ADMINS          4
 #define OUT_PATH_UNKNOWN       0xFF
@@ -86,6 +92,10 @@ RescueNullSerial RescueSerial;   // no USB here (tools/rescue_select.py)
 static NRF52MainSlotTarget main_slot;
 static RescueConfig cfg;
 static char ota_ident[64];
+static unsigned long retry_main_ms = OTA_RESCUE_RETRY_LATER_MS;   // set in setup()
+static uint16_t batt_off_mv = 0;                                  // sleep below this (0: no protection)
+static PowerSaver batt_saver;                                     // only its 'off' step, with its 3 readings and hysteresis
+static unsigned long batt_next_check = 0;
 
 class RescueMesh : public mesh::Mesh {
   RescueAdmin _admins[RESCUE_ADMINS];
@@ -340,12 +350,37 @@ public:
 
     // now and then the firmware gets another chance, unless an update is under way or kept
     bool busy = lora_ota.isActive() || lora_ota.getState() == OTA_STATE_PAUSED || _radio_away;
-    if ((!busy && millis() > RESCUE_RETRY_MAIN_MS) || (_main_at && millisHasNowPassed(_main_at) && !busy)) {
+    if ((!busy && millis() > retry_main_ms) || (_main_at && millisHasNowPassed(_main_at) && !busy)) {
       BootGuard::tryMain();
       NVIC_SystemReset();
     }
   }
 };
+
+// Like the repeater's 'off' step: the radio off, the MCU idle between battery checks (the watchdog is fed), and a
+// reset when the battery is back or there is external power (the bootloader counts it as a crash: still here).
+// An update under way is not waited for: it would be lost to an empty battery anyway.
+static void batterySleep() {
+  Serial.println("Battery low: radio off, sleeping");
+  Serial.flush();
+  radio_driver.powerOff();
+  for (;;) {
+    for (unsigned long waited = 0; waited < RESCUE_BATT_SLEEP_MS; waited += 5000) {
+      NrfWatchdog::feed();
+      delay(5000);
+    }
+    uint16_t mv = board.getBattMilliVolts();
+    if (board.isExternalPowered() || (mv > 2500 && mv >= batt_off_mv + RESCUE_BATT_WAKE_MV)) {
+      NVIC_SystemReset();
+    }
+  }
+}
+
+static void batteryLoop() {
+  if (batt_off_mv == 0 || (batt_next_check && (long)(millis() - batt_next_check) < 0)) return;
+  batt_next_check = millis() + RESCUE_BATT_CHECK_MS;
+  if (batt_saver.update(board.getBattMilliVolts(), board.isExternalPowered()) == PSAVE_OFF) batterySleep();
+}
 
 StdRNG fast_rng;
 SimpleMeshTables tables;
@@ -382,6 +417,18 @@ void setup() {
     BootGuard::tryMain();
     NVIC_SystemReset();
   }
+  // when to try the app: 30 minutes the first time (a bootloader that remembers it), else every 6 hours
+  retry_main_ms = rescueBootloaderSticky() && !ota_rescue_want_has(OTA_RESCUE_RETRY) ? OTA_RESCUE_RETRY_FIRST_MS
+                                                                                 : OTA_RESCUE_RETRY_LATER_MS;
+  const RescueConfigExt* ext = rescueConfig() != NULL ? rescueConfigExt() : NULL;
+  if (ext != NULL && ext->off_mv > 2500) {   // the repeater's battery limit; none written: no protection
+    batt_off_mv = ext->off_mv;
+    PowerSaverConfig& ps = batt_saver.config();
+    ps.enabled = 1;
+    ps.low_mv = ps.crit_mv = ps.norelay_mv = 0;
+    ps.off_mv = batt_off_mv;
+    if (ext->adc_mult > 0.0f && ext->adc_mult < 10.0f) board.setAdcMultiplier(ext->adc_mult);
+  }
   fast_rng.begin(radio_driver.getRngSeed());
   if (c != NULL) {   // from hex: LocalIdentity::readFrom() would link the key derivation (30 KB of tables)
     char prv_hex[PRV_KEY_SIZE * 2 + 1], pub_hex[PUB_KEY_SIZE * 2 + 1];
@@ -389,7 +436,7 @@ void setup() {
     mesh::Utils::toHex(pub_hex, cfg.pub_key, PUB_KEY_SIZE);
     the_mesh.self_id = mesh::LocalIdentity(prv_hex, pub_hex);
     memset(prv_hex, 0, sizeof(prv_hex));
-  }   // else: no identity (all zero), nobody can log in; it tries the firmware again in 6 h
+  }   // else: no identity (all zero), nobody can log in; it tries the firmware again later
   radio_driver.setParams(cfg.freq, cfg.bw, cfg.sf, cfg.cr);
   radio_driver.setTxPower(cfg.tx_power);
   the_mesh.begin();
@@ -429,6 +476,7 @@ void loop() {
   }
 
   board.loop();
+  batteryLoop();
   the_mesh.loop();
   rtc_clock.tick();
 }

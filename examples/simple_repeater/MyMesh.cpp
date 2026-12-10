@@ -138,6 +138,7 @@
 #define PSAVE_CHECK_EVERY        60000   // a battery reading for the power steps
 #define PSAVE_OFF_CHECK_EVERY   600000   // in the 'off' step: is the battery back?
 #define PSAVE_OFF_WAKE_MV          150   // ... this much above the 'off' limit (or external power)
+#define RESCUE_OFF_BELOW_CRIT_MV   150   // the rescue firmware's limit when 'off' is not used: this far under 'critical'
 #define BATT_CAP_FILE            "/batt_cap"
 #define CHARGER_FILE             "/charger"
 #define SOLAR_BOARD_FILE         "/board"        // the solar board kept (SOLAR_BOARD_AUTO), one byte
@@ -2869,7 +2870,19 @@ void MyMesh::syncRescueConfig() {
   c.cr = _prefs.cr;
   c.tx_power = _prefs.tx_power_dbm;
   c.airtime_factor = _prefs.airtime_factor;
-  if (!rescueConfigSave(c)) MESH_DEBUG_PRINTLN("rescue: could not save its settings");
+  // the battery: the rescue firmware keeps its radio on all the time, so it sleeps at the 'off' step's voltage
+  // (battsave); with no such step (the default) a little under 'critical' (or 'low'), the node's own limits.
+  // The board must be able to measure it (not an INA226 / BQ25798 only battery). 0 = no protection.
+  RescueConfigExt e;
+  memset(&e, 0, sizeof(e));
+  const PowerSaverConfig& ps = psave.config();
+  if (ps.enabled && !sensors.batteryOnlyFromSensor()) {
+    if (ps.off_mv) e.off_mv = ps.off_mv;
+    else if (ps.crit_mv > RESCUE_OFF_BELOW_CRIT_MV + 2500) e.off_mv = ps.crit_mv - RESCUE_OFF_BELOW_CRIT_MV;
+    else if (ps.low_mv > 2800) e.off_mv = ps.low_mv - 300;
+  }
+  e.adc_mult = _prefs.adc_multiplier;
+  if (!rescueConfigSave(c, e)) MESH_DEBUG_PRINTLN("rescue: could not save its settings");
   memset(&c, 0, sizeof(c));
 }
 #endif
@@ -3099,7 +3112,11 @@ void MyMesh::loadPowerSave() {
 }
 
 bool MyMesh::savePowerSave() {
-  return writeSmallFile(_fs, PSAVE_FILE, &psave.config(), sizeof(PowerSaverConfig));
+  bool ok = writeSmallFile(_fs, PSAVE_FILE, &psave.config(), sizeof(PowerSaverConfig));
+#ifdef OTA_RESCUE
+  if (ok) syncRescueConfig();   // the rescue firmware's battery limit follows
+#endif
+  return ok;
 }
 
 void MyMesh::powerSaveLoop() {
