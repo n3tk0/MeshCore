@@ -312,3 +312,23 @@ int main(int argc, char **argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+TEST(MeshClock, ResumeAfterRebootKeepsDriftSync) {
+  MeshClock mc(BUILD);
+  EXPECT_FALSE(mc.resume(REAL, 5));          // off: nothing to resume
+  mc.setEnabled(true);
+  EXPECT_FALSE(mc.resume(BUILD - 10, 5));    // RTC lost in the reboot: wait for samples instead
+  EXPECT_EQ(mc.getState(), MeshClock::WAITING);
+  EXPECT_TRUE(mc.resume(REAL, 5));
+  EXPECT_EQ(mc.getState(), MeshClock::SYNCED);
+  EXPECT_TRUE(mc.ownsClock());
+  uint32_t t;
+  EXPECT_FALSE(mc.poll(REAL + 60, 65, &t));  // in step: no "clock already set" standby
+  EXPECT_EQ(mc.getState(), MeshClock::SYNCED);
+  mc.markExternal(MeshClock::SRC_ADMIN);
+  EXPECT_FALSE(mc.ownsClock());
+}
+
+TEST(MeshClock, FutureSpanIsOneYear) {
+  EXPECT_EQ(MeshClock::FUTURE_SPAN_SECS, 365UL * 86400UL);
+}

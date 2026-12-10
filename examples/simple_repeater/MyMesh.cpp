@@ -1380,7 +1380,7 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
       anon_limiter(4, 180)   // max 4 every 3 minutes
 #ifndef NO_MESH_CLOCK
       // advert stamps from before this firmware was built are not plausible
-      , mesh_clock(DateTime(__DATE__, __TIME__).unixtime() - 86400)
+      , mesh_clock(MESH_CLOCK_MIN_EPOCH)
 #endif
 #if defined(WITH_RS232_BRIDGE)
       , bridge(&_prefs, WITH_RS232_BRIDGE, _mgr, &rtc)
@@ -2058,9 +2058,22 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     handleMeshClockCommand(&command[10], reply);
   } else{
     // an admin (or the app at login) setting the clock takes it over from mesh clock sync
-    bool sets_clock = memcmp(command, "time ", 5) == 0 || memcmp(command, "clock sync", 10) == 0;
-    _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
-    if (sets_clock && memcmp(reply, "OK", 2) == 0) mesh_clock.markExternal(MeshClock::SRC_ADMIN);
+    bool is_time = memcmp(command, "time ", 5) == 0;
+    bool sets_clock = is_time || memcmp(command, "clock sync", 10) == 0;
+    uint32_t curr = getRTCClock()->getCurrentTime();
+    // the clock was set by mesh clock (adverts can be forged): an admin may set it back, which the
+    // common `time` / `clock sync` refuse
+    uint32_t target = is_time ? (uint32_t)atol(&command[5]) : sender_timestamp;
+    if (sets_clock && mesh_clock.ownsClock() && target >= MESH_CLOCK_MIN_EPOCH && target < curr) {
+      getRTCClock()->setCurrentTime(is_time ? target : target + 1);
+      CommonGpsPrefs::onClockSetManually(sensors);
+      strcpy(reply, "OK - clock set back from mesh time");
+      mesh_clock.markExternal(MeshClock::SRC_ADMIN);
+    } else {
+      _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
+      if (sets_clock && memcmp(reply, "OK", 2) == 0) mesh_clock.markExternal(MeshClock::SRC_ADMIN);
+    }
+    saveMeshClockOwn();
   }
 #else
   } else{
@@ -2076,6 +2089,17 @@ void MyMesh::applyMeshClockPrefs() {
   if (!mesh_clock.setWindow(_prefs.clock_mesh_window)) _prefs.clock_mesh_window = mesh_clock.getWindow();
   if (!mesh_clock.setTimeout(_prefs.clock_mesh_timeout)) _prefs.clock_mesh_timeout = mesh_clock.getTimeout();
   mesh_clock.setEnabled(_prefs.clock_mesh != 0);
+  // the last sync was ours and the RTC survived the reboot: go on re-syncing, not "clock already set"
+  if (_prefs.clock_mesh_own) mesh_clock.resume(getRTCClock()->getCurrentTime(), (uint32_t)(uptime_millis / 1000));
+}
+
+// keep prefs.json's "own" in step with mesh clock (written only when it changes: first sync, admin/GPS takeover)
+void MyMesh::saveMeshClockOwn() {
+  uint8_t own = mesh_clock.ownsClock() ? 1 : 0;
+  if (own != _prefs.clock_mesh_own) {
+    _prefs.clock_mesh_own = own;
+    savePrefs();
+  }
 }
 
 void MyMesh::checkMeshClock() {
@@ -2090,6 +2114,7 @@ void MyMesh::checkMeshClock() {
     getRTCClock()->setCurrentTime(new_time);
     MESH_DEBUG_PRINTLN("mesh clock: set to %lu (was %lu)", (unsigned long)new_time, (unsigned long)now);
   }
+  saveMeshClockOwn();
 }
 
 static bool parseClockArg(const char* s, uint32_t* out) {
@@ -2138,6 +2163,7 @@ void MyMesh::handleMeshClockCommand(const char* args, char* reply) {
   } else if (strcmp(args, "on") == 0 || strcmp(args, "off") == 0) {
     _prefs.clock_mesh = args[1] == 'n' ? 1 : 0;
     mesh_clock.setEnabled(_prefs.clock_mesh != 0);
+    if (!_prefs.clock_mesh) _prefs.clock_mesh_own = 0;
     savePrefs();
     if (_prefs.clock_mesh) checkMeshClock();   // decide ownership right away
     strcpy(reply, "OK");

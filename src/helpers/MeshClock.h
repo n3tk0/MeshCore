@@ -63,7 +63,8 @@ public:
   static constexpr uint16_t TIMEOUT_MAX = 1440;
 
   // Samples stamped more than this after the firmware build time are rejected.
-  static constexpr uint32_t FUTURE_SPAN_SECS = 5UL * 365UL * 86400UL;
+  // 1 year (this fork; Dutch: 5): forged far-future adverts cannot push the clock years ahead.
+  static constexpr uint32_t FUTURE_SPAN_SECS = 365UL * 86400UL;
 
   static constexpr uint32_t RESYNC_INTERVAL_SECS = 6UL * 3600UL;  // drift check after our own sync
   static constexpr uint32_t RESYNC_MIN_STEP_SECS = 30;     // smaller corrections are left alone
@@ -228,6 +229,22 @@ public:
     *new_time = est;
     return true;
   }
+
+  // After a reboot that kept the RTC (ESP32 time backup, RTC chip): the last sync was ours (saved by the
+  // caller), so go on re-syncing for drift instead of standing by as "clock already set".
+  // From WAITING only (the feature on, nothing else claimed the clock), and only with a plausible clock.
+  bool resume(uint32_t rtc_now, uint32_t uptime) {
+    if (_state != WAITING || rtc_now < _min_epoch) return false;
+    _state = SYNCED;
+    _source = SRC_NONE;
+    _count = 0;
+    _sync_time = rtc_now;
+    _sync_uptime = uptime;
+    return true;
+  }
+
+  // The clock is ours (we set it, re-syncing for drift): what the caller saves for resume().
+  bool ownsClock() const { return _state == SYNCED; }
 
   // ---- status ---------------------------------------------------------------
 

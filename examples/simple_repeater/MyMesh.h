@@ -205,6 +205,9 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   unsigned long next_mesh_clock_check;  // millis
   void applyMeshClockPrefs();
   void checkMeshClock();
+  void saveMeshClockOwn();
+  // a plausible clock: one day before this firmware was built
+  #define MESH_CLOCK_MIN_EPOCH (DateTime(__DATE__, __TIME__).unixtime() - 86400)
   void handleMeshClockCommand(const char* args, char* reply);
 #endif
   PowerSaver psave;

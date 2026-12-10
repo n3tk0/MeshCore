@@ -86,6 +86,7 @@ public:
   uint8_t clock_mesh_quorum = 5;     // distinct origins that must agree
   uint16_t clock_mesh_window = 300;  // agreement window around the median, seconds
   uint16_t clock_mesh_timeout = 360; // a sample drops out of the batch after this, minutes
+  uint8_t clock_mesh_own = 0;        // the last sync was mesh clock's: after a reboot that kept the RTC it goes on
 
 private:
   class RadioPrefs : public CommonRadioPrefs {
@@ -261,6 +262,7 @@ private:
       def("quorum", _parent->clock_mesh_quorum);
       def("window", _parent->clock_mesh_window);
       def("timeout", _parent->clock_mesh_timeout);
+      def("own", _parent->clock_mesh_own);
     }
   public:
     ClockPrefs(NodePrefs* parent) : _parent(parent) { }
