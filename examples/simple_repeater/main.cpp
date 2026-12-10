@@ -39,6 +39,9 @@ static unsigned long userBtnDownAt = 0;
 
 #if defined(NRF52_PLATFORM)
   #include <helpers/nrf52/Watchdog.h>
+  #include <helpers/nrf52/BootGuard.h>
+  #include <helpers/nrf52/OtaStage.h>
+  static bool boot_good = false;   // ran OTA_BOOT_GOOD_MS: the bootloader's crash count starts again
 #endif
 
 static void watchdogStart() {
@@ -58,6 +61,9 @@ void setup() {
   delay(1000);
 
   board.begin();
+#if defined(NRF52_PLATFORM)
+  BootGuard::arm();   // our bootloader counts crashes in a row from now on (the rescue firmware after 3)
+#endif
   MyMesh::powerOffAtBoot(false);
 
 #ifdef HAS_EXTERNAL_WATCHDOG
@@ -148,6 +154,12 @@ void setup() {
 
 void loop() {
   watchdogFeed();
+#if defined(NRF52_PLATFORM)
+  if (!boot_good && millis() > OTA_BOOT_GOOD_MS) {
+    BootGuard::good();
+    boot_good = true;
+  }
+#endif
 
   if (the_mesh.isPowerOff()) {   // battery empty (see `battsave`): only a sleep and a battery check now and then
     board.loop();

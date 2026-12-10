@@ -24,7 +24,9 @@ Identity::Identity(const char* pub_hex) {
 }
 
 bool Identity::verify(const uint8_t* sig, const uint8_t* message, int msg_len) const {
-#ifdef USE_CC310_HW_CRYPTO
+#if defined(RESCUE_FIRMWARE)
+  return false;   // the rescue firmware (examples/rescue_repeater) takes no adverts: 34 KB of Ed25519 less
+#elif defined(USE_CC310_HW_CRYPTO)
   // nRF52840 CryptoCell CC310 hardware Ed25519 verification. The software
   // implementations need ~3KB of stack (which can overflow the Adafruit core's
   // 4KB loop task stack from the advert receive path); the hardware path

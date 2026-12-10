@@ -84,9 +84,13 @@ _Static_assert(OTA_STAGE_TRIAL_BOOTS >= 1 && OTA_STAGE_TRIAL_BOOTS <= 14, "OTA_S
 // file system that can only log in the admin and take a LoRa OTA image (zero-hop). The bootloader starts
 // it instead of the app when the app is not valid, after OTA_BOOT_CRASHES crashes in a row, or on request.
 // The app then ends at OTA_RESCUE_START (its LoRa OTA never writes past it).
+// Region: the image (up to OTA_RESCUE_MAX), its info block, then one page of settings the app writes for it
+// (OTA_RESCUE_CFG_ADDR: identity, admin password, radio; helpers/nrf52/RescueSlot.h), so the rescue firmware
+// never touches the file system.
 #define OTA_RESCUE_START        0xCD000u
 #define OTA_RESCUE_END          0xED000u                  // the file system (InternalFS) starts here
-#define OTA_RESCUE_INFO_ADDR    (OTA_RESCUE_END - 16u)    // ota_rescue_info_t, the region's last 16 bytes
+#define OTA_RESCUE_CFG_ADDR     (OTA_RESCUE_END - 0x1000u)
+#define OTA_RESCUE_INFO_ADDR    (OTA_RESCUE_CFG_ADDR - 16u)   // ota_rescue_info_t, right before the settings
 #define OTA_RESCUE_MAX          (OTA_RESCUE_INFO_ADDR - OTA_RESCUE_START)
 #define OTA_RESCUE_MAGIC        0x31515352u               // "RSQ1"
 

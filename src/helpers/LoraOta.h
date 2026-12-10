@@ -19,7 +19,10 @@ extern "C" {
 // Reply   (after the 4 byte tag):           [op][status][data]
 //   INFO   -> [platform][state][flags][img_size u32][img_sha 32][max_new u32][max_in_place u32][ident...]
 //             flags: OTA_FLAG_ENABLED (`set ota on`), OTA_FLAG_UNCONFIRMED (new image not confirmed yet),
-//                    OTA_FLAG_FSK (the radio can run the side channel in GFSK, see BEGIN)
+//                    OTA_FLAG_FSK (the radio can run the side channel in GFSK, see BEGIN),
+//                    OTA_FLAG_RESCUE (this is the rescue firmware: img_size 0, the delta is made from nothing,
+//                    i.e. the whole new image), OTA_FLAG_RESCUE_OK (the rescue firmware is installed),
+//                    OTA_FLAG_RESCUE_CAN (BEGIN takes OTA_BEGIN_RESCUE)
 //             max_in_place: a bigger image (up to this) only goes "in place", see OTA_BEGIN_IN_PLACE
 //   BEGIN  [patch_size u32][new_size u32][new_sha 32][old_sha 32][chunk u8]
 //          [freq_khz u32][bw_hz u32][sf][cr][timeout_s u16][flags u8] -> [chunk u8]
@@ -28,7 +31,10 @@ extern "C" {
 //          (see helpers/radiolib/SX126xFsk.h). Firmware before that answers OTA_ERR_BAD_ARG: the admin uses LoRa.
 //          flags OTA_BEGIN_IN_PLACE: the admin agrees to an image bigger than max_new. The node keeps the
 //          delta and the end of the new image; the start is made again in RAM just before the reboot.
-//          A power cut while it copies leaves no firmware: someone has to go there (USB / BLE DFU).
+//          A power cut while it copies leaves no firmware: someone has to go there (USB / BLE DFU), unless the
+//          rescue firmware is installed (the bootloader starts it then).
+//          flags OTA_BEGIN_RESCUE: the image is the rescue firmware (nRF52, see helpers/nrf52/OtaStage.h), the
+//          delta made from nothing (old_sha = SHA-256 of no bytes); END writes it to its place, no reboot.
 //          the same BEGIN for a paused update goes on from where it stopped (STATUS says where)
 //   DATA   [seq u16][chunk bytes]                                    -> no reply
 //   STATUS                                                           -> [state][next_seq u16][received u32][written u32]
@@ -65,6 +71,7 @@ extern "C" {
 #define OTA_ERR_LOW_BATTERY    14   // at END: too little battery for the copy; paused, go on with BEGIN later
 
 #define OTA_BEGIN_IN_PLACE     0x01
+#define OTA_BEGIN_RESCUE       0x02
 
 #define OTA_STATE_IDLE         0
 #define OTA_STATE_RECEIVING    1
@@ -75,6 +82,9 @@ extern "C" {
 #define OTA_FLAG_ENABLED       0x01
 #define OTA_FLAG_UNCONFIRMED   0x02
 #define OTA_FLAG_FSK           0x04
+#define OTA_FLAG_RESCUE        0x08
+#define OTA_FLAG_RESCUE_OK     0x10
+#define OTA_FLAG_RESCUE_CAN    0x20
 
 #define OTA_FSK_MIN_BPS        4800
 #define OTA_FSK_MAX_BPS        250000   // SX126x: deviation (0.35 x rate) + rate/2 must stay <= 250 kHz
@@ -112,6 +122,8 @@ public:
   virtual bool isUnconfirmed() { return false; }                      // booted into a new image, not yet confirmed
   virtual void confirm() { }                                          // the new image works: keep it
   virtual void commit() = 0;                                          // boot into the new image; no return when it works
+  virtual bool commitSide() { return false; }                         // a side image (OTA_BEGIN_RESCUE): put in place, true when it is
+  virtual bool fromNothing() { return false; }                        // imageSize() 0 is right: deltas come from no bytes
 };
 
 struct OtaRadioParams {
@@ -135,6 +147,9 @@ public:
 
 private:
   OtaTarget* _target;
+  OtaTarget* _side_target;            // OTA_BEGIN_RESCUE: the rescue firmware's place (NULL: not taken)
+  OtaTarget* _t;                      // the session's target: _target, or _side_target
+  uint8_t _info_flags;                // more INFO flags, from the owner (OTA_FLAG_RESCUE...)
   const char* _ident;
   uint8_t _state, _err, _chunk;
   uint8_t _owner[8];
@@ -171,24 +186,26 @@ private:
   static void putU32(uint8_t* p, uint32_t v) { memcpy(p, &v, 4); }
   static void putU16(uint8_t* p, uint16_t v) { memcpy(p, &v, 2); }
 
+  uint32_t fromSize() const { return _t == _target ? _img_size : 0; }   // a side image comes from nothing
+
   static int fromRead(void* arg, uint8_t* buf, size_t size) {
     LoraOta* self = (LoraOta*) arg;
-    if (self->_from_pos + size > self->_img_size) return -1;
-    if (!self->_target->readImage(self->_from_pos, buf, size)) return -1;
+    if (self->_from_pos + size > self->fromSize()) return -1;
+    if (!self->_t->readImage(self->_from_pos, buf, size)) return -1;
     self->_from_pos += size;
     return 0;
   }
   static int fromSeek(void* arg, int offset) {
     LoraOta* self = (LoraOta*) arg;
     int64_t pos = (int64_t)self->_from_pos + offset;
-    if (pos < 0 || pos > (int64_t)self->_img_size) return -1;
+    if (pos < 0 || pos > (int64_t)self->fromSize()) return -1;
     self->_from_pos = (uint32_t) pos;
     return 0;
   }
   static int toWrite(void* arg, const uint8_t* buf, size_t size) {
     LoraOta* self = (LoraOta*) arg;
     if (self->_written + size > self->_new_size) return -1;
-    if (!self->_target->writeNew(buf, size)) return -1;
+    if (!self->_t->writeNew(buf, size)) return -1;
     self->_out_sha.update(buf, size);
     self->_written += size;
     return 0;
@@ -196,7 +213,7 @@ private:
   // in place, at commit: the delta again, keeping only the start of the new image
   static int headWrite(void* arg, const uint8_t* buf, size_t size) {
     LoraOta* self = (LoraOta*) arg;
-    uint32_t head = self->_target->headSize();
+    uint32_t head = self->_t->headSize();
     if (self->_head_pos < head) {
       size_t n = head - self->_head_pos < size ? head - self->_head_pos : size;
       memcpy(&self->_head[self->_head_pos], buf, n);
@@ -208,7 +225,7 @@ private:
   bool computeImageSha() {
     if (_img_sha_ok) return true;
     _img_size = _target->imageSize();
-    if (_img_size == 0) return false;
+    if (_img_size == 0 && !_target->fromNothing()) return false;
     // A kept hash that does not match the image only lets BEGIN accept a delta that then fails the check of
     // the new image at the end, so a wrong one is harmless; the owner's key keeps it strict anyway.
     _img_sha_kept = false;
@@ -239,7 +256,7 @@ private:
 
   bool newImageMatches() {
     uint8_t got[32];
-    if (_target->headSize() > 0) {   // the start is not kept: what the patch made, checked again at commit
+    if (_t->headSize() > 0) {   // the start is not kept: what the patch made, checked again at commit
       _out_sha.finalize(got, 32);
       return memcmp(got, _new_sha, 32) == 0;
     }
@@ -247,7 +264,7 @@ private:
     uint8_t buf[256];
     for (uint32_t off = 0; off < _new_size; off += sizeof(buf)) {
       size_t n = _new_size - off < sizeof(buf) ? _new_size - off : sizeof(buf);
-      if (!_target->readNew(off, buf, n)) return false;
+      if (!_t->readNew(off, buf, n)) return false;
       sha.update(buf, n);
     }
     sha.finalize(got, 32);
@@ -256,7 +273,7 @@ private:
 
   // in place: the start of the new image from the kept delta, then the whole image against its SHA-256
   bool makeHead() {
-    uint32_t head = _target->headSize();
+    uint32_t head = _t->headSize();
     _head = (uint8_t*) malloc(head);
     if (_head == NULL) return false;
     _head_pos = 0;
@@ -265,14 +282,14 @@ private:
     uint8_t buf[256];
     for (uint32_t off = 0; off < _patch_size; off += sizeof(buf)) {
       size_t n = _patch_size - off < sizeof(buf) ? _patch_size - off : sizeof(buf);
-      if (!_target->readPatch(off, buf, n) || detools_apply_patch_process(&_patch, buf, n) < 0) return false;
+      if (!_t->readPatch(off, buf, n) || detools_apply_patch_process(&_patch, buf, n) < 0) return false;
     }
     if (detools_apply_patch_finalize(&_patch) != (int)_new_size || _head_pos != _new_size) return false;
     SHA256 sha;
     sha.update(_head, head);
     for (uint32_t off = head; off < _new_size; off += sizeof(buf)) {
       size_t n = _new_size - off < sizeof(buf) ? _new_size - off : sizeof(buf);
-      if (!_target->readNew(off, buf, n)) return false;
+      if (!_t->readNew(off, buf, n)) return false;
       sha.update(buf, n);
     }
     uint8_t got[32];
@@ -293,7 +310,7 @@ private:
   bool held() const { return isActive() || _state == OTA_STATE_PAUSED; }
 
   void fail(uint8_t err) {
-    if (_state == OTA_STATE_RECEIVING || _state == OTA_STATE_PAUSED) _target->abortNew();
+    if (_state == OTA_STATE_RECEIVING || _state == OTA_STATE_PAUSED) _t->abortNew();
     _state = OTA_STATE_FAILED;
     _err = err;
     restoreRadio();
@@ -342,15 +359,24 @@ private:
       return n;
     }
     if (!_enabled) return reply(out, OTA_OP_BEGIN, OTA_ERR_DISABLED);
+    // SHA-256 of no bytes: what a side image's delta (OTA_BEGIN_RESCUE) is made from
+    static const uint8_t NOTHING_SHA[32] = {
+      0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+      0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55 };
+    bool side_img = (begin_flags & OTA_BEGIN_RESCUE) != 0;
+    if (side_img && _side_target == NULL) return reply(out, OTA_OP_BEGIN, OTA_ERR_UNSUPPORTED);
     bool resume = false;
     if (_state == OTA_STATE_PAUSED) {
       bool own = memcmp(_owner, sender_key, sizeof(_owner)) == 0;
       if (!own) return reply(out, OTA_OP_BEGIN, OTA_ERR_BUSY);
       // pieces bigger than asked (paused over Bluetooth, resumed over LoRa) would not fit: start again
       resume = _patch_size == patch_size && _new_size == new_size && memcmp(_new_sha, new_sha, 32) == 0
-               && memcmp(old_sha, _img_sha, 32) == 0 && _chunk <= chunk;
+               && (side_img ? _t == _side_target && memcmp(old_sha, NOTHING_SHA, 32) == 0
+                            : _t == _target && memcmp(old_sha, _img_sha, 32) == 0)
+               && _chunk <= chunk;
       if (!resume) {   // the owner starts another update: the paused one is dropped
-        _target->abortNew();
+        _t->abortNew();
+        _t = _target;
         _state = OTA_STATE_IDLE;
       }
     }
@@ -377,18 +403,26 @@ private:
       out[n++] = _chunk;
       return n;
     }
-    if (!computeImageSha()) return reply(out, OTA_OP_BEGIN, OTA_ERR_FLASH);
-    if (memcmp(old_sha, _img_sha, 32) != 0 && _img_sha_kept) {   // maybe the kept hash is stale: hash again
-      dropKeptSha();
-      if (!computeImageSha()) return reply(out, OTA_OP_BEGIN, OTA_ERR_FLASH);
-    }
-    if (memcmp(old_sha, _img_sha, 32) != 0) return reply(out, OTA_OP_BEGIN, OTA_ERR_OLD_IMAGE);
-    if (new_size <= _target->maxNewSize()) {
-      if (!_target->beginNew(new_size)) return reply(out, OTA_OP_BEGIN, OTA_ERR_FLASH);
-    } else if ((begin_flags & OTA_BEGIN_IN_PLACE) && new_size <= _target->maxInPlaceSize()) {
-      if (!_target->beginInPlace(new_size, patch_size)) return reply(out, OTA_OP_BEGIN, OTA_ERR_TOO_BIG);
+    if (side_img) {   // the whole image, from nothing, to its own place: the running firmware is not touched
+      if (memcmp(old_sha, NOTHING_SHA, 32) != 0) return reply(out, OTA_OP_BEGIN, OTA_ERR_OLD_IMAGE);
+      if (new_size > _side_target->maxNewSize()) return reply(out, OTA_OP_BEGIN, OTA_ERR_TOO_BIG);
+      if (!_side_target->beginNew(new_size)) return reply(out, OTA_OP_BEGIN, OTA_ERR_FLASH);
+      _t = _side_target;
     } else {
-      return reply(out, OTA_OP_BEGIN, OTA_ERR_TOO_BIG);
+      if (!computeImageSha()) return reply(out, OTA_OP_BEGIN, OTA_ERR_FLASH);
+      if (memcmp(old_sha, _img_sha, 32) != 0 && _img_sha_kept) {   // maybe the kept hash is stale: hash again
+        dropKeptSha();
+        if (!computeImageSha()) return reply(out, OTA_OP_BEGIN, OTA_ERR_FLASH);
+      }
+      if (memcmp(old_sha, _img_sha, 32) != 0) return reply(out, OTA_OP_BEGIN, OTA_ERR_OLD_IMAGE);
+      if (new_size <= _target->maxNewSize()) {
+        if (!_target->beginNew(new_size)) return reply(out, OTA_OP_BEGIN, OTA_ERR_FLASH);
+      } else if ((begin_flags & OTA_BEGIN_IN_PLACE) && new_size <= _target->maxInPlaceSize()) {
+        if (!_target->beginInPlace(new_size, patch_size)) return reply(out, OTA_OP_BEGIN, OTA_ERR_TOO_BIG);
+      } else {
+        return reply(out, OTA_OP_BEGIN, OTA_ERR_TOO_BIG);
+      }
+      _t = _target;
     }
 
     memcpy(_owner, sender_key, sizeof(_owner));
@@ -421,7 +455,7 @@ private:
     size_t want = left < _chunk ? left : _chunk;
     if (n < want) return;
     n = want;                       // the rest is zero padding from the encryption
-    if (_target->headSize() > 0 && !_target->writePatch(data, n)) {
+    if (_t->headSize() > 0 && !_t->writePatch(data, n)) {
       fail(OTA_ERR_FLASH);
       return;
     }
@@ -451,7 +485,7 @@ private:
       fail(OTA_ERR_PATCH);
       return reply(out, OTA_OP_END, _err);
     }
-    if (!_target->finishNew()) {
+    if (!_t->finishNew()) {
       fail(OTA_ERR_FLASH);
       return reply(out, OTA_OP_END, _err);
     }
@@ -460,7 +494,7 @@ private:
       fail(OTA_ERR_HASH);
       return reply(out, OTA_OP_END, _err);
     }
-    if (!_target->newLooksBootable()) {
+    if (!_t->newLooksBootable()) {
       fail(OTA_ERR_BAD_IMAGE);
       return reply(out, OTA_OP_END, _err);
     }
@@ -470,7 +504,7 @@ private:
   }
 
 public:
-  LoraOta(OtaTarget* target) : _target(target), _ident(""), _state(OTA_STATE_IDLE), _err(OTA_OK), _chunk(0),
+  LoraOta(OtaTarget* target) : _target(target), _side_target(NULL), _t(target), _info_flags(0), _ident(""), _state(OTA_STATE_IDLE), _err(OTA_OK), _chunk(0),
                                _patch_size(0), _new_size(0), _received(0), _written(0), _from_pos(0),
                                _next_seq(0), _img_size(0), _img_sha_ok(false), _last_activity(0),
                                _timeout_ms(OTA_DEFAULT_TIMEOUT * 1000), _action(ACT_NONE), _on_side(false),
@@ -483,6 +517,10 @@ public:
   }
 
   void setIdent(const char* ident) { _ident = ident; }
+  // where an OTA_BEGIN_RESCUE image goes (the rescue firmware's place); NULL: not taken
+  void setSideTarget(OtaTarget* t) { _side_target = t; }
+  // more flags for INFO (OTA_FLAG_RESCUE, OTA_FLAG_RESCUE_OK, OTA_FLAG_RESCUE_CAN), as the owner knows them now
+  void setInfoFlags(uint8_t flags) { _info_flags = flags; }
   void setShaStore(OtaShaLoad load, OtaShaSave save, void* ctx, OtaShaDrop drop = NULL) {
     _sha_load = load; _sha_save = save; _sha_ctx = ctx; _sha_drop = drop;
   }
@@ -498,7 +536,8 @@ public:
   void setEnabled(bool on) {
     _enabled = on;
     if (on || _state == OTA_STATE_IDLE || _state == OTA_STATE_FAILED) return;
-    if (_state == OTA_STATE_RECEIVING || _state == OTA_STATE_PAUSED) _target->abortNew();
+    if (_state == OTA_STATE_RECEIVING || _state == OTA_STATE_PAUSED) _t->abortNew();
+    _t = _target;
     _action = ACT_RESTORE_RADIO;
     _on_side = false;
     _state = OTA_STATE_IDLE;
@@ -523,6 +562,14 @@ public:
 
   // boot the new image; only returns when that failed
   void commit() {
+    if (_t != _target) {   // a side image: put in place, the node runs on
+      bool ok = _t->commitSide();
+      _t = _target;
+      _state = ok ? OTA_STATE_IDLE : OTA_STATE_FAILED;
+      _err = ok ? OTA_OK : OTA_ERR_FLASH;
+      restoreRadio();
+      return;
+    }
     if (_target->headSize() > 0) {
       if (!makeHead()) {
         bool no_ram = _head == NULL;
@@ -585,7 +632,7 @@ public:
       out[n++] = _target->platform();
       out[n++] = _state;
       out[n++] = (_enabled ? OTA_FLAG_ENABLED : 0) | (_target->isUnconfirmed() ? OTA_FLAG_UNCONFIRMED : 0)
-                 | (_fsk_ok ? OTA_FLAG_FSK : 0);
+                 | (_fsk_ok ? OTA_FLAG_FSK : 0) | _info_flags;
       putU32(&out[n], _img_size); n += 4;
       memcpy(&out[n], _img_sha, 32); n += 32;
       putU32(&out[n], _target->maxNewSize()); n += 4;
@@ -617,7 +664,8 @@ public:
       restoreRadio();
       return reply(out, op, OTA_OK);
     case OTA_OP_ABORT:   // also cancels the reboot into an image already checked
-      if (_state == OTA_STATE_RECEIVING || _state == OTA_STATE_PAUSED) _target->abortNew();
+      if (_state == OTA_STATE_RECEIVING || _state == OTA_STATE_PAUSED) _t->abortNew();
+      _t = _target;
       if (_state != OTA_STATE_IDLE) _action = ACT_RESTORE_RADIO;   // also cancels a reboot after END
       _on_side = false;
       _state = OTA_STATE_IDLE;
