@@ -86,6 +86,29 @@ object CliLogCodec {
     }
 
     const val COMPANION = "companion"
+
+    /** Saved transcripts of repeaters not written for this long are deleted at app start. */
+    const val MAX_AGE_MS = 90L * 24 * 60 * 60 * 1000
+
+    /** The repeater key (hex) of a transcript file name `r_<hex>.json`; null for any other name. */
+    fun repeaterOf(fileName: String): String? {
+        if (!fileName.startsWith("r_") || !fileName.endsWith(".json")) return null
+        val key = fileName.substring(2, fileName.length - 5)
+        return key.takeIf { fileName(it) == fileName }
+    }
+
+    fun isStale(lastModifiedMs: Long, nowMs: Long) = lastModifiedMs > 0L && nowMs - lastModifiedMs > MAX_AGE_MS
+}
+
+/**
+ * Tells a load that a Clear came after it started: its (old) lines must not refill the console.
+ * [begin] before the read, [valid] after it; [invalidate] on every Clear.
+ */
+class LoadGeneration {
+    @Volatile private var gen = 0
+    fun begin(): Int = gen
+    fun invalidate() { gen++ }
+    fun valid(token: Int): Boolean = token == gen
 }
 
 /**
@@ -113,6 +136,22 @@ class CliLogStore(private val dir: File) {
     fun append(device: String, line: CliLine) {
         val name = CliLogCodec.fileName(device) ?: return
         writer.execute { write(name, CliLogCodec.trim(read(name) + line)) }
+    }
+
+    /**
+     * Deletes the repeaters' transcripts (`r_*.json`, not the companion's) last written more than 90 days before [nowMs],
+     * in order with the other reads and writes; returns the repeater keys (hex) whose file went. Off the main thread.
+     */
+    fun pruneOld(nowMs: Long): List<String> =
+        runCatching { writer.submit<List<String>> { prune(nowMs) }.get() }.getOrDefault(emptyList())
+
+    private fun prune(nowMs: Long): List<String> {
+        val removed = ArrayList<String>()
+        for (f in dir.listFiles().orEmpty()) {
+            val key = CliLogCodec.repeaterOf(f.name) ?: continue
+            if (f.isFile && CliLogCodec.isStale(f.lastModified(), nowMs) && runCatching { f.delete() }.getOrDefault(false)) removed.add(key)
+        }
+        return removed
     }
 
     fun delete(device: String) {

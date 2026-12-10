@@ -1092,7 +1092,7 @@
     <string name="map_save_failed">Изтеглянето не успя напълно. Опитайте пак с връзка към интернет.</string>
     <string name="map_no_nodes">Няма рипитъри с GPS координати (lat/lon = 0 се пропускат).</string>
     <string name="map_save_confirm">Ще се изтеглят %1$d плочки (мащаб %2$d–%3$d) от OpenStreetMap за текущия видим район. Продължавате ли?</string>
-    <string name="map_save_too_many">Районът е твърде голям: %1$d плочки (максимум %2$d). Приближете картата и опитайте пак.</string>
+    <string name="map_save_too_many">Районът е твърде голям: %1$d плочки (най-много %2$d наведнъж). Приближете картата или изберете по-малък район и опитайте пак.</string>
 
     <!-- link quality (trace) -->
     <string name="working_link">Измервам връзката…</string>
@@ -1442,6 +1442,11 @@
     <string name="diag_history">Последни проверки (%1$d)</string>
     <string name="diag_not_now">Устройството не може да започне сега (върви OTA обновяване или временно радио). Опитай по-късно.</string>
     <string name="diag_lost">Устройството спря да отговаря. Проверката може още да върви в него. Отвори екрана пак след малко.</string>
+    <string name="diag_budget">Лимитът за ефир е изчерпан: следенето спря. Проверката може още да върви в устройството. Отвори екрана пак по-късно.</string>
+    <string name="busy_try_again">Заето в момента (върви обмен с устройството). Опитай пак след малко.</string>
+    <string name="diag_full_confirm_title">Пълна проверка?</string>
+    <string name="diag_full_confirm_text">При A/B тестовете на пълната проверка приемането на устройството е влошено за около 6 минути: може да пропусне съобщения от мрежата. Цялата проверка трае около 15 минути, а състоянието се следи през 45 секунди. Не я пускай, докато мрежата разчита на това устройство. Продължаваш ли?</string>
+    <string name="diag_full_confirm_start">Пусни пълната проверка</string>
     <string name="diag_stopped">Проверката е спряна. Настройките са върнати както бяха.</string>
     <string name="diag_no_result">Няма запазен резултат в устройството.</string>
     <string name="diag_partial">Резултатът дойде непълен (липсва страница). Показано е каквото пристигна.</string>
@@ -1539,9 +1544,14 @@
     <string name="side_fast_hint">GFSK и SF5/SF6 искат новия firmware и на рипитъра, и на companion-а (SX126x радио).</string>
     <string name="err_rescue_not_in_place">Rescue firmware-ът не се записа на рипитъра. Обнови пак след малко.</string>
     <string name="rescue_running_name">(rescue firmware: цял образ)</string>
-    <string name="rescue_first">Първо: rescue firmware %1$s (%2$.1f KB, около %3$.0f мин). Той пази рипитъра, ако новият firmware не тръгне. Рипитърът не се рестартира за него.</string>
+    <string name="rescue_first">Първо: rescue firmware %1$s (%2$.1f KB, около %3$.0f мин). Той пази рипитъра, ако новият firmware не тръгне. Рипитърът не се рестартира за него. Времето е включено в общото по-горе.</string>
     <string name="rescue_missing">Рипитърът може да има rescue firmware, но няма такъв в изданията за тази платка. Обновяването продължава без него.</string>
     <string name="rescue_installing">Изпраща се rescue firmware, после самото обновяване.</string>
     <string name="rescue_running_hint">Рипитърът работи с rescue firmware: неговият firmware не тръгна. Избери firmware за платката, ще се изпрати цял (по-дълго от делта).</string>
     <string name="rescue_ok_note">Rescue firmware: инсталиран.</string>
+    <string name="rescue_fail_prepare">Rescue firmware-ът не можа да се подготви: %1$s. Продължавам ли без него?</string>
+    <string name="rescue_fail_install">Rescue firmware-ът не можа да се инсталира: %1$s. Продължавам ли без него?</string>
+    <string name="rescue_update_without">Обнови без rescue firmware</string>
+    <string name="rescue_skipped_log">Без rescue firmware, обновяването продължава: %1$s</string>
+    <string name="rescue_refresh">Първо: обновяване на rescue firmware %1$s (%2$.1f KB, около %3$.0f мин; в рипитъра е друга или повредена версия). Времето е включено в общото по-горе. Рипитърът не се рестартира за него.</string>
 </resources>

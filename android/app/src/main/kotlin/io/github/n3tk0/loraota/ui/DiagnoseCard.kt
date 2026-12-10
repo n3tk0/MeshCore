@@ -165,6 +165,16 @@ fun DiagnoseCard(vm: AppViewModel) {
         }
     }
 
+    if (vm.diagConfirmFull != null) {
+        AlertDialog(
+            onDismissRequest = { vm.diagConfirmFullCancel() },
+            title = { Text(stringResource(R.string.diag_full_confirm_title)) },
+            text = { Text(stringResource(R.string.diag_full_confirm_text)) },
+            confirmButton = { TextButton(onClick = { vm.diagConfirmFullStart() }) { Text(stringResource(R.string.diag_full_confirm_start)) } },
+            dismissButton = { TextButton(onClick = { vm.diagConfirmFullCancel() }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
     confirm?.let { rec ->
         AlertDialog(
             onDismissRequest = { confirm = null },

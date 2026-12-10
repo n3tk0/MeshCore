@@ -1281,6 +1281,21 @@ private fun LoraTab(vm: AppViewModel) {
     if (vm.done) InfoCard(stringResource(R.string.done_hint))
     if (vm.installingRescue) InfoCard(stringResource(R.string.rescue_installing))
 
+    vm.rescueIssue?.let { issue ->
+        val install = issue.stage == AppViewModel.RescueStage.INSTALL
+        AlertDialog(
+            onDismissRequest = { vm.rescueCancel() },
+            title = { Text(stringResource(R.string.update)) },
+            text = { Text(stringResource(if (install) R.string.rescue_fail_install else R.string.rescue_fail_prepare, issue.reason)) },
+            confirmButton = {
+                TextButton(onClick = { vm.rescueContinue() }) {
+                    Text(stringResource(if (install) R.string.rescue_update_without else R.string.resume))
+                }
+            },
+            dismissButton = { TextButton(onClick = { vm.rescueCancel() }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
     if (vm.confirmUpdate) {
         val p = vm.patch
         AlertDialog(
@@ -1289,9 +1304,10 @@ private fun LoraTab(vm: AppViewModel) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.confirm_text, vm.newImage?.name ?: "", (p?.size ?: 0) / 1024.0,
-                        vm.estimateMinutes() ?: 0.0, vm.sideRadio().let { "${it.label()} (${it.cliArgs()})" }))
+                        vm.totalMinutes() ?: 0.0, vm.sideRadio().let { "${it.label()} (${it.cliArgs()})" }))
                     vm.rescuePlan?.let { plan ->
-                        Text(stringResource(R.string.rescue_first, plan.file.rescue, plan.patch.size / 1024.0, vm.rescueMinutes() ?: 0.0))
+                        Text(stringResource(if (plan.refresh) R.string.rescue_refresh else R.string.rescue_first,
+                            plan.file.rescue, plan.patch.size / 1024.0, vm.rescueMinutes() ?: 0.0))
                     }
                     if (vm.rescueMissing) Text(stringResource(R.string.rescue_missing), color = MaterialTheme.colorScheme.error)
                     if (vm.inPlace()) InPlaceWarning(detail = false)

@@ -35,7 +35,19 @@ sealed class DiagStatus {
         const val COMMAND = "diagnose"
         const val STOP = "diagnose stop"
         const val RESULT = "diagnose result"
-        fun start(mode: DiagMode) = "diagnose start ${mode.word}"
+        /** [confirm]: the full run's `... full confirm` (the firmware refuses the plain one with a "Warn - ..." line). */
+        fun start(mode: DiagMode, confirm: Boolean = false) =
+            "diagnose start ${mode.word}" + if (confirm && mode == DiagMode.FULL) " confirm" else ""
+
+        /** Seconds between status requests: a local companion is quick; over the air a full run is asked less often. */
+        fun pollIntervalMs(local: Boolean, mode: DiagMode) =
+            if (local) 3_000L else if (mode == DiagMode.FULL) 45_000L else 20_000L
+
+        /** "Warn - ...": the firmware did not start the run and wants `confirm` after the person agreed. */
+        fun needsConfirm(reply: String) = clean(reply).startsWith("Warn", ignoreCase = true)
+
+        /** "Err - usage ...": the firmware does not know the word it was sent (one from before `confirm`). */
+        fun isUsageError(reply: String) = clean(reply).startsWith("Err - usage", ignoreCase = true)
         fun resultPage(page: Int) = if (page <= 1) RESULT else "$RESULT $page"
 
         private fun clean(line: String) = line.trim().removePrefix("> ").trim()

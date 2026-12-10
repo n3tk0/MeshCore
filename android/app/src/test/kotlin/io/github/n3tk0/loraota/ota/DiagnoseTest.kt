@@ -123,6 +123,26 @@ class DiagnoseTest {
     }
 
     @Test
+    fun fullRunNeedsConfirmWord() {
+        assertEquals("diagnose start full confirm", DiagStatus.start(DiagMode.FULL, confirm = true))
+        assertEquals("diagnose start quick", DiagStatus.start(DiagMode.QUICK, confirm = true))
+        assertEquals("diagnose start trace", DiagStatus.start(DiagMode.TRACE, confirm = true))
+        assertTrue(DiagStatus.needsConfirm("> Warn - receive is degraded ~6 min, send: diagnose start full confirm"))
+        assertTrue(!DiagStatus.needsConfirm("OK - full ~15 min"))
+        assertTrue(!DiagStatus.needsConfirm("Err - not now"))
+        assertTrue(DiagStatus.isUsageError("Err - usage: diagnose start quick|full|trace"))
+        assertTrue(!DiagStatus.isUsageError("Err - running"))
+    }
+
+    @Test
+    fun pollIntervals() {
+        assertEquals(45_000L, DiagStatus.pollIntervalMs(local = false, mode = DiagMode.FULL))
+        assertEquals(20_000L, DiagStatus.pollIntervalMs(local = false, mode = DiagMode.QUICK))
+        assertEquals(20_000L, DiagStatus.pollIntervalMs(local = false, mode = DiagMode.TRACE))
+        assertEquals(3_000L, DiagStatus.pollIntervalMs(local = true, mode = DiagMode.FULL))
+    }
+
+    @Test
     fun staleStoredResult() {
         val now = 10_000_000_000L
         val d = DiagStatus.Done(DiagMode.QUICK, 1, 3600, 3600)

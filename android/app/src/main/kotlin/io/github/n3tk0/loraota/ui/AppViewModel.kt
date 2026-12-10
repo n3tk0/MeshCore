@@ -107,6 +107,7 @@ import io.github.n3tk0.loraota.ota.BootloaderInfo
 import io.github.n3tk0.loraota.security.PasswordStore
 import io.github.n3tk0.loraota.tools.CliHelper
 import io.github.n3tk0.loraota.tools.ManualRoute
+import io.github.n3tk0.loraota.tools.RescueCheck
 import io.github.n3tk0.loraota.tools.ManualRoutes
 import io.github.n3tk0.loraota.ble.NoAnswerError
 import kotlinx.coroutines.CompletableDeferred
@@ -730,6 +731,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         loadRetry()
+        // transcripts of repeaters unused for 90 days, and the unused global "repeater" history key
+        viewModelScope.launch(Dispatchers.IO) { runCatching { toolsState.cleanupOldCli() } }
         BuildWatcher.resume(app)
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) {
@@ -864,6 +867,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun work(block: suspend () -> Unit) {
+        if (diagIo && !busy && !reconnecting) {
+            // a console exchange of the diagnose card is on the air: say so, not nothing
+            message = str(R.string.busy_try_again)
+            messageIsError = false
+            return
+        }
         if (busy || reconnecting || diagIo) return
         stopFollow()   // a trace is not run beside other work
         busy = true
@@ -2902,8 +2911,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val p = patch ?: return null
         // over Bluetooth: the transfer, then the restart and the bootloader's copy (~40 s)
         if (bleActive) return (p.size.toDouble() / OtaSession.BLE_BYTES_PER_SEC + 40) / 60.0
-        budget.duty = duty()
-        return estimateMinutes(sideRadio(), budget, p.size)
+        return transferMinutes(p.size)
     }
 
     fun remainingMinutes(): Int {
@@ -2920,7 +2928,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---- the rescue firmware (nRF52 repeaters without QSPI flash, our bootloader mcota3 or newer) ----
 
     /** The rescue firmware, its whole image and the delta from no bytes that carries it. */
-    class RescuePlan(val file: FirmwareFile, val data: ByteArray, val patch: ByteArray)
+    class RescuePlan(val file: FirmwareFile, val data: ByteArray, val patch: ByteArray, val refresh: Boolean = false)
+
+    enum class RescueStage { PREPARE, INSTALL }
+
+    /** A rescue firmware that could not be prepared (download) or installed: the update waits for the answer. */
+    class RescueIssue(val stage: RescueStage, val reason: String)
+
+    /** Shown as a question ("continue without it?") while not null; see [rescueContinue] and [rescueCancel]. */
+    var rescueIssue by mutableStateOf<RescueIssue?>(null)
+
+    /** 'Continue' (the rescue firmware could not be prepared) / 'Update without rescue firmware' (it failed to install). */
+    fun rescueContinue() {
+        val issue = rescueIssue ?: return
+        rescueIssue = null
+        rescuePlan = null
+        if (issue.stage == RescueStage.PREPARE) confirmUpdate = true else send()
+    }
+
+    fun rescueCancel() {
+        rescueIssue = null
+        rescuePlan = null
+    }
 
     /** Put on the repeater before the update in the 'are you sure' (null: nothing to put first). */
     var rescuePlan by mutableStateOf<RescuePlan?>(null)
@@ -2933,8 +2962,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * The rescue firmware to send before an update to [env]: the repeater ([i]) takes one (bootloader mcota3 or newer, no QSPI
      * flash) and has none. The one of the release with the new image ([newSha]), else the newest for the board.
      */
-    fun rescueFile(i: OtaProtocol.Info?, env: String?, newSha: String?): FirmwareFile? {
-        if (i == null || i.rescue || !i.rescueCan || i.rescueOk || env == null) return null
+    fun rescueFile(i: OtaProtocol.Info?, env: String?, newSha: String?, refresh: Boolean = false): FirmwareFile? {
+        // refresh: the repeater has a rescue firmware (flag OK) and the release offers one: is it the same?
+        if (i == null || i.rescue || !i.rescueCan || i.rescueOk != refresh || env == null) return null
         val all = allFirmware.filter { it.env == env && it.hasRescue }
         return all.firstOrNull { it.sha256 == newSha } ?: all.maxByOrNull { it.publishedMillis }
     }
@@ -2957,11 +2987,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return Image(str(R.string.rescue_running_name), ByteArray(0), env)
     }
 
+    /**
+     * The rescue firmware of the release against the one on the repeater ([r]; `rescue info` over the CLI, charged to the
+     * LoRa airtime budget): a plan to install the new one when they differ or the old one is damaged, else null.
+     * Only called when the release has a rescue file for this board; any failure leaves the old rescue firmware alone.
+     */
+    private suspend fun rescueRefreshPlan(r: Contact, i: OtaProtocol.Info, env: String?, newSha: String?): RescuePlan? {
+        val rf = rescueFile(i, env, newSha, refresh = true) ?: return null
+        val data = try {
+            withContext(Dispatchers.IO) { Releases.downloadRescue(rf, ctx.filesDir) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.add("rescue firmware check skipped: ${e.message ?: e}")
+            return null
+        }
+        val overLora = companion.bleLink(r) == null
+        val secs = if (overLora) requestAirtime(r) else 0.0
+        if (overLora && !fitsLoRaBudget(secs)) {
+            log.add("rescue firmware check skipped: LoRa airtime budget")
+            return null
+        }
+        var txOff = false
+        val raw = try {
+            RepeaterBackup.ask(companion, r, "rescue info")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+            txOff = true
+            null
+        } catch (e: Exception) {
+            null
+        } finally {
+            if (overLora && !txOff) chargeLoRaBudget(secs)
+            withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
+        }
+        if (!RescueCheck.needsRefresh(RescueCheck.parse(raw), RescueCheck.isNotInstalled(raw), data)) return null
+        log.add("rescue firmware on the repeater differs from ${rf.rescue}: replacing it")
+        val patch = withContext(Dispatchers.Default) { DeltaGenerator.create(ByteArray(0), data) }
+        return RescuePlan(rf, data, patch, refresh = true)
+    }
+
+    /** Minutes for [bytes] on air (or over Bluetooth) to the repeater, without its restart. */
+    private fun transferMinutes(bytes: Int): Double {
+        if (bleActive) return bytes.toDouble() / OtaSession.BLE_BYTES_PER_SEC / 60.0
+        budget.duty = duty()
+        return estimateMinutes(sideRadio(), budget, bytes)
+    }
+
     /** Minutes for the rescue firmware on the side channel as set. */
     fun rescueMinutes(): Double? {
         val plan = rescuePlan ?: return null
-        budget.duty = duty()
-        return estimateMinutes(sideRadio(), budget, plan.patch.size)
+        return transferMinutes(plan.patch.size)
+    }
+
+    /** The update and, when it goes first, the rescue firmware: what the 'are you sure' shows as the time. */
+    fun totalMinutes(): Double? {
+        val update = estimateMinutes() ?: return null
+        return update + (rescueMinutes() ?: 0.0)
     }
 
     /** 'Update' / 'Continue': makes the delta if needed, then asks before it starts. */
@@ -2977,11 +3060,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         rescuePlan = null
         rescueMissing = false
-        val rf = rescueFile(i, new.env ?: old.env, new.sha)
-        if (rf != null) rescuePlan = prepareRescue(rf)
-        else rescueMissing = i != null && i.rescueCan && !i.rescueOk && !i.rescue
+        rescueIssue = null
+        val env = new.env ?: old.env
+        val rf = rescueFile(i, env, new.sha)
+        if (rf != null) {
+            // a rescue firmware that cannot be had (no internet) must not block the update: the user decides
+            try {
+                rescuePlan = prepareRescue(rf)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                rescueIssue = RescueIssue(RescueStage.PREPARE, e.message ?: e.toString())
+            }
+        } else if (i != null && env != null) {
+            val r = repeater
+            if (i.rescueOk && r != null) rescuePlan = rescueRefreshPlan(r, i, env, new.sha)
+            else rescueMissing = i.rescueCan && !i.rescueOk && !i.rescue
+        }
         updateBackupNote = autoBackup(DeviceKind.REPEATER)
-        confirmUpdate = true
+        if (rescueIssue == null) confirmUpdate = true
     }
 
     fun send() {
@@ -3000,10 +3097,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     installingRescue = true
                     try {
                         info = installRescue(r, plan)
+                        rescuePlan = null
+                    } catch (e: OtaFailed) {
+                        if (e.resumable) throw e   // it can go on where it stopped
+                        rescuePlan = null
+                        rescueIssue = RescueIssue(RescueStage.INSTALL, str(e.res, *e.args.toTypedArray()))
+                        return@work
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
+                        throw e
+                    } catch (e: Exception) {
+                        rescuePlan = null
+                        rescueIssue = RescueIssue(RescueStage.INSTALL, e.message ?: e.toString())
+                        return@work
                     } finally {
                         installingRescue = false
                     }
-                    rescuePlan = null
                 }
                 session(r).run(old.data, new.data, p, inPlace())
             } catch (e: OtaFailed) {
@@ -3827,13 +3937,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val noBackup = autoBackup(DeviceKind.REPEATER)
             settingsCache.invalidate(hex(r.publicKey))
             val after = try {
-                rescueFile(i, target.env, target.sha256)?.let { f ->
-                    installingRescue = true
-                    try {
-                        info = installRescue(r, prepareRescue(f))
-                    } finally {
-                        installingRescue = false
-                    }
+                installingRescue = true
+                try {
+                    val f = rescueFile(i, target.env, target.sha256)
+                    val plan = if (f != null) prepareRescue(f) else rescueRefreshPlan(r, i, target.env, target.sha256)
+                    if (plan != null) info = installRescue(r, plan)
+                } catch (x: CancellationException) {
+                    throw x
+                } catch (x: io.github.n3tk0.loraota.ble.CompanionError) {
+                    throw x
+                } catch (x: Exception) {
+                    // no one to ask: the update goes on without the rescue firmware, and the log says so
+                    val why = if (x is OtaFailed) str(x.res, *x.args.toTypedArray()) else (x.message ?: x.toString())
+                    log.add(str(R.string.rescue_skipped_log, why))
+                } finally {
+                    installingRescue = false
                 }
                 session(r).run(old, new, p, false)
             } catch (x: OtaFailed) {
@@ -4157,6 +4275,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var diagApplying by mutableStateOf(false)
     /** A console exchange of the diagnose card is on the air: other work waits (and this waits for other work). */
     private var diagIo by mutableStateOf(false)
+    /** Set when a gated diagnose request was not sent because the LoRa airtime budget is used up. */
+    private var diagBudgetHit = false
+    /** The full run waits for the person's yes (its A/B tests degrade receiving); the value is "compare" of the start. */
+    var diagConfirmFull by mutableStateOf<Boolean?>(null)
     private var diagJob: Job? = null
     private var diagKey = ""
 
@@ -4193,7 +4315,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * One console command to the device of the Health page and its reply (without the "> "); null: no answer.
      * The local companion answers at once over Bluetooth, a repeater over the air.
      */
-    private suspend fun diagAsk(kind: DeviceKind, cmd: String): String? = diagExclusive {
+    private suspend fun diagAsk(kind: DeviceKind, cmd: String, gate: Boolean = false): String? = diagExclusive {
         try {
             if (kind == DeviceKind.COMPANION && cmd == DiagRules.CMD_CLOCK) {
                 // the companion's console has no `clock sync`: its clock is set by its own command, from the phone
@@ -4209,9 +4331,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val r = repeater ?: return@diagExclusive null
                 // a remote node gets the phone's own time as the Tools page's clock button sends it (`time <epoch>`, syncRepeaterClock)
                 val sent = if (cmd == DiagRules.CMD_CLOCK) "time ${System.currentTimeMillis() / 1000L}" else cmd
+                // over the air every exchange costs airtime: charged like the neighbours code does; [gate]: refused when it does not fit
+                val overLora = companion.bleLink(r) == null
+                val secs = if (overLora) requestAirtime(r) else 0.0
+                if (gate && overLora && !fitsLoRaBudget(secs)) {
+                    diagBudgetHit = true
+                    return@diagExclusive null
+                }
+                var txOff = false
                 try {
                     RepeaterBackup.ask(companion, r, sent)?.removePrefix("> ")?.trim()?.also { noteCliCommand(r, sent) }
+                } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+                    txOff = true
+                    throw e
                 } finally {
+                    if (overLora && !txOff) chargeLoRaBudget(secs)
                     withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
                 }
             }
@@ -4246,10 +4380,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (canReadRepeater == null) canReadRepeater = probeCanReadRepeater()
                 if (canReadRepeater == false) { diagUnsupported = true; return@launch }
             }
-            val st = diagAsk(kind, DiagStatus.COMMAND)?.let { DiagStatus.parse(it) }
+            diagBudgetHit = false
+            val st = diagAsk(kind, DiagStatus.COMMAND, gate = true)?.let { DiagStatus.parse(it) }
             when (st) {
                 // no answer now (a transport failure, retryable): the stored result stays, not "unsupported"
-                null -> { diagResult?.let { diagLoadTrend(kind, it) }; setDiagNote(str(R.string.health_no_answer), true) }
+                null -> {
+                    diagResult?.let { diagLoadTrend(kind, it) }
+                    setDiagNote(if (diagBudgetHit) str(R.string.diag_budget) else str(R.string.health_no_answer), true)
+                }
                 is DiagStatus.Unsupported, is DiagStatus.Error -> diagUnsupported = true
                 is DiagStatus.Run -> { diagUnsupported = false; diagPoll(kind, key, st) }
                 is DiagStatus.Done -> {
@@ -4272,11 +4410,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** [compare]: "Check again" - the shown result is what the new one is set against. */
-    fun diagStart(mode: DiagMode, compare: Boolean = false) {
+    fun diagStart(mode: DiagMode, compare: Boolean = false, confirmed: Boolean = false) {
         if (diagPhase == DiagPhase.STARTING || diagPhase == DiagPhase.RUNNING || diagPhase == DiagPhase.FETCHING) return
         val kind = healthKind
         val key = deviceKey(kind)
-        if (key.isEmpty() || busy || reconnecting) return
+        if (key.isEmpty()) return
+        if (busy || reconnecting || diagApplying) { setDiagNote(str(R.string.busy_try_again)); return }
+        // the full run's A/B tests degrade receiving for minutes: only after the person said yes
+        if (mode == DiagMode.FULL && !confirmed) { diagConfirmFull = compare; return }
         diagJob?.cancel()
         stopFollow()
         diagMode = mode
@@ -4284,9 +4425,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         setDiagNote("")
         diagPhase = DiagPhase.STARTING
         diagJob = viewModelScope.launch {
-            val reply = diagAsk(kind, DiagStatus.start(mode))
+            diagBudgetHit = false
+            var reply = diagAsk(kind, DiagStatus.start(mode, confirm = confirmed), gate = true)
+            // a firmware from before `confirm`: it takes the plain command (the person has said yes already)
+            if (confirmed && mode == DiagMode.FULL && reply != null && DiagStatus.isUsageError(reply)) {
+                reply = diagAsk(kind, DiagStatus.start(mode), gate = true)
+            }
             when {
-                reply == null -> { diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE; setDiagNote(str(R.string.health_no_answer), true) }
+                reply == null -> {
+                    diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
+                    setDiagNote(if (diagBudgetHit) str(R.string.diag_budget) else str(R.string.health_no_answer), true)
+                }
+                // "Warn - ...": the firmware wants the confirmation: ask, then send `... confirm`
+                DiagStatus.needsConfirm(reply) -> {
+                    diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
+                    if (confirmed) setDiagNote(reply, true) else diagConfirmFull = compare
+                }
                 DiagStatus.started(reply) || DiagStatus.alreadyRunning(reply) -> {
                     diagUnsupported = false
                     diagPoll(kind, key, null)
@@ -4297,17 +4451,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** `diagnose` every 3 s from the local companion, every 20 s over the air, until it is done; gives up after 3 lost answers. */
+    /** The full run's confirmation dialog: Start. */
+    fun diagConfirmFullStart() {
+        val compare = diagConfirmFull ?: return
+        diagConfirmFull = null
+        diagStart(DiagMode.FULL, compare, confirmed = true)
+    }
+
+    fun diagConfirmFullCancel() {
+        diagConfirmFull = null
+    }
+
+    /** `diagnose` every 3 s from the local companion, every 20 s over the air (45 s in a full run), until it is done; gives up after 3 lost answers. */
     private suspend fun diagPoll(kind: DeviceKind, key: String, first: DiagStatus.Run?) {
         diagPhase = DiagPhase.RUNNING
         diagStatus = first
         first?.mode?.let { diagMode = it }
-        val interval = if (kind == DeviceKind.COMPANION) 3_000L else 20_000L
         val t0 = System.currentTimeMillis()
         var lost = 0
         while (true) {
-            delay(interval)
-            val st = diagAsk(kind, DiagStatus.COMMAND)?.let { DiagStatus.parse(it) }
+            delay(DiagStatus.pollIntervalMs(kind == DeviceKind.COMPANION, diagMode))
+            diagBudgetHit = false
+            val st = diagAsk(kind, DiagStatus.COMMAND, gate = true)?.let { DiagStatus.parse(it) }
+            if (st == null && diagBudgetHit) {
+                // the airtime limit is used up: polling stops (the run goes on in the device)
+                diagStatus = null
+                diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
+                setDiagNote(str(R.string.diag_budget), true)
+                return
+            }
             if (st == null || st is DiagStatus.Unsupported) {
                 if (++lost >= 3) {
                     diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
@@ -4410,7 +4582,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** A recommendation's command, after the person confirmed it: the reply is shown, then "Check again" is the next step. */
     fun diagApply(command: String) {
         val kind = healthKind
-        if (diagApplying || busy || reconnecting) return
+        if (diagApplying || busy || reconnecting) { setDiagNote(str(R.string.busy_try_again)); return }
         if (diagPhase != DiagPhase.DONE && diagPhase != DiagPhase.IDLE) return
         diagApplying = true
         diagJob?.cancel()
@@ -5373,7 +5545,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun fetchCliNeighborNames(
         r: Contact,
         lookupPool: Map<String, String>,
-        maxTotal: Int = 15,
+        maxTotal: Int = CLI_NAMES_MAX,
         onBudgetExhausted: (() -> Unit)? = null,
     ): List<NeighborEntry>? {
         val out = ArrayList<NeighborEntry>()
@@ -7400,7 +7572,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_RELEASES_CHECKED = "releases_checked_at"
         /** A save that wrote at most this many settings reads them back (`get`) instead of dropping the repeater's cache. */
         const val READ_BACK_MAX = 5
-
+        /** `neighbors.names` pages are fetched until the firmware sends no more marker, but at most this many rows. */
+        const val CLI_NAMES_MAX = 100
     }
 
     // ---- the repeater's battery chemistry, for the status card's bar (kept per repeater) ----

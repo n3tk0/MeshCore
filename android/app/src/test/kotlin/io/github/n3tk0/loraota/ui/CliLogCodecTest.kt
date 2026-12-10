@@ -105,4 +105,45 @@ class CliLogCodecTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun oldRepeaterLogsArePrunedAfter90Days() {
+        val dir = Files.createTempDirectory("clilogs").toFile()
+        try {
+            val now = 1000L * 24 * 60 * 60 * 1000
+            val day = 24L * 60 * 60 * 1000
+            fun file(name: String, ageDays: Long) = java.io.File(dir, name).also {
+                it.writeText("[]"); it.setLastModified(now - ageDays * day)
+            }
+            val oldR = file("r_aabb.json", 91)
+            val newR = file("r_ccdd.json", 89)
+            val oldCompanion = file("companion.json", 365)
+            val other = file("notes.json", 365)
+            val store = CliLogStore(dir)
+            assertEquals(listOf("aabb"), store.pruneOld(now))
+            assertFalse(oldR.exists())
+            assertTrue(newR.exists())
+            assertTrue(oldCompanion.exists())   // the companion's is never pruned
+            assertTrue(other.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun repeaterFileNames() {
+        assertEquals("aabb01", CliLogCodec.repeaterOf("r_aabb01.json"))
+        assertNull(CliLogCodec.repeaterOf("companion.json"))
+        assertNull(CliLogCodec.repeaterOf("r_zz.json"))
+        assertNull(CliLogCodec.repeaterOf("r_aabb.json.tmp"))
+        assertTrue(CliLogCodec.isStale(0L + 1, 1 + CliLogCodec.MAX_AGE_MS + 1))
+        assertFalse(CliLogCodec.isStale(1, 1 + CliLogCodec.MAX_AGE_MS))
+    }
+
+    @Test fun clearInvalidatesALoadThatStartedBefore() {
+        val g = LoadGeneration()
+        val t = g.begin()
+        assertTrue(g.valid(t))
+        g.invalidate()                      // Clear
+        assertFalse(g.valid(t))             // the load that finishes now must not refill
+        assertTrue(g.valid(g.begin()))      // a load started after the Clear is fine
+    }
 }
