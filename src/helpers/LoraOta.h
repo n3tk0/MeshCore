@@ -323,6 +323,7 @@ private:
 
   void fail(uint8_t err) {
     if (_state == OTA_STATE_RECEIVING || _state == OTA_STATE_PAUSED) _t->abortNew();
+    _t = _target;
     _state = OTA_STATE_FAILED;
     _err = err;
     restoreRadio();

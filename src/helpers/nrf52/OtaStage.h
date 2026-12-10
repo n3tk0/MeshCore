@@ -72,8 +72,9 @@ _Static_assert(OTA_STAGE_TRIAL_BOOTS >= 1 && OTA_STAGE_TRIAL_BOOTS <= 14, "OTA_S
 #define OTA_STAGE_BL_INFO_ADDR  0xFD7F8u      // last 8 bytes before the bootloader config (0xFD800)
 // word at +4: features, bit 0 = staged install, bit 1 = QSPI source and rollback,
 // bit 2 = a double reset with no USB host falls back to BLE DFU for 5 minutes (mcota2),
-// bit 3 = starts the rescue firmware (below), bit 4 = self-heal: at every start the app installed from
-// the last record is checked (CRC-32) and copied again from its source (or the backup) when it changed (mcota3)
+// bit 3 = starts the rescue firmware (below), bit 4 = self-heal (QSPI boards): after OTA_BOOT_CRASHES crashes in
+// a row or with no valid app, the app of the last record is checked (CRC-32) and copied again from the QSPI flash
+// when damaged, or the older image goes back when it is whole (mcota3)
 #define OTA_STAGE_FEAT_STAGED   0x01u
 #define OTA_STAGE_FEAT_QSPI     0x02u
 #define OTA_STAGE_FEAT_DBL_BLE  0x04u

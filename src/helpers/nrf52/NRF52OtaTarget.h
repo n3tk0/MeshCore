@@ -637,6 +637,15 @@ public:
     if (markWord(&lastInstall()->confirmed)) _trial = 0;
   }
 
+  // the bootloader went back to the image that ran before the last update: 0 no, 1 its trial ran out,
+  // 2 the new one crashed again and again after it was confirmed (mcota3), 3 `ota rollback`
+  int rolledBack() {
+    const ota_stage_t* r = ota_stage_find();
+    if (r == NULL || r->rb_done != OTA_STAGE_SET) return 0;
+    if (r->rb_request == OTA_STAGE_SET) return 3;
+    return r->confirmed == OTA_STAGE_SET ? 2 : 1;
+  }
+
   // the image that ran before the last update (kept in the QSPI flash): the bootloader copies it back
   bool rollback() {
     const ota_stage_t* r = lastInstall();

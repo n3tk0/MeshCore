@@ -461,27 +461,45 @@ static void test_bounds_overflow_alignment(void) {
 }
 
 
-// ---- self-heal (mcota3) ----
+// ---- self-heal (mcota3): only after OTA_BOOT_CRASHES crashes in a row or with no valid app ----
+// one start after a crash with the counter at its limit (ota_stage_run, then the counter); returns "start rescue"
+static int crash_boot(long cut_after) {
+  fake_power.RESETREAS = POWER_RESETREAS_DOG_Msk;
+  fake_power.GPREGRET2 = OTA_BOOT_ARMED + OTA_BOOT_CRASHES - 1;
+  ops = 0;
+  cut_at = cut_after;
+  if (setjmp(cut)) { cut_at = -1; check_settings_writes(1); return -1; }
+  ota_stage_run();
+  int rescue = ota_stage_boot_rescue((settings0() & 0xFFFFu) != 0);
+  cut_at = -1;
+  check_settings_writes(1);
+  return rescue;
+}
+
+// a start after a power cut: the counter is gone
+static int cold_boot(void) {
+  fake_power.RESETREAS = 0;
+  fake_power.GPREGRET2 = 0;
+  ota_stage_run();
+  return ota_stage_boot_rescue((settings0() & 0xFFFFu) != 0);
+}
+
 static void test_heal_internal(void) {
-  printf("self-heal: internal flash source\n");
+  printf("self-heal: none from the internal flash (those boards start the rescue firmware)\n");
   reset_node();
   uint32_t src = APP + 0x50000;
   memcpy(mem(src), img_new, sizeof(img_new));
-  const ota_stage_t* r = write_record(0, src);
+  write_record(0, src);
   boot(-1);
   CHECK(app_is(img_new, sizeof(img_new)));
   mem(APP + 5000)[0] ^= 0x10;   // a bit gone bad
   boot(-1);
-  CHECK(app_is(img_new, sizeof(img_new)) && r->failed == OTA_STAGE_UNSET);
-  // the source changed since (e.g. the next in-place download): the app is left as it is
-  mem(src)[7] ^= 1;
-  mem(APP + 5000)[0] ^= 0x10;
-  boot(-1);
+  crash_boot(-1);
   CHECK(mem(APP + 5000)[0] == (img_new[5000] ^ 0x10));
 }
 
 static void test_heal_qspi(void) {
-  printf("self-heal: QSPI, confirmed image; bad source -> the old image\n");
+  printf("self-heal: QSPI, only after crashes; damaged -> same image, whole -> the old one\n");
   reset_node();
   stage_qspi(1);
   ota_stage_t* r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
@@ -489,28 +507,48 @@ static void test_heal_qspi(void) {
   r->confirmed = OTA_STAGE_SET;
   snapshot_settings();
   mem(APP + 200000)[3] ^= 0xFF;
-  boot(-1);
-  CHECK(app_is(img_new, sizeof(img_new)));
-  qflash[10] ^= 1;   // the new image's source gone bad too
-  mem(APP + 1000)[0] ^= 1;
-  boot(-1);
+  boot(-1);   // an ordinary start: not checked
+  CHECK(mem(APP + 200000)[3] == (uint8_t)(img_new[200003] ^ 0xFF));
+  CHECK(crash_boot(-1) == 0 && fake_power.GPREGRET2 == OTA_BOOT_ARMED);
+  CHECK(app_is(img_new, sizeof(img_new)) && r->rb_started == OTA_STAGE_UNSET);
+  // whole, still crashing: a bug in it, the old image back
+  CHECK(crash_boot(-1) == 0 && fake_power.GPREGRET2 == OTA_BOOT_ARMED);
+  CHECK(app_is(img_old, sizeof(img_old)) && r->rb_done == OTA_STAGE_SET);
+  // the old one damaged, crashing: put back whole
+  mem(APP + 64)[0] ^= 4;
+  crash_boot(-1);
   CHECK(app_is(img_old, sizeof(img_old)));
-  // after a rollback: the old image is kept whole
+  // the old one whole and crashing: nothing more to do
+  CHECK(crash_boot(-1) == 0 && fake_power.GPREGRET2 == OTA_BOOT_ARMED + OTA_BOOT_CRASHES);
+  CHECK(app_is(img_old, sizeof(img_old)));
+
+  printf("self-heal: QSPI, damaged and its source too -> the old image\n");
   reset_node();
   stage_qspi(1);
   r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
   boot(-1);
-  r->rb_request = OTA_STAGE_SET;
+  r->confirmed = OTA_STAGE_SET;
   snapshot_settings();
-  boot(-1);
+  qflash[10] ^= 1;
+  mem(APP + 1000)[0] ^= 1;
+  crash_boot(-1);
   CHECK(app_is(img_old, sizeof(img_old)) && r->rb_done == OTA_STAGE_SET);
-  mem(APP + 64)[0] ^= 4;
-  boot(-1);
+  boot(-1);   // and nothing at the next ordinary start
   CHECK(app_is(img_old, sizeof(img_old)));
+
+  printf("self-heal: no valid app (QSPI)\n");
+  reset_node();
+  stage_qspi(1);
+  r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
+  boot(-1);
+  r->confirmed = OTA_STAGE_SET;
+  snapshot_settings();
+  memset(mem(APP), 0xFF, 4096);   // no vector table
+  CHECK(cold_boot() == 0 && app_is(img_new, sizeof(img_new)));
 }
 
 static void test_heal_power_cuts(void) {
-  printf("power cuts: self-heal\n");
+  printf("power cuts: self-heal (the next start is a cold one)\n");
   reset_node();
   stage_qspi(1);
   ota_stage_t* r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
@@ -522,21 +560,42 @@ static void test_heal_power_cuts(void) {
   uint8_t snap_w[sizeof(settings_writes)];
   memcpy(snap_w, settings_writes, sizeof(snap_w));
   mem(APP + 100)[0] ^= 1;
-  long total = count_ops();
+  uint8_t* damaged = malloc(sizeof(img_new));
+  memcpy(damaged, mem(APP), sizeof(img_new));
+  ops = 0;
+  crash_boot(1L << 40);
+  long total = ops;
   int tested = 0;
   for (long k = 0; k < total; k += 1 + total / 200) {
     memcpy(mem(FLASH_LO), saved, FLASH_HI - FLASH_LO);
     memcpy(settings_writes, snap_w, sizeof(snap_w));
     snapshot_settings();
     mem(APP + 100)[0] ^= 1;
-    if (!boot(k)) continue;
+    if (crash_boot(k) != -1) continue;
     snapshot_settings();
-    boot(-1);
+    // half copied: the app must not look bootable, unless nothing was written yet (the damaged one is there,
+    // it crashes again and is counted) or all of it
+    bool whole = app_is(img_new, sizeof(img_new));
+    uint32_t v0;
+    memcpy(&v0, mem(APP), 4);
+    bool untouched = memcmp(mem(APP), damaged, sizeof(img_new)) == 0;
+    uint32_t v1;
+    memcpy(&v1, mem(APP + 4), 4);
+    if (!whole && !untouched && v0 != 0xFFFFFFFFu && v1 != 0xFFFFFFFFu) {
+      { uint32_t d = 0; while (d < sizeof(img_new) && mem(APP)[d] == damaged[d]) d++; printf("  v0 %08x first diff %u\n", v0, d); }
+      printf("  FAIL cut at %ld of %ld: half an app with its vector table\n", k, total);
+      failures++;
+      break;
+    }
+    if (!whole) {
+      if (untouched) crash_boot(-1); else cold_boot();
+    }
     tested++;
     if (!app_is(img_new, sizeof(img_new))) { printf("  FAIL cut at %ld of %ld\n", k, total); failures++; break; }
   }
   printf("  %d cuts out of %ld steps\n", tested, total);
   free(saved);
+  free(damaged);
 }
 
 // ---- rescue firmware (mcota3) ----
@@ -609,6 +668,10 @@ int main(void) {
   qflash = malloc(QSPI_SIZE);
   fill(img_old, sizeof(img_old), 1);
   fill(img_new, sizeof(img_new), 2);
+  // a vector table that looks like one (initial SP, reset handler in the app): the bootloader checks it
+  uint32_t vec[2] = { 0x20040000u, APP + 0x101u };
+  memcpy(img_old, vec, sizeof(vec));
+  memcpy(img_new, vec, sizeof(vec));
 
   test_nothing();
   test_internal();

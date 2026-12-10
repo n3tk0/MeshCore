@@ -70,6 +70,7 @@ const char* NRF52Board::getResetReasonString(uint32_t reason) {
 #include "nrf52/OtaStage.h"
 
 static uint8_t g_boot_guard_at_start = 0;
+static bool g_boot_guard_armed = false;   // this firmware armed the counter (repeater, rescue): keep it armed
 static void __attribute__((constructor(101))) boot_guard_capture() {
   g_boot_guard_at_start = (uint8_t) NRF_POWER->GPREGRET2;
 }
@@ -99,7 +100,12 @@ static uint8_t bootGuardNow() {
 namespace BootGuard {
   uint8_t atStart() { return g_boot_guard_at_start; }
   uint8_t crashes() { return ota_boot_armed(g_boot_guard_at_start) ? (g_boot_guard_at_start & 0x0F) : 0; }
-  void arm() { bootGuardSet(OTA_BOOT_ARMED + crashes()); }
+  void arm() { g_boot_guard_armed = true; bootGuardSet(OTA_BOOT_ARMED + crashes()); }
+  void armEarly() {   // from a constructor: no SoftDevice yet, the register itself
+    g_boot_guard_armed = true;
+    NRF_POWER->GPREGRET2 = OTA_BOOT_ARMED + crashes();
+  }
+  bool armed() { return g_boot_guard_armed; }
   void good() { if (ota_boot_armed(bootGuardNow())) bootGuardSet(OTA_BOOT_ARMED); }
   void disarm() { bootGuardSet(0); }
   void tryMain() { bootGuardSet(OTA_BOOT_TRY_MAIN); }
@@ -143,6 +149,7 @@ void NRF52Board::pwrmgtInit() {
     NRF_POWER->RESETREAS = 0xFFFFFFFF;  // Write 1s to clear
     NRF_POWER->GPREGRET2 = 0;
   }
+  if (BootGuard::armed()) BootGuard::arm();   // the bootloader's crash counter stays armed through this
 
   // Log reset/shutdown info
   if (shutdown_reason != SHUTDOWN_REASON_NONE) {

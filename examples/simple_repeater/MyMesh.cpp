@@ -1995,8 +1995,14 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   } else if (strcmp(command, "ota status") == 0) {
     static const char* states[] = { "idle", "receiving", "ready", "failed", "paused" };
     uint8_t st = lora_ota.getState();
-    sprintf(reply, "> %s, %s%s, %s", lora_ota.isEnabled() ? "on" : "off", st < 5 ? states[st] : "?",
-            ota_target.isUnconfirmed() ? ", new firmware not confirmed yet" : "", ota_ident);
+    const char* back = "";
+#ifdef NRF52_PLATFORM
+    static const char* backs[] = { "", ", rolled back (trial)", ", rolled back after crashes", ", rolled back by hand" };
+    int rb = ota_target.rolledBack();
+    back = rb >= 0 && rb < 4 ? backs[rb] : "";
+#endif
+    snprintf(reply, 160, "> %s, %s%s%s, %s", lora_ota.isEnabled() ? "on" : "off", st < 5 ? states[st] : "?",
+             ota_target.isUnconfirmed() ? ", new firmware not confirmed yet" : "", back, ota_ident);
   } else if (strcmp(command, "ota sha") == 0) {
     // 2 + 64 hex + " 1234567 bytes" is 80 characters, well inside the 160 of the reply buffer
     uint8_t sha[32];

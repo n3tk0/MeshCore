@@ -18,10 +18,10 @@
 
 // read by the app: this bootloader does staged installs (and from the QSPI flash, with rollback),
 // a double reset with no USB host falls back to BLE DFU (main.c, otafix.patch), it starts the rescue
-// firmware and heals a changed app (mcota3)
-#define FEATURES_ALL (OTA_STAGE_FEAT_STAGED | OTA_STAGE_FEAT_DBL_BLE | OTA_STAGE_FEAT_RESCUE | OTA_STAGE_FEAT_HEAL)
+// firmware or (QSPI) heals / rolls back an app that crashes again and again (mcota3)
+#define FEATURES_ALL (OTA_STAGE_FEAT_STAGED | OTA_STAGE_FEAT_DBL_BLE | OTA_STAGE_FEAT_RESCUE)
 #ifdef OTA_STAGE_QSPI_SCK
-  #define FEATURES (FEATURES_ALL | OTA_STAGE_FEAT_QSPI)
+  #define FEATURES (FEATURES_ALL | OTA_STAGE_FEAT_QSPI | OTA_STAGE_FEAT_HEAL)
 #else
   #define FEATURES FEATURES_ALL
 #endif
@@ -242,9 +242,19 @@ static bool app_crc(uint32_t size, uint32_t want) {
 }
 
 // the image at src over the app, page by page; pages already the same are left as they are
-static bool copy(uint32_t flags, uint32_t src, uint32_t size) {
+// vectors_last: the first page (the vector table) is erased first and written last, so a power cut half way
+// leaves an app that does not look bootable (app_bootable()) rather than half of one that does
+static bool copy_pages(uint32_t flags, uint32_t src, uint32_t size, bool vectors_last) {
   uint32_t dst = DFU_BANK_0_REGION_START;
-  for (uint32_t off = 0; off < size; off += PAGE) {
+  uint32_t pages = (size + PAGE - 1) / PAGE;
+  if (vectors_last && pages > 1 && *(volatile uint32_t*)(uintptr_t) dst != 0xFFFFFFFFu) {
+    nvmc(NVMC_CONFIG_WEN_Een);
+    NRF_NVMC->ERASEPAGE = dst;
+    while (NRF_NVMC->READY == 0) { }
+    nvmc(NVMC_CONFIG_WEN_Ren);
+  }
+  for (uint32_t i = 0; i < pages; i++) {
+    uint32_t off = (vectors_last && pages > 1 ? (i + 1) % pages : i) * PAGE;
     wdt_feed();
     uint32_t n = size - off < PAGE ? size - off : PAGE;
     if (!src_read(flags, src + off, (n + 3) & ~3u)) return false;
@@ -257,7 +267,9 @@ static bool copy(uint32_t flags, uint32_t src, uint32_t size) {
     NRF_NVMC->ERASEPAGE = dst + off;
     while (NRF_NVMC->READY == 0) { }
     nvmc(NVMC_CONFIG_WEN_Wen);
-    for (uint32_t w = 0; w < PAGE / 4; w++) {
+    bool down = vectors_last && off == 0;   // the vector table's own words last of all
+    for (uint32_t k = 0; k < PAGE / 4; k++) {
+      uint32_t w = down ? PAGE / 4 - 1 - k : k;
       to[w] = buf[w];
       while (NRF_NVMC->READY == 0) { }
     }
@@ -265,6 +277,8 @@ static bool copy(uint32_t flags, uint32_t src, uint32_t size) {
   }
   return true;
 }
+
+static bool copy(uint32_t flags, uint32_t src, uint32_t size) { return copy_pages(flags, src, size, false); }
 
 // the app ends where the rescue firmware starts, when there is one
 static uint32_t app_end(void) {
@@ -281,16 +295,18 @@ static bool src_clear(uint32_t flags, uint32_t src, uint32_t size) {
   return src >= DFU_BANK_0_REGION_START + ((size + PAGE - 1) & ~(PAGE - 1));
 }
 
+#ifdef OTA_STAGE_QSPI_SCK
 // self-heal: the image at src (CRC-32 crc) over a changed app again; false when the source is not good
 static bool restore(uint32_t flags, uint32_t src, uint32_t size, uint32_t crc) {
   if (!fits(size) || !src_clear(flags, src, size) || !src_crc(flags, src, size, crc)) return false;
   no_crc_check();
   for (int tries = 0; tries < 2; tries++) {
-    if (copy(flags, src, size) && app_crc(size, crc)) return true;
+    if (copy_pages(flags, src, size, true) && app_crc(size, crc)) return true;
   }
   no_valid_app();   // half an app: better the rescue firmware or DFU than starting it
   return true;
 }
+#endif
 
 // the old image back from the QSPI flash (only with OTA_STAGE_BACKUP)
 static void roll_back(const ota_stage_t* r) {
@@ -348,31 +364,39 @@ static void install(const ota_stage_t* r) {
   }
 }
 
-// self-heal: the app the last record put in place (the new image, or the old one after a rollback) changed
-// since (a flash bit gone bad, a write gone wrong): copy it again. Not while on trial (that has its own
-// check). A normal DFU erases the records, and the app's own copy routine (in place) erases them too.
-static void heal(const ota_stage_t* r) {
-  if (r->rb_done == OTA_STAGE_SET) {
-    if (!app_crc(r->backup_size, r->backup_crc)) restore(r->flags, r->backup, r->backup_size, r->backup_crc);
-    return;
+#ifdef OTA_STAGE_QSPI_SCK
+// After OTA_BOOT_CRASHES crashes in a row or with no valid app (QSPI boards; the others start the rescue
+// firmware): the app the last record put in place is checked. Damaged (CRC-32): the same image again from the
+// QSPI flash, else the older one. Whole: a bug in it, so the image that ran before (rollback, as at the end of a
+// trial). True when the app was changed. A normal DFU erases the records, so a new image is never undone.
+static bool heal(void) {
+  const ota_stage_t* r = ota_stage_find();
+  if (r == 0 || r->failed == OTA_STAGE_SET || r->dst != DFU_BANK_0_REGION_START || r->installed != OTA_STAGE_SET
+      || !(r->flags & OTA_STAGE_BACKUP)) return false;
+  bool changed = false;
+  if (r->rb_done == OTA_STAGE_SET) {   // already the older one: only a damaged copy of it is put back
+    if (!app_crc(r->backup_size, r->backup_crc)) changed = restore(r->flags, r->backup, r->backup_size, r->backup_crc);
+  } else if (!app_crc(r->size, r->crc) && restore(r->flags, r->src, r->size, r->crc)) {
+    changed = true;
+  } else {
+    roll_back(r);
+    changed = true;
   }
-  if (app_crc(r->size, r->crc)) return;
-  if (restore(r->flags, r->src, r->size, r->crc)) return;
-  if (r->flags & OTA_STAGE_BACKUP) restore(r->flags, r->backup, r->backup_size, r->backup_crc);   // the old one: better than a broken one
+  qspi_end();
+  return changed;
 }
+#endif
 
 void ota_stage_run(void) {
   wdt_feed();
   const ota_stage_t* r = ota_stage_find();
-  if (r == 0 || r->failed == OTA_STAGE_SET) return;
+  if (r == 0 || r->failed == OTA_STAGE_SET || r->rb_done == OTA_STAGE_SET) return;
   if (r->dst != DFU_BANK_0_REGION_START) {
     mark(&r->failed);
     return;
   }
 
-  if (r->rb_done == OTA_STAGE_SET) {
-    heal(r);
-  } else if (r->rb_started == OTA_STAGE_SET) {
+  if (r->rb_started == OTA_STAGE_SET) {
     roll_back(r);   // a power cut while going back
   } else if (r->installed != OTA_STAGE_SET) {
     install(r);
@@ -389,8 +413,6 @@ void ota_stage_run(void) {
         mark_boot(r, used);
       }
     }
-  } else {
-    heal(r);
   }
 #ifdef OTA_STAGE_QSPI_SCK
   qspi_end();
@@ -403,6 +425,13 @@ void ota_stage_run(void) {
  *------------------------------------------------------------------*/
 #define RR_CRASH (POWER_RESETREAS_DOG_Msk | POWER_RESETREAS_LOCKUP_Msk | POWER_RESETREAS_SREQ_Msk)
 
+// the app's vector table looks like one (a power cut while heal() copied leaves it erased)
+static bool app_bootable(void) {
+  const uint32_t* v = (const uint32_t*)(uintptr_t) DFU_BANK_0_REGION_START;
+  return v[0] >= 0x20000000u && v[0] <= 0x20040000u && (v[1] & 1u) && v[1] > DFU_BANK_0_REGION_START
+         && v[1] < app_end();
+}
+
 // the rescue firmware is there and whole, and looks like an app for this place
 static bool rescue_ok(void) {
   const ota_rescue_info_t* i = ota_rescue_info();
@@ -413,8 +442,9 @@ static bool rescue_ok(void) {
   return crc_flash(OTA_RESCUE_START, i->size) == i->crc;
 }
 
-// After ota_stage_run(), unless a DFU was asked for. Counts crashes; true: start the rescue firmware
-// (it is there and whole) instead of the app.
+// After ota_stage_run(), unless a DFU was asked for. Counts crashes. After OTA_BOOT_CRASHES in a row, or with
+// no valid app: on QSPI boards the app is healed or rolled back (heal()), on the others true: start the rescue
+// firmware (it is there and whole) instead of the app.
 bool ota_stage_boot_rescue(bool app_valid) {
   uint32_t g = NRF_POWER->GPREGRET2 & 0xFFu, was = g;
   uint32_t rr = NRF_POWER->RESETREAS;   // the app clears it (the core's init()), so it is this reset's
@@ -431,8 +461,18 @@ bool ota_stage_boot_rescue(bool app_valid) {
       g = 0;   // the reset pin, a wake from System OFF...: not a crash
     }
   }
-  bool rescue = now || !app_valid || (ota_boot_armed(g) && (g & 0x0Fu) >= OTA_BOOT_CRASHES);
-  if (rescue && !rescue_ok()) rescue = false;
+  if (!app_bootable()) app_valid = false;
+  bool trouble = !app_valid || (ota_boot_armed(g) && (g & 0x0Fu) >= OTA_BOOT_CRASHES);
+#ifdef OTA_STAGE_QSPI_SCK
+  // QSPI boards have no rescue firmware: the app is put right from the QSPI flash, and gets 3 new tries
+  if (trouble && !now && heal()) {
+    g = OTA_BOOT_ARMED;
+    trouble = false;
+  }
+#endif
+  bool rescue = (now || trouble) && rescue_ok();
+  // an app with no vector table (a cut while heal() copied, nothing to heal it from): not started
+  if (!rescue && !app_bootable()) no_valid_app();
   if (g != was) NRF_POWER->GPREGRET2 = g;
   wdt_feed();
   return rescue;

@@ -11,6 +11,8 @@ namespace BootGuard {
   uint8_t atStart();     // GPREGRET2 as it was at start (before anything cleared it)
   uint8_t crashes();     // crashes in a row before this start (0 when it was not armed)
   void arm();            // at start: armed, the count kept
+  void armEarly();       // the same from a constructor (constructor(102)): a crash in setup() counts too
+  bool armed();          // this firmware armed it
   void good();           // the firmware ran well (OTA_BOOT_GOOD_MS): the count starts again
   void disarm();         // before a reset the firmware means to do
   void tryMain();        // rescue firmware: start the app once more at the next reset

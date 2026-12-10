@@ -57,14 +57,19 @@ app again every 6 hours on its own (`start main`). The app is limited to end at 
 S140 v6 boards) when the bootloader has this feature; the app installs the rescue firmware (`BEGIN` with
 `OTA_BEGIN_RESCUE`, to its place, no restart) before the first update of such a repeater.
 
-**Self-heal** (all boards). On every start the bootloader checks the CRC-32 of the installed app against
-the last finished record. If it differs (flash damage, a broken write) it copies the image back: the
-same version from where it came from (QSPI `0x000000` or the internal staging area, if that still holds
-it), else the older one from QSPI `0x130000`. A normal DFU (UF2, Bluetooth) erases the records, so it
-never fights a new image. Writing the app with SWD after a staged install does: erase the settings page
-too.
+**Self-heal** (QSPI boards). Not at every start: only after the same 3 crashes in a row, or when the app is not
+valid. The bootloader then checks the app against the last finished record (CRC-32):
 
-Bits 8 (rescue) and 16 (self-heal) of the features word say a bootloader has them (`feat=...,rescue,heal`).
+- damaged: the same image again from the QSPI flash (`0x000000`); if that is damaged too, the older one (`0x130000`);
+- whole: a bug in it, so the image that ran before goes back (as at the end of a trial); `ota status` then says
+  `rolled back after crashes`;
+- already the older one: only put back when damaged.
+
+The app gets 3 new tries after that. The copy erases the vector table first and writes it last, so a power cut half
+way leaves an app that does not look bootable, and the next start copies again. A normal DFU (UF2, Bluetooth)
+erases the records, so a new image is never undone. Boards without QSPI start the rescue firmware instead.
+
+Bits 8 (rescue) and 16 (self-heal, QSPI boards only) of the features word say a bootloader has them (`feat=...,rescue,heal`).
 
 Firmware with an old bootloader still updates the old way (and now also stores the image's CRC16, which
 the stock bootloader checks at every start).

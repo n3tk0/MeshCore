@@ -202,15 +202,30 @@ public:
     return start >= 0x1000 && start < OTA_RESCUE_START ? OTA_RESCUE_START - start : 0;
   }
 
+  // the records of earlier staged installs, erased (one page write with the settings): none of them is about
+  // the app written here, and a power cut half way must not leave one the bootloader would act on
+  static bool clearRecords() {
+    static const uint8_t erased[256] = {
+#define RS_FF16 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF
+      RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16,
+      RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16
+#undef RS_FF16
+    };
+    for (uint32_t off = OTA_STAGE_FIRST; off < 0x1000; off += sizeof(erased)) {
+      if (memcmp((const void*)(uintptr_t)(RESCUE_BL_SETTINGS + off), erased, sizeof(erased)) == 0) continue;
+      if (flash_nrf5x_write(RESCUE_BL_SETTINGS + off, erased, sizeof(erased)) < 0) return false;
+    }
+    return true;
+  }
+
   bool beginNew(uint32_t size) override {
     if (size < 256 || size > maxNewSize()) return false;
     uint32_t w[8];
     readSettings(w);
-    if ((w[0] & 0xFFFF) != 0) {   // bank_0 = 0: no valid app
-      w[0] &= 0xFFFF0000u;
-      if (flash_nrf5x_write(RESCUE_BL_SETTINGS, w, 4) < 0) return false;
-      flash_nrf5x_flush();
-    }
+    if (!clearRecords()) return false;
+    w[0] &= 0xFFFF0000u;   // bank_0 = 0: no valid app while it is written
+    if (flash_nrf5x_write(RESCUE_BL_SETTINGS, w, 4) < 0) return false;
+    flash_nrf5x_flush();
     _size = size;
     _pos = 0;
     return true;
@@ -246,7 +261,7 @@ public:
   }
 
   // valid again with the new image's CRC16 (checked by the bootloader at every start); the page is written
-  // anew, so the records of earlier staged installs go too (the bootloader's self-heal would bring them back)
+  // anew (the records were cleared at beginNew)
   void commit() override {
     flash_nrf5x_flush();
     if (_pos != _size || _size == 0) return;
@@ -260,15 +275,7 @@ public:
     readSettings(w);
     w[0] = 0x00000001u | ((uint32_t) crc << 16);
     w[2] = _size;
-    static const uint8_t erased[256] = {
-#define RS_FF16 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF
-      RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16,
-      RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16
-#undef RS_FF16
-    };
-    for (uint32_t off = OTA_STAGE_FIRST; off < 0x1000; off += sizeof(erased)) {
-      if (flash_nrf5x_write(RESCUE_BL_SETTINGS + off, erased, sizeof(erased)) < 0) return;
-    }
+    if (!clearRecords()) return;
     if (flash_nrf5x_write(RESCUE_BL_SETTINGS, w, sizeof(w)) < 0) return;
     flash_nrf5x_flush();
     if (memcmp((const void*)(uintptr_t) RESCUE_BL_SETTINGS, w, sizeof(w)) != 0) return;

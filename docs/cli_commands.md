@@ -144,6 +144,7 @@ On an nRF52 repeater of this fork: also opens the Bluetooth link for the app (as
 **Parameters:**
 - `ota sha`: SHA-256 of the running firmware image (64 hex characters) and its size in bytes, e.g. `> 9f86...0a08 412345 bytes`. It is the value the LoRa OTA app compares with the SHA-256 of the `.bin` files in the GitHub releases (`ota-manifest.json`, `SHA256SUMS`) to find the exact firmware to make the delta from. It is kept in the file `/ota_sha` (valid for this build only), so only the first call after a new firmware hashes the image (a few seconds). `Err - not now` while an update is running.
 - `ota status` also shows the ident: `<version> <date> <commit>|<board> <build>`.
+- `ota status` also says when the bootloader went back to the firmware that ran before the last update: `rolled back (trial)` (the new one was never confirmed), `rolled back after crashes` (bootloader mcota3, QSPI boards: it crashed 3 times in a row within 10 minutes of its start), `rolled back by hand` (`ota rollback`).
 
 ### Rescue firmware (nRF52 repeaters without QSPI flash, bootloader mcota3)
 **Usage:**
