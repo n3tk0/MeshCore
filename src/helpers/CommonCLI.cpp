@@ -313,7 +313,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       bool lora = numeric && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f
                   && _callbacks->tempRadioSupported(freq, bw, sf, cr);
 #if SIDE_FSK
-      bool fsk = numeric && sf == 0 && cr == 0 && temp_timeout_mins <= 60 && bw >= 4.8f && bw <= 250.0f
+      bool fsk = numeric && sf == 0 && temp_timeout_mins <= 60 && bw >= 4.8f && bw <= 250.0f
                  && _callbacks->tempRadioSupported(freq, bw, sf, cr);
 #else
       const bool fsk = false;   // no GFSK in this build
