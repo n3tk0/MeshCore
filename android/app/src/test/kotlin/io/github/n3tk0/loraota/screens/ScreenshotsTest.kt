@@ -55,6 +55,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import org.junit.Rule
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
+import org.junit.runners.model.Statement
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -65,12 +68,36 @@ import java.nio.file.Files
  * Every name below is invented; nothing here is data of a real repeater.
  */
 class ScreenshotsTest {
-    @get:Rule
     val paparazzi = Paparazzi(
         deviceConfig = DeviceConfig.PIXEL_5.copy(locale = "bg"),   // Bulgarian: the app's default language
         showSystemUi = false,
         useDeviceResolution = true,   // full 1080 px wide pictures (the default shrinks them to 1000 px high)
     )
+
+    /**
+     * A background thread left by an earlier test (map tile loaders) can call Resources.getSystem() after the
+     * renderer was torn down; that makes a new system Resources object and the next test's set-up then fails
+     * with "Resources_Delegate.initSystem called twice before disposeSystem was called". Clear it before each test.
+     */
+    private val clearStraySystemResources = TestRule { base, _ ->
+        object : Statement() {
+            override fun evaluate() {
+                runCatching {
+                    val f = android.content.res.Resources::class.java.getDeclaredField("mSystem")
+                    f.isAccessible = true
+                    if (f.get(null) != null) {
+                        val threads = Thread.getAllStackTraces().keys.filter { it.isAlive }.joinToString { it.name }
+                        System.err.println("ScreenshotsTest: stray system Resources between tests, cleared; threads: $threads")
+                        f.set(null, null)
+                    }
+                }
+                base.evaluate()
+            }
+        }
+    }
+
+    @get:Rule
+    val rules: RuleChain = RuleChain.outerRule(clearStraySystemResources).around(paparazzi)
 
     private val now = System.currentTimeMillis()
     private fun hoursAgo(h: Int) = now - h * 3_600_000L
