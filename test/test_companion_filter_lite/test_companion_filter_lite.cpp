@@ -121,6 +121,7 @@ TEST_F(CompanionFilterLiteTest, CliHasOnlyTheLiteCommands) {
   EXPECT_EQ("> Filter: command error", cli(f, "filter malformed on", &changed));
   EXPECT_EQ("> Filter: command error", cli(f, "filter text add buy", &changed));
   EXPECT_FALSE(changed);
+  EXPECT_EQ("> filter sender [ list [page] | add <pattern> [secs] [prob] | remove <pattern> ]", cli(f, "filter sender"));
   cli(f, "filter sender add Spammer", &changed);
   EXPECT_TRUE(changed);
   cli(f, "filter block add a0a1a2a3a4a5a6a7", &changed);

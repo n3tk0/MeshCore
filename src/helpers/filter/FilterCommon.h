@@ -295,7 +295,11 @@ struct FilterCommon {
         snprintf(reply, cap, "Failed");
         return 0;
       }
+#ifdef CFILTER_LITE
+      snprintf(reply, cap, "> filter sender [ list [page] | add <pattern> [secs] [prob] | remove <pattern> ]");
+#else
       snprintf(reply, cap, "> filter sender|text [ list [page] | add <pattern> [secs] [prob] | remove <pattern> ]");
+#endif
       return 0;
     }
 
