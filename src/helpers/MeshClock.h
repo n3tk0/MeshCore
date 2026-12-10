@@ -155,6 +155,7 @@ public:
     for (int i = 0; i < _count; i++) {
       if (memcmp(_samples[i].key, pub_key, MESH_CLOCK_KEY_LEN) == 0) { slot = i; break; }
     }
+    if (slot >= 0 && ts <= _samples[slot].offset + _samples[slot].heard) return false;   // a replayed or older advert
     if (slot < 0) {
       if (_count < MESH_CLOCK_MAX_SOURCES) {
         slot = _count++;

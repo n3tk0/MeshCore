@@ -11,7 +11,10 @@ public:
   CustomLLCC68Wrapper(CustomLLCC68& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
 
   bool paramsSupported(float freq, float bw, uint8_t sf, uint8_t cr) const override {
-    return sf != 0 || sideFskParamsValid(freq, bw);   // GFSK, bw = kbps
+    if (sf == 0) return sideFskParamsValid(freq, bw);   // GFSK, bw = kbps
+    // LLCC68: SF max depends on bw (9 up to 125 kHz, 10 at 250, 11 at 500)
+    uint8_t sf_max = bw < 200.0f ? 9 : bw < 400.0f ? 10 : 11;
+    return freq >= 150.0f && freq <= 960.0f && isStandardLoRaBandwidth(bw) && sf >= 5 && sf <= sf_max;
   }
 
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
