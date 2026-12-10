@@ -255,12 +255,9 @@ jobs:
           cat SHA256SUMS
 
       - name: Create Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ needs.targets.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: "Repeaters ${{ needs.targets.outputs.version }}"
-          body_path: release-text/body.md
-          prerelease: false
-          make_latest: 'false'
-          files: out/*
+        # one file at a time with retries (softprops uploaded ~300 files at once and hit GitHub's secondary
+        # rate limit, leaving a half-filled draft); a re-run of this job fills in what is missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: tools/release-upload.sh "${{ needs.targets.outputs.tag }}" "${{ github.sha }}" "Repeaters ${{ needs.targets.outputs.version }}" release-text/body.md out
