@@ -5373,7 +5373,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun fetchCliNeighborNames(
         r: Contact,
         lookupPool: Map<String, String>,
-        maxTotal: Int = 15,
+        maxTotal: Int = CLI_NAMES_MAX,
         onBudgetExhausted: (() -> Unit)? = null,
     ): List<NeighborEntry>? {
         val out = ArrayList<NeighborEntry>()
@@ -7400,7 +7400,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_RELEASES_CHECKED = "releases_checked_at"
         /** A save that wrote at most this many settings reads them back (`get`) instead of dropping the repeater's cache. */
         const val READ_BACK_MAX = 5
-
+        /** `neighbors.names` pages are fetched until the firmware sends no more marker, but at most this many rows. */
+        const val CLI_NAMES_MAX = 100
     }
 
     // ---- the repeater's battery chemistry, for the status card's bar (kept per repeater) ----
