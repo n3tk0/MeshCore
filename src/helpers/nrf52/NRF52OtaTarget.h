@@ -20,6 +20,7 @@
 #include <nrf_sdm.h>
 #include <nrf_soc.h>
 #include <helpers/nrf52/OtaStage.h>
+#include <helpers/nrf52/BootGuard.h>
 #ifdef QSPI_STORAGE
   #include <helpers/nrf52/QspiStorage.h>
 #endif
@@ -127,6 +128,7 @@ static void nrf52OtaCopyAndReset(uint32_t dst, const Nrf52OtaPiece* pieces, uint
   NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren;
   while (NRF_NVMC->READY == 0) { }
 
+  NRF_POWER->GPREGRET2 = 0;   // a reset we mean to do (BootGuard.h); the SoftDevice is off
   __DSB();
   SCB->AIRCR = (0x5FAUL << SCB_AIRCR_VECTKEY_Pos) | SCB_AIRCR_SYSRESETREQ_Msk;
   __DSB();
@@ -172,7 +174,15 @@ class NRF52OtaTarget : public OtaTarget {
 #endif
 
   static uint32_t appStart() { return (uint32_t) __flash_arduino_start; }
-  static uint32_t flashEnd() { return (uint32_t) __flash_arduino_end; }   // the file system starts here
+  // the file system starts here; with the rescue firmware (OTA_RESCUE: boards without QSPI flash, our
+  // bootloader mcota3) the app's LoRa OTA stops where the rescue firmware's place starts
+  static uint32_t flashEnd() {
+    uint32_t end = (uint32_t) __flash_arduino_end;
+#ifdef OTA_RESCUE
+    if (end > OTA_RESCUE_START && stagedBootloader(OTA_STAGE_FEAT_RESCUE)) end = OTA_RESCUE_START;
+#endif
+    return end;
+  }
   static uint32_t pageUp(uint32_t v) { return (v + NRF52_OTA_PAGE - 1) & ~(uint32_t)(NRF52_OTA_PAGE - 1); }
   uint32_t staging() { return pageUp(appStart() + imageSize()); }
   // Where a new image of this size goes. The copy in RAM goes forward, so it may run over the start of
@@ -273,6 +283,7 @@ class NRF52OtaTarget : public OtaTarget {
   }
 
   static void resetNow() {
+    BootGuard::disarm();
     __DSB();
     NVIC_SystemReset();
   }
@@ -624,6 +635,15 @@ public:
   void confirm() override {
     if (!isUnconfirmed()) return;
     if (markWord(&lastInstall()->confirmed)) _trial = 0;
+  }
+
+  // the bootloader went back to the image that ran before the last update: 0 no, 1 its trial ran out,
+  // 2 the new one crashed again and again after it was confirmed (mcota3), 3 `ota rollback`
+  int rolledBack() {
+    const ota_stage_t* r = ota_stage_find();
+    if (r == NULL || r->rb_done != OTA_STAGE_SET) return 0;
+    if (r->rb_request == OTA_STAGE_SET) return 3;
+    return r->confirmed == OTA_STAGE_SET ? 2 : 1;
   }
 
   // the image that ran before the last update (kept in the QSPI flash): the bootloader copies it back

@@ -64,7 +64,7 @@ public:
   virtual void begin();
   virtual uint8_t getStartupReason() const override { return startup_reason; }
   virtual float getMCUTemperature() override;
-  virtual void reboot() override { NVIC_SystemReset(); }
+  virtual void reboot() override;   // a reset we mean to do: not counted as a crash (BootGuard.h)
   virtual void shutdownPeripherals();
   virtual void powerOff() override;
   virtual bool getBootloaderVersion(char* version, size_t max_len) override;

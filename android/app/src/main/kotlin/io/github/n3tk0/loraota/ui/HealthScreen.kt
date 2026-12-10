@@ -418,6 +418,7 @@ private fun BootloaderCard(b: BootloaderInfo) {
                         when (b.kind) {
                             BootloaderInfo.Kind.OURS -> R.string.bl_ours
                             BootloaderInfo.Kind.OTAFIX -> R.string.bl_otafix
+                            BootloaderInfo.Kind.GDFU -> R.string.bl_gdfu
                             BootloaderInfo.Kind.ADAFRUIT -> R.string.bl_adafruit
                             BootloaderInfo.Kind.NONE -> R.string.bl_none
                             else -> R.string.bl_other
@@ -439,6 +440,7 @@ private fun BootloaderCard(b: BootloaderInfo) {
             val hint = when (b.kind) {
                 BootloaderInfo.Kind.OURS -> null
                 BootloaderInfo.Kind.OTAFIX -> R.string.bl_hint_otafix
+                BootloaderInfo.Kind.GDFU -> R.string.bl_hint_gdfu
                 else -> R.string.bl_hint_other
             }
             hint?.let {

@@ -21,7 +21,13 @@ data class FirmwareFile(val release: String, val env: String, val version: Strin
                         /** The board's name, one-line description (English / Bulgarian) from the manifest (tools/board-info.sh); empty in older ones. */
                         val title: String = "", val description: String = "", val descriptionBg: String = "",
                         /** GitHub marks its release a pre-release (build-boards runs "boards-N"); false in older caches. */
-                        val prerelease: Boolean = false) {
+                        val prerelease: Boolean = false,
+                        /**
+                         * The rescue firmware for this board (nRF52 repeaters without QSPI flash, tools/build-rescue.sh): a
+                         * whole image the app sends with OTA_BEGIN_RESCUE before the first update; empty when none.
+                         */
+                        val rescue: String = "", val rescueSize: Int = 0, val rescueSha256: String = "", val rescueUrl: String = "") {
+    val hasRescue get() = rescue.isNotEmpty() && rescueUrl.isNotEmpty() && rescueSha256.isNotEmpty()
     /** The description in [lang] ("bg" or "en"); the Bulgarian one falls back to the English one when a manifest has none. */
     fun descriptionFor(lang: String): String = if (lang == "bg") descriptionBg.ifEmpty { description } else description
     /** [published] as epoch milliseconds, 0 when unknown. */
@@ -331,10 +337,14 @@ object Releases {
             val dfu = e.str("dfu")
             val dfuUrl = if (dfu.isEmpty()) "" else urls[dfu] ?: ""
             if (file.isEmpty() && dfuUrl.isEmpty()) continue
+            val rescue = e.str("rescue")
+            val rescueUrl = if (rescue.isEmpty()) "" else urls[rescue] ?: ""
             out.add(FirmwareFile(rel.str("tag_name"), e.getString("env"), e.str("version"),
                 file, e.optInt("size"), e.str("sha256").lowercase(), url,
                 if (dfuUrl.isEmpty()) "" else dfu, e.optInt("dfu_size"), e.str("dfu_sha256").lowercase(), dfuUrl,
-                published, e.str("title"), e.str("description"), e.str("description_bg")))
+                published, e.str("title"), e.str("description"), e.str("description_bg"),
+                rescue = if (rescueUrl.isEmpty()) "" else rescue, rescueSize = e.optInt("rescue_size"),
+                rescueSha256 = e.str("rescue_sha256").lowercase(), rescueUrl = rescueUrl))
         }
     }
 
@@ -430,6 +440,7 @@ object Releases {
             for (i in 0 until a.length()) a.getJSONObject(i).let {
                 keep.add("${it.str("sha256")}.bin")
                 keep.add("${it.str("dfu_sha256")}.bin")
+                keep.add("${it.str("rescue_sha256")}.bin")
             }
         }
         binDir(cache).listFiles()?.forEach { if (it.name !in keep && !it.name.endsWith(".tmp")) it.delete() }
@@ -570,7 +581,8 @@ object Releases {
             it.optInt("size"), it.str("sha256"), it.str("url"),
             it.str("dfu"), it.optInt("dfu_size"), it.str("dfu_sha256"), it.str("dfu_url"),
             it.str("published"), it.str("title"), it.str("description"), it.str("description_bg"),
-            it.optBoolean("prerelease"))
+            it.optBoolean("prerelease"),
+            it.str("rescue"), it.optInt("rescue_size"), it.str("rescue_sha256"), it.str("rescue_url"))
     }
 
     /** The .bin, from the phone when it was downloaded before; checked against its checksum either way. */
@@ -578,6 +590,10 @@ object Releases {
 
     /** The file the app flashes (DFU .zip or ESP32 .bin), like [download]. */
     fun downloadDfu(f: FirmwareFile, cache: File? = null): ByteArray = download(f.dfu, f.dfuSize, f.dfuSha256, f.dfuUrl, cache)
+
+    /** The board's rescue firmware ([FirmwareFile.rescue]), like [download]. */
+    fun downloadRescue(f: FirmwareFile, cache: File? = null): ByteArray =
+        download(f.rescue, f.rescueSize, f.rescueSha256, f.rescueUrl, cache)
 
     private fun download(name: String, size: Int, sha256: String, url: String, cache: File?): ByteArray {
         val kept = cache?.let { File(binDir(it), "$sha256.bin") }
@@ -621,7 +637,9 @@ object Releases {
             .put("file", f.file).put("size", f.size).put("sha256", f.sha256).put("url", f.url)
             .put("dfu", f.dfu).put("dfu_size", f.dfuSize).put("dfu_sha256", f.dfuSha256).put("dfu_url", f.dfuUrl)
             .put("published", f.published).put("title", f.title).put("description", f.description)
-            .put("description_bg", f.descriptionBg).put("prerelease", f.prerelease))
+            .put("description_bg", f.descriptionBg).put("prerelease", f.prerelease)
+            .put("rescue", f.rescue).put("rescue_size", f.rescueSize).put("rescue_sha256", f.rescueSha256)
+            .put("rescue_url", f.rescueUrl))
     }
 }
 

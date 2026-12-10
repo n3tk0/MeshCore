@@ -1,6 +1,7 @@
 // Host test: the registers ota_stage.c uses, with the flash behind them (see test_ota_stage.c)
 #pragma once
 #include <stdint.h>
+#include <stdbool.h>
 
 typedef struct { volatile uint32_t READY, CONFIG, ERASEPAGE; } fake_nvmc_t;
 typedef struct { volatile uint32_t RUNSTATUS, RREN, RR[8]; } fake_wdt_t;
@@ -16,6 +17,15 @@ typedef struct {
 fake_nvmc_t* fake_nvmc(void);
 fake_qspi_t* fake_qspi(void);
 extern fake_wdt_t fake_wdt;
+
+typedef struct { volatile uint32_t RESETREAS, GPREGRET, GPREGRET2; } fake_power_t;
+extern fake_power_t fake_power;
+#define NRF_POWER (&fake_power)
+#define POWER_RESETREAS_RESETPIN_Msk 0x1UL
+#define POWER_RESETREAS_DOG_Msk      0x2UL
+#define POWER_RESETREAS_SREQ_Msk     0x4UL
+#define POWER_RESETREAS_LOCKUP_Msk   0x8UL
+#define POWER_RESETREAS_OFF_Msk      0x10000UL
 
 #define NRF_NVMC  (fake_nvmc())
 #define NRF_QSPI  (fake_qspi())

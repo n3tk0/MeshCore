@@ -2,7 +2,9 @@
 #include "NRF52Board.h"
 #include <target.h>
 
+#ifndef RESCUE_FIRMWARE   // the rescue firmware (examples/rescue_repeater) has no Bluetooth
 #include <bluefruit.h>
+#endif
 #include <nrf_soc.h>
 #ifdef USE_TINYUSB
 #include "tusb.h"
@@ -16,6 +18,7 @@
 #include <Adafruit_nRFCrypto.h>
 #endif
 
+#ifndef RESCUE_FIRMWARE
 static BLEDfu bledfu;
 
 static void connect_callback(uint16_t conn_handle) {
@@ -29,6 +32,7 @@ static void disconnect_callback(uint16_t conn_handle, uint8_t reason) {
 
   MESH_DEBUG_PRINTLN("BLE client disconnected");
 }
+#endif
 
 void NRF52Board::begin() {
   startup_reason = BD_STARTUP_NORMAL;
@@ -62,6 +66,52 @@ const char* NRF52Board::getResetReasonString(uint32_t reason) {
   return "Cold Boot";
 }
 
+#include "nrf52/BootGuard.h"
+#include "nrf52/OtaStage.h"
+
+static uint8_t g_boot_guard_at_start = 0;
+static bool g_boot_guard_armed = false;   // this firmware armed the counter (repeater, rescue): keep it armed
+static void __attribute__((constructor(101))) boot_guard_capture() {
+  g_boot_guard_at_start = (uint8_t) NRF_POWER->GPREGRET2;
+}
+
+static void bootGuardSet(uint8_t v) {
+  uint8_t sd_en = 0;
+  sd_softdevice_is_enabled(&sd_en);
+  if (sd_en) {
+    sd_power_gpregret_clr(1, 0xFF);
+    sd_power_gpregret_set(1, v);
+  } else {
+    NRF_POWER->GPREGRET2 = v;
+  }
+}
+
+static uint8_t bootGuardNow() {
+  uint8_t sd_en = 0;
+  sd_softdevice_is_enabled(&sd_en);
+  if (sd_en) {
+    uint32_t v = 0;
+    sd_power_gpregret_get(1, &v);
+    return (uint8_t) v;
+  }
+  return (uint8_t) NRF_POWER->GPREGRET2;
+}
+
+namespace BootGuard {
+  uint8_t atStart() { return g_boot_guard_at_start; }
+  uint8_t crashes() { return ota_boot_armed(g_boot_guard_at_start) ? (g_boot_guard_at_start & 0x0F) : 0; }
+  void arm() { g_boot_guard_armed = true; bootGuardSet(OTA_BOOT_ARMED + crashes()); }
+  void armEarly() {   // from a constructor: no SoftDevice yet, the register itself
+    g_boot_guard_armed = true;
+    NRF_POWER->GPREGRET2 = OTA_BOOT_ARMED + crashes();
+  }
+  bool armed() { return g_boot_guard_armed; }
+  void good() { if (ota_boot_armed(bootGuardNow())) bootGuardSet(OTA_BOOT_ARMED); }
+  void disarm() { bootGuardSet(0); }
+  void tryMain() { bootGuardSet(OTA_BOOT_TRY_MAIN); }
+  void rescueNow() { bootGuardSet(OTA_BOOT_RESCUE_NOW); }
+}
+
 #ifdef NRF52_POWER_MANAGEMENT
 #include "nrf.h"
 
@@ -75,6 +125,10 @@ uint8_t g_nrf52_shutdown_reason = 0;   // Shutdown reason
 static void __attribute__((constructor(101))) nrf52_early_reset_capture() {
   g_nrf52_reset_reason = NRF_POWER->RESETREAS;
   g_nrf52_shutdown_reason = NRF_POWER->GPREGRET2;
+  if (ota_boot_armed(g_nrf52_shutdown_reason) || g_nrf52_shutdown_reason == OTA_BOOT_TRY_MAIN
+      || g_nrf52_shutdown_reason == OTA_BOOT_RESCUE_NOW) {
+    g_nrf52_shutdown_reason = 0;   // the bootloader's crash counter (BootGuard.h), not a shutdown reason
+  }
 }
 
 void NRF52Board::pwrmgtInit() {
@@ -95,6 +149,7 @@ void NRF52Board::pwrmgtInit() {
     NRF_POWER->RESETREAS = 0xFFFFFFFF;  // Write 1s to clear
     NRF_POWER->GPREGRET2 = 0;
   }
+  if (BootGuard::armed()) BootGuard::arm();   // the bootloader's crash counter stays armed through this
 
   // Log reset/shutdown info
   if (shutdown_reason != SHUTDOWN_REASON_NONE) {
@@ -435,8 +490,10 @@ bool NRF52Board::rebootToBootloader(bool usb) {
     NRF_USBD->USBPULLUP = 0;
 #endif
     delay(USB_DFU_DETACH_MILLIS);
+    BootGuard::disarm();
     enterUf2Dfu();
   } else {
+    BootGuard::disarm();
     enterOTADfu();
   }
   return false;   // not reached
@@ -453,7 +510,37 @@ bool NRF52Board::usbHostConnected() {
 #endif
 }
 
+static SoftwareTimer gdfu_reset_timer;
+static void gdfu_reset_cb(TimerHandle_t) { BootGuard::disarm(); enterOTADfu(); }
+
+void NRF52Board::reboot() {
+  BootGuard::disarm();
+  NVIC_SystemReset();
+}
+
 bool NRF52Board::startOTAUpdate(const char *id, char reply[]) {
+  // GDFU bootloader (https://github.com/jbrazio/gdfu-bootloader) receives firmware over an
+  // SX1262 GFSK radio link from a GDFU proxy (https://github.com/jbrazio/gdfu-proxy) instead
+  // of BLE. Its image ships a single OTA transport, so there is no BLE DFU to hand off to:
+  // the BLE DFU service below would never complete. Reboot straight into the bootloader,
+  // which then beacons over GFSK and waits for the proxy.
+  char bl_ver[32];
+  if (getBootloaderVersion(bl_ver, sizeof(bl_ver)) && strncmp(bl_ver, "gdfu-", 5) == 0) {
+    // Defer reset so the CLI reply can still go out.
+    gdfu_reset_timer.begin(2000, gdfu_reset_cb, NULL, false);
+    gdfu_reset_timer.start();
+    // Reply with the target_id the GDFU bootloader beacons (low 32 bits of the BLE MAC), so the
+    // user can pick this node out of the targets the GDFU client discovers.
+    sprintf(reply, "OK: 0x%08lx", (unsigned long)NRF_FICR->DEVICEADDR[0]);
+    return true;
+  }
+
+#ifdef RESCUE_FIRMWARE
+  strcpy(reply, "Err - no Bluetooth here");
+  return false;
+#else
+  BootGuard::disarm();   // the BLE DFU resets into the bootloader, and after the update into the new app
+
   // Config the peripheral connection with maximum bandwidth
   // more SRAM required by SoftDevice
   // Note: All config***() function must be called before begin()
@@ -500,5 +587,6 @@ bool NRF52Board::startOTAUpdate(const char *id, char reply[]) {
           mac_addr[2], mac_addr[1], mac_addr[0]);
 
   return true;
+#endif
 }
 #endif

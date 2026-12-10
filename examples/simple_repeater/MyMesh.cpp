@@ -16,6 +16,10 @@
   #if defined(NRF52_PLATFORM)
     #include <helpers/nrf52/NRF52OtaTarget.h>
     static NRF52OtaTarget ota_target;
+    #ifdef OTA_RESCUE
+      #include <helpers/nrf52/RescueSlot.h>
+      static NRF52RescueSlotTarget rescue_slot;   // OTA_BEGIN_RESCUE: the rescue firmware's place
+    #endif
     #ifdef QSPI_STORAGE
       static QspiStorage qspi;   // the new image and the mailbox go to the board's external flash
     #endif
@@ -1139,6 +1143,7 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
         bool zero_hop = packet->isRouteDirect() && packet->getPathHashCount() == 0
                         && client->out_path_len != OUT_PATH_UNKNOWN && (client->out_path_len & 63) == 0;
         memcpy(reply_data, &timestamp, 4);
+        otaPrepare();
         int n = lora_ota.handleRequest(client->id.pub_key, zero_hop, &data[4], len - 4, &reply_data[4], millis());
         confirmOta();   // after the reply: INFO still tells the app it was not confirmed before
         applyOtaAction();
@@ -1550,6 +1555,10 @@ void MyMesh::begin(FILESYSTEM *fs) {
     return radio_driver.paramsSupported(p.freq, p.bw, p.sf, p.cr);
   }, NULL);
   lora_ota.setFskSupported(radio_driver.fskSupported());   // the side channel can go GFSK (sf 0), see SX126xFsk.h
+#ifdef OTA_RESCUE
+  if (NRF52RescueSlotTarget::possible()) lora_ota.setSideTarget(&rescue_slot);
+  syncRescueConfig();
+#endif
   lora_ota.setPowerCheck([](void*) {
     uint16_t mv = battMilliVolts();   // 0 or very low: the board cannot measure it
     if (the_instance->psave.stage() >= PSAVE_CRITICAL) return false;
@@ -1986,8 +1995,14 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   } else if (strcmp(command, "ota status") == 0) {
     static const char* states[] = { "idle", "receiving", "ready", "failed", "paused" };
     uint8_t st = lora_ota.getState();
-    sprintf(reply, "> %s, %s%s, %s", lora_ota.isEnabled() ? "on" : "off", st < 5 ? states[st] : "?",
-            ota_target.isUnconfirmed() ? ", new firmware not confirmed yet" : "", ota_ident);
+    const char* back = "";
+#ifdef NRF52_PLATFORM
+    static const char* backs[] = { "", ", rolled back (trial)", ", rolled back after crashes", ", rolled back by hand" };
+    int rb = ota_target.rolledBack();
+    back = rb >= 0 && rb < 4 ? backs[rb] : "";
+#endif
+    snprintf(reply, 160, "> %s, %s%s%s, %s", lora_ota.isEnabled() ? "on" : "off", st < 5 ? states[st] : "?",
+             ota_target.isUnconfirmed() ? ", new firmware not confirmed yet" : "", back, ota_ident);
   } else if (strcmp(command, "ota sha") == 0) {
     // 2 + 64 hex + " 1234567 bytes" is 80 characters, well inside the 160 of the reply buffer
     uint8_t sha[32];
@@ -2018,6 +2033,28 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     strcpy(reply, lora_ota.isEnabled() == on ? "OK" : "Err - could not save");
   } else if (strcmp(command, "ota rollback") == 0) {   // nRF52: needs our bootloader and the QSPI flash
     if (lora_ota.isActive() || !ota_target.rollback()) strcpy(reply, "Err - no previous firmware");
+#endif
+#ifdef OTA_RESCUE
+  } else if (strcmp(command, "rescue info") == 0) {
+    const ota_rescue_info_t* ri = ota_rescue_info();
+    if (!NRF52RescueSlotTarget::possible()) {
+      strcpy(reply, "> not possible here (needs bootloader mcota3)");
+    } else if (ri == NULL) {
+      strcpy(reply, "> not installed");
+    } else {
+      sprintf(reply, "> installed, %lu bytes, crc %08lx, %s, config %s", (unsigned long)ri->size, (unsigned long)ri->crc,
+              lora_ota.isActive() ? "not checked now" : NRF52RescueSlotTarget::intact() ? "intact" : "DAMAGED",
+              rescueConfig() ? "ok" : "missing");
+    }
+  } else if (strcmp(command, "rescue") == 0) {   // start the rescue firmware (it goes back here after 6 h)
+    if (lora_ota.isActive()) {
+      strcpy(reply, "Err - OTA in progress");
+    } else if (!NRF52RescueSlotTarget::installed() || !rescueConfig()) {
+      strcpy(reply, "Err - no rescue firmware");
+    } else {
+      rescue_go_at = futureMillis(3000);   // the reply goes out first
+      strcpy(reply, "OK - rescue firmware in 3 s");
+    }
 #endif
   } else if (memcmp(command, "discover.neighbors", 18) == 0) {
     const char* sub = command + 18;
@@ -2232,6 +2269,7 @@ int MyMesh::bleOta(const uint8_t* req, size_t len, uint8_t* out, size_t max) {
 #ifdef WITH_LORA_OTA
   if (max < 128) return 0;
   // next to us by definition; the BLE key owns the update (a LoRa admin cannot take it over)
+  otaPrepare();
   int n = lora_ota.handleRequest(ble_client.id.pub_key, true, req, len, out, millis());
   confirmOta();
   applyOtaAction();
@@ -2802,6 +2840,42 @@ bool MyMesh::hasPendingWork() const {
 }
 
 #ifdef WITH_LORA_OTA
+void MyMesh::otaPrepare() {
+#ifdef OTA_RESCUE
+  uint8_t f = 0;
+  if (NRF52RescueSlotTarget::possible()) {
+    f |= OTA_FLAG_RESCUE_CAN;
+    if (NRF52RescueSlotTarget::installed() && rescueConfig()) f |= OTA_FLAG_RESCUE_OK;
+  }
+  lora_ota.setInfoFlags(f);
+#endif
+}
+#endif
+
+#ifdef OTA_RESCUE
+void MyMesh::syncRescueConfig() {
+  if (!NRF52RescueSlotTarget::possible()) return;
+  RescueConfig c;
+  memset(&c, 0, sizeof(c));
+  uint8_t keys[PRV_KEY_SIZE + PUB_KEY_SIZE];
+  if (self_id.writeTo(keys, sizeof(keys)) != sizeof(keys)) return;
+  memcpy(c.prv_key, keys, sizeof(c.prv_key));
+  memcpy(c.pub_key, &keys[PRV_KEY_SIZE], sizeof(c.pub_key));
+  memset(keys, 0, sizeof(keys));
+  StrHelper::strncpy(c.password, _prefs.password, sizeof(c.password));
+  StrHelper::strncpy(c.name, _prefs.node_name, sizeof(c.name));
+  c.freq = _prefs.freq;
+  c.bw = _prefs.bw;
+  c.sf = _prefs.sf;
+  c.cr = _prefs.cr;
+  c.tx_power = _prefs.tx_power_dbm;
+  c.airtime_factor = _prefs.airtime_factor;
+  if (!rescueConfigSave(c)) MESH_DEBUG_PRINTLN("rescue: could not save its settings");
+  memset(&c, 0, sizeof(c));
+}
+#endif
+
+#ifdef WITH_LORA_OTA
 void MyMesh::applyOtaAction() {
   switch (lora_ota.takeAction()) {
   case LoraOta::ACT_SIDE_RADIO: {
@@ -2873,10 +2947,21 @@ void MyMesh::otaLoop() {
   #ifdef WITH_MAILBOX
     if (mailbox_save_at) saveMailbox();
   #endif
-    lora_ota.commit();   // does not return when it works
-    MESH_DEBUG_PRINTLN("LoRa OTA: could not boot the new image");
+    lora_ota.commit();   // does not return when it works (the rescue firmware: returns, in place now)
+    if (lora_ota.getState() != OTA_STATE_IDLE) MESH_DEBUG_PRINTLN("LoRa OTA: could not boot the new image");
     applyOtaAction();
   }
+#ifdef OTA_RESCUE
+  if (rescue_go_at && millisHasNowPassed(rescue_go_at)) {
+    rescue_go_at = 0;
+    acl.save(_fs);
+  #ifdef WITH_MAILBOX
+    if (mailbox_save_at) saveMailbox();
+  #endif
+    BootGuard::rescueNow();
+    NVIC_SystemReset();
+  }
+#endif
 }
 #endif
 

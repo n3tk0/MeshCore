@@ -31,4 +31,16 @@ class BootloaderInfoTest {
         assertNull(BootloaderInfo.parse("Unknown command"))
         assertNull(BootloaderInfo.parse(""))
     }
+
+    @Test
+    fun gdfu() {
+        val b = BootloaderInfo.parse("> gdfu ver=gdfu-0.1.0-rc1 board=Heltec_T114 sd=S140/6.1.1")!!
+        assertEquals(BootloaderInfo.Kind.GDFU, b.kind)
+        assertTrue(b.gdfu)
+        // firmware before the "gdfu" kind: an OTAFIX-based info text, told by its version
+        assertTrue(BootloaderInfo.parse("> adafruit ver=gdfu-0.1.0-rc1")!!.gdfu)
+        assertTrue(BootloaderInfo.isGdfuVersion("> gdfu-0.1.0"))
+        assertFalse(BootloaderInfo.isGdfuVersion("> 0.9.2-OTAFIX2.3-BP1.4"))
+        assertFalse(BootloaderInfo.parse("> otafix ver=0.9.2-OTAFIX2.3-BP1.4")!!.gdfu)
+    }
 }

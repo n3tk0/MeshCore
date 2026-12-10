@@ -1,0 +1,286 @@
+#pragma once
+
+// The rescue firmware (boards without QSPI flash, our bootloader mcota3; see OtaStage.h):
+//   RescueConfig           the page of settings the repeater keeps for it (identity, admin password, radio)
+//   NRF52RescueSlotTarget  the repeater: a LoRa OTA image (OTA_BEGIN_RESCUE) to the rescue firmware's place
+//   NRF52MainSlotTarget    the rescue firmware: a whole new app (the delta from nothing) over the broken one
+
+#include <Arduino.h>
+#include <helpers/LoraOta.h>
+#include <helpers/nrf52/OtaStage.h>
+#include <helpers/nrf52/BootGuard.h>
+#include <flash/flash_nrf5x.h>
+#include <nrf_sdm.h>
+#include <nrf_mbr.h>
+
+extern "C" {
+  extern uint32_t __flash_arduino_start[];
+  extern uint32_t __flash_arduino_end[];
+  extern uint32_t __etext[];
+  extern uint32_t __data_start__[];
+  extern uint32_t __data_end__[];
+}
+
+#define RESCUE_CFG_MAGIC   0x31464352u   // "RCF1"
+#define RESCUE_BL_SETTINGS 0xFF000u      // bootloader settings: u16 bank_0, u16 bank_0_crc, u32 ?, u32 bank_0_size
+
+struct RescueConfig {
+  uint32_t magic;          // RESCUE_CFG_MAGIC
+  uint32_t size;           // sizeof(RescueConfig)
+  uint8_t prv_key[64];     // the repeater's identity: the rescue firmware answers as the same node
+  uint8_t pub_key[32];
+  char password[16];       // admin password (only the admin can log in)
+  char name[32];
+  float freq, bw;          // the repeater's radio
+  uint8_t sf, cr;
+  int8_t tx_power;
+  uint8_t reserved;
+  float airtime_factor;
+  uint32_t crc;            // CRC-32 of everything above
+};
+
+static inline uint32_t rescueCfgCrc(const RescueConfig* c) {
+  return ota_stage_crc32(0, (const uint8_t*) c, (uint32_t) offsetof(RescueConfig, crc));
+}
+
+// the settings the repeater left, or NULL
+static inline const RescueConfig* rescueConfig() {
+  const RescueConfig* c = (const RescueConfig*)(uintptr_t) OTA_RESCUE_CFG_ADDR;
+  if (c->magic != RESCUE_CFG_MAGIC || c->size != sizeof(RescueConfig) || c->crc != rescueCfgCrc(c)) return NULL;
+  return c;
+}
+
+// written only when it changed (one page, erased each time)
+static inline bool rescueConfigSave(RescueConfig& c) {
+  c.magic = RESCUE_CFG_MAGIC;
+  c.size = sizeof(RescueConfig);
+  c.crc = rescueCfgCrc(&c);
+  if (memcmp((const void*)(uintptr_t) OTA_RESCUE_CFG_ADDR, &c, sizeof(c)) == 0) return true;
+  if (flash_nrf5x_write(OTA_RESCUE_CFG_ADDR, &c, sizeof(c)) < 0) return false;
+  flash_nrf5x_flush();
+  return memcmp((const void*)(uintptr_t) OTA_RESCUE_CFG_ADDR, &c, sizeof(c)) == 0;
+}
+
+static inline void rescueFeedWatchdog() {
+  if (NRF_WDT->RUNSTATUS) {
+    for (uint32_t r = 0; r < 8; r++) {
+      if (NRF_WDT->RREN & (1UL << r)) NRF_WDT->RR[r] = WDT_RR_RR_Reload;
+    }
+  }
+}
+
+static inline uint32_t rescueFlashCrc32(uint32_t addr, uint32_t size) {
+  uint32_t crc = 0;
+  for (uint32_t off = 0; off < size; off += 4096) {
+    uint32_t n = size - off < 4096 ? size - off : 4096;
+    crc = ota_stage_crc32(crc, (const uint8_t*)(uintptr_t)(addr + off), n);
+    rescueFeedWatchdog();
+  }
+  return crc;
+}
+
+// our bootloader can start a rescue firmware (mcota3)
+static inline bool rescueBootloader() {
+  const volatile uint32_t* info = (const volatile uint32_t*) OTA_STAGE_BL_INFO_ADDR;
+  return info[0] == OTA_STAGE_BL_INFO_MAGIC && (info[1] & OTA_STAGE_FEAT_RESCUE) != 0;
+}
+
+// The rescue firmware's place, written by the repeater. The image is a whole one (the delta comes from nothing);
+// its info block is dropped first and written last, so the bootloader never starts half of one.
+class NRF52RescueSlotTarget : public OtaTarget {
+  uint32_t _size, _pos;
+
+public:
+  NRF52RescueSlotTarget() : _size(0), _pos(0) { }
+
+  // this board can have one: our bootloader, the file system right after the region, the app before it
+  static bool possible() {
+    uint32_t img_end = (uint32_t) __etext + ((uint32_t) __data_end__ - (uint32_t) __data_start__);
+    return rescueBootloader() && (uint32_t) __flash_arduino_end == OTA_RESCUE_END && img_end <= OTA_RESCUE_START;
+  }
+  static bool installed() { return ota_rescue_info() != NULL; }
+  // the installed one is whole (reads 124 KB: seconds, not for every INFO)
+  static bool intact() {
+    const ota_rescue_info_t* i = ota_rescue_info();
+    return i != NULL && rescueFlashCrc32(OTA_RESCUE_START, i->size) == i->crc;
+  }
+
+  uint8_t platform() const override { return OTA_PLATFORM_NRF52; }
+  uint32_t imageSize() override { return 0; }
+  bool fromNothing() override { return true; }
+  bool readImage(uint32_t offset, uint8_t* dest, size_t len) override { return false; }
+  uint32_t maxNewSize() override { return possible() ? OTA_RESCUE_MAX : 0; }
+
+  bool beginNew(uint32_t size) override {
+    if (size < 256 || size > maxNewSize()) return false;
+    static const uint8_t gone[sizeof(ota_rescue_info_t)] = { 0 };
+    if (flash_nrf5x_write(OTA_RESCUE_INFO_ADDR, gone, sizeof(gone)) < 0) return false;
+    flash_nrf5x_flush();
+    _size = size;
+    _pos = 0;
+    return ota_rescue_info() == NULL;
+  }
+
+  bool writeNew(const uint8_t* src, size_t len) override {
+    if (_pos + len > _size) return false;
+    if (flash_nrf5x_write(OTA_RESCUE_START + _pos, src, len) < 0) return false;
+    _pos += len;
+    return true;
+  }
+
+  bool finishNew() override {
+    flash_nrf5x_flush();
+    return _pos == _size;
+  }
+
+  bool readNew(uint32_t offset, uint8_t* dest, size_t len) override {
+    if (offset + len > _size) return false;
+    memcpy(dest, (const void*)(uintptr_t)(OTA_RESCUE_START + offset), len);
+    return true;
+  }
+
+  void abortNew() override {
+    flash_nrf5x_flush();
+    _pos = 0;
+  }
+
+  bool newLooksBootable() override {
+    const uint32_t* v = (const uint32_t*)(uintptr_t) OTA_RESCUE_START;
+    return v[0] > 0x20000000 && v[0] <= 0x20040000 && (v[0] & 3) == 0
+           && (v[1] & 1) && v[1] > OTA_RESCUE_START && v[1] < OTA_RESCUE_START + _size;
+  }
+
+  void commit() override { }
+
+  bool commitSide() override {
+    flash_nrf5x_flush();
+    if (_pos != _size || _size == 0) return false;
+    ota_rescue_info_t info;
+    info.magic = OTA_RESCUE_MAGIC;
+    info.size = _size;
+    info.crc = rescueFlashCrc32(OTA_RESCUE_START, _size);
+    info.inv = ~OTA_RESCUE_MAGIC;
+    if (flash_nrf5x_write(OTA_RESCUE_INFO_ADDR, &info, sizeof(info)) < 0) return false;
+    flash_nrf5x_flush();
+    return intact();
+  }
+};
+
+// CRC16 as the Adafruit bootloader checks the app (crc16_compute of the nRF5 SDK); start with 0xFFFF
+static inline uint16_t rescueCrc16(uint16_t crc, const uint8_t* p, uint32_t len) {
+  while (len--) {
+    crc = (uint8_t)(crc >> 8) | (crc << 8);
+    crc ^= *p++;
+    crc ^= (uint8_t)(crc & 0xFF) >> 4;
+    crc ^= (crc << 8) << 4;
+    crc ^= ((crc & 0xFF) << 4) << 1;
+  }
+  return crc;
+}
+
+// The rescue firmware: a whole new app straight over the broken one. The bootloader settings say "no valid
+// app" from the first write on, so a power cut half way brings the rescue firmware back, not half an app.
+class NRF52MainSlotTarget : public OtaTarget {
+  uint32_t _size, _pos;
+
+  static uint32_t appStart() { return SD_SIZE_GET(MBR_SIZE); }   // right after the SoftDevice
+
+  // the first 8 words of the settings, as they are now
+  static void readSettings(uint32_t* w) {
+    memcpy(w, (const void*)(uintptr_t) RESCUE_BL_SETTINGS, 8 * 4);
+  }
+
+public:
+  NRF52MainSlotTarget() : _size(0), _pos(0) { }
+
+  uint8_t platform() const override { return OTA_PLATFORM_NRF52; }
+  uint32_t imageSize() override { return 0; }
+  bool fromNothing() override { return true; }
+  bool readImage(uint32_t offset, uint8_t* dest, size_t len) override { return false; }
+  uint32_t maxNewSize() override {
+    uint32_t start = appStart();
+    return start >= 0x1000 && start < OTA_RESCUE_START ? OTA_RESCUE_START - start : 0;
+  }
+
+  // the records of earlier staged installs, erased (one page write with the settings): none of them is about
+  // the app written here, and a power cut half way must not leave one the bootloader would act on
+  static bool clearRecords() {
+    static const uint8_t erased[256] = {
+#define RS_FF16 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF
+      RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16,
+      RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16
+#undef RS_FF16
+    };
+    for (uint32_t off = OTA_STAGE_FIRST; off < 0x1000; off += sizeof(erased)) {
+      if (memcmp((const void*)(uintptr_t)(RESCUE_BL_SETTINGS + off), erased, sizeof(erased)) == 0) continue;
+      if (flash_nrf5x_write(RESCUE_BL_SETTINGS + off, erased, sizeof(erased)) < 0) return false;
+    }
+    return true;
+  }
+
+  bool beginNew(uint32_t size) override {
+    if (size < 256 || size > maxNewSize()) return false;
+    uint32_t w[8];
+    readSettings(w);
+    if (!clearRecords()) return false;
+    w[0] &= 0xFFFF0000u;   // bank_0 = 0: no valid app while it is written
+    if (flash_nrf5x_write(RESCUE_BL_SETTINGS, w, 4) < 0) return false;
+    flash_nrf5x_flush();
+    _size = size;
+    _pos = 0;
+    return true;
+  }
+
+  bool writeNew(const uint8_t* src, size_t len) override {
+    if (_pos + len > _size) return false;
+    if (flash_nrf5x_write(appStart() + _pos, src, len) < 0) return false;
+    _pos += len;
+    return true;
+  }
+
+  bool finishNew() override {
+    flash_nrf5x_flush();
+    return _pos == _size;
+  }
+
+  bool readNew(uint32_t offset, uint8_t* dest, size_t len) override {
+    if (offset + len > _size) return false;
+    memcpy(dest, (const void*)(uintptr_t)(appStart() + offset), len);
+    return true;
+  }
+
+  void abortNew() override {
+    flash_nrf5x_flush();
+    _pos = 0;
+  }
+
+  bool newLooksBootable() override {
+    const uint32_t* v = (const uint32_t*)(uintptr_t) appStart();
+    return v[0] > 0x20000000 && v[0] <= 0x20040000 && (v[0] & 3) == 0
+           && (v[1] & 1) && v[1] > appStart() && v[1] < appStart() + _size;
+  }
+
+  // valid again with the new image's CRC16 (checked by the bootloader at every start); the page is written
+  // anew (the records were cleared at beginNew)
+  void commit() override {
+    flash_nrf5x_flush();
+    if (_pos != _size || _size == 0) return;
+    uint16_t crc = 0xFFFF;
+    for (uint32_t off = 0; off < _size; off += 4096) {
+      uint32_t n = _size - off < 4096 ? _size - off : 4096;
+      crc = rescueCrc16(crc, (const uint8_t*)(uintptr_t)(appStart() + off), n);
+      rescueFeedWatchdog();
+    }
+    uint32_t w[8];
+    readSettings(w);
+    w[0] = 0x00000001u | ((uint32_t) crc << 16);
+    w[2] = _size;
+    if (!clearRecords()) return;
+    if (flash_nrf5x_write(RESCUE_BL_SETTINGS, w, sizeof(w)) < 0) return;
+    flash_nrf5x_flush();
+    if (memcmp((const void*)(uintptr_t) RESCUE_BL_SETTINGS, w, sizeof(w)) != 0) return;
+    BootGuard::disarm();
+    __DSB();
+    NVIC_SystemReset();
+  }
+};

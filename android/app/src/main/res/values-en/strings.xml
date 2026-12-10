@@ -383,6 +383,10 @@
     <string name="working_selftest">Checking the repeater…</string>
     <string name="working_bootloader">Reading the bootloader…</string>
     <string name="bl_ours">Bootloader: ours</string>
+    <string name="bl_gdfu">Bootloader: GDFU (radio, GFSK)</string>
+    <string name="bl_hint_gdfu">No Bluetooth DFU: update over LoRa from the LoRa tab (delta). A full image goes with the GDFU app and proxy.</string>
+    <string name="err_flash_gdfu">This device has the GDFU bootloader: it has no Bluetooth DFU. A full image goes with the GDFU app and proxy (or over USB).</string>
+    <string name="err_flash_gdfu_repeater">The repeater has the GDFU bootloader: it has no Bluetooth DFU. Update it over LoRa from the LoRa tab (delta); a full image goes with the GDFU app and proxy.</string>
     <string name="bl_otafix">Bootloader: OTAFIX (not ours)</string>
     <string name="bl_adafruit">Bootloader: Adafruit (no OTAFIX)</string>
     <string name="bl_other">Bootloader: another one</string>
@@ -1533,4 +1537,11 @@ Press \'Check again\' to see the effect.</string>
     <string name="side_margin">margin %1$d dB</string>
     <string name="side_rate">%1$s KB/s</string>
     <string name="side_fast_hint">GFSK and SF5/SF6 need the new firmware on both the repeater and the companion (SX126x radio).</string>
+    <string name="err_rescue_not_in_place">The rescue firmware was not written on the repeater. Update again in a while.</string>
+    <string name="rescue_running_name">(rescue firmware: whole image)</string>
+    <string name="rescue_first">First: rescue firmware %1$s (%2$.1f KB, about %3$.0f min). It keeps the repeater reachable if the new firmware does not start. The repeater does not restart for it.</string>
+    <string name="rescue_missing">The repeater can take a rescue firmware, but no release has one for this board. The update goes on without it.</string>
+    <string name="rescue_installing">Sending the rescue firmware, then the update itself.</string>
+    <string name="rescue_running_hint">The repeater runs its rescue firmware: its own firmware did not start. Pick firmware for the board; it is sent whole (longer than a delta).</string>
+    <string name="rescue_ok_note">Rescue firmware: installed.</string>
 </resources>

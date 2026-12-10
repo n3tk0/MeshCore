@@ -20,6 +20,7 @@ enum BootloaderKind : uint8_t {
   BL_ADAFRUIT,  // Adafruit UF2 bootloader
   BL_OTAFIX,    // oltaco's OTAFIX (LoRa OTA works, old RAM copy: no power-cut protection or rollback)
   BL_OURS,      // our OTAFIX with the staged install (MOT1)
+  BL_GDFU,      // jbrazio's GDFU ("gdfu-" version): firmware over SX1262 GFSK, no Bluetooth DFU
 };
 
 struct BootloaderInfo {
@@ -39,6 +40,7 @@ static inline const char* bootloaderKindName(BootloaderKind k) {
     case BL_OTAFIX: return "otafix";
     case BL_ADAFRUIT: return "adafruit";
     case BL_OTHER: return "other";
+    case BL_GDFU: return "gdfu";
     default: return "none";
   }
 }
@@ -100,6 +102,7 @@ static inline bool bl_parseInfoText(const char* begin, const char* end, Bootload
     bl_isoDate(bi.date, sizeof(bi.date), d);
   }
   if (strstr(bi.version, "OTAFIX") != NULL) bi.kind = BL_OTAFIX;
+  if (strncmp(bi.version, "gdfu-", 5) == 0) bi.kind = BL_GDFU;   // OTAFIX-based too, but no BLE DFU
   return true;
 }
 
@@ -146,8 +149,8 @@ static inline void formatBootloaderInfo(const BootloaderInfo& bi, char* out, siz
   if (bi.kind == BL_OTHER) BL_ADD(" at=%05lX", (unsigned long)bi.start);
   if (bi.softdevice[0]) BL_ADD(" sd=%s", bi.softdevice);
   if (bi.kind == BL_OURS) {
-    BL_ADD(" feat=%s%s%s", (bi.features & 1) ? "staged" : "-", (bi.features & 2) ? ",rollback" : "",
-           (bi.features & 4) ? ",dblble" : "");
+    BL_ADD(" feat=%s%s%s%s%s", (bi.features & 1) ? "staged" : "-", (bi.features & 2) ? ",rollback" : "",
+           (bi.features & 4) ? ",dblble" : "", (bi.features & 8) ? ",rescue" : "", (bi.features & 16) ? ",heal" : "");
   }
 #undef BL_ADD
 }

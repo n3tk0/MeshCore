@@ -183,7 +183,7 @@ index e512c1b..20cb7b1 100644
  /* BUTTON
   *------------------------------------------------------------------*/
 diff --git a/src/main.c b/src/main.c
-index bd99713..8059c8c 100644
+index bd99713..a7f1c53 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -48,6 +48,7 @@
@@ -224,16 +224,19 @@ index bd99713..8059c8c 100644
  bool is_ota(void) {
    return _ota_dfu;
  }
-@@ -160,6 +177,8 @@ static void mbr_init_sd(void) {
+@@ -160,6 +177,11 @@ static void mbr_init_sd(void) {
  //--------------------------------------------------------------------+
  //
  //--------------------------------------------------------------------+
 +void ota_stage_run(void);   // src/ota_stage.c
++bool ota_stage_boot_rescue(bool app_valid);
++void ota_stage_start_rescue(void);
++static bool _rescue_boot = false;   // MeshCore: start the rescue firmware instead of the app
 +
  int main(void) {
    // Populate Boot Address and MBR Param into MBR if not already
    // MBR_BOOTLOADER_ADDR/MBR_PARAM_PAGE_ADDR are used if available, else UICR registers are used
-@@ -185,6 +204,16 @@ int main(void) {
+@@ -185,6 +207,18 @@ int main(void) {
      led_state(STATE_WRITING_FINISHED);
    }
  
@@ -245,12 +248,31 @@ index bd99713..8059c8c 100644
 +      gpregret != DFU_MAGIC_SERIAL_ONLY_RESET && gpregret != DFU_MAGIC_UF2_RESET &&
 +      gpregret != DFU_MAGIC_OTA_TIMED) {
 +    ota_stage_run();
++    // a broken app, or the app crashed again and again: the rescue firmware, when there is one
++    _rescue_boot = ota_stage_boot_rescue(bootloader_app_is_valid());
 +  }
 +
    // Check all inputs and enter DFU if needed
    // Return when DFU process is complete (or not entered at all)
    check_dfu_mode();
-@@ -227,7 +256,8 @@ static void check_dfu_mode(void) {
+@@ -199,7 +233,7 @@ int main(void) {
+    * - sd_softdevice_vector_table_base_set(APP_ADDR)
+    * - jump to App reset
+    */
+-  if (bootloader_app_is_valid() && !bootloader_dfu_sd_in_progress()) {
++  if ((bootloader_app_is_valid() || _rescue_boot) && !bootloader_dfu_sd_in_progress()) {
+     PRINTF("App is valid\r\n");
+     if (is_sd_existed()) {
+       // MBR forward IRQ to SD (if not already)
+@@ -213,6 +247,7 @@ int main(void) {
+     (*dbl_reset_mem) = 0;
+ 
+     // start application
++    if (_rescue_boot) ota_stage_start_rescue();
+     bootloader_app_start();
+   }
+ 
+@@ -227,7 +262,8 @@ static void check_dfu_mode(void) {
    _sd_inited = (gpregret == DFU_MAGIC_OTA_APPJUM);
  
    // Start Bootloader in BLE OTA mode
@@ -260,7 +282,24 @@ index bd99713..8059c8c 100644
  
    // Serial only mode
    bool const serial_only_dfu = (gpregret == DFU_MAGIC_SERIAL_ONLY_RESET);
-@@ -307,9 +337,28 @@ static void check_dfu_mode(void) {
+@@ -254,7 +290,7 @@ static void check_dfu_mode(void) {
+   // DFU + FRESET are pressed --> OTA
+   _ota_dfu = _ota_dfu || (button_pressed(BUTTON_DFU) && button_pressed(BUTTON_FRESET));
+ 
+-  bool const valid_app = bootloader_app_is_valid();
++  bool const valid_app = bootloader_app_is_valid() || _rescue_boot;   // MeshCore: or the rescue firmware
+   bool const just_start_app = valid_app && !dfu_start && (*dbl_reset_mem) == DFU_DBL_RESET_APP;
+ 
+   if (!just_start_app && APP_ASKS_FOR_SINGLE_TAP_RESET()) dfu_start = 1;
+@@ -292,6 +328,7 @@ static void check_dfu_mode(void) {
+ 
+   // Enter DFU mode accordingly to input
+   if (dfu_start || !valid_app) {
++    _rescue_boot = false;   // MeshCore: after a DFU the (new) app, as before
+     if (_ota_dfu) {
+       #ifdef DISPLAY_PIN_SCK
+         board_display_init();
+@@ -307,9 +344,28 @@ static void check_dfu_mode(void) {
      }
  
      // Initiate an update of the firmware.
@@ -289,7 +328,7 @@ index bd99713..8059c8c 100644
      } else {
        // No timeout if bootloader requires user action (double-reset).
        bootloader_dfu_start(_ota_dfu, 0, false);
-@@ -420,11 +469,16 @@ uint32_t proc_ble(void) {
+@@ -420,11 +476,16 @@ uint32_t proc_ble(void) {
      switch (evt->header.evt_id) {
        case BLE_GAP_EVT_CONNECTED:
          _ota_connected = true;

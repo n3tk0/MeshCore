@@ -72,6 +72,12 @@
   #include <helpers/LoraOta.h>
 #endif
 
+#if defined(WITH_LORA_OTA) && defined(NRF52_PLATFORM) && !defined(QSPI_STORAGE) && !defined(NO_OTA_RESCUE)
+  // boards without QSPI flash: a rescue firmware (helpers/nrf52/RescueSlot.h) our bootloader (mcota3) starts
+  // when this one is broken or keeps crashing; the app installs it over LoRa OTA (OTA_BEGIN_RESCUE)
+  #define OTA_RESCUE
+#endif
+
 #if !defined(NO_REPEATER_BLE) && defined(NRF52_PLATFORM)
   #define WITH_REPEATER_BLE      // `start ble`: console, requests and OTA over Bluetooth for the app nearby
   #include <helpers/nrf52/RepeaterBle.h>
@@ -191,6 +197,11 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   bool ota_verdict_done;                // ... and was kept or rolled back
   void applyOtaAction();
   void otaLoop();
+  void otaPrepare();                    // INFO flags as they are now (rescue firmware)
+#endif
+#ifdef OTA_RESCUE
+  unsigned long rescue_go_at = 0;       // millis: `rescue`, the reset into the rescue firmware
+  void syncRescueConfig();              // the settings page the rescue firmware reads (identity, password, radio)
 #endif
 #ifdef WITH_REPEATER_BLE
   ClientInfo ble_client;                // the app over Bluetooth: as the admin who sent `start ble`
@@ -375,6 +386,9 @@ public:
     diag.onPrefsSave();   // a `diagnose` test value must not be written
 #endif
     _cli.savePrefs(_fs);
+#ifdef OTA_RESCUE
+    syncRescueConfig();
+#endif
   }
 
   void sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis, uint8_t path_hash_size);

@@ -383,6 +383,10 @@
     <string name="working_selftest">Проверявам рипитъра…</string>
     <string name="working_bootloader">Чета bootloader-а…</string>
     <string name="bl_ours">Bootloader: нашият</string>
+    <string name="bl_gdfu">Bootloader: GDFU (по радио, GFSK)</string>
+    <string name="bl_hint_gdfu">Няма Bluetooth DFU: ъпдейт по LoRa от раздела LoRa (delta). Цял image се качва с приложението и proxy-то на GDFU.</string>
+    <string name="err_flash_gdfu">Това устройство е с GDFU bootloader: той няма Bluetooth DFU. Цял image се качва с приложението и proxy-то на GDFU (или по USB).</string>
+    <string name="err_flash_gdfu_repeater">Repeater-ът е с GDFU bootloader: той няма Bluetooth DFU. Ъпдейтни го по LoRa от раздела LoRa (delta), а цял image качи с приложението и proxy-то на GDFU.</string>
     <string name="bl_otafix">Bootloader: OTAFIX (не нашият)</string>
     <string name="bl_adafruit">Bootloader: Adafruit (без OTAFIX)</string>
     <string name="bl_other">Bootloader: друг</string>
@@ -1533,4 +1537,11 @@
     <string name="side_margin">запас %1$d dB</string>
     <string name="side_rate">%1$s KB/s</string>
     <string name="side_fast_hint">GFSK и SF5/SF6 искат новия firmware и на рипитъра, и на companion-а (SX126x радио).</string>
+    <string name="err_rescue_not_in_place">Rescue firmware-ът не се записа на рипитъра. Обнови пак след малко.</string>
+    <string name="rescue_running_name">(rescue firmware: цял образ)</string>
+    <string name="rescue_first">Първо: rescue firmware %1$s (%2$.1f KB, около %3$.0f мин). Той пази рипитъра, ако новият firmware не тръгне. Рипитърът не се рестартира за него.</string>
+    <string name="rescue_missing">Рипитърът може да има rescue firmware, но няма такъв в изданията за тази платка. Обновяването продължава без него.</string>
+    <string name="rescue_installing">Изпраща се rescue firmware, после самото обновяване.</string>
+    <string name="rescue_running_hint">Рипитърът работи с rescue firmware: неговият firmware не тръгна. Избери firmware за платката, ще се изпрати цял (по-дълго от делта).</string>
+    <string name="rescue_ok_note">Rescue firmware: инсталиран.</string>
 </resources>
