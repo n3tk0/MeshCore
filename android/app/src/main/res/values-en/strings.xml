@@ -14,7 +14,7 @@
     <string name="new_firmware">New firmware</string>
     <string name="chosen">Chosen: %1$s</string>
     <string name="side_channel">Side channel</string>
-    <string name="side_channel_hint">The update runs on another frequency so the network does not stop. Default 869.470 MHz, BW 125, below the 869.618 MHz main channel. 869.40–869.65 MHz allows 10% time on air.</string>
+    <string name="side_channel_hint">The update runs on another frequency so the network does not stop. Default 869.470 MHz, BW 125, below the 869.618 MHz main channel. 869.40–869.65 MHz allows 10% time on air. SF 0 is GFSK: BW is then the bit rate in kbps (e.g. 869.525, 100, 0).</string>
     <string name="duty">Air %</string>
     <string name="stop">Stop</string>
     <string name="msg_disconnected">Lost the companion.</string>
@@ -558,9 +558,6 @@
     <string name="delta_calculating">Calculating delta patch…</string>
     <string name="pick_recommended">Pick recommended</string>
     <string name="search_firmware">Filter by board or version…</string>
-    <string name="preset_fast">Fast (SF7 / 250)</string>
-    <string name="preset_default">Standard (SF7 / 125)</string>
-    <string name="preset_long">Long range (SF9 / 125)</string>
     <string name="step_start">Start</string>
     <string name="step_switch">Channel</string>
     <string name="step_send">Packets</string>
@@ -1525,4 +1522,15 @@ Press \'Check again\' to see the effect.</string>
         <item quantity="one">%d finding</item>
         <item quantity="other">%d findings</item>
     </plurals>
+    <string name="side_measure_first">Measure the link (the Link card) and I will suggest the fastest side channel for that signal.</string>
+    <string name="side_link_weak">The signal is weak (about %1$d dBm): no side channel has a 10 dB margin. Get closer to the repeater or use SF9.</string>
+    <string name="side_is_best">Side channel %1$s: the fastest for this signal (margin %2$d dB).</string>
+    <string name="side_suggest">Suggested for this signal: %1$s (margin %2$d dB), about %3$sx faster.</string>
+    <string name="side_unsupported">%1$s is not supported by this repeater or companion (no firmware or radio for GFSK). Suggested: %2$s (margin %3$d dB).</string>
+    <string name="side_too_weak">The signal is too weak for %1$s (margin %2$d dB, 10 needed). Suggested: %3$s (margin %4$d dB).</string>
+    <string name="side_use">Use it</string>
+    <string name="side_fast_needs_fw">%1$s would also work, but it needs the new firmware on both the repeater and the companion (SX126x radio).</string>
+    <string name="side_margin">margin %1$d dB</string>
+    <string name="side_rate">%1$s KB/s</string>
+    <string name="side_fast_hint">GFSK and SF5/SF6 need the new firmware on both the repeater and the companion (SX126x radio).</string>
 </resources>

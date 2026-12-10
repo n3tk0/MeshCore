@@ -549,6 +549,7 @@ void MyMesh::expectAck(uint32_t ack, ContactInfo* contact) {
 }
 
 bool MyMesh::setRadioParams(float freq, float bw, uint8_t sf, uint8_t cr) {
+  if (sf < 5 || sf > 12) return false;   // the normal settings are LoRa (sf 0 = GFSK is only for 'tempradio')
   if (!radio_driver.paramsSupported(freq, bw, sf, cr)) return false;
   // same rule as CMD_SET_RADIO_PARAMS: client repeat only on the frequencies that allow it
   if (_prefs.isRepeatEn() && !isValidClientRepeatFreq((uint32_t)(freq * 1000.0f + 0.5f))) return false;
@@ -2722,7 +2723,12 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   }
 
   // the LoRa OTA side channel: 'tempradio <freq>,<bw>,<sf>,<cr>,<mins>' (as on repeaters; spaces work too), back by itself
-  // after mins or when the app disconnects, or 'tempradio off'
+  // after mins or when the app disconnects, or 'tempradio off'. sf 0 is GFSK with bw the bit rate in kbps
+  // ('tempradio 869.525,100,0,0,10'); 'tempradio caps' says what this radio can do ("OK lora fsk").
+  if (strcmp(command, "tempradio caps") == 0) {
+    strcpy(reply, radio_driver.fskSupported() ? "OK lora fsk" : "OK lora");
+    return true;
+  }
   if (strcmp(command, "tempradio off") == 0) {
     temp_radio_until = 0;
     radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
@@ -2742,7 +2748,8 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     int mins = num > 4 ? atoi(parts[4]) : 0;
     if (!_serial->isConnected()) {
       strcpy(reply, "Error, only from the connected app");   // it goes back when the app is gone
-    } else if (freq >= 150.0f && freq <= 2500.0f && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f
+    } else if (freq >= 150.0f && freq <= 2500.0f
+        && ((sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f) || (sf == 0 && bw >= 4.8f && bw <= 250.0f))
         && mins > 0 && mins <= 60 && radio_driver.paramsSupported(freq, bw, sf, cr)) {
       radio_driver.setParams(freq, bw, sf, cr);
       temp_radio_until = futureMillis(mins * 60000UL);

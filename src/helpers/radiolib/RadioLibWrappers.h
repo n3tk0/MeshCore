@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SideFskConfig.h"
+
 #include <Mesh.h>
 #include <RadioLib.h>
 #include "RxDutyCycle.h"
@@ -52,6 +54,31 @@ protected:
   bool _sleep_rx_boost = false;     // RX boosted gain before sleepRadio(): a warm sleep resets that register
   uint16_t _last_dev_errors = 0;    // last non-zero device error flags seen before a transmit
 
+  // GFSK side channel (see SX126xFsk.h): setParams() with sf 0 asks for GFSK, bw is then the bit rate in kbps
+#if SIDE_FSK
+  bool _fsk = false;                // the chip runs (or was being switched to) GFSK
+#else
+  static constexpr bool _fsk = false;   // GFSK left out of this build: every GFSK branch folds away
+#endif
+  float _fsk_kbps = 0;
+  float _lora_freq = 0, _lora_bw = 0;   // the last LoRa settings, to go back to when GFSK cannot be set
+  uint8_t _lora_sf = 0, _lora_cr = 0;
+  // chips that can do GFSK: from standby to GFSK (false: a setting failed) and back to LoRa packets
+#if SIDE_FSK
+  virtual bool enterFsk(float freq, float kbps) { return false; }
+  virtual bool leaveFsk() { return true; }
+#endif
+  // the start of a chip's setParams(): true when it was a GFSK request (done, or refused and the last LoRa
+  // settings put back), false: go on with these LoRa settings (GFSK is left first when it was on)
+#if SIDE_FSK
+  bool fskSetParams(float freq, float bw, uint8_t sf, uint8_t cr);
+#else
+  bool fskSetParams(float, float, uint8_t, uint8_t) { return false; }
+#endif
+  void resetNoiseFloor() { _noise_floor = 0; _num_floor_samples = 0; _floor_sample_sum = 0; }
+  // GFSK has no SNR in its packet status: RSSI over the noise floor (a guess before the floor is known)
+  float fskSnr(float rssi) const { return rssi - (_noise_floor != 0 ? _noise_floor : -105); }
+
 public:
   RadioLibWrapper(PhysicalLayer& radio, mesh::MainBoard& board)
     : _radio(&radio), _board(&board), _preamble_sf(0) {
@@ -72,7 +99,14 @@ public:
 
   virtual void setParams(float freq, float bw, uint8_t sf, uint8_t cr) = 0;
   // false when the chip cannot use these settings (setParams() would silently keep the old ones)
-  virtual bool paramsSupported(float freq, float bw, uint8_t sf, uint8_t cr) const { return true; }
+  // sf 0 is GFSK (bw = kbps): only chips that say fskSupported()
+  virtual bool paramsSupported(float freq, float bw, uint8_t sf, uint8_t cr) const { return sf != 0 || (SIDE_FSK && fskSupported()); }
+#if SIDE_FSK
+  virtual bool fskSupported() const { return false; }
+#else
+  bool fskSupported() const { return false; }
+#endif
+  bool isFsk() const { return _fsk; }
   // the LoRa bandwidths of the SX126x/SX127x families, in kHz
   static bool isStandardLoRaBandwidth(float bw) {
     static const float BWS[] = { 7.8f, 10.4f, 15.6f, 20.8f, 31.25f, 41.7f, 62.5f, 125.0f, 250.0f, 500.0f };

@@ -1549,6 +1549,7 @@ void MyMesh::begin(FILESYSTEM *fs) {
   lora_ota.setRadioCheck([](void*, const OtaRadioParams& p) {
     return radio_driver.paramsSupported(p.freq, p.bw, p.sf, p.cr);
   }, NULL);
+  lora_ota.setFskSupported(radio_driver.fskSupported());   // the side channel can go GFSK (sf 0), see SX126xFsk.h
   lora_ota.setPowerCheck([](void*) {
     uint16_t mv = battMilliVolts();   // 0 or very low: the board cannot measure it
     if (the_instance->psave.stage() >= PSAVE_CRITICAL) return false;
@@ -1615,6 +1616,12 @@ void MyMesh::sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint3
     sendFlood(pkt, codes, delay_millis, path_hash_size);
   }
 }
+
+#if SIDE_FSK
+bool MyMesh::tempRadioSupported(float freq, float bw, uint8_t sf, uint8_t cr) {
+  return radio_driver.paramsSupported(freq, bw, sf, cr);
+}
+#endif
 
 void MyMesh::applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, int timeout_mins) {
   set_radio_at = futureMillis(2000); // give CLI reply some time to be sent back, before applying temp radio params

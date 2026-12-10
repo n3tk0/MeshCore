@@ -168,6 +168,7 @@ bool RadioLibWrapper::tryStartRxDuty() {
   return false;
 #else
   if (_rxps_level == RXPS_LEVEL_OFF) return false;
+  if (_fsk) return false;   // GFSK side channel (LoRa OTA): the duty timing is LoRa's, listen all the time
 
   RxDutyTiming t;
   if (getRxPowerSaveTiming(&t) != RXPS_OK) return false;   // no room at these radio params: continuous receive
@@ -298,7 +299,7 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
     if (len > 0) {
       if (len > sz) { len = sz; }
       int err = _radio->readData(bytes, len);
-      if (err == RADIOLIB_ERR_NONE && !lastRxHadCRC()) {
+      if (err == RADIOLIB_ERR_NONE && !_fsk && !lastRxHadCRC()) {   // GFSK: always with CRC (readData checked it)
         err = RADIOLIB_ERR_LORA_HEADER_DAMAGED;  // header says no CRC, so the payload was never checked
       }
       _rxps_cached = _rx_duty;
@@ -376,8 +377,8 @@ bool RadioLibWrapper::isChannelActive() {
   // int.thresh: RSSI-based interference detection (relative to noise floor)
   if (_threshold != 0 && getCurrentRSSI() > _noise_floor + _threshold) return true;
 
-  // cad: hardware channel activity detection
-  if (_cad_enabled) {
+  // cad: hardware channel activity detection (LoRa only: in GFSK the scan fails and would always say busy)
+  if (_cad_enabled && !_fsk) {
     int16_t result = performChannelScan();
     // scanChannel() triggers DIO interrupt (CAD done) which sets STATE_INT_READY
     // via setFlag() ISR. Clear it before restarting RX so recvRaw() doesn't
@@ -435,3 +436,33 @@ PacketMillis RadioLibWrapper::calcMaxPacketMillis(uint8_t sf, float bw, uint8_t 
 
   return PacketMillis {(preamble_us + 999) / 1000, (payload_us + 999) / 1000};
 }
+
+#if SIDE_FSK
+bool RadioLibWrapper::fskSetParams(float freq, float bw, uint8_t sf, uint8_t cr) {
+  if (sf == 0) {
+    _fsk = true;   // also when it fails half way: the way back to LoRa then sets the packet type again
+    if (fskSupported() && enterFsk(freq, bw)) {
+      _fsk_kbps = bw;
+      resetNoiseFloor();   // a wider receiver: another floor
+      MESH_DEBUG_PRINTLN("RadioLibWrapper: GFSK %.3f MHz %.1f kbps", freq, bw);
+      return true;
+    }
+    MESH_DEBUG_PRINTLN("RadioLibWrapper: GFSK %.3f MHz %.1f kbps refused", freq, bw);
+    if (_lora_sf != 0) {
+      setParams(_lora_freq, _lora_bw, _lora_sf, _lora_cr);   // leaves GFSK (_fsk was set) and puts LoRa back
+    } else {
+      leaveFsk();      // no LoRa settings yet (before the first setParams): at least LoRa packets again
+      _fsk = false;
+    }
+    return true;
+  }
+  _lora_freq = freq; _lora_bw = bw; _lora_sf = sf; _lora_cr = cr;
+  if (_fsk) {
+    leaveFsk();
+    _fsk = false;
+    _fsk_kbps = 0;
+    resetNoiseFloor();
+  }
+  return false;
+}
+#endif
