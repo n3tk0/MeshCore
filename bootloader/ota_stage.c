@@ -461,6 +461,8 @@ bool ota_stage_boot_rescue(bool app_valid) {
   } else if (g == OTA_BOOT_RESCUE_NOW) {
     g = OTA_BOOT_ARMED + OTA_BOOT_CRASHES;
     now = true;
+  } else if (g == OTA_BOOT_DELIBERATE) {
+    g = OTA_BOOT_ARMED;   // not a crash, and guarded from here on (count 0)
   } else if (ota_boot_armed(g)) {
     if ((rr & RR_CRASH) && (rr & ~RR_CRASH) == 0) {
       if ((g & 0x0Fu) < 0x0Fu) g++;
@@ -487,10 +489,11 @@ bool ota_stage_boot_rescue(bool app_valid) {
 
 // A DFU the app asked for (GPREGRET is one of the DFU magics: USB, serial, the 1200 baud touch, BLE), where
 // ota_stage_boot_rescue() is not called. An armed counter then stays as the app left it, and the next start
-// (the new image, after the reset the DFU ends with) would count as a crash: it is cleared.
+// (the new image, after the reset the DFU ends with) would count as a crash: it is cleared. So is the
+// deliberate token the app writes before such a reset (OTA_BOOT_DELIBERATE).
 void ota_stage_dfu_entry(void) {
   uint32_t g = NRF_POWER->GPREGRET2 & 0xFFu;
-  if (ota_boot_armed(g)) NRF_POWER->GPREGRET2 = 0;
+  if (ota_boot_armed(g) || g == OTA_BOOT_DELIBERATE) NRF_POWER->GPREGRET2 = 0;
 }
 
 #ifndef OTA_STAGE_HOST_TEST

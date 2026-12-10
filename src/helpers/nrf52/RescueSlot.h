@@ -279,7 +279,7 @@ public:
     if (flash_nrf5x_write(RESCUE_BL_SETTINGS, w, sizeof(w)) < 0) return;
     flash_nrf5x_flush();
     if (memcmp((const void*)(uintptr_t) RESCUE_BL_SETTINGS, w, sizeof(w)) != 0) return;
-    BootGuard::disarm();
+    BootGuard::deliberate();
     __DSB();
     NVIC_SystemReset();
   }

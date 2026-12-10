@@ -107,7 +107,7 @@ namespace BootGuard {
   }
   bool armed() { return g_boot_guard_armed; }
   void good() { if (ota_boot_armed(bootGuardNow())) bootGuardSet(OTA_BOOT_ARMED); }
-  void disarm() { bootGuardSet(0); }
+  void deliberate() { bootGuardSet(OTA_BOOT_DELIBERATE); }
   void tryMain() { bootGuardSet(OTA_BOOT_TRY_MAIN); }
   void rescueNow() { bootGuardSet(OTA_BOOT_RESCUE_NOW); }
 }
@@ -126,7 +126,7 @@ static void __attribute__((constructor(101))) nrf52_early_reset_capture() {
   g_nrf52_reset_reason = NRF_POWER->RESETREAS;
   g_nrf52_shutdown_reason = NRF_POWER->GPREGRET2;
   if (ota_boot_armed(g_nrf52_shutdown_reason) || g_nrf52_shutdown_reason == OTA_BOOT_TRY_MAIN
-      || g_nrf52_shutdown_reason == OTA_BOOT_RESCUE_NOW) {
+      || g_nrf52_shutdown_reason == OTA_BOOT_RESCUE_NOW || g_nrf52_shutdown_reason == OTA_BOOT_DELIBERATE) {
     g_nrf52_shutdown_reason = 0;   // the bootloader's crash counter (BootGuard.h), not a shutdown reason
   }
 }
@@ -481,6 +481,7 @@ bool NRF52Board::getBootloaderVersion(char* out, size_t max_len) {
 // then starts the app again. A soft reset drops the D+ pull-up for far too short a time for the
 // PC to see the app's USB device leave, so it does not enumerate the bootloader in time and the
 // board comes straight back to the app. Detach first and give the PC time to see the unplug.
+// Both paths leave OTA_BOOT_DELIBERATE: our bootloader's DFU branch clears it (the new image is not a crash).
 bool NRF52Board::rebootToBootloader(bool usb) {
   if (usb) {
 #ifdef USE_TINYUSB
@@ -490,10 +491,10 @@ bool NRF52Board::rebootToBootloader(bool usb) {
     NRF_USBD->USBPULLUP = 0;
 #endif
     delay(USB_DFU_DETACH_MILLIS);
-    BootGuard::disarm();
+    BootGuard::deliberate();
     enterUf2Dfu();
   } else {
-    BootGuard::disarm();
+    BootGuard::deliberate();
     enterOTADfu();
   }
   return false;   // not reached
@@ -511,10 +512,10 @@ bool NRF52Board::usbHostConnected() {
 }
 
 static SoftwareTimer gdfu_reset_timer;
-static void gdfu_reset_cb(TimerHandle_t) { BootGuard::disarm(); enterOTADfu(); }
+static void gdfu_reset_cb(TimerHandle_t) { BootGuard::deliberate(); enterOTADfu(); }
 
 void NRF52Board::reboot() {
-  BootGuard::disarm();
+  BootGuard::deliberate();
   NVIC_SystemReset();
 }
 
@@ -539,7 +540,7 @@ bool NRF52Board::startOTAUpdate(const char *id, char reply[]) {
   strcpy(reply, "Err - no Bluetooth here");
   return false;
 #else
-  BootGuard::disarm();   // the BLE DFU resets into the bootloader, and after the update into the new app
+  BootGuard::deliberate();   // the BLE DFU resets into the bootloader, and after the update into the new app
 
   // Config the peripheral connection with maximum bandwidth
   // more SRAM required by SoftDevice

@@ -128,7 +128,7 @@ static void nrf52OtaCopyAndReset(uint32_t dst, const Nrf52OtaPiece* pieces, uint
   NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren;
   while (NRF_NVMC->READY == 0) { }
 
-  NRF_POWER->GPREGRET2 = 0;   // a reset we mean to do (BootGuard.h); the SoftDevice is off
+  NRF_POWER->GPREGRET2 = OTA_BOOT_DELIBERATE;   // a reset we mean to do (BootGuard.h); the SoftDevice is off
   __DSB();
   SCB->AIRCR = (0x5FAUL << SCB_AIRCR_VECTKEY_Pos) | SCB_AIRCR_SYSRESETREQ_Msk;
   __DSB();
@@ -283,7 +283,7 @@ class NRF52OtaTarget : public OtaTarget {
   }
 
   static void resetNow() {
-    BootGuard::disarm();
+    BootGuard::deliberate();
     __DSB();
     NVIC_SystemReset();
   }

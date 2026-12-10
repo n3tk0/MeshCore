@@ -105,11 +105,15 @@ typedef struct {
 
 // Crash counter in NRF_POWER->GPREGRET2 (kept over every reset but power-on and brown-out). The app and
 // the rescue firmware "arm" it at start (OTA_BOOT_ARMED, keeping the count) and set it back to
-// OTA_BOOT_ARMED after OTA_BOOT_GOOD_MS up; before a reset they mean to do they write 0. The bootloader
-// counts a start as a crash when the counter is armed and the reset came from the watchdog, a CPU lockup
-// or a soft reset (not the reset pin, System OFF, power-on); any other reset disarms it.
+// OTA_BOOT_ARMED after OTA_BOOT_GOOD_MS up; before a reset they mean to do they write OTA_BOOT_DELIBERATE.
+// The bootloader counts a start as a crash when the counter is armed and the reset came from the watchdog, a
+// CPU lockup or a soft reset (not the reset pin, System OFF, power-on); any other reset disarms it. A
+// deliberate reset is no crash, and the bootloader arms the counter (count 0) itself, so the new image is
+// guarded from its first instruction and not only from the app's constructor (mcota4; mcota3 leaves
+// OTA_BOOT_DELIBERATE as it is: it is no armed value, and the app arms the counter as before).
 #define OTA_BOOT_ARMED          0xC0u   // + crashes in a row (0..15)
 #define OTA_BOOT_CRASHES        3u      // this many: start the rescue firmware
+#define OTA_BOOT_DELIBERATE     0xBDu   // the app or the rescue firmware: a reset it means to do (not a crash)
 #define OTA_BOOT_TRY_MAIN       0xBEu   // rescue firmware: start the app once more (one more crash: rescue)
 #define OTA_BOOT_RESCUE_NOW     0xBFu   // app (CLI `rescue`): start the rescue firmware
 #define OTA_BOOT_GOOD_MS        (10ul * 60ul * 1000ul)

@@ -673,12 +673,45 @@ static void test_rescue(void) {
   CHECK(!start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_RESCUE_NOW, 1));
 }
 
+// the counter as mcota3 kept it (before OTA_BOOT_DELIBERATE): what an old bootloader does with a value
+static uint32_t mcota3_counter(uint32_t g, uint32_t rr) {
+  if (g == OTA_BOOT_TRY_MAIN) return OTA_BOOT_ARMED + OTA_BOOT_CRASHES - 1;
+  if (g == OTA_BOOT_RESCUE_NOW) return OTA_BOOT_ARMED + OTA_BOOT_CRASHES;
+  if (ota_boot_armed(g)) {
+    uint32_t crash = POWER_RESETREAS_DOG_Msk | POWER_RESETREAS_LOCKUP_Msk | POWER_RESETREAS_SREQ_Msk;
+    if ((rr & crash) && (rr & ~crash) == 0) return (g & 0x0Fu) < 0x0Fu ? g + 1 : g;
+    return 0;
+  }
+  return g;
+}
+
+static void test_deliberate(void) {
+  printf("deliberate reset token: not a crash, armed with count 0; mcota3 ignores it\n");
+  reset_node();
+  put_rescue(1);
+  uint32_t reasons[] = { 0, POWER_RESETREAS_SREQ_Msk, POWER_RESETREAS_DOG_Msk, POWER_RESETREAS_LOCKUP_Msk,
+                         POWER_RESETREAS_RESETPIN_Msk, POWER_RESETREAS_OFF_Msk };
+  for (unsigned i = 0; i < sizeof(reasons) / sizeof(reasons[0]); i++) {
+    CHECK(!start(reasons[i], OTA_BOOT_DELIBERATE, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED);
+    CHECK(mcota3_counter(OTA_BOOT_DELIBERATE, reasons[i]) == OTA_BOOT_DELIBERATE);   // an old bootloader leaves it
+  }
+  CHECK(!ota_boot_armed(OTA_BOOT_DELIBERATE) && OTA_BOOT_DELIBERATE != OTA_BOOT_TRY_MAIN
+        && OTA_BOOT_DELIBERATE != OTA_BOOT_RESCUE_NOW);
+  // the new image crashes right away, before the app armed anything: counted from the first crash
+  CHECK(!start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_DELIBERATE, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED);
+  CHECK(!start(POWER_RESETREAS_DOG_Msk, fake_power.GPREGRET2, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 1);
+  CHECK(!start(POWER_RESETREAS_DOG_Msk, fake_power.GPREGRET2, 1) && fake_power.GPREGRET2 == OTA_BOOT_ARMED + 2);
+  CHECK(start(POWER_RESETREAS_DOG_Msk, fake_power.GPREGRET2, 1));
+  // with no valid app it is still the rescue firmware
+  CHECK(start(POWER_RESETREAS_SREQ_Msk, OTA_BOOT_DELIBERATE, 0));
+}
+
 static void test_dfu_entry(void) {
-  printf("DFU asked for by the app: an armed counter is cleared, other values stay\n");
+  printf("DFU asked for by the app: an armed counter and the deliberate token are cleared, other values stay\n");
   for (uint32_t g = 0; g < 256; g++) {
     fake_power.GPREGRET2 = g;
     ota_stage_dfu_entry();
-    uint32_t want = ota_boot_armed(g) ? 0 : g;
+    uint32_t want = ota_boot_armed(g) || g == OTA_BOOT_DELIBERATE ? 0 : g;
     if (fake_power.GPREGRET2 != want) { printf("  FAIL GPREGRET2 %02x -> %02x\n", (unsigned) g, (unsigned) fake_power.GPREGRET2); failures++; }
   }
   // the start after such a DFU is no crash
@@ -732,6 +765,7 @@ int main(void) {
   test_heal_power_cuts();
   test_rescue();
   test_rescue_limits_app();
+  test_deliberate();
   test_dfu_entry();
   test_power_cuts("install from internal flash", 0, 0);
   test_power_cuts("install from QSPI", 1, 0);

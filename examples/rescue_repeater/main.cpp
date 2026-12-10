@@ -22,7 +22,7 @@
 #include <helpers/nrf52/BootGuard.h>
 #include <helpers/nrf52/Watchdog.h>
   // armed before the board, the radio and the static objects start: a new firmware that crashes that early
-  // (after an update the old one disarmed it for its own reset) still counts
+  // (after an update the old one wrote the deliberate-reset token for its own reset) still counts
   static void __attribute__((constructor(102))) boot_guard_early() { BootGuard::armEarly(); }
 #include "target.h"
 
