@@ -109,7 +109,7 @@ class CliLogCodecTest {
     @Test fun oldRepeaterLogsArePrunedAfter90Days() {
         val dir = Files.createTempDirectory("clilogs").toFile()
         try {
-            val now = 200L * 24 * 60 * 60 * 1000
+            val now = 1000L * 24 * 60 * 60 * 1000
             val day = 24L * 60 * 60 * 1000
             fun file(name: String, ageDays: Long) = java.io.File(dir, name).also {
                 it.writeText("[]"); it.setLastModified(now - ageDays * day)

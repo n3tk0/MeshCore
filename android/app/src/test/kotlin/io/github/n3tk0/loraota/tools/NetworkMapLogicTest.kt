@@ -82,7 +82,7 @@ class NetworkMapLogicTest {
         assertTrue(TileMath.tileCount(b, 10, z) <= TileMath.MAX_TILES)
         if (z < 13) assertTrue(TileMath.tileCount(b, 10, z + 1) > TileMath.MAX_TILES)
         // a big area: even the first zoom alone is over the cap, and stays refused
-        val big = MapBounds(north = 44.0, south = 41.0, east = 28.0, west = 22.0)
+        val big = MapBounds(north = 50.0, south = 40.0, east = 30.0, west = 10.0)
         assertEquals(10, TileMath.deepestAllowed(big, 10))
         assertTrue(!TileMath.allowed(TileMath.tileCount(big, 10, 10)))
         assertEquals(19, TileMath.deepestAllowed(MapBounds(0.0, 0.0, 0.0, 0.0), 18, depth = 3, limit = 19))
