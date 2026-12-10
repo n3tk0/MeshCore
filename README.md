@@ -195,7 +195,7 @@ All solar boards (commands and capabilities per board and version): [docs/solar-
 
 Every repeater board and which bootloader it should use (and why the others keep the stock one): [bootloader/README.md](./bootloader/README.md#every-repeater-board). Bigger images still update over LoRa, the old way. T114 and T1000-E have QSPI flash, but its pins are not known yet; RAK boards have at most 1 MB of QSPI flash, too small for the layout.
 
-**Install** (once per node): get `update-<board>_bootloader-…-mcota2_nosd.uf2` from a `bootloader-v*` release or the Build Bootloader workflow's artifacts, double-tap RST and copy it to the drive. `INFO_UF2.TXT` on the drive names your board; on a Xiao pick the Sense file only if it says `SeeedXiaoSense`. The firmware finds the new bootloader by itself; nothing else needs changing.
+**Install** (once per node): get `update-<board>_bootloader-…-mcota3_nosd.uf2` from a `bootloader-v*` release or the Build Bootloader workflow's artifacts, double-tap RST and copy it to the drive. `INFO_UF2.TXT` on the drive names your board; on a Xiao pick the Sense file only if it says `SeeedXiaoSense`. The firmware finds the new bootloader by itself; nothing else needs changing.
 
 ### Fixes to upstream MeshCore
 

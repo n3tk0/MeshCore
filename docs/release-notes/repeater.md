@@ -21,7 +21,7 @@ Mailbox за лични съобщения, LoRa OTA обновяване от A
 | **RP2040** | `.uf2` (или `.bin`) | презаписване (няма LoRa OTA) |
 | **STM32** | `.bin` / `.hex` | презаписване (няма LoRa OTA) |
 
-За да работи staged инсталацията и rollback-ът на nRF52, **поставете нашия bootloader веднъж** (`update-<платка>_bootloader-...-mcota2_nosd.uf2` от издание `bootloader-v*`). Без него обновяването по LoRa става по стария начин (копие през RAM, без защита от спиране на тока). В `SHA256SUMS` са контролните суми на всички файлове (`sha256sum -c SHA256SUMS`).
+За да работи staged инсталацията и rollback-ът на nRF52, **поставете нашия bootloader веднъж** (`update-<платка>_bootloader-...-mcota3_nosd.uf2` от издание `bootloader-v*`). Без него обновяването по LoRa става по стария начин (копие през RAM, без защита от спиране на тока). В `SHA256SUMS` са контролните суми на всички файлове (`sha256sum -c SHA256SUMS`).
 
 ### Как да намерите вашата платка
 
@@ -40,7 +40,7 @@ Mailbox за лични съобщения, LoRa OTA обновяване от A
 | **RP2040** | the `.uf2` (or the `.bin`) | flash again (no LoRa OTA) |
 | **STM32** | the `.bin` / `.hex` | flash again (no LoRa OTA) |
 
-For the staged install and rollback on nRF52, **put our bootloader on the board once** (`update-<board>_bootloader-...-mcota2_nosd.uf2` from a `bootloader-v*` release). Without it a LoRa OTA update copies the old way (through RAM, no power-cut protection). `SHA256SUMS` has the checksums of every file (`sha256sum -c SHA256SUMS`).
+For the staged install and rollback on nRF52, **put our bootloader on the board once** (`update-<board>_bootloader-...-mcota3_nosd.uf2` from a `bootloader-v*` release). Without it a LoRa OTA update copies the old way (through RAM, no power-cut protection). `SHA256SUMS` has the checksums of every file (`sha256sum -c SHA256SUMS`).
 
 ### How to find your board
 

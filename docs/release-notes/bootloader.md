@@ -1,0 +1,78 @@
+# nRF52 bootloader of the n3tk0 fork (mcota3) / nRF52 bootloader от форка на n3tk0 (mcota3)
+
+OTAFIX 0.9.2 (OTAFIX2.3-BP1.4) с нашите добавки за LoRa OTA. / OTAFIX 0.9.2 with our LoRa OTA additions.
+Подробно / Details: [bootloader/README.md](https://github.com/n3tk0/MeshCore/blob/main/bootloader/README.md).
+
+---
+
+## Български
+
+### Какво прави
+
+| Функция | Версия | Платки |
+|---|---|---|
+| **Безопасна (staged) инсталация** на LoRa OTA: спиране на тока по време на копирането не чупи repeater-а | mcota1 | всички 17 платки по-долу |
+| **Rollback**: новият фърмуер тръгва "на проба"; ако не се потвърди след 3 старта, се връща старият | mcota1 | платки с QSPI флаш (Xiao, Ikoka, SenseCAP P1, T-Echo, M1, M6, Wio L1) |
+| **Bluetooth DFU след двоен RST без USB**: ако за 10 s няма USB компютър, отваря `<ПЛАТКА>_DFU` (напр. `XIAO_DFU`) за 5 мин | mcota2 | всички |
+| **Self-heal**: след 3 срива подред (до 10 мин след старт) проверява фърмуера (CRC-32): повреден → същият образ от QSPI; цял → връща предишния | mcota3 | платки с QSPI |
+| **Rescue фърмуер**: малък резервен фърмуер (радио + LoRa OTA + admin вход, 128 KB) тръгва при невалиден фърмуер или 3 срива; през него приложението качва цял фърмуер по LoRa. Опитва основния на всеки 6 ч | mcota3 | repeater-и без QSPI (Pro Micro/Faketec, RAK, T114, T1000-E, M3, WisMesh Tag, ...) |
+
+Приложението LoRa OTA само инсталира rescue фърмуера преди първия ъпдейт, но само когато вижда, че bootloader-ът е mcota3. CLI: `bootloader` (трябва да показва `ours ver=...-mcota3 feat=...`), `rescue info`, `rescue`, `ota status`.
+
+### Как се инсталира (веднъж за всяка платка, с USB кабел)
+
+1. Два бързи натиска на RST. Появява се USB устройство. Отворете `INFO_UF2.TXT` и вижте `Board-ID`.
+2. Изтеглете `update-<платка>_bootloader-0.9.2-OTAFIX2.3-BP1.4-mcota3_nosd.uf2` за **същата** платка (таблицата по-долу). При XIAO: `xiao_nrf52840_ble_sense` **само** ако `INFO_UF2.TXT` казва `SeeedXiaoSense`, иначе `xiao_nrf52840_ble`.
+3. Копирайте файла на USB устройството. Платката се рестартира сама. Фърмуерът (repeater/companion) не се трие.
+4. Проверка: командата `bootloader` в конзолата или картата Bootloader в Health на приложението.
+
+> Не слагайте файл за друга платка: тогава платката може да не влиза повече в UF2/DFU режим и се спасява само със SWD програматор. Ако `INFO_UF2.TXT` казва платка, която я няма тук, оставете фабричния bootloader.
+>
+> На companion с ExtraFS направете изтриването, което описва OTAFIX README.
+
+---
+
+## English
+
+### What it does
+
+| Feature | Since | Boards |
+|---|---|---|
+| **Staged LoRa OTA install**: a power cut during the final copy does not brick the repeater | mcota1 | all 17 boards below |
+| **Rollback**: a new image runs on trial; not confirmed after 3 starts → the old one comes back | mcota1 | QSPI boards (Xiao, Ikoka, SenseCAP P1, T-Echo, M1, M6, Wio L1) |
+| **Bluetooth DFU after a double RST with no USB**: no USB host in 10 s → `<BOARD>_DFU` (e.g. `XIAO_DFU`) for 5 min | mcota2 | all |
+| **Self-heal**: after 3 crashes in a row (within 10 min of start) the app is checked (CRC-32): damaged → the same image again from QSPI; whole → the previous image | mcota3 | QSPI boards |
+| **Rescue firmware**: a small fallback firmware (radio + LoRa OTA + admin login, 128 KB) starts on an invalid app or 3 crashes; the app sends a whole image over LoRa through it. It tries the main firmware every 6 h | mcota3 | repeaters without QSPI (Pro Micro/Faketec, RAK, T114, T1000-E, M3, WisMesh Tag, ...) |
+
+The LoRa OTA app installs the rescue firmware before the first update, only when it sees an mcota3 bootloader. CLI: `bootloader` (should say `ours ver=...-mcota3 feat=...`), `rescue info`, `rescue`, `ota status`.
+
+### Install (once per board, USB cable)
+
+1. Double-tap RST; a USB drive appears. Open `INFO_UF2.TXT` and read `Board-ID`.
+2. Download `update-<board>_bootloader-0.9.2-OTAFIX2.3-BP1.4-mcota3_nosd.uf2` for the **same** board (table below). XIAO: `xiao_nrf52840_ble_sense` **only** if `INFO_UF2.TXT` says `SeeedXiaoSense`, else `xiao_nrf52840_ble`.
+3. Copy it to the drive. The board restarts by itself; the firmware is kept.
+4. Check: `bootloader` in the console, or the Bootloader card in the app's Health page.
+
+> Never use a file for another board: the board may no longer enter UF2/DFU mode and only an SWD programmer brings it back. If `INFO_UF2.TXT` names a board not listed here, keep the stock bootloader.
+
+---
+
+## Files / Файлове
+
+| Board / Платка | File / Файл (`update-<file>_bootloader-…`) | Rollback + self-heal | Rescue |
+|---|---|---|---|
+| Seeed XIAO nRF52840 + Wio-SX1262 (also xiao-solar / xiao-solar-lite) | `xiao_nrf52840_ble` (`_sense` only for SeeedXiaoSense) | ✓ | – |
+| Ikoka Stick / Nano / Handheld nRF | `xiao_nrf52840_ble` | ✓ | – |
+| Seeed SenseCAP Solar P1 | `sensecap_solar_p1` | ✓ | – |
+| LilyGo T-Echo | `lilygo_techo` | ✓ | – |
+| Elecrow ThinkNode M1 / M6 | `thinknode_m1` / `thinknode_m6` | ✓ | – |
+| Seeed Wio Tracker L1 / L1 1W | `wio_tracker_l1` | ✓ | – |
+| Pro Micro nRF52840 / Faketec | `promicro_nrf52840` | – | ✓ |
+| Seeed SenseCAP T1000-E | `t1000_e` | – | ✓ |
+| Elecrow ThinkNode M3 | `thinknode_m3` | – | ✓ |
+| RAK WisMesh Tag | `wismesh_tag` | – | ✓ |
+| Minewsemi ME25LS01 | `minewsemi_mx25le01` | – | ✓ |
+| Heltec T114 / T096 / T1 | `heltec_t114` / `heltec_t096` / `heltec_t1` | – | ✓ |
+| RAK4631 / RAK3401 | `wiscore_rak4631_board` / `wiscore_rak3401` | – | ✓ |
+
+ESP32 has its own A/B rollback (nothing to install); RP2040/STM32 have no LoRa OTA. `SHA256SUMS`: `sha256sum -c SHA256SUMS`.
