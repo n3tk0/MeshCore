@@ -251,7 +251,7 @@ enum StrId {
   // favourites, range graph, profiles
   S_FAV_YES, S_FAV_NO, S_GRAPH, S_BUZZ_YES, S_BUZZ_NO, S_PROFILE, S_PROF_NORMAL, S_PROF_QUIET, S_PROF_STEALTH, S_PROF_EMERG,
   // Settings > Hardware > Diagnose
-  S_DIAG, S_DIAG_QUICK, S_DIAG_FULL, S_DIAG_TRACE, S_DIAG_STEP_FMT, S_DIAG_LEFT_FMT, S_DIAG_RESULT_FMT, S_DIAG_BUSY,
+  S_DIAG, S_DIAG_QUICK, S_DIAG_FULL, S_DIAG_TRACE, S_DIAG_STEP_FMT, S_DIAG_LEFT_FMT, S_DIAG_RESULT_FMT, S_DIAG_BUSY, S_DIAG_FULL_Q,
   S_DG_OK, S_DG_NOISE, S_DG_POWER, S_DG_TX, S_DG_TXLINK, S_DG_ANTENNA, S_DG_AGC, S_DG_GAIN, S_DG_CLOCK, S_DG_OTHER,
   S_COUNT
 };
@@ -575,6 +575,7 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Остават %d с", "%d s left" },
   { "Резултат: %d", "Result: %d" },
   { "Не сега", "Not now" },
+  { "Пълна проверка? Приемът е лош ~6 мин", "Full run? Receive is poor ~6 min" },
   { "Всичко е наред", "All good" },
   { "Шум висок", "High noise" },
   { "Слаба батерия при TX", "Weak battery at TX" },

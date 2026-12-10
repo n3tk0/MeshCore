@@ -11,7 +11,7 @@
 // Mesh clock sync: a node with no GPS, NTP or battery-backed RTC estimates UTC
 // from the timestamps in the signed adverts it hears.
 //
-// Every verified advert gives one sample: the origin's advert timestamp, kept as
+// Every verified zero-hop advert from an already known neighbour gives one sample: the origin's advert timestamp, kept as
 // an offset against our own uptime ("UTC at our boot" according to that origin),
 // so a sample keeps its meaning however long it waits in the batch. Samples are
 // deduplicated per origin, and expire after the batch timeout. When at least
@@ -63,8 +63,8 @@ public:
   static constexpr uint16_t TIMEOUT_MAX = 1440;
 
   // Samples stamped more than this after the firmware build time are rejected.
-  // 1 year (this fork; Dutch: 5): forged far-future adverts cannot push the clock years ahead.
-  static constexpr uint32_t FUTURE_SPAN_SECS = 365UL * 86400UL;
+  // 30 days (this fork; Dutch: 5 years): forged far-future adverts cannot push the clock far ahead.
+  static constexpr uint32_t FUTURE_SPAN_SECS = 30UL * 86400UL;
 
   static constexpr uint32_t RESYNC_INTERVAL_SECS = 6UL * 3600UL;  // drift check after our own sync
   static constexpr uint32_t RESYNC_MIN_STEP_SECS = 30;     // smaller corrections are left alone
@@ -98,6 +98,7 @@ public:
     _syncs = 0;
     _refused = 0;
     _rejected = 0;
+    _not_direct = _not_known = 0;
   }
 
   // ---- configuration --------------------------------------------------------
@@ -139,6 +140,11 @@ public:
 
   bool plausible(uint32_t ts) const {
     return ts >= _min_epoch && ts - _min_epoch <= FUTURE_SPAN_SECS;
+  }
+
+  // The caller drops an advert before addSample(): it came over a hop, or from an origin not yet a neighbour.
+  void noteSkipped(bool heard_direct) {
+    if (heard_direct) _not_known++; else _not_direct++;
   }
 
   // A verified advert from `pub_key` stamped `ts`, heard at `uptime` seconds.
@@ -255,6 +261,9 @@ public:
   uint32_t getSyncCount() const { return _syncs; }
   uint32_t getRefusedCount() const { return _refused; }
   uint32_t getRejectedCount() const { return _rejected; }
+  uint32_t getNotDirectCount() const { return _not_direct; }   // skipped: heard over a hop
+  uint32_t getNotKnownCount() const { return _not_known; }     // skipped: direct, origin not a known neighbour
+  uint32_t getMinEpoch() const { return _min_epoch; }
   int64_t getLastStep() const { return _last_step; }
   // RTC time right after the last sync (0 = never synced)
   uint32_t getLastSyncTime() const { return _syncs ? _sync_time : 0; }
@@ -314,7 +323,7 @@ private:
   int _count;
   uint32_t _sync_time, _sync_uptime;   // RTC time and uptime at our last sync / check
   int64_t _last_step;
-  uint32_t _syncs, _refused, _rejected;
+  uint32_t _syncs, _refused, _rejected, _not_direct, _not_known;
 
   static uint32_t absDiff(uint32_t a, uint32_t b) { return a > b ? a - b : b - a; }
 

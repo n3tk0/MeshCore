@@ -65,11 +65,12 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - `clock mesh on|off`
 - `clock mesh quorum <3-16>` (default 5), `clock mesh window <10-3600 secs>` (default 300), `clock mesh timeout <10-1440 mins>` (default 360)
 
-**Example reply:** `> on, waiting, src 3/5 w300s t360m, last never, now 20:50 15/5/2024 UTC`
+**Example reply:** `> on, waiting, src 3/5 w300s t360m, last never, now 20:50 15/5/2024 UTC, skip stamp 0 hop 41 new 6`
 
 **Notes:**
 - Off by default. For a repeater with no RTC, GPS or app that sets its clock: until then `filter age`, the malformed-time check and time-based limits stay inactive (the clock boots at 2024).
-- Each verified advert (signature checked) is one sample per node; stamps before the firmware build date or more than 1 year after it are refused (Dutch: 5 years). Once `quorum` nodes agree within `window` seconds of the median, and they are a majority, the clock is set to their median. Shared contacts are not used.
+- Each verified advert (signature checked) heard with no hop between, from a repeater already in the neighbour table before that advert, is one sample per node. Flood adverts, adverts from a node heard for the first time, and shared contacts are not used. Stamps before the firmware build date or more than 30 days after it are refused (Dutch: 5 years). Once `quorum` nodes agree within `window` seconds of the median, and they are a majority, the clock is set to their median. Needs the neighbour table (`MAX_NEIGHBOURS` > 0).
+- The state line ends with `skip stamp S hop H new N` once something was skipped: S = bad stamp (before build / too far ahead), H = heard over a hop, N = direct but origin not yet a known neighbour.
 - Only an unset clock is set. A clock set by `time`, `clock sync` (also by the app at login) or GPS is never touched (`standby`). After its own sync it corrects 30 s-10 min of drift every 6 h. While the clock is mesh clock's, `time` and `clock sync` may also set it back (forged adverts could have pushed it ahead); that hands the clock to the admin. A reboot that keeps the clock (RTC chip, ESP32 time backup) goes on with drift correction instead of `standby` (`own` in `/prefs.json`).
 - Advert stamps are not a root of trust (identities cost nothing): this gives a plausible time, not an authoritative one. Ported from Dutch-MeshCore. Kept in `/prefs.json` (`clock`).
 
@@ -398,12 +399,12 @@ For the xiao-solar-lite v0.6 (CN3791) board in `Xiao_nrf52_solar_repeater` (`-D 
 
 ### Diagnose (repeater, room server, companion)
 **Usage:**
-- `diagnose start quick|full|trace`
+- `diagnose start quick|full|trace`; `full` needs `diagnose start full confirm`
 - `diagnose` (progress or last result)
 - `diagnose result [page]`
 - `diagnose stop`
 
-A measuring run that tells why a node hears or reaches badly. It never blocks the radio, keeps everything in RAM until the end and then saves the result in `/diag_last` (a power cut leaves the old result or none). The same engine runs on repeaters, room servers and companions (Faketec UI: Settings > Input > Hardware > Diagnose).
+A measuring run that tells why a node hears or reaches badly. It never blocks the radio, keeps everything in RAM until the end and then saves the result in `/diag_last` (a power cut leaves the old result or none). The same engine runs on repeaters, room servers and companions (Faketec UI: Settings > Input > Hardware > Diagnose; `Full` there asks "Full run?" first).
 
 - `quick` (about 80 s): reset reason, clock, free flash; battery before and during one zero-hop advert (the sag); chip state (`de`, `txr`, tx power, rxgain, agc, int.thresh); 60 s of idle RSSI once a second with the receive, CRC-error and duplicate counts of that minute; the repeaters heard directly in the last hour; the repeater's self test pieces.
 - `trace` (about 2 min) is `quick` plus only the trace step below (no A/B tests, nothing is changed): the way to check a weak median SNR, which `quick` alone cannot tell from neighbours that are just far away.
@@ -411,7 +412,7 @@ A measuring run that tells why a node hears or reaches badly. It never blocks th
 - While a run is under way **any `set ...` command, `tempradio`, an OTA that starts, a power step that switches the radio off and a save of the settings by anything else first stops the run** and puts the settings back, so a test value can never be written by another command.
 
 **Replies:**
-- `diagnose start quick` / `full` / `trace`: `OK - quick ~80 s`, `OK - full ~15 min`, `OK - trace ~2 min`, `Err - usage: diagnose start quick|full|trace`, `Err - running`, `Err - not now` (an OTA or a temporary radio setting is active)
+- `diagnose start quick` / `full confirm` / `trace`: `OK - quick ~80 s`, `OK - full ~15 min`, `OK - trace ~2 min`, `Err - usage: diagnose start quick|full|trace`, `Err - running`, `Err - not now` (an OTA or a temporary radio setting is active). Plain `diagnose start full` starts nothing and answers `Warn - full run degrades receive for ~6 min (A/B arms); send `diagnose start full confirm``; only the `confirm` form starts it (the Android app sends that)
 - `diagnose`: `run quick 4/6 noise 25s` (step number / steps, step name, seconds left in it; the steps are snap, power, chip, noise, nbr, extra, and for `trace` also trace as step 7 of 7, for `full` trace and agcA, agcB, gainA, gainB as step 8), `done quick 2w 1h` (`done trace ...` after a trace run) (2 warnings, run started 1 h ago; no age without a valid clock), `idle` (nothing stored), `stopped`
 - `diagnose result [page]`: `d<page>/<pages>|k=v k=v ...`, every reply at most 150 characters, whole `k=v` words only; page 1 by default. `Err - no result`, `Err - running`, `Err - bad page`
 - `diagnose stop`: `OK - stopped`
