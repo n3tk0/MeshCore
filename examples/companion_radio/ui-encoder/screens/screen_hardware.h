@@ -134,15 +134,22 @@ public:
 static DiagResultScreen* diag_result;
 
 // quick / full / trace, then the step and the seconds left with a stop row, then the same menu with a result row
+static void doDiagFull(UITask* task) {
+  if (!the_mesh.diagnose().start(true, false)) task->showAlert(T(S_DIAG_BUSY), 1500);
+}
+
 class DiagnoseScreen : public ListScreen {
+  // what the rows meant when last drawn: 0 = run under way, 1 = idle with a result, 2 = idle without
+  uint8_t _view = 2;
   bool running() { return the_mesh.diagnose().state() == DIAG_RUN; }
+  uint8_t liveView() { return running() ? 0 : (the_mesh.diagnose().hasResult() ? 1 : 2); }
 protected:
   bool isContent() override { return true; }
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_DIAG)); }
-  int count() override { return running() ? 3 : (the_mesh.diagnose().hasResult() ? 4 : 3); }
+  int count() override { return _view == 1 ? 4 : 3; }
   void label(int i, char* buf, size_t n) override {
     DiagnoseRunner& dg = the_mesh.diagnose();
-    if (running()) {
+    if (_view == 0) {
       if (i == 0) snprintf(buf, n, T(S_DIAG_STEP_FMT), dg.stepNo(), dg.stepCount(), dg.stepName());
       else if (i == 1) snprintf(buf, n, T(S_DIAG_LEFT_FMT), dg.stepSecsLeft());
       else snprintf(buf, n, "%s", T(S_STOP));
@@ -154,10 +161,15 @@ protected:
   }
   bool onEnter(int i) override {
     DiagnoseRunner& dg = the_mesh.diagnose();
-    if (running()) {
+    // the rows changed since they were drawn (a run ended): this press meant the old row, drop it
+    if (liveView() != _view) return true;
+    if (_view == 0) {
       if (i == 2) dg.stop();
+    } else if (i == 1) {
+      askConfirm(_task, T(S_DIAG_FULL_Q), doDiagFull);   // the A/B arms degrade receive
+      return true;
     } else if (i < 3) {
-      if (!dg.start(i == 1, i == 2)) _task->showAlert(T(S_DIAG_BUSY), 1500);
+      if (!dg.start(false, i == 2)) _task->showAlert(T(S_DIAG_BUSY), 1500);
     } else {
       diag_result->open();
       _task->push(diag_result);
@@ -168,8 +180,9 @@ protected:
 public:
   DiagnoseScreen(UITask* task) : ListScreen(task) { }
   int render(DisplayDriver& d) override {
+    _view = liveView();
     int next = ListScreen::render(d);
-    return running() && next > 1000 ? 1000 : next;   // the seconds tick
+    return _view == 0 && next > 1000 ? 1000 : next;   // the seconds tick
   }
 };
 

@@ -397,12 +397,12 @@ For the xiao-solar-lite v0.6 (CN3791) board in `Xiao_nrf52_solar_repeater` (`-D 
 
 ### Diagnose (repeater, room server, companion)
 **Usage:**
-- `diagnose start quick|full|trace`
+- `diagnose start quick|full|trace`; `full` needs `diagnose start full confirm`
 - `diagnose` (progress or last result)
 - `diagnose result [page]`
 - `diagnose stop`
 
-A measuring run that tells why a node hears or reaches badly. It never blocks the radio, keeps everything in RAM until the end and then saves the result in `/diag_last` (a power cut leaves the old result or none). The same engine runs on repeaters, room servers and companions (Faketec UI: Settings > Input > Hardware > Diagnose).
+A measuring run that tells why a node hears or reaches badly. It never blocks the radio, keeps everything in RAM until the end and then saves the result in `/diag_last` (a power cut leaves the old result or none). The same engine runs on repeaters, room servers and companions (Faketec UI: Settings > Input > Hardware > Diagnose; `Full` there asks "Full run?" first).
 
 - `quick` (about 80 s): reset reason, clock, free flash; battery before and during one zero-hop advert (the sag); chip state (`de`, `txr`, tx power, rxgain, agc, int.thresh); 60 s of idle RSSI once a second with the receive, CRC-error and duplicate counts of that minute; the repeaters heard directly in the last hour; the repeater's self test pieces.
 - `trace` (about 2 min) is `quick` plus only the trace step below (no A/B tests, nothing is changed): the way to check a weak median SNR, which `quick` alone cannot tell from neighbours that are just far away.
@@ -410,7 +410,7 @@ A measuring run that tells why a node hears or reaches badly. It never blocks th
 - While a run is under way **any `set ...` command, `tempradio`, an OTA that starts, a power step that switches the radio off and a save of the settings by anything else first stops the run** and puts the settings back, so a test value can never be written by another command.
 
 **Replies:**
-- `diagnose start quick` / `full` / `trace`: `OK - quick ~80 s`, `OK - full ~15 min`, `OK - trace ~2 min`, `Err - usage: diagnose start quick|full|trace`, `Err - running`, `Err - not now` (an OTA or a temporary radio setting is active)
+- `diagnose start quick` / `full confirm` / `trace`: `OK - quick ~80 s`, `OK - full ~15 min`, `OK - trace ~2 min`, `Err - usage: diagnose start quick|full|trace`, `Err - running`, `Err - not now` (an OTA or a temporary radio setting is active). Plain `diagnose start full` starts nothing and answers `Warn - full run degrades receive for ~6 min (A/B arms); send `diagnose start full confirm``; only the `confirm` form starts it (the Android app sends that)
 - `diagnose`: `run quick 4/6 noise 25s` (step number / steps, step name, seconds left in it; the steps are snap, power, chip, noise, nbr, extra, and for `trace` also trace as step 7 of 7, for `full` trace and agcA, agcB, gainA, gainB as step 8), `done quick 2w 1h` (`done trace ...` after a trace run) (2 warnings, run started 1 h ago; no age without a valid clock), `idle` (nothing stored), `stopped`
 - `diagnose result [page]`: `d<page>/<pages>|k=v k=v ...`, every reply at most 150 characters, whole `k=v` words only; page 1 by default. `Err - no result`, `Err - running`, `Err - bad page`
 - `diagnose stop`: `OK - stopped`

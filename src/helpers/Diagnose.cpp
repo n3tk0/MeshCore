@@ -626,11 +626,14 @@ bool DiagnoseRunner::handleCli(const char* cmd, char* reply) {
   if (strncmp(a, "start", 5) == 0 && (a[5] == 0 || a[5] == ' ')) {
     const char* m = a + 5;
     while (*m == ' ') m++;
-    bool full = strcmp(m, "full") == 0, trace = strcmp(m, "trace") == 0;
+    bool confirmed = strcmp(m, "full confirm") == 0;
+    bool full = confirmed || strcmp(m, "full") == 0, trace = strcmp(m, "trace") == 0;
     if (!full && !trace && strcmp(m, "quick") != 0) {
       strcpy(reply, "Err - usage: diagnose start quick|full|trace");
     } else if (_state == DIAG_RUN) {
       strcpy(reply, "Err - running");
+    } else if (full && !confirmed) {   // the A/B arms put a test value on the radio: ask first
+      strcpy(reply, "Warn - full run degrades receive for ~6 min (A/B arms); send `diagnose start full confirm`");
     } else if (!start(full, trace)) {
       strcpy(reply, "Err - not now");
     } else {

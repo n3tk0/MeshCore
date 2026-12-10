@@ -348,11 +348,15 @@ TEST(Diagnose, UsageAndOtherCommands) {
   DiagnoseRunner r(h);
   EXPECT_EQ(cmd(r, "get radio"), "(not ours)");
   EXPECT_EQ(cmd(r, "diagnosex"), "(not ours)");
+  EXPECT_EQ(cmd(r, "diagnose start quick confirm"), "Err - usage: diagnose start quick|full|trace");
   EXPECT_EQ(cmd(r, "diagnose start"), "Err - usage: diagnose start quick|full|trace");
   EXPECT_EQ(cmd(r, "diagnose bogus").substr(0, 11), "Err - usage");
   EXPECT_EQ(cmd(r, "diagnose stop"), "OK - stopped");
   EXPECT_EQ(cmd(r, "diagnose"), "idle");
-  EXPECT_EQ(cmd(r, "diagnose start full"), "OK - full ~15 min");
+  EXPECT_EQ(cmd(r, "diagnose start full").substr(0, 7), "Warn - ");   // asks first, starts nothing
+  EXPECT_EQ(cmd(r, "diagnose"), "idle");
+  EXPECT_EQ(cmd(r, "diagnose start full confirm"), "OK - full ~15 min");
+  EXPECT_EQ(cmd(r, "diagnose start full confirm"), "Err - running");
   EXPECT_EQ(cmd(r, "diagnose result"), "Err - running");
   EXPECT_EQ(cmd(r, "diagnose").substr(0, 9), "run full ");
 }
