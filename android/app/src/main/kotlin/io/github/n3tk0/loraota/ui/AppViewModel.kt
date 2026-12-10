@@ -107,6 +107,7 @@ import io.github.n3tk0.loraota.ota.BootloaderInfo
 import io.github.n3tk0.loraota.security.PasswordStore
 import io.github.n3tk0.loraota.tools.CliHelper
 import io.github.n3tk0.loraota.tools.ManualRoute
+import io.github.n3tk0.loraota.tools.RescueCheck
 import io.github.n3tk0.loraota.tools.ManualRoutes
 import io.github.n3tk0.loraota.ble.NoAnswerError
 import kotlinx.coroutines.CompletableDeferred
@@ -2902,8 +2903,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val p = patch ?: return null
         // over Bluetooth: the transfer, then the restart and the bootloader's copy (~40 s)
         if (bleActive) return (p.size.toDouble() / OtaSession.BLE_BYTES_PER_SEC + 40) / 60.0
-        budget.duty = duty()
-        return estimateMinutes(sideRadio(), budget, p.size)
+        return transferMinutes(p.size)
     }
 
     fun remainingMinutes(): Int {
@@ -2920,7 +2920,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---- the rescue firmware (nRF52 repeaters without QSPI flash, our bootloader mcota3) ----
 
     /** The rescue firmware, its whole image and the delta from no bytes that carries it. */
-    class RescuePlan(val file: FirmwareFile, val data: ByteArray, val patch: ByteArray)
+    class RescuePlan(val file: FirmwareFile, val data: ByteArray, val patch: ByteArray, val refresh: Boolean = false)
+
+    enum class RescueStage { PREPARE, INSTALL }
+
+    /** A rescue firmware that could not be prepared (download) or installed: the update waits for the answer. */
+    class RescueIssue(val stage: RescueStage, val reason: String)
+
+    /** Shown as a question ("continue without it?") while not null; see [rescueContinue] and [rescueCancel]. */
+    var rescueIssue by mutableStateOf<RescueIssue?>(null)
+
+    /** 'Continue' (the rescue firmware could not be prepared) / 'Update without rescue firmware' (it failed to install). */
+    fun rescueContinue() {
+        val issue = rescueIssue ?: return
+        rescueIssue = null
+        rescuePlan = null
+        if (issue.stage == RescueStage.PREPARE) confirmUpdate = true else send()
+    }
+
+    fun rescueCancel() {
+        rescueIssue = null
+        rescuePlan = null
+    }
 
     /** Put on the repeater before the update in the 'are you sure' (null: nothing to put first). */
     var rescuePlan by mutableStateOf<RescuePlan?>(null)
@@ -2933,8 +2954,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * The rescue firmware to send before an update to [env]: the repeater ([i]) takes one (bootloader mcota3, no QSPI
      * flash) and has none. The one of the release with the new image ([newSha]), else the newest for the board.
      */
-    fun rescueFile(i: OtaProtocol.Info?, env: String?, newSha: String?): FirmwareFile? {
-        if (i == null || i.rescue || !i.rescueCan || i.rescueOk || env == null) return null
+    fun rescueFile(i: OtaProtocol.Info?, env: String?, newSha: String?, refresh: Boolean = false): FirmwareFile? {
+        // refresh: the repeater has a rescue firmware (flag OK) and the release offers one: is it the same?
+        if (i == null || i.rescue || !i.rescueCan || i.rescueOk != refresh || env == null) return null
         val all = allFirmware.filter { it.env == env && it.hasRescue }
         return all.firstOrNull { it.sha256 == newSha } ?: all.maxByOrNull { it.publishedMillis }
     }
@@ -2957,11 +2979,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return Image(str(R.string.rescue_running_name), ByteArray(0), env)
     }
 
+    /**
+     * The rescue firmware of the release against the one on the repeater ([r]; `rescue info` over the CLI, charged to the
+     * LoRa airtime budget): a plan to install the new one when they differ or the old one is damaged, else null.
+     * Only called when the release has a rescue file for this board; any failure leaves the old rescue firmware alone.
+     */
+    private suspend fun rescueRefreshPlan(r: Contact, i: OtaProtocol.Info, env: String?, newSha: String?): RescuePlan? {
+        val rf = rescueFile(i, env, newSha, refresh = true) ?: return null
+        val data = try {
+            withContext(Dispatchers.IO) { Releases.downloadRescue(rf, ctx.filesDir) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.add("rescue firmware check skipped: ${e.message ?: e}")
+            return null
+        }
+        val overLora = companion.bleLink(r) == null
+        val secs = if (overLora) requestAirtime(r) else 0.0
+        if (overLora && !fitsLoRaBudget(secs)) {
+            log.add("rescue firmware check skipped: LoRa airtime budget")
+            return null
+        }
+        var txOff = false
+        val raw = try {
+            RepeaterBackup.ask(companion, r, "rescue info")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+            txOff = true
+            null
+        } catch (e: Exception) {
+            null
+        } finally {
+            if (overLora && !txOff) chargeLoRaBudget(secs)
+            withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
+        }
+        if (!RescueCheck.needsRefresh(RescueCheck.parse(raw), RescueCheck.isNotInstalled(raw), data)) return null
+        log.add("rescue firmware on the repeater differs from ${rf.rescue}: replacing it")
+        val patch = withContext(Dispatchers.Default) { DeltaGenerator.create(ByteArray(0), data) }
+        return RescuePlan(rf, data, patch, refresh = true)
+    }
+
+    /** Minutes for [bytes] on air (or over Bluetooth) to the repeater, without its restart. */
+    private fun transferMinutes(bytes: Int): Double {
+        if (bleActive) return bytes.toDouble() / OtaSession.BLE_BYTES_PER_SEC / 60.0
+        budget.duty = duty()
+        return estimateMinutes(sideRadio(), budget, bytes)
+    }
+
     /** Minutes for the rescue firmware on the side channel as set. */
     fun rescueMinutes(): Double? {
         val plan = rescuePlan ?: return null
-        budget.duty = duty()
-        return estimateMinutes(sideRadio(), budget, plan.patch.size)
+        return transferMinutes(plan.patch.size)
+    }
+
+    /** The update and, when it goes first, the rescue firmware: what the 'are you sure' shows as the time. */
+    fun totalMinutes(): Double? {
+        val update = estimateMinutes() ?: return null
+        return update + (rescueMinutes() ?: 0.0)
     }
 
     /** 'Update' / 'Continue': makes the delta if needed, then asks before it starts. */
@@ -2977,11 +3052,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         rescuePlan = null
         rescueMissing = false
-        val rf = rescueFile(i, new.env ?: old.env, new.sha)
-        if (rf != null) rescuePlan = prepareRescue(rf)
-        else rescueMissing = i != null && i.rescueCan && !i.rescueOk && !i.rescue
+        rescueIssue = null
+        val env = new.env ?: old.env
+        val rf = rescueFile(i, env, new.sha)
+        if (rf != null) {
+            // a rescue firmware that cannot be had (no internet) must not block the update: the user decides
+            try {
+                rescuePlan = prepareRescue(rf)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                rescueIssue = RescueIssue(RescueStage.PREPARE, e.message ?: e.toString())
+            }
+        } else if (i != null && env != null) {
+            val r = repeater
+            if (i.rescueOk && r != null) rescuePlan = rescueRefreshPlan(r, i, env, new.sha)
+            else rescueMissing = i.rescueCan && !i.rescueOk && !i.rescue
+        }
         updateBackupNote = autoBackup(DeviceKind.REPEATER)
-        confirmUpdate = true
+        if (rescueIssue == null) confirmUpdate = true
     }
 
     fun send() {
@@ -3000,10 +3089,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     installingRescue = true
                     try {
                         info = installRescue(r, plan)
+                        rescuePlan = null
+                    } catch (e: OtaFailed) {
+                        if (e.resumable) throw e   // it can go on where it stopped
+                        rescuePlan = null
+                        rescueIssue = RescueIssue(RescueStage.INSTALL, str(e.res, *e.args.toTypedArray()))
+                        return@work
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
+                        throw e
+                    } catch (e: Exception) {
+                        rescuePlan = null
+                        rescueIssue = RescueIssue(RescueStage.INSTALL, e.message ?: e.toString())
+                        return@work
                     } finally {
                         installingRescue = false
                     }
-                    rescuePlan = null
                 }
                 session(r).run(old.data, new.data, p, inPlace())
             } catch (e: OtaFailed) {
@@ -3827,13 +3929,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val noBackup = autoBackup(DeviceKind.REPEATER)
             settingsCache.invalidate(hex(r.publicKey))
             val after = try {
-                rescueFile(i, target.env, target.sha256)?.let { f ->
-                    installingRescue = true
-                    try {
-                        info = installRescue(r, prepareRescue(f))
-                    } finally {
-                        installingRescue = false
-                    }
+                installingRescue = true
+                try {
+                    val f = rescueFile(i, target.env, target.sha256)
+                    val plan = if (f != null) prepareRescue(f) else rescueRefreshPlan(r, i, target.env, target.sha256)
+                    if (plan != null) info = installRescue(r, plan)
+                } catch (x: CancellationException) {
+                    throw x
+                } catch (x: io.github.n3tk0.loraota.ble.CompanionError) {
+                    throw x
+                } catch (x: Exception) {
+                    // no one to ask: the update goes on without the rescue firmware, and the log says so
+                    val why = if (x is OtaFailed) str(x.res, *x.args.toTypedArray()) else (x.message ?: x.toString())
+                    log.add(str(R.string.rescue_skipped_log, why))
+                } finally {
+                    installingRescue = false
                 }
                 session(r).run(old, new, p, false)
             } catch (x: OtaFailed) {

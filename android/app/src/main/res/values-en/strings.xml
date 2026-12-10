@@ -1539,9 +1539,14 @@ Press \'Check again\' to see the effect.</string>
     <string name="side_fast_hint">GFSK and SF5/SF6 need the new firmware on both the repeater and the companion (SX126x radio).</string>
     <string name="err_rescue_not_in_place">The rescue firmware was not written on the repeater. Update again in a while.</string>
     <string name="rescue_running_name">(rescue firmware: whole image)</string>
-    <string name="rescue_first">First: rescue firmware %1$s (%2$.1f KB, about %3$.0f min). It keeps the repeater reachable if the new firmware does not start. The repeater does not restart for it.</string>
+    <string name="rescue_first">First: rescue firmware %1$s (%2$.1f KB, about %3$.0f min). It keeps the repeater reachable if the new firmware does not start. The repeater does not restart for it. The time is included in the total above.</string>
     <string name="rescue_missing">The repeater can take a rescue firmware, but no release has one for this board. The update goes on without it.</string>
     <string name="rescue_installing">Sending the rescue firmware, then the update itself.</string>
     <string name="rescue_running_hint">The repeater runs its rescue firmware: its own firmware did not start. Pick firmware for the board; it is sent whole (longer than a delta).</string>
     <string name="rescue_ok_note">Rescue firmware: installed.</string>
+    <string name="rescue_fail_prepare">The rescue firmware could not be prepared: %1$s. Continue without it?</string>
+    <string name="rescue_fail_install">The rescue firmware could not be installed: %1$s. Continue without it?</string>
+    <string name="rescue_update_without">Update without rescue firmware</string>
+    <string name="rescue_skipped_log">No rescue firmware, the update goes on: %1$s</string>
+    <string name="rescue_refresh">First: update the rescue firmware %1$s (%2$.1f KB, about %3$.0f min; the repeater has a different or damaged one). The time is included in the total above. The repeater does not restart for it.</string>
 </resources>

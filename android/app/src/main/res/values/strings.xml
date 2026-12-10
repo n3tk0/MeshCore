@@ -1539,9 +1539,14 @@
     <string name="side_fast_hint">GFSK и SF5/SF6 искат новия firmware и на рипитъра, и на companion-а (SX126x радио).</string>
     <string name="err_rescue_not_in_place">Rescue firmware-ът не се записа на рипитъра. Обнови пак след малко.</string>
     <string name="rescue_running_name">(rescue firmware: цял образ)</string>
-    <string name="rescue_first">Първо: rescue firmware %1$s (%2$.1f KB, около %3$.0f мин). Той пази рипитъра, ако новият firmware не тръгне. Рипитърът не се рестартира за него.</string>
+    <string name="rescue_first">Първо: rescue firmware %1$s (%2$.1f KB, около %3$.0f мин). Той пази рипитъра, ако новият firmware не тръгне. Рипитърът не се рестартира за него. Времето е включено в общото по-горе.</string>
     <string name="rescue_missing">Рипитърът може да има rescue firmware, но няма такъв в изданията за тази платка. Обновяването продължава без него.</string>
     <string name="rescue_installing">Изпраща се rescue firmware, после самото обновяване.</string>
     <string name="rescue_running_hint">Рипитърът работи с rescue firmware: неговият firmware не тръгна. Избери firmware за платката, ще се изпрати цял (по-дълго от делта).</string>
     <string name="rescue_ok_note">Rescue firmware: инсталиран.</string>
+    <string name="rescue_fail_prepare">Rescue firmware-ът не можа да се подготви: %1$s. Продължавам ли без него?</string>
+    <string name="rescue_fail_install">Rescue firmware-ът не можа да се инсталира: %1$s. Продължавам ли без него?</string>
+    <string name="rescue_update_without">Обнови без rescue firmware</string>
+    <string name="rescue_skipped_log">Без rescue firmware, обновяването продължава: %1$s</string>
+    <string name="rescue_refresh">Първо: обновяване на rescue firmware %1$s (%2$.1f KB, около %3$.0f мин; в рипитъра е друга или повредена версия). Времето е включено в общото по-горе. Рипитърът не се рестартира за него.</string>
 </resources>
