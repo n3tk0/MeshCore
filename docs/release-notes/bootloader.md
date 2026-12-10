@@ -1,4 +1,4 @@
-# nRF52 bootloader of the n3tk0 fork (mcota3) / nRF52 bootloader от форка на n3tk0 (mcota3)
+# nRF52 bootloader of the n3tk0 fork (mcota4) / nRF52 bootloader от форка на n3tk0 (mcota4)
 
 OTAFIX 0.9.2 (OTAFIX2.3-BP1.4) с нашите добавки за LoRa OTA. / OTAFIX 0.9.2 with our LoRa OTA additions.
 Подробно / Details: [bootloader/README.md](https://github.com/n3tk0/MeshCore/blob/main/bootloader/README.md).
@@ -14,15 +14,17 @@ OTAFIX 0.9.2 (OTAFIX2.3-BP1.4) с нашите добавки за LoRa OTA. / O
 | **Безопасна (staged) инсталация** на LoRa OTA: спиране на тока по време на копирането не чупи repeater-а | mcota1 | всички 17 платки по-долу |
 | **Rollback**: новият фърмуер тръгва "на проба"; ако не се потвърди след 3 старта, се връща старият | mcota1 | платки с QSPI флаш (Xiao, Ikoka, SenseCAP P1, T-Echo, M1, M6, Wio L1) |
 | **Bluetooth DFU след двоен RST без USB**: ако за 10 s няма USB компютър, отваря `<ПЛАТКА>_DFU` (напр. `XIAO_DFU`) за 5 мин | mcota2 | всички |
-| **Self-heal**: след 3 срива подред (до 10 мин след старт) проверява фърмуера (CRC-32): повреден → същият образ от QSPI; цял → връща предишния | mcota3 | платки с QSPI |
-| **Rescue фърмуер**: малък резервен фърмуер (радио + LoRa OTA + admin вход, 128 KB) тръгва при невалиден фърмуер или 3 срива; през него приложението качва цял фърмуер по LoRa. Опитва основния на всеки 6 ч | mcota3 | repeater-и без QSPI (Pro Micro/Faketec, RAK, T114, T1000-E, M3, WisMesh Tag, ...) |
+| **Self-heal**: след 3 срива подред (до 10 мин след старт) проверява фърмуера (CRC-32): повреден → същият образ от QSPI; цял и още на проба → връща предишния; цял и потвърден (mcota4) → не го пипа | mcota3 / mcota4 | платки с QSPI |
+| **Rescue фърмуер**: малък резервен фърмуер (радио + LoRa OTA + admin вход, 128 KB) тръгва при невалиден фърмуер или 3 срива; през него приложението качва цял фърмуер по LoRa. Опитва основния първо след 30 мин, после на всеки 6 ч (mcota3: само на 6 ч); пази батерията (спи под прага на `battsave` off) | mcota3 / mcota4 | repeater-и без QSPI (Pro Micro/Faketec, RAK, T114, T1000-E, M3, WisMesh Tag, ...) |
+| **Rescue остава след спиране на тока / RST** (sticky): bootloader-ът помни във флаша, че rescue е нужен, до нов образ, DFU или 10 мин работа на основния след опит | mcota4 | repeater-и без QSPI |
+| **Умишлен рестарт не е срив**: фърмуерът пише `0xBD` преди рестарт, който прави нарочно; DFU по заявка на приложението чисти брояча | mcota4 | всички |
 
-Приложението LoRa OTA само инсталира rescue фърмуера преди първия ъпдейт, но само когато вижда, че bootloader-ът е mcota3. CLI: `bootloader` (трябва да показва `ours ver=...-mcota3 feat=...`), `rescue info`, `rescue`, `ota status`.
+Приложението LoRa OTA само инсталира rescue фърмуера преди първия ъпдейт, но само когато вижда, че bootloader-ът е mcota3 или по-нов. CLI: `bootloader` (трябва да показва `ours ver=...-mcota<N> feat=...`; mcota4 добавя `sticky`), `rescue info`, `rescue`, `ota status`.
 
 ### Как се инсталира (веднъж за всяка платка, с USB кабел)
 
 1. Два бързи натиска на RST. Появява се USB устройство. Отворете `INFO_UF2.TXT` и вижте `Board-ID`.
-2. Изтеглете `update-<платка>_bootloader-0.9.2-OTAFIX2.3-BP1.4-mcota3_nosd.uf2` за **същата** платка (таблицата по-долу). При XIAO: `xiao_nrf52840_ble_sense` **само** ако `INFO_UF2.TXT` казва `SeeedXiaoSense`, иначе `xiao_nrf52840_ble`.
+2. Изтеглете `update-<платка>_bootloader-<версия>_nosd.uf2` (`<версия>` = `0.9.2-OTAFIX2.3-BP1.4-mcota<N>`, номерът на това издание) за **същата** платка (таблицата по-долу). При XIAO: `xiao_nrf52840_ble_sense` **само** ако `INFO_UF2.TXT` казва `SeeedXiaoSense`, иначе `xiao_nrf52840_ble`.
 3. Копирайте файла на USB устройството. Платката се рестартира сама. Фърмуерът (repeater/companion) не се трие.
 4. Проверка: командата `bootloader` в конзолата или картата Bootloader в Health на приложението.
 
@@ -41,15 +43,17 @@ OTAFIX 0.9.2 (OTAFIX2.3-BP1.4) с нашите добавки за LoRa OTA. / O
 | **Staged LoRa OTA install**: a power cut during the final copy does not brick the repeater | mcota1 | all 17 boards below |
 | **Rollback**: a new image runs on trial; not confirmed after 3 starts → the old one comes back | mcota1 | QSPI boards (Xiao, Ikoka, SenseCAP P1, T-Echo, M1, M6, Wio L1) |
 | **Bluetooth DFU after a double RST with no USB**: no USB host in 10 s → `<BOARD>_DFU` (e.g. `XIAO_DFU`) for 5 min | mcota2 | all |
-| **Self-heal**: after 3 crashes in a row (within 10 min of start) the app is checked (CRC-32): damaged → the same image again from QSPI; whole → the previous image | mcota3 | QSPI boards |
-| **Rescue firmware**: a small fallback firmware (radio + LoRa OTA + admin login, 128 KB) starts on an invalid app or 3 crashes; the app sends a whole image over LoRa through it. It tries the main firmware every 6 h | mcota3 | repeaters without QSPI (Pro Micro/Faketec, RAK, T114, T1000-E, M3, WisMesh Tag, ...) |
+| **Self-heal**: after 3 crashes in a row (within 10 min of start) the app is checked (CRC-32): damaged → the same image again from QSPI; whole and still on trial → the previous image; whole and confirmed (mcota4) → left alone | mcota3 / mcota4 | QSPI boards |
+| **Rescue firmware**: a small fallback firmware (radio + LoRa OTA + admin login, 128 KB) starts on an invalid app or 3 crashes; the app sends a whole image over LoRa through it. It tries the main firmware first after 30 min, then every 6 h (mcota3: only every 6 h); it guards the battery (sleeps below the `battsave` off limit) | mcota3 / mcota4 | repeaters without QSPI (Pro Micro/Faketec, RAK, T114, T1000-E, M3, WisMesh Tag, ...) |
+| **Sticky rescue**: the bootloader remembers in flash that the rescue firmware is wanted, over a power cut or the reset pin, until a new image, a DFU, or 10 min of the main firmware after a try | mcota4 | repeaters without QSPI |
+| **A deliberate reset is not a crash**: the firmware writes `0xBD` before a reset it means to do; a DFU the app asks for clears the crash counter | mcota4 | all |
 
-The LoRa OTA app installs the rescue firmware before the first update, only when it sees an mcota3 bootloader. CLI: `bootloader` (should say `ours ver=...-mcota3 feat=...`), `rescue info`, `rescue`, `ota status`.
+The LoRa OTA app installs the rescue firmware before the first update, only when it sees an mcota3 or newer bootloader. CLI: `bootloader` (should say `ours ver=...-mcota<N> feat=...`; mcota4 adds `sticky`), `rescue info`, `rescue`, `ota status`.
 
 ### Install (once per board, USB cable)
 
 1. Double-tap RST; a USB drive appears. Open `INFO_UF2.TXT` and read `Board-ID`.
-2. Download `update-<board>_bootloader-0.9.2-OTAFIX2.3-BP1.4-mcota3_nosd.uf2` for the **same** board (table below). XIAO: `xiao_nrf52840_ble_sense` **only** if `INFO_UF2.TXT` says `SeeedXiaoSense`, else `xiao_nrf52840_ble`.
+2. Download `update-<board>_bootloader-<version>_nosd.uf2` (`<version>` = `0.9.2-OTAFIX2.3-BP1.4-mcota<N>`, this release's number) for the **same** board (table below). XIAO: `xiao_nrf52840_ble_sense` **only** if `INFO_UF2.TXT` says `SeeedXiaoSense`, else `xiao_nrf52840_ble`.
 3. Copy it to the drive. The board restarts by itself; the firmware is kept.
 4. Check: `bootloader` in the console, or the Bootloader card in the app's Health page.
 

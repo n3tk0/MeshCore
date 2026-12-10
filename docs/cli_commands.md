@@ -144,21 +144,23 @@ On an nRF52 repeater of this fork: also opens the Bluetooth link for the app (as
 **Parameters:**
 - `ota sha`: SHA-256 of the running firmware image (64 hex characters) and its size in bytes, e.g. `> 9f86...0a08 412345 bytes`. It is the value the LoRa OTA app compares with the SHA-256 of the `.bin` files in the GitHub releases (`ota-manifest.json`, `SHA256SUMS`) to find the exact firmware to make the delta from. It is kept in the file `/ota_sha` (valid for this build only), so only the first call after a new firmware hashes the image (a few seconds). `Err - not now` while an update is running.
 - `ota status` also shows the ident: `<version> <date> <commit>|<board> <build>`.
-- `ota status` also says when the bootloader went back to the firmware that ran before the last update: `rolled back (trial)` (the new one was never confirmed), `rolled back after crashes` (bootloader mcota3, QSPI boards: it crashed 3 times in a row within 10 minutes of its start), `rolled back by hand` (`ota rollback`).
+- `ota status` also says when the bootloader went back to the firmware that ran before the last update: `rolled back (trial)` (the new one was never confirmed), `rolled back after crashes` (bootloader mcota3, QSPI boards: it crashed 3 times in a row within 10 minutes of its start; mcota4 does this only for a new firmware still on trial, or when a confirmed one was damaged and its copy too), `rolled back by hand` (`ota rollback`).
 
-### Rescue firmware (nRF52 repeaters without QSPI flash, bootloader mcota3)
+### Rescue firmware (nRF52 repeaters without QSPI flash, bootloader mcota3 or newer)
 **Usage:**
 - `rescue info`
 - `rescue`
 
 **Parameters:**
-- `rescue info`: whether this repeater can have a rescue firmware (bootloader and layout) and whether it is installed and whole. The LoRa OTA app installs it before the first update.
-- `rescue`: restarts into the rescue firmware in 3 s (to test it). The bootloader also starts it by itself when the firmware is not valid or crashed 3 times in a row within 10 minutes of its start.
+- `rescue info`: whether this repeater can have a rescue firmware (bootloader and layout) and whether it is installed and whole (its CRC is read again here; at start it is read once and cached for the LoRa OTA INFO and for `rescue`). The LoRa OTA app installs it before the first update.
+- `rescue`: restarts into the rescue firmware in 3 s (to test it); `Err - rescue firmware damaged (see rescue info)` when its CRC is wrong. The bootloader also starts it by itself when the firmware is not valid or crashed 3 times in a row within 10 minutes of its start; with bootloader mcota4 (`feat=...,sticky`) it then stays the rescue firmware over a power cut or the reset pin, until it has been asked for the firmware again (`start main`, its own retry) and that ran 10 minutes, or a new image or a DFU came. `rescue` by hand is not sticky.
 
 In the rescue firmware (it answers the admin login with the same password; no Bluetooth, no USB serial) the console has only:
 - `ver`: its ident (`rescue-<version> ...`).
 - `ota status`: the LoRa OTA state.
-- `start main` / `reboot`: start the normal firmware again (it also tries that every 6 hours).
+- `start main` / `reboot`: start the normal firmware again (it also tries that by itself: first 30 minutes after it started, then every 6 hours; mcota3: every 6 hours). One more crash and it is back.
+
+The rescue firmware also guards the battery: with the repeater's `battsave` `off` step (else a little under `critical`), the radio goes off below that voltage and it sleeps until the battery is back (+150 mV) or there is external power. The limit is written by the repeater (at start and when `battsave` changes); none written: no protection.
 
 Send a firmware with the LoRa OTA app: it is sent whole (no delta), so it takes longer.
 
@@ -1698,7 +1700,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 **Usage:** `bootloader`
 
 What `INFO_UF2.TXT` says (version, board, date), read from the bootloader's flash, so no double reset is needed. Works on repeaters, room servers, sensors and companions (their console). The first word is the kind:
-- `ours`: our OTAFIX with the staged LoRa OTA install (`bootloader/` in this repo, MOT1 marker); `feat=staged,rollback` when it can also roll back from the QSPI flash; `,dblble` (mcota2) when a double reset with no USB host opens Bluetooth DFU for 5 minutes
+- `ours`: our OTAFIX with the staged LoRa OTA install (`bootloader/` in this repo, MOT1 marker); `feat=staged,rollback` when it can also roll back from the QSPI flash; `,dblble` (mcota2) when a double reset with no USB host opens Bluetooth DFU for 5 minutes; `,rescue` and `,heal` (mcota3); `,sticky` (mcota4: deliberate resets are not crashes, the rescue firmware stays over a power cut, a DFU clears the crash counter)
 - `otafix`: stock OTAFIX (LoRa OTA works, but no power-cut protection or rollback)
 - `gdfu`: GDFU (jbrazio/gdfu-bootloader): firmware over SX1262 GFSK with the GDFU app and proxy, no Bluetooth DFU. `start ota` reboots straight into it (upstream 25f9f38); LoRa OTA (delta) still works
 - `adafruit`: Adafruit UF2 bootloader without OTAFIX
