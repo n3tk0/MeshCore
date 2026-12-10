@@ -1526,6 +1526,7 @@
     <string name="side_link_weak">Сигналът е слаб (около %1$d dBm): нито един страничен канал няма 10 dB запас. Приближи се до рипитъра или ползвай SF9.</string>
     <string name="side_is_best">Страничен канал %1$s: най-бързият за този сигнал (запас %2$d dB).</string>
     <string name="side_suggest">Препоръка по сигнала: %1$s (запас %2$d dB), около %3$s пъти по-бързо.</string>
+    <string name="side_unsupported">%1$s не се поддържа от този repeater или companion (няма firmware или радио за GFSK). Препоръка: %2$s (запас %3$d dB).</string>
     <string name="side_too_weak">Сигналът е слаб за %1$s (запас %2$d dB, трябват 10). Препоръка: %3$s (запас %4$d dB).</string>
     <string name="side_use">Използвай</string>
     <string name="side_fast_needs_fw">%1$s също би стигнал, но иска новия firmware на рипитъра и на companion-а (SX126x радио).</string>

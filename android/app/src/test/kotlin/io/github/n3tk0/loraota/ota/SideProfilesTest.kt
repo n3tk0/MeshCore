@@ -17,8 +17,8 @@ class SideProfilesTest {
         assertEquals("869.525,100,0,0", fsk100.cliArgs())
         assertEquals("GFSK 100 kbps", fsk100.label())
         assertEquals("LoRa SF7 / 125 kHz", SideRadio.DEFAULT.label())
-        // 150 B: 32 + 16 + 8 + 1200 + 16 bits at 100 kbit/s
-        assertEquals(0.01272, fsk100.airtime(150), 1e-6)
+        // 150 B: 32 + 32 + 8 + 1200 + 16 bits at 100 kbit/s
+        assertEquals(0.01288, fsk100.airtime(150), 1e-6)
         // the same packet on the default LoRa side channel takes ~20x longer
         assertTrue(SideRadio.DEFAULT.airtime(150) > 15 * fsk100.airtime(150))
     }

@@ -304,7 +304,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       // sf 0: GFSK, bw = bit rate in kbps (cr unused), e.g. `tempradio 869.525,100,0,0,10`
       bool lora = sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f;
 #if SIDE_FSK
-      bool fsk = sf == 0 && bw >= 4.8f && bw <= 300.0f && _callbacks->tempRadioSupported(freq, bw, sf, cr);
+      bool fsk = sf == 0 && bw >= 4.8f && bw <= 250.0f && _callbacks->tempRadioSupported(freq, bw, sf, cr);
 #else
       const bool fsk = false;   // no GFSK in this build
 #endif

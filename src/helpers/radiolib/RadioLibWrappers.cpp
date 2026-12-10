@@ -448,7 +448,12 @@ bool RadioLibWrapper::fskSetParams(float freq, float bw, uint8_t sf, uint8_t cr)
       return true;
     }
     MESH_DEBUG_PRINTLN("RadioLibWrapper: GFSK %.3f MHz %.1f kbps refused", freq, bw);
-    if (_lora_sf != 0) setParams(_lora_freq, _lora_bw, _lora_sf, _lora_cr);
+    if (_lora_sf != 0) {
+      setParams(_lora_freq, _lora_bw, _lora_sf, _lora_cr);   // leaves GFSK (_fsk was set) and puts LoRa back
+    } else {
+      leaveFsk();      // no LoRa settings yet (before the first setParams): at least LoRa packets again
+      _fsk = false;
+    }
     return true;
   }
   _lora_freq = freq; _lora_bw = bw; _lora_sf = sf; _lora_cr = cr;

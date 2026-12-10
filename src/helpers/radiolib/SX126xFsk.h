@@ -10,7 +10,7 @@
 // change: TCXO, regulator, PA, RF switch and RX gain stay as the chip's begin() left them.
 //
 // Settings (both ends must match): Gaussian BT 0.5, deviation 0.35 x bit rate (modulation index 0.7), RX
-// bandwidth with room for the deviation and a 20 kHz crystal error, 32-bit preamble, sync word "MC",
+// bandwidth with room for the deviation and a 20 kHz crystal error, 32-bit preamble, sync word "MCOT",
 // variable length up to 255, CRC-16 CCITT, whitening. A MeshCore packet goes in one GFSK packet as it is.
 //
 // 100 kbps takes ~170 kHz, so it fits the 250 kHz of 869.40-869.65 MHz centred on 869.525.
@@ -18,10 +18,10 @@
 #include "SideFskConfig.h"
 
 #define SIDE_FSK_MIN_KBPS       4.8f
-#define SIDE_FSK_MAX_KBPS       300.0f
+#define SIDE_FSK_MAX_KBPS       250.0f   // SX126x needs deviation + bit rate / 2 <= 250 kHz: 0.85 x 250 = 212
 #define SIDE_FSK_PREAMBLE_BITS  32
-#define SIDE_FSK_SYNC_0         0x4D   // 'M'
-#define SIDE_FSK_SYNC_1         0x43   // 'C'
+// 32-bit sync word "MCOT": with 16 bits a wide (234 kHz) receiver locks on noise too often
+#define SIDE_FSK_SYNC_LEN       4
 
 inline float sideFskDeviationKhz(float kbps) { return kbps * 0.35f; }
 
@@ -52,8 +52,8 @@ inline bool sx126xEnterFsk(SX126x* r, float freq, float kbps) {
   if (st == RADIOLIB_ERR_NONE) st = r->setBitRate(kbps);
   if (st == RADIOLIB_ERR_NONE) st = r->setFrequencyDeviation(sideFskDeviationKhz(kbps));
   if (st == RADIOLIB_ERR_NONE) st = r->setRxBandwidth(sideFskRxBwKhz(kbps));
-  uint8_t sync[2] = { SIDE_FSK_SYNC_0, SIDE_FSK_SYNC_1 };
-  if (st == RADIOLIB_ERR_NONE) st = r->setSyncWord(sync, 2);
+  uint8_t sync[SIDE_FSK_SYNC_LEN] = { 'M', 'C', 'O', 'T' };
+  if (st == RADIOLIB_ERR_NONE) st = r->setSyncWord(sync, SIDE_FSK_SYNC_LEN);
   if (st == RADIOLIB_ERR_NONE) st = r->setPreambleLength(SIDE_FSK_PREAMBLE_BITS);
   if (st == RADIOLIB_ERR_NONE) st = r->variablePacketLengthMode(RADIOLIB_SX126X_MAX_PACKET_LENGTH);
   if (st == RADIOLIB_ERR_NONE) st = r->setCRC(2, 0x1D0F, 0x1021, true);
@@ -85,5 +85,5 @@ inline bool sx126xLeaveFsk(SX126x* r) {
 // already ~100 bits at the lowest rates we use, so a few ms is plenty; payload: a 255-byte packet).
 inline uint32_t sideFskPreambleMillis() { return 10; }
 inline uint32_t sideFskPayloadMillis(float kbps) {
-  return (uint32_t)((255 + 2 + 3 + 4 + 1) * 8 / kbps) + 10;   // payload + CRC + sync + preamble + length, in ms
+  return (uint32_t)((255 + 2 + 4 + 4 + 1) * 8 / kbps) + 10;   // payload + CRC + sync + preamble + length, in ms
 }

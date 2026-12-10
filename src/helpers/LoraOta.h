@@ -77,7 +77,7 @@ extern "C" {
 #define OTA_FLAG_FSK           0x04
 
 #define OTA_FSK_MIN_BPS        4800
-#define OTA_FSK_MAX_BPS        300000
+#define OTA_FSK_MAX_BPS        250000   // SX126x: deviation (0.35 x rate) + rate/2 must stay <= 250 kHz
 
 #define OTA_PLATFORM_NONE      0
 #define OTA_PLATFORM_NRF52     1

@@ -149,7 +149,9 @@ class OtaSession(
         sideLease()
         onSide = true
         log("side channel ${radio.cliArgs()}")
-        val st = status() ?: throw OtaFailed(if (r == null) R.string.err_no_answer else R.string.err_no_side, resumable = true)
+        // GFSK too weak from the first STATUS on: the repeater pauses on its own, go on on LoRa as in the DATA loop
+        val st = status() ?: if (radio.isFsk && fallback != null) return fskLost()
+                 else throw OtaFailed(if (r == null) R.string.err_no_answer else R.string.err_no_side, resumable = true)
         if (st.state != OtaProtocol.STATE_RECEIVING) throw OtaFailed(R.string.err_not_started)
         return st
     }
@@ -322,10 +324,10 @@ class OtaSession(
             if (r != null) {
                 val s = OtaProtocol.parseStatus(r)
                 if (s.state == OtaProtocol.STATE_FAILED) throw OtaFailed(OtaProtocol.statusRes(r.status))
-                if (s.state == OtaProtocol.STATE_PAUSED) return start()
-            } else {
-                delay(5_000)
+                // PAUSED: go on from where it stopped. IDLE: it never got the BEGIN, or restarted: BEGIN on LoRa
+                if (s.state == OtaProtocol.STATE_PAUSED || s.state == OtaProtocol.STATE_IDLE) return start()
             }
+            delay(5_000)   // also after an answer: still on GFSK for a while (RECEIVING), do not ask in a tight loop
         }
         throw OtaFailed(R.string.err_lost, resumable = true)
     }

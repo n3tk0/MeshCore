@@ -1526,6 +1526,7 @@ Press \'Check again\' to see the effect.</string>
     <string name="side_link_weak">The signal is weak (about %1$d dBm): no side channel has a 10 dB margin. Get closer to the repeater or use SF9.</string>
     <string name="side_is_best">Side channel %1$s: the fastest for this signal (margin %2$d dB).</string>
     <string name="side_suggest">Suggested for this signal: %1$s (margin %2$d dB), about %3$sx faster.</string>
+    <string name="side_unsupported">%1$s is not supported by this repeater or companion (no firmware or radio for GFSK). Suggested: %2$s (margin %3$d dB).</string>
     <string name="side_too_weak">The signal is too weak for %1$s (margin %2$d dB, 10 needed). Suggested: %3$s (margin %4$d dB).</string>
     <string name="side_use">Use it</string>
     <string name="side_fast_needs_fw">%1$s would also work, but it needs the new firmware on both the repeater and the companion (SX126x radio).</string>

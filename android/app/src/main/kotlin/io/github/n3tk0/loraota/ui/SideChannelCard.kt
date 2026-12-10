@@ -39,7 +39,12 @@ internal fun SideChannelSuggestion(vm: AppViewModel) {
         WarningCard(stringResource(R.string.side_link_weak, link.roundToInt()))
         return
     }
-    if (same(best.profile.radio, current)) {
+    if (mine != null && !mine.available) {
+        // e.g. GFSK picked for another repeater: this one (or the companion) cannot do it
+        MessageCard(MessageLevel.WARNING,
+            stringResource(R.string.side_unsupported, current.label(), best.profile.radio.label(), best.marginDb!!.roundToInt()),
+            action = stringResource(R.string.side_use), actionEnabled = !vm.busy) { vm.applySideRadio(best.profile.radio) }
+    } else if (same(best.profile.radio, current)) {
         MessageCard(MessageLevel.SUCCESS, stringResource(R.string.side_is_best, current.label(), best.marginDb!!.roundToInt()))
     } else {
         val myRate = mine?.bytesPerSec ?: SideProfiles.bytesPerSec(current)

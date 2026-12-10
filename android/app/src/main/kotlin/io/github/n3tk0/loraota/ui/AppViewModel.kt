@@ -2527,7 +2527,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Our companion firmware from 2026-12 says whether its radio can do GFSK; older firmware answers an error. */
     private suspend fun probeCompanionFsk() {
         companionFsk = companionOta && try {
-            companion.cli("tempradio caps").contains("fsk")
+            companion.cli("tempradio caps").trim().let { it.startsWith("OK") && it.contains("fsk") }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

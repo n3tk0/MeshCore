@@ -2749,7 +2749,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     if (!_serial->isConnected()) {
       strcpy(reply, "Error, only from the connected app");   // it goes back when the app is gone
     } else if (freq >= 150.0f && freq <= 2500.0f
-        && ((sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f) || (sf == 0 && bw >= 4.8f && bw <= 300.0f))
+        && ((sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f) || (sf == 0 && bw >= 4.8f && bw <= 250.0f))
         && mins > 0 && mins <= 60 && radio_driver.paramsSupported(freq, bw, sf, cr)) {
       radio_driver.setParams(freq, bw, sf, cr);
       temp_radio_until = futureMillis(mins * 60000UL);
