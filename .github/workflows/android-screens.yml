@@ -46,3 +46,12 @@ jobs:
           name: android-screens
           path: ${{ runner.temp }}/android-screens/*.png
           if-no-files-found: error
+
+      - name: Upload test report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-screens-report
+          path: |
+            android/app/build/reports/tests/
+            android/app/build/test-results/

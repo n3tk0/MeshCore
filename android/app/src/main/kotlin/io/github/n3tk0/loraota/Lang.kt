@@ -25,6 +25,8 @@ object Lang {
         if (lang.isEmpty()) return ctx
         val config = Configuration(ctx.resources.configuration)
         config.setLocale(Locale(lang))
-        return ctx.createConfigurationContext(config)
+        // null in the screenshot renderer (layoutlib), never on a phone: keep the plain context then
+        val wrapped: Context? = ctx.createConfigurationContext(config)
+        return wrapped ?: ctx
     }
 }

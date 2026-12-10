@@ -37,24 +37,19 @@ static unsigned long userBtnDownAt = 0;
   #define REPEATER_WATCHDOG_SECS 60
 #endif
 
+#if defined(NRF52_PLATFORM)
+  #include <helpers/nrf52/Watchdog.h>
+#endif
+
 static void watchdogStart() {
-#if defined(NRF52_PLATFORM) && REPEATER_WATCHDOG_SECS > 0
-  if (!(NRF_WDT->RUNSTATUS & WDT_RUNSTATUS_RUNSTATUS_Msk)) {
-    NRF_WDT->CONFIG = (WDT_CONFIG_SLEEP_Run << WDT_CONFIG_SLEEP_Pos) | (WDT_CONFIG_HALT_Pause << WDT_CONFIG_HALT_Pos);
-    NRF_WDT->CRV = REPEATER_WATCHDOG_SECS * 32768UL - 1;
-    NRF_WDT->RREN = WDT_RREN_RR0_Msk;
-    NRF_WDT->TASKS_START = 1;
-  }
+#if defined(NRF52_PLATFORM)
+  NrfWatchdog::start(REPEATER_WATCHDOG_SECS);
 #endif
 }
 
 static void watchdogFeed() {
 #if defined(NRF52_PLATFORM)
-  if (NRF_WDT->RUNSTATUS & WDT_RUNSTATUS_RUNSTATUS_Msk) {   // also one a board started, any registers
-    for (uint32_t r = 0; r < 8; r++) {
-      if (NRF_WDT->RREN & (1UL << r)) NRF_WDT->RR[r] = WDT_RR_RR_Reload;
-    }
-  }
+  NrfWatchdog::feed();
 #endif
 }
 

@@ -80,6 +80,13 @@ public:
   uint8_t extra_sf[4];
   float tz_offset = 0;          // local time zone, hours (-12..+14, half hours allowed): the companion's tz.offset register
   uint8_t tz_dst = 0;           // 1 = EU summer time on top of tz_offset
+  uint8_t rx_powersave = 0;     // radio receive duty cycle level (`set radio.rxps`): 0 = off, 1-3
+  // mesh clock sync (repeater, `clock mesh`): set an unset clock from the timestamps of signed adverts
+  uint8_t clock_mesh = 0;            // 0 = off (opt-in)
+  uint8_t clock_mesh_quorum = 5;     // distinct origins that must agree
+  uint16_t clock_mesh_window = 300;  // agreement window around the median, seconds
+  uint16_t clock_mesh_timeout = 360; // a sample drops out of the batch after this, minutes
+  uint8_t clock_mesh_own = 0;        // the last sync was mesh clock's: after a reboot that kept the RTC it goes on
 
 private:
   class RadioPrefs : public CommonRadioPrefs {
@@ -103,6 +110,7 @@ private:
       def("agc_int", _parent->agc_reset_interval);
       def("hash_mode", _parent->path_hash_mode);
       def("multi_ack", _parent->multi_acks);
+      def("rxps", _parent->rx_powersave);
     }
   public:
     RadioPrefs(NodePrefs* parent) : _parent(parent) { }
@@ -141,6 +149,9 @@ private:
     void setFEMRxGain(uint8_t g) override { _parent->radio_fem_rxgain = g; markDirty(); }
     uint8_t getFEMTxGain() const override { return _parent->radio_fem_txgain; }
     void setFEMTxGain(uint8_t g) override { _parent->radio_fem_txgain = g; markDirty(); }
+    bool hasRxPowerSave() const override { return true; }
+    uint8_t getRxPowerSave() const override { return _parent->rx_powersave; }
+    void setRxPowerSave(uint8_t level) override { _parent->rx_powersave = level; markDirty(); }
   };
   RadioPrefs radio;
 
@@ -243,6 +254,21 @@ private:
   };
   RoomPrefs room;
 
+  class ClockPrefs : public ConfigSerializer {
+    NodePrefs* _parent;
+  protected:
+    void structure() override {
+      def("mesh", _parent->clock_mesh);
+      def("quorum", _parent->clock_mesh_quorum);
+      def("window", _parent->clock_mesh_window);
+      def("timeout", _parent->clock_mesh_timeout);
+      def("own", _parent->clock_mesh_own);
+    }
+  public:
+    ClockPrefs(NodePrefs* parent) : _parent(parent) { }
+  };
+  ClockPrefs clock;
+
   DynamicConfigSerializer custom;
 
 protected:
@@ -261,6 +287,7 @@ protected:
     def("gps", gps);
     def("repeat", repeat);
     def("room", room);
+    def("clock", clock);
     def("power", power);
     def("tz", tz_offset);
     def("tz_dst", tz_dst);
@@ -268,7 +295,7 @@ protected:
   }
 
 public:
-  NodePrefs() : ConfigSerializer(), bridge(this), gps(this), radio(this), power(this), repeat(this), room(this), custom(&radio) {
+  NodePrefs() : ConfigSerializer(), bridge(this), gps(this), radio(this), power(this), repeat(this), room(this), clock(this), custom(&radio) {
     node_name[0] = 0;
     password[0] = 0;
     guest_password[0] = 0;

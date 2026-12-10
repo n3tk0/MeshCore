@@ -130,6 +130,39 @@ TEST(PowerSaver, ValidOrder) {
   EXPECT_TRUE(p.valid());
 }
 
+TEST(PowerSaver, NoRelayStepSitsBetweenCriticalAndOff) {
+  PowerSaver p;
+  EXPECT_EQ(p.config().norelay_mv, 0) << "not used unless set by hand";
+  p.config().norelay_mv = 3400;
+  p.config().off_mv = 3300;
+  ASSERT_TRUE(p.valid());
+  for (int i = 0; i < 3; i++) p.update(3420, false);
+  EXPECT_EQ(p.stage(), PSAVE_CRITICAL);
+  for (int i = 0; i < 3; i++) p.update(3390, false);
+  EXPECT_EQ(p.stage(), PSAVE_NORELAY);
+  EXPECT_STREQ("norelay", PowerSaver::name(p.stage()));
+  EXPECT_EQ(p.update(3450, false), PSAVE_NORELAY) << "back only 100 mV above the step";
+  EXPECT_EQ(p.update(3510, false), PSAVE_CRITICAL);
+  for (int i = 0; i < 3; i++) p.update(3250, false);
+  EXPECT_EQ(p.stage(), PSAVE_OFF);
+  EXPECT_GT(PSAVE_OFF, PSAVE_NORELAY);
+  EXPECT_GT(PSAVE_NORELAY, PSAVE_CRITICAL);
+}
+
+TEST(PowerSaver, NoRelayMustBeUnderCriticalAndOverOff) {
+  PowerSaver p;
+  p.config().norelay_mv = 3450;   // == crit
+  EXPECT_FALSE(p.valid());
+  p.config().norelay_mv = 3400;
+  p.config().off_mv = 3400;
+  EXPECT_FALSE(p.valid());
+  p.config().off_mv = 3300;
+  EXPECT_TRUE(p.valid());
+  p.config().crit_mv = 0;
+  p.config().norelay_mv = 3650;   // over low
+  EXPECT_FALSE(p.valid());
+}
+
 TEST(PowerSaver, DisabledIsNormal) {
   PowerSaver p;
   p.config().enabled = 0;

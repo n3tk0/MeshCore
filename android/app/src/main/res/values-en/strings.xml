@@ -413,6 +413,7 @@
     <string name="ps_normal">normal</string>
     <string name="ps_low">low battery</string>
     <string name="ps_critical">critical battery</string>
+    <string name="ps_norelay">not relaying (low battery)</string>
     <string name="ps_off">radio off</string>
     <string name="hw_radio">The radio does not work.</string>
     <string name="hw_i2c_off">A sensor is off after I2C errors (it is tried again later).</string>
