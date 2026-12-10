@@ -142,6 +142,12 @@ feed it every pass (`PacketFilter::tick()`), so it sees every 49.7 day wrap of `
 
 ## Companion
 
+**Lite filter on most companions.** Every companion build except the Faketec (`-D COMPANION_FULL`) gets
+`-D CFILTER_LITE` from `tools/companion_features.py`: only the block list (keys), hidden channels and muted senders
+(`filter sender ...`, the UI's "Mute"). Path block, text rules and the malformed / age checks are left out (about
+9 KB of flash); `filter path|text|age|malformed` answer `command error`. Their settings in `/cfilter` (from a
+full build) are kept in the file as they are, only not used.
+
 The companion judges what it receives. Verdicts:
 
 - **drop**: junk (malformed, age, blocked repeater path, advert of a blocked key). The packet is

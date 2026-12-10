@@ -79,9 +79,11 @@
   #include <helpers/TelemetryHistory.h>
 #endif
 #include <helpers/MeshEventListener.h>
-#if !defined(NO_COMPANION_OTA) && defined(NRF52_PLATFORM)
+#if defined(COMPANION_OTA) && defined(NRF52_PLATFORM)
   // CMD_OTA_REQUEST: the app's LoRa OTA packets (delta or whole image) over this Bluetooth / USB link, staged
-  // and checked as on a repeater: a broken write leaves the running firmware as it was
+  // and checked as on a repeater: a broken write leaves the running firmware as it was. Off by default (-D
+  // COMPANION_OTA builds it in, about 19 KB): the app updates a companion with the Bluetooth DFU, and a full
+  // companion build has no room for a second image anyway. Without it the command answers "disabled".
   #define WITH_COMPANION_OTA
   #include <helpers/LoraOta.h>
   #ifndef FIRMWARE_COMMIT

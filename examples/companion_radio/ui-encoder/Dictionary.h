@@ -6,7 +6,7 @@
 // Lowercase words, most frequent first, NUL separated; the list ends with an empty word.
 // Cyrillic a..ya are single bytes 0xE0..0xFF (CP1251 positions), Latin is ASCII.
 
-// 6000 words, 43917 bytes
+// 6000 words, 43917 bytes (UI_DICT_SMALL: 3000 words, 20866 bytes)
 static const char DICT_BG[] =
   "\xe4\xe0\0" "\xed\xe5\0" "\xf1\xe5\0" "\xed\xe0\0" "\xf1\xe8\0" "\xe7\xe0\0" "\xf9\xe5\0" "\xf7\xe5\0"
   "\xf2\xee\xe2\xe0\0" "\xeb\xe8\0" "\xf2\xe8\0" "\xee\xf2\0" "\xec\xe8\0" "\xea\xe0\xea\xe2\xee\0" "\xe3\xee\0"
@@ -848,10 +848,12 @@ static const char DICT_BG[] =
   "\xec\xe0\xf0\xf2\xe0\0" "\xf8\xe0\xec\xef\xe0\xed\xf1\xea\xee\0" "\xe2\xe0\xeb\xe8\0"
   "\xef\xf0\xe8\xe1\xe8\xf0\xe0\xec\0" "\xe7\xeb\xee\xf2\xee\0" "\xec\xe5\xf7\xf2\xe8\xf2\xe5\0"
   "\xef\xee\xe7\xed\xe0\xf2\0" "\xf1\xeb\xee\xe6\xe8\xf8\0" "\xee\xe1\xe0\xe6\xe4\xe0\xec\0" "\xeb\xe5\xeb\xfc\xee\0"
-  "\xf1\xf2\xee\xeb\0" "\xf5\xeb\xff\xe1\0" "\xf3\xf8\xe8\xf2\xe5\0" "\xf3\xf7\xe8\xf8\0" "\xea\xee\xed\xff\0"
-  "\xe2\xea\xeb\xfe\xf7\xe8\0" "\xee\xe1\xe0\xe4\xe8\xec\0" "\xea\xe2\xe0\xf0\xf2\xe0\xeb\xe0\0"
-  "\xf1\xec\xe5\xed\xe8\0" "\xf1\xeb\xe0\xe1\0" "\xef\xee\xeb\xf3\xf7\xe0\xe2\xe0\xf8\0" "\xe4\xe0\xe4\xe0\xf2\0"
-  "\xea\xee\xf1\xec\xee\xf1\xe0\0" "\xf1\xe5\xf1\xf2\xf0\xe8\0" "\xe7\xe0\xf1\xeb\xf3\xe6\xe0\xe2\xe0\xf8\0"
+  "\xf1\xf2\xee\xeb\0" "\xf5\xeb\xff\xe1\0" "\xf3\xf8\xe8\xf2\xe5\0"
+#ifndef UI_DICT_SMALL
+  "\xf3\xf7\xe8\xf8\0" "\xea\xee\xed\xff\0" "\xe2\xea\xeb\xfe\xf7\xe8\0" "\xee\xe1\xe0\xe4\xe8\xec\0"
+  "\xea\xe2\xe0\xf0\xf2\xe0\xeb\xe0\0" "\xf1\xec\xe5\xed\xe8\0" "\xf1\xeb\xe0\xe1\0"
+  "\xef\xee\xeb\xf3\xf7\xe0\xe2\xe0\xf8\0" "\xe4\xe0\xe4\xe0\xf2\0" "\xea\xee\xf1\xec\xee\xf1\xe0\0"
+  "\xf1\xe5\xf1\xf2\xf0\xe8\0" "\xe7\xe0\xf1\xeb\xf3\xe6\xe0\xe2\xe0\xf8\0"
   "\xed\xe0\xe1\xeb\xfe\xe4\xe5\xed\xe8\xe5\0" "\xe2\xeb\xfe\xe1\xe5\xed\xe0\0" "\xf1\xeb\xf3\xe6\xe8\xf2\xe5\xeb\0"
   "\xef\xee\xeb\xf3\xf7\xe8\xf5\xec\xe5\0" "\xea\xe0\xe7\xe2\xe0\xeb\xe0\0" "\xed\xe5\xe9\xf2\0"
   "\xe8\xe7\xe1\xff\xe3\xe0\xf8\0" "\xef\xe5\xe5\0" "\xe8\xed\xf2\xe5\xf0\xe2\xfe\0" "\xee\xf2\xe5\xf6\0"
@@ -1794,9 +1796,10 @@ static const char DICT_BG[] =
   "\xed\xe0\xe1\xfa\xf0\xe7\xee\0" "\xea\xf0\xe5\xe9\xe3\0" "\xe3\xee\xf0\xe5\xf9\0"
   "\xf0\xee\xe4\xe8\xed\xe0\xf2\xe0\0" "\xef\xf0\xe8\xff\xf2\xe5\xeb\xf1\xea\xe8\0" "\xf1\xea\xf0\xe8\xf2\0"
   "\xf1\xe5\xf2\xff\0"
+#endif
   "";
 
-// 4000 words, 27440 bytes
+// 4000 words, 27440 bytes (UI_DICT_SMALL: 2000 words, 12899 bytes)
 static const char DICT_EN[] =
   "you\0" "the\0" "to\0" "it\0" "and\0" "that\0" "of\0" "is\0" "in\0" "what\0" "we\0" "me\0" "this\0" "he\0" "for\0"
   "my\0" "on\0" "have\0" "your\0" "do\0" "was\0" "no\0" "not\0" "be\0" "are\0" "know\0" "can\0" "with\0" "but\0"
@@ -1984,16 +1987,18 @@ static const char DICT_EN[] =
   "guests\0" "celebrate\0" "map\0" "horn\0" "eventually\0" "pity\0" "powers\0" "ashamed\0" "assume\0" "glasses\0"
   "rise\0" "fixed\0" "request\0" "officers\0" "pounds\0" "data\0" "carefully\0" "per\0" "depends\0" "jury\0"
   "waited\0" "positive\0" "attorney\0" "direction\0" "families\0" "doin\0" "forces\0" "location\0" "walls\0"
-  "useless\0" "grant\0" "saving\0" "speaks\0" "fought\0" "meal\0" "deliver\0" "answers\0" "changing\0" "temple\0"
-  "scary\0" "millions\0" "offered\0" "regular\0" "carrying\0" "official\0" "jacket\0" "switch\0" "grave\0" "chase\0"
-  "role\0" "odd\0" "sexy\0" "faces\0" "becomes\0" "closes\0" "badly\0" "tall\0" "confused\0" "affair\0" "television\0"
-  "shock\0" "raised\0" "panting\0" "pizza\0" "image\0" "clears\0" "golden\0" "patients\0" "watched\0" "committed\0"
-  "sexual\0" "suffer\0" "arthur\0" "wherever\0" "plate\0" "appear\0" "chocolate\0" "clever\0" "hm\0" "mercy\0"
-  "shots\0" "lucy\0" "dealing\0" "trap\0" "charges\0" "phil\0" "bang\0" "poison\0" "butt\0" "drove\0" "yourselves\0"
-  "headed\0" "babies\0" "yellow\0" "soup\0" "mystery\0" "picking\0" "sat\0" "wound\0" "traffic\0" "courage\0" "hunt\0"
-  "indian\0" "rat\0" "terms\0" "italian\0" "emma\0" "checking\0" "disease\0" "managed\0" "winner\0" "council\0"
-  "appointment\0" "monday\0" "crack\0" "threat\0" "jenny\0" "physical\0" "nation\0" "source\0" "chose\0" "healthy\0"
-  "carl\0" "victory\0" "rick\0" "stood\0" "kicked\0" "annie\0" "disgusting\0" "palace\0" "below\0" "shopping\0"
+  "useless\0" "grant\0"
+#ifndef UI_DICT_SMALL
+  "saving\0" "speaks\0" "fought\0" "meal\0" "deliver\0" "answers\0" "changing\0" "temple\0" "scary\0" "millions\0"
+  "offered\0" "regular\0" "carrying\0" "official\0" "jacket\0" "switch\0" "grave\0" "chase\0" "role\0" "odd\0"
+  "sexy\0" "faces\0" "becomes\0" "closes\0" "badly\0" "tall\0" "confused\0" "affair\0" "television\0" "shock\0"
+  "raised\0" "panting\0" "pizza\0" "image\0" "clears\0" "golden\0" "patients\0" "watched\0" "committed\0" "sexual\0"
+  "suffer\0" "arthur\0" "wherever\0" "plate\0" "appear\0" "chocolate\0" "clever\0" "hm\0" "mercy\0" "shots\0" "lucy\0"
+  "dealing\0" "trap\0" "charges\0" "phil\0" "bang\0" "poison\0" "butt\0" "drove\0" "yourselves\0" "headed\0"
+  "babies\0" "yellow\0" "soup\0" "mystery\0" "picking\0" "sat\0" "wound\0" "traffic\0" "courage\0" "hunt\0" "indian\0"
+  "rat\0" "terms\0" "italian\0" "emma\0" "checking\0" "disease\0" "managed\0" "winner\0" "council\0" "appointment\0"
+  "monday\0" "crack\0" "threat\0" "jenny\0" "physical\0" "nation\0" "source\0" "chose\0" "healthy\0" "carl\0"
+  "victory\0" "rick\0" "stood\0" "kicked\0" "annie\0" "disgusting\0" "palace\0" "below\0" "shopping\0"
   "neighborhood\0" "march\0" "lips\0" "midnight\0" "advantage\0" "pure\0" "india\0" "aside\0" "jerk\0" "mail\0"
   "dawn\0" "effect\0" "spell\0" "freak\0" "wood\0" "screwed\0" "enemies\0" "gary\0" "awake\0" "chuckling\0"
   "vacation\0" "violence\0" "leo\0" "grandmother\0" "modern\0" "luke\0" "firm\0" "prime\0" "heh\0" "touched\0"
@@ -2187,5 +2192,6 @@ static const char DICT_EN[] =
   "polish\0" "handed\0" "mia\0" "weed\0" "raymond\0" "tons\0" "satellite\0" "jersey\0" "eagle\0" "privacy\0"
   "chapter\0" "treating\0" "wisdom\0" "flip\0" "entering\0" "barn\0" "farmer\0" "clan\0" "budget\0" "pub\0"
   "temporary\0" "effective\0" "sonny\0" "wendy\0"
+#endif
   "";
 
