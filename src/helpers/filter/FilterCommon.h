@@ -184,11 +184,15 @@ struct FilterCommon {
     if (strcmp(sub, "stats") == 0) {
       if (n < 3) return -1;
       const char* t = parts[2];
+#ifdef CFILTER_LITE
+      if (strcmp(t, "sender") == 0) FilterStat::formatRuleList(reply, cap, sender_rules, FILTER_RULE_COUNT, cnt.sender_slot, cnt.sender_pass);
+#else
       if (strcmp(t, "malformed") == 0) FilterStat::formatStatsMalformed(reply, cap, cnt);
       else if (strcmp(t, "age") == 0) FilterStat::formatStatsAge(reply, cap, cnt, age_mins, MessageAge::clockSet(now_secs));
       else if (strcmp(t, "path") == 0) FilterStat::formatPathList(reply, cap, path_block, &cnt);
       else if (strcmp(t, "sender") == 0) FilterStat::formatRuleList(reply, cap, sender_rules, FILTER_RULE_COUNT, cnt.sender_slot, cnt.sender_pass);
       else if (strcmp(t, "text") == 0) FilterStat::formatRuleList(reply, cap, text_rules, FILTER_RULE_COUNT, cnt.text_slot, cnt.text_pass);
+#endif
       else if (strcmp(t, "block") == 0) {
         int page = n >= 4 ? atoi(parts[3]) : 0;
         if (n >= 4 && page >= 0) FilterStat::formatBlockList(reply, cap, block, &cnt, page);
@@ -197,6 +201,7 @@ struct FilterCommon {
       return 0;
     }
 
+#ifndef CFILTER_LITE   // the companion's lite filter (CompanionFilter.h): block list and muted senders only
     if (strcmp(sub, "malformed") == 0) {
       if (n == 2) {
         snprintf(reply, cap, "> Filter: malformed text scan %s", malformed ? "on" : "off");
@@ -247,8 +252,15 @@ struct FilterCommon {
       return 0;
     }
 
+#endif
+
+#ifdef CFILTER_LITE
+    if (strcmp(sub, "sender") == 0) {
+      const bool is_sender = true;
+#else
     if (strcmp(sub, "sender") == 0 || strcmp(sub, "text") == 0) {
       bool is_sender = strcmp(sub, "sender") == 0;
+#endif
       if (n >= 3 && strcmp(parts[2], "list") == 0) {
         int page = n >= 4 ? atoi(parts[3]) : 0;
         if (is_sender) FilterStat::formatRuleList(reply, cap, sender_rules, FILTER_RULE_COUNT, nullptr, nullptr, page);
