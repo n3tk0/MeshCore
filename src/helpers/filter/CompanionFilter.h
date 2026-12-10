@@ -28,6 +28,11 @@
 //
 // Header-only and free of radio, file system and clock so it runs on the `native` env. The file is in
 // examples/companion_radio/CompanionFilterHook.cpp.
+//
+// CFILTER_LITE (our companion builds, set by tools/companion_features.py; the Faketec keeps the whole filter):
+// only what a person on a handheld uses: the block list (keys), hidden channels and muted senders (the UI's
+// exact name). No path block, no text rules, no malformed / age checks; their settings in the file are kept
+// as they are, only not used, and `filter` answers only for on / off / reset / dryrun / block / sender.
 
 #define CFILTER_PREFS_FILE   "/cfilter"
 #define CFILTER_PREFS_VER    1
@@ -86,7 +91,11 @@ public:
   // worth it.
   bool wantsGroupText() const {
     if (!enabled) return false;
+#ifdef CFILTER_LITE
+    return FilterRules::anyRule(c.sender_rules, FILTER_RULE_COUNT) || hiddenCount() > 0;
+#else
     return c.malformed || c.age_mins > 0 || c.hasContentRules() || hiddenCount() > 0;
+#endif
   }
 
   // ---- the block list ----------------------------------------------------------------------
@@ -181,6 +190,9 @@ public:
       }
     }
 
+#ifdef CFILTER_LITE
+    return CFilterVerdict::PASS;
+#else
     if (type != PAYLOAD_TYPE_ADVERT && type != PAYLOAD_TYPE_GRP_TXT && type != PAYLOAD_TYPE_GRP_DATA &&
         type != PAYLOAD_TYPE_ANON_REQ) {
       return CFilterVerdict::PASS;
@@ -190,6 +202,7 @@ public:
     if (slot < 0) return CFilterVerdict::PASS;
     FilterStat::recordPath(c.cnt, slot);
     return verdict(CFilterVerdict::DROP);
+#endif
   }
 
   // `data` is a decrypted GRP_TXT plaintext (timestamp, flags, "Sender: text"). `roll` is a random 0..99
@@ -199,6 +212,7 @@ public:
     if (!enabled || data == nullptr || len <= 0) return CFilterVerdict::PASS;
     if (len > 255) len = 255;   // a LoRa payload never is; keeps the uint8_t length below honest
 
+#ifndef CFILTER_LITE
     // junk first: it is dropped outright, not merely hidden
     if (c.malformed) {
       uint8_t reason;
@@ -216,6 +230,7 @@ public:
         return verdict(CFilterVerdict::DROP);
       }
     }
+#endif
 
     // then the user's own choices
     if (isChannelHidden(channel_key)) {
@@ -232,12 +247,14 @@ public:
       FilterStat::recordSender(c.cnt, slot);
       return verdict(CFilterVerdict::HIDE);
     }
+#ifndef CFILTER_LITE
     slot = FilterRules::evaluate(c.text_rules, FILTER_RULE_COUNT, now_ms, roll, c.text_last, c.cnt.text_pass,
                                  [&](const TextRule& r) { return FilterRules::matchText(r.text, gt.text, gt.text_len); });
     if (slot >= 0) {
       FilterStat::recordText(c.cnt, slot);
       return verdict(CFilterVerdict::HIDE);
     }
+#endif
     return CFilterVerdict::PASS;
   }
 
@@ -289,8 +306,13 @@ public:
   // `filter ...`. `reply` must hold CFILTER_REPLY_SIZE bytes. Returns true when the settings changed and
   // should be saved.
   bool handleCommand(const char* command, char* reply, uint32_t now_secs) {
+#ifdef CFILTER_LITE
+    static const char HELP[] = "> filter [ help | on | off | reset | dryrun | stats | sender | block ]";
+    static const char STATS_HELP[] = "> filter stats [ sender | block ]";
+#else
     static const char HELP[] = "> filter [ help | on | off | reset | dryrun | stats | malformed | age | path | sender | text | block ]";
     static const char STATS_HELP[] = "> filter stats [ malformed | age | path | sender | text | block ]";
+#endif
     static_assert(sizeof(HELP) <= CFILTER_REPLY_SIZE, "filter help no longer fits the reply buffer");
 
     char buf[CFILTER_REPLY_SIZE];
@@ -305,11 +327,15 @@ public:
     if (n <= 1) {
       FilterStat::Buf b(reply, cap);
       b.add("> Filter %s: Hidden [", enabled ? "on" : "off");
+#ifndef CFILTER_LITE
       b.add(" Malformed:%lu", (unsigned long)c.cnt.malformed);
       b.add(" Age:%lu", (unsigned long)c.cnt.age);
       b.add(" Path:%lu", (unsigned long)c.cnt.path);
+#endif
       b.add(" Sender:%lu", (unsigned long)c.cnt.sender);
+#ifndef CFILTER_LITE
       b.add(" Text:%lu", (unsigned long)c.cnt.text);
+#endif
       b.add(" Key:%lu", (unsigned long)c.cnt.block);
       b.add(" ]");
       if (dryrun) b.add(" (dry-run)");

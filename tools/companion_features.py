@@ -5,6 +5,11 @@
 #   TELEMETRY_HISTORY=1       battery, temperature, noise and traffic for 24 h / a week (the app reads it)
 #   ALLOWED_REPEAT_FREQ_RANGE the frequencies where "Repeat" may be switched on (as on the Faketec)
 # A flag the env sets itself is kept as it is; -D NO_COMPANION_FEATURES (or LITE_NO_DISPLAY) turns this off.
+#
+# On every companion, whatever the above, unless the env has -D COMPANION_FULL (the Faketec):
+#   CFILTER_LITE              the lite packet filter: block list, hidden channels and muted senders
+#                             (src/helpers/filter/CompanionFilter.h)
+#   UI_DICT_SMALL             our UI's word list with the 3000 BG + 2000 EN most frequent words (34 KB, not 71)
 import re
 
 Import("env")
@@ -22,8 +27,13 @@ try:
 except Exception:
     parts = ""
 
+companion = "examples/companion_radio" in src
+if companion and "COMPANION_FULL" not in text:
+    lean = [n for n in ("CFILTER_LITE", "UI_DICT_SMALL") if not re.search(r"-D\s*%s\b" % n, text)]
+    env.Append(BUILD_FLAGS=["-D %s" % n for n in lean])
+
 ok = (
-    "examples/companion_radio" in src
+    companion
     and ("NRF52_PLATFORM" in text or "ESP32_PLATFORM" in text)
     and "min_spiffs" not in str(parts)
     and "LITE_NO_DISPLAY" not in text
