@@ -383,6 +383,10 @@
     <string name="working_selftest">Проверявам рипитъра…</string>
     <string name="working_bootloader">Чета bootloader-а…</string>
     <string name="bl_ours">Bootloader: нашият</string>
+    <string name="bl_gdfu">Bootloader: GDFU (по радио, GFSK)</string>
+    <string name="bl_hint_gdfu">Няма Bluetooth DFU: ъпдейт по LoRa от раздела LoRa (delta). Цял image се качва с приложението и proxy-то на GDFU.</string>
+    <string name="err_flash_gdfu">Това устройство е с GDFU bootloader: той няма Bluetooth DFU. Цял image се качва с приложението и proxy-то на GDFU (или по USB).</string>
+    <string name="err_flash_gdfu_repeater">Repeater-ът е с GDFU bootloader: той няма Bluetooth DFU. Ъпдейтни го по LoRa от раздела LoRa (delta), а цял image качи с приложението и proxy-то на GDFU.</string>
     <string name="bl_otafix">Bootloader: OTAFIX (не нашият)</string>
     <string name="bl_adafruit">Bootloader: Adafruit (без OTAFIX)</string>
     <string name="bl_other">Bootloader: друг</string>

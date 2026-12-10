@@ -6,7 +6,7 @@ package io.github.n3tk0.loraota.ota
  * "ours ver=0.9.2-OTAFIX2.3-BP1.4-mcota1 board=nRF52840-SeeedXiaoSense-v1 date=2026-10-22 sd=S140/6.1.1 feat=staged,rollback".
  */
 class BootloaderInfo(val kind: Kind, val values: Map<String, String>) {
-    enum class Kind { OURS, OTAFIX, ADAFRUIT, OTHER, NONE, NOT_NRF52 }
+    enum class Kind { OURS, OTAFIX, ADAFRUIT, OTHER, NONE, NOT_NRF52, GDFU }
 
     val version: String? get() = values["ver"]
     val board: String? get() = values["board"]
@@ -17,8 +17,14 @@ class BootloaderInfo(val kind: Kind, val values: Map<String, String>) {
     /** mcota2: a double reset with no USB host (battery, solar) opens Bluetooth DFU for 5 minutes. */
     val doubleResetBle: Boolean get() = values["feat"]?.split(',')?.contains("dblble") == true
 
+    /** GDFU takes firmware only over its GFSK radio (GDFU app + proxy): no Bluetooth DFU. Also told by its version. */
+    val gdfu: Boolean get() = kind == Kind.GDFU || isGdfuVersion(version)
+
     companion object {
         const val COMMAND = "bootloader"
+
+        /** `get bootloader.ver` / `ver=` of a GDFU bootloader: "gdfu-..." */
+        fun isGdfuVersion(ver: String?): Boolean = ver?.trim()?.removePrefix(">")?.trim()?.startsWith("gdfu-", ignoreCase = true) == true
 
         fun parse(line: String): BootloaderInfo? {
             val words = line.trim().removePrefix("> ").trim().split(' ').filter { it.isNotEmpty() }
@@ -27,6 +33,7 @@ class BootloaderInfo(val kind: Kind, val values: Map<String, String>) {
             val kind = when (words[0]) {
                 "ours" -> Kind.OURS
                 "otafix" -> Kind.OTAFIX
+                "gdfu" -> Kind.GDFU   // GFSK radio bootloader (jbrazio/gdfu-bootloader): no Bluetooth DFU
                 "adafruit" -> Kind.ADAFRUIT
                 "other" -> Kind.OTHER
                 "none" -> Kind.NONE

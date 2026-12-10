@@ -3267,6 +3267,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 autoBackup(DeviceKind.COMPANION)?.let { warnings.add(it) }
                 working = str(R.string.working_bootloader)
                 val bl = checkBootloader { companion.cli(it) }
+                if (bl.gdfu) throw Exception(str(R.string.err_flash_gdfu))   // no Bluetooth DFU in it: nothing to send to
                 val stock = bl.stock
                 if (stock) warnings.add(str(R.string.warn_stock_bootloader))
                 checkSoftDevice(img, bl.softDevice, companionModel)
@@ -3326,6 +3327,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } finally {
             withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
         }
+        // GDFU: `start ota` would reboot it into its GFSK bootloader and Bluetooth DFU would wait in vain
+        if (bl.gdfu) throw Exception(str(R.string.err_flash_gdfu_repeater))
         val stock = bl.stock
         if (stock) warnings.add(str(R.string.warn_stock_bootloader))
         // before `start ota`: what the bootloader says, else the board of the firmware it runs
@@ -3366,7 +3369,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * a broken Bluetooth write waits on USB only (OTAFIX and ours wait in Bluetooth DFU). [softDevice]: "S140 7.3.0",
      * null when it did not say.
      */
-    private class BootloaderCheck(val stock: Boolean, val softDevice: String?)
+    private class BootloaderCheck(val stock: Boolean, val softDevice: String?, val gdfu: Boolean = false)
 
     /** `bootloader` first (our firmware), else `get bootloader.ver` (upstream); not stock when neither tells. */
     private suspend fun checkBootloader(ask: suspend (String) -> String?): BootloaderCheck {
@@ -3378,12 +3381,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             null
         }
         line(BootloaderInfo.COMMAND)?.let { BootloaderInfo.parse(it) }?.let {
-            return BootloaderCheck(it.kind == BootloaderInfo.Kind.ADAFRUIT || it.kind == BootloaderInfo.Kind.OTHER, it.softDevice)
+            return BootloaderCheck(it.kind == BootloaderInfo.Kind.ADAFRUIT || it.kind == BootloaderInfo.Kind.OTHER, it.softDevice, it.gdfu)
         }
         val ver = line("get bootloader.ver")?.trim()?.removePrefix(">")?.trim() ?: return BootloaderCheck(false, null)
         if (ver.isEmpty() || ver.equals("unknown", true) || ver.contains("unknown", true) || ver.startsWith("Err", true)) {
             return BootloaderCheck(false, null)
         }
+        if (BootloaderInfo.isGdfuVersion(ver)) return BootloaderCheck(false, null, gdfu = true)
         return BootloaderCheck(!ver.contains("OTAFIX", ignoreCase = true), null)
     }
 

@@ -20,6 +20,7 @@ enum BootloaderKind : uint8_t {
   BL_ADAFRUIT,  // Adafruit UF2 bootloader
   BL_OTAFIX,    // oltaco's OTAFIX (LoRa OTA works, old RAM copy: no power-cut protection or rollback)
   BL_OURS,      // our OTAFIX with the staged install (MOT1)
+  BL_GDFU,      // jbrazio's GDFU ("gdfu-" version): firmware over SX1262 GFSK, no Bluetooth DFU
 };
 
 struct BootloaderInfo {
@@ -39,6 +40,7 @@ static inline const char* bootloaderKindName(BootloaderKind k) {
     case BL_OTAFIX: return "otafix";
     case BL_ADAFRUIT: return "adafruit";
     case BL_OTHER: return "other";
+    case BL_GDFU: return "gdfu";
     default: return "none";
   }
 }
@@ -100,6 +102,7 @@ static inline bool bl_parseInfoText(const char* begin, const char* end, Bootload
     bl_isoDate(bi.date, sizeof(bi.date), d);
   }
   if (strstr(bi.version, "OTAFIX") != NULL) bi.kind = BL_OTAFIX;
+  if (strncmp(bi.version, "gdfu-", 5) == 0) bi.kind = BL_GDFU;   // OTAFIX-based too, but no BLE DFU
   return true;
 }
 

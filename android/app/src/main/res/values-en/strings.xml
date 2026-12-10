@@ -383,6 +383,10 @@
     <string name="working_selftest">Checking the repeater…</string>
     <string name="working_bootloader">Reading the bootloader…</string>
     <string name="bl_ours">Bootloader: ours</string>
+    <string name="bl_gdfu">Bootloader: GDFU (radio, GFSK)</string>
+    <string name="bl_hint_gdfu">No Bluetooth DFU: update over LoRa from the LoRa tab (delta). A full image goes with the GDFU app and proxy.</string>
+    <string name="err_flash_gdfu">This device has the GDFU bootloader: it has no Bluetooth DFU. A full image goes with the GDFU app and proxy (or over USB).</string>
+    <string name="err_flash_gdfu_repeater">The repeater has the GDFU bootloader: it has no Bluetooth DFU. Update it over LoRa from the LoRa tab (delta); a full image goes with the GDFU app and proxy.</string>
     <string name="bl_otafix">Bootloader: OTAFIX (not ours)</string>
     <string name="bl_adafruit">Bootloader: Adafruit (no OTAFIX)</string>
     <string name="bl_other">Bootloader: another one</string>
