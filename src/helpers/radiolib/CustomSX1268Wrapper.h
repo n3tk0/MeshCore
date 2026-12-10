@@ -50,7 +50,7 @@ public:
   bool fskSupported() const override { return true; }
   bool enterFsk(float freq, float kbps) override {
     if (!sx126xEnterFsk((SX126x *)_radio, freq, kbps)) return false;
-    ((CustomSX1268 *)_radio)->setPreambleMillis(sideFskPreambleMillis());
+    ((CustomSX1268 *)_radio)->setPreambleMillis(sideFskPreambleMillis(kbps));
     ((CustomSX1268 *)_radio)->setMaxPayloadMillis(sideFskPayloadMillis(kbps));
     return true;
   }

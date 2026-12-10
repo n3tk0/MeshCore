@@ -81,9 +81,11 @@ inline bool sx126xLeaveFsk(SX126x* r) {
 #endif
 }
 
-// The longest a GFSK packet can be on air, for the "receiving" checks of the Custom* chips (preamble: 1 ms is
-// already ~100 bits at the lowest rates we use, so a few ms is plenty; payload: a 255-byte packet).
-inline uint32_t sideFskPreambleMillis() { return 10; }
+// The longest a GFSK packet can be on air, for the "receiving" checks of the Custom* chips (preamble: preamble +
+// sync word bits, the time until SYNC_WORD_VALID can come, plus 5 ms; payload: a 255-byte packet).
+inline uint32_t sideFskPreambleMillis(float kbps) {
+  return (uint32_t)((SIDE_FSK_PREAMBLE_BITS + SIDE_FSK_SYNC_LEN * 8) / kbps) + 5;   // 4.8 kbps: 18 ms, 100: 5 ms
+}
 inline uint32_t sideFskPayloadMillis(float kbps) {
   return (uint32_t)((255 + 2 + 4 + 4 + 1) * 8 / kbps) + 10;   // payload + CRC + sync + preamble + length, in ms
 }

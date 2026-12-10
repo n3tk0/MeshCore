@@ -2572,7 +2572,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun session(contact: Contact): OtaSession {
-        val r = sideRadio()
+        val picked = sideRadio()
+        // GFSK picked, but this companion cannot run it: the repeater would switch and wait in vain, so LoRa from the
+        // start (a repeater without GFSK refuses the BEGIN and the session goes on with the fallback by itself)
+        val r = if (picked.isFsk && !(companionOta && companionFsk))
+            SideProfiles.fallback(sideOptions())?.also { log.add("this companion has no GFSK: ${it.label()} instead") } ?: picked
+        else picked
         return OtaSession(companion, contact, r, sideSwitch(), budget.also { it.duty = duty() },
             { log.add(it) }, { p, until -> phase = p; waitUntil = until; notifyProgress() }, { s, t ->
             sent = s
