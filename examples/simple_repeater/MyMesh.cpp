@@ -1082,6 +1082,14 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
 #endif
   mesh::Mesh::onAdvertRecv(packet, id, timestamp, app_data, app_data_len); // chain to super impl
 
+#ifndef NO_MESH_CLOCK
+  // mesh clock: was this origin heard before this advert? (checked before the table is updated)
+  bool was_neighbour = false;
+#if MAX_NEIGHBOURS
+  for (int i = 0; i < MAX_NEIGHBOURS && !was_neighbour; i++) was_neighbour = id.matches(neighbours[i].id);
+#endif
+#endif
+
   // if this a zero hop advert (and not via 'Share'), add it to neighbours
   if (packet->getPathHashCount() == 0 && !isShare(packet)) {
     AdvertDataParser parser(app_data, app_data_len);
@@ -1106,10 +1114,15 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
   }
 
 #ifndef NO_MESH_CLOCK
-  // mesh clock sync: every verified advert (Mesh checked the signature) is a time sample, except a
-  // shared contact, which may be a stale re-send
+  // mesh clock sync: only a verified zero-hop advert (not a shared contact, which may be a stale
+  // re-send) from an origin we had already heard as a neighbour is a time sample
   if (mesh_clock.isEnabled() && !isShare(packet)) {
-    if (mesh_clock.addSample(id.pub_key, timestamp, (uint32_t)(uptime_millis / 1000))) checkMeshClock();
+    bool direct = packet->getPathHashCount() == 0;
+    if (direct && was_neighbour) {
+      if (mesh_clock.addSample(id.pub_key, timestamp, (uint32_t)(uptime_millis / 1000))) checkMeshClock();
+    } else {
+      mesh_clock.noteSkipped(direct);
+    }
   }
 #endif
 }
@@ -2106,7 +2119,7 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     // the clock was set by mesh clock (adverts can be forged): an admin may set it back, which the
     // common `time` / `clock sync` refuse
     uint32_t target = is_time ? (uint32_t)atol(&command[5]) : sender_timestamp;
-    if (sets_clock && mesh_clock.ownsClock() && target >= MESH_CLOCK_MIN_EPOCH && target < curr) {
+    if (sets_clock && mesh_clock.ownsClock() && target >= mesh_clock.getMinEpoch() && target < curr) {
       getRTCClock()->setCurrentTime(is_time ? target : target + 1);
       CommonGpsPrefs::onClockSetManually(sensors);
       strcpy(reply, "OK - clock set back from mesh time");
@@ -2201,6 +2214,12 @@ void MyMesh::handleMeshClockCommand(const char* args, char* reply) {
               MeshClock::stateName(st), mesh_clock.getSourceCount(), (int)mesh_clock.getQuorum(),
               (unsigned)mesh_clock.getWindow(), (unsigned)mesh_clock.getTimeout(),
               last_s, step_s[0] ? " " : "", step_s, now_s);
+      // why adverts were not used: bad stamp / heard over a hop / direct but not yet a known neighbour
+      uint32_t rj = mesh_clock.getRejectedCount(), nd = mesh_clock.getNotDirectCount(), nk = mesh_clock.getNotKnownCount();
+      if (rj | nd | nk) {
+        size_t n = strlen(reply);
+        snprintf(reply + n, 160 - n, ", skip stamp %lu hop %lu new %lu", (unsigned long)rj, (unsigned long)nd, (unsigned long)nk);
+      }
     }
   } else if (strcmp(args, "on") == 0 || strcmp(args, "off") == 0) {
     _prefs.clock_mesh = args[1] == 'n' ? 1 : 0;
