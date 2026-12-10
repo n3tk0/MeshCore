@@ -731,6 +731,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         loadRetry()
+        // transcripts of repeaters unused for 90 days, and the unused global "repeater" history key
+        viewModelScope.launch(Dispatchers.IO) { runCatching { toolsState.cleanupOldCli() } }
         BuildWatcher.resume(app)
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) {
@@ -865,6 +867,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun work(block: suspend () -> Unit) {
+        if (diagIo && !busy && !reconnecting) {
+            // a console exchange of the diagnose card is on the air: say so, not nothing
+            message = str(R.string.busy_try_again)
+            messageIsError = false
+            return
+        }
         if (busy || reconnecting || diagIo) return
         stopFollow()   // a trace is not run beside other work
         busy = true
@@ -4267,6 +4275,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var diagApplying by mutableStateOf(false)
     /** A console exchange of the diagnose card is on the air: other work waits (and this waits for other work). */
     private var diagIo by mutableStateOf(false)
+    /** Set when a gated diagnose request was not sent because the LoRa airtime budget is used up. */
+    private var diagBudgetHit = false
+    /** The full run waits for the person's yes (its A/B tests degrade receiving); the value is "compare" of the start. */
+    var diagConfirmFull by mutableStateOf<Boolean?>(null)
     private var diagJob: Job? = null
     private var diagKey = ""
 
@@ -4303,7 +4315,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * One console command to the device of the Health page and its reply (without the "> "); null: no answer.
      * The local companion answers at once over Bluetooth, a repeater over the air.
      */
-    private suspend fun diagAsk(kind: DeviceKind, cmd: String): String? = diagExclusive {
+    private suspend fun diagAsk(kind: DeviceKind, cmd: String, gate: Boolean = false): String? = diagExclusive {
         try {
             if (kind == DeviceKind.COMPANION && cmd == DiagRules.CMD_CLOCK) {
                 // the companion's console has no `clock sync`: its clock is set by its own command, from the phone
@@ -4319,9 +4331,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val r = repeater ?: return@diagExclusive null
                 // a remote node gets the phone's own time as the Tools page's clock button sends it (`time <epoch>`, syncRepeaterClock)
                 val sent = if (cmd == DiagRules.CMD_CLOCK) "time ${System.currentTimeMillis() / 1000L}" else cmd
+                // over the air every exchange costs airtime: charged like the neighbours code does; [gate]: refused when it does not fit
+                val overLora = companion.bleLink(r) == null
+                val secs = if (overLora) requestAirtime(r) else 0.0
+                if (gate && overLora && !fitsLoRaBudget(secs)) {
+                    diagBudgetHit = true
+                    return@diagExclusive null
+                }
+                var txOff = false
                 try {
                     RepeaterBackup.ask(companion, r, sent)?.removePrefix("> ")?.trim()?.also { noteCliCommand(r, sent) }
+                } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+                    txOff = true
+                    throw e
                 } finally {
+                    if (overLora && !txOff) chargeLoRaBudget(secs)
                     withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
                 }
             }
@@ -4356,10 +4380,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (canReadRepeater == null) canReadRepeater = probeCanReadRepeater()
                 if (canReadRepeater == false) { diagUnsupported = true; return@launch }
             }
-            val st = diagAsk(kind, DiagStatus.COMMAND)?.let { DiagStatus.parse(it) }
+            diagBudgetHit = false
+            val st = diagAsk(kind, DiagStatus.COMMAND, gate = true)?.let { DiagStatus.parse(it) }
             when (st) {
                 // no answer now (a transport failure, retryable): the stored result stays, not "unsupported"
-                null -> { diagResult?.let { diagLoadTrend(kind, it) }; setDiagNote(str(R.string.health_no_answer), true) }
+                null -> {
+                    diagResult?.let { diagLoadTrend(kind, it) }
+                    setDiagNote(if (diagBudgetHit) str(R.string.diag_budget) else str(R.string.health_no_answer), true)
+                }
                 is DiagStatus.Unsupported, is DiagStatus.Error -> diagUnsupported = true
                 is DiagStatus.Run -> { diagUnsupported = false; diagPoll(kind, key, st) }
                 is DiagStatus.Done -> {
@@ -4382,11 +4410,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** [compare]: "Check again" - the shown result is what the new one is set against. */
-    fun diagStart(mode: DiagMode, compare: Boolean = false) {
+    fun diagStart(mode: DiagMode, compare: Boolean = false, confirmed: Boolean = false) {
         if (diagPhase == DiagPhase.STARTING || diagPhase == DiagPhase.RUNNING || diagPhase == DiagPhase.FETCHING) return
         val kind = healthKind
         val key = deviceKey(kind)
-        if (key.isEmpty() || busy || reconnecting) return
+        if (key.isEmpty()) return
+        if (busy || reconnecting || diagApplying) { setDiagNote(str(R.string.busy_try_again)); return }
+        // the full run's A/B tests degrade receiving for minutes: only after the person said yes
+        if (mode == DiagMode.FULL && !confirmed) { diagConfirmFull = compare; return }
         diagJob?.cancel()
         stopFollow()
         diagMode = mode
@@ -4394,9 +4425,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         setDiagNote("")
         diagPhase = DiagPhase.STARTING
         diagJob = viewModelScope.launch {
-            val reply = diagAsk(kind, DiagStatus.start(mode))
+            diagBudgetHit = false
+            var reply = diagAsk(kind, DiagStatus.start(mode, confirm = confirmed), gate = true)
+            // a firmware from before `confirm`: it takes the plain command (the person has said yes already)
+            if (confirmed && mode == DiagMode.FULL && reply != null && DiagStatus.isUsageError(reply)) {
+                reply = diagAsk(kind, DiagStatus.start(mode), gate = true)
+            }
             when {
-                reply == null -> { diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE; setDiagNote(str(R.string.health_no_answer), true) }
+                reply == null -> {
+                    diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
+                    setDiagNote(if (diagBudgetHit) str(R.string.diag_budget) else str(R.string.health_no_answer), true)
+                }
+                // "Warn - ...": the firmware wants the confirmation: ask, then send `... confirm`
+                DiagStatus.needsConfirm(reply) -> {
+                    diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
+                    if (confirmed) setDiagNote(reply, true) else diagConfirmFull = compare
+                }
                 DiagStatus.started(reply) || DiagStatus.alreadyRunning(reply) -> {
                     diagUnsupported = false
                     diagPoll(kind, key, null)
@@ -4407,17 +4451,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** `diagnose` every 3 s from the local companion, every 20 s over the air, until it is done; gives up after 3 lost answers. */
+    /** The full run's confirmation dialog: Start. */
+    fun diagConfirmFullStart() {
+        val compare = diagConfirmFull ?: return
+        diagConfirmFull = null
+        diagStart(DiagMode.FULL, compare, confirmed = true)
+    }
+
+    fun diagConfirmFullCancel() {
+        diagConfirmFull = null
+    }
+
+    /** `diagnose` every 3 s from the local companion, every 20 s over the air (45 s in a full run), until it is done; gives up after 3 lost answers. */
     private suspend fun diagPoll(kind: DeviceKind, key: String, first: DiagStatus.Run?) {
         diagPhase = DiagPhase.RUNNING
         diagStatus = first
         first?.mode?.let { diagMode = it }
-        val interval = if (kind == DeviceKind.COMPANION) 3_000L else 20_000L
         val t0 = System.currentTimeMillis()
         var lost = 0
         while (true) {
-            delay(interval)
-            val st = diagAsk(kind, DiagStatus.COMMAND)?.let { DiagStatus.parse(it) }
+            delay(DiagStatus.pollIntervalMs(kind == DeviceKind.COMPANION, diagMode))
+            diagBudgetHit = false
+            val st = diagAsk(kind, DiagStatus.COMMAND, gate = true)?.let { DiagStatus.parse(it) }
+            if (st == null && diagBudgetHit) {
+                // the airtime limit is used up: polling stops (the run goes on in the device)
+                diagStatus = null
+                diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
+                setDiagNote(str(R.string.diag_budget), true)
+                return
+            }
             if (st == null || st is DiagStatus.Unsupported) {
                 if (++lost >= 3) {
                     diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
@@ -4520,7 +4582,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** A recommendation's command, after the person confirmed it: the reply is shown, then "Check again" is the next step. */
     fun diagApply(command: String) {
         val kind = healthKind
-        if (diagApplying || busy || reconnecting) return
+        if (diagApplying || busy || reconnecting) { setDiagNote(str(R.string.busy_try_again)); return }
         if (diagPhase != DiagPhase.DONE && diagPhase != DiagPhase.IDLE) return
         diagApplying = true
         diagJob?.cancel()

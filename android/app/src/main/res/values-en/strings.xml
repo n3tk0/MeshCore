@@ -1442,6 +1442,11 @@ The command \'%2$s\' will run on the device and stay saved there.</string>
     <string name="diag_history">Recent checks (%1$d)</string>
     <string name="diag_not_now">The device cannot start now (an OTA update or a temporary radio is active). Try again later.</string>
     <string name="diag_lost">The device stopped answering. The check may still be running in it. Open this screen again in a moment.</string>
+    <string name="diag_budget">The air time limit is used up: following stopped. The check may still be running in the device. Open this screen again later.</string>
+    <string name="busy_try_again">Busy right now (an exchange with the device is under way). Try again in a moment.</string>
+    <string name="diag_full_confirm_title">Run the full check?</string>
+    <string name="diag_full_confirm_text">During the A/B tests of the full check the device\'s receiving is degraded for about 6 minutes: it may miss messages from the network. The whole check takes about 15 minutes and its state is polled every 45 seconds. Do not run it while the network depends on this device. Continue?</string>
+    <string name="diag_full_confirm_start">Run full check</string>
     <string name="diag_stopped">The check was stopped. The settings are back as they were.</string>
     <string name="diag_no_result">There is no stored result in the device.</string>
     <string name="diag_partial">The result came in part (a page is missing). What arrived is shown.</string>
