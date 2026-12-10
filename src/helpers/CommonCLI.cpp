@@ -300,7 +300,10 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       uint8_t sf  = num > 2 ? atoi(parts[2]) : 0;
       uint8_t cr  = num > 3 ? atoi(parts[3]) : 0;
       int temp_timeout_mins  = num > 4 ? atoi(parts[4]) : 0;
-      if (freq >= 150.0f && freq <= 2500.0f && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f && temp_timeout_mins > 0
+      // sf 0: GFSK, bw = bit rate in kbps (cr unused), e.g. `tempradio 869.525,100,0,0,10`
+      bool lora = sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f;
+      bool fsk = sf == 0 && bw >= 4.8f && bw <= 300.0f && _callbacks->tempRadioSupported(freq, bw, sf, cr);
+      if (freq >= 150.0f && freq <= 2500.0f && (lora || fsk) && temp_timeout_mins > 0
           && temp_timeout_mins <= 28800) {   // 20 days: minutes * 60000 must fit the signed millis() compare
         _callbacks->applyTempRadioParams(freq, bw, sf, cr, temp_timeout_mins);
         sprintf(reply, "OK - temp params for %d mins", temp_timeout_mins);

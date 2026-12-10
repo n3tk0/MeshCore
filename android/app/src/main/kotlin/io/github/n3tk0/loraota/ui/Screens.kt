@@ -1261,6 +1261,7 @@ private fun LoraTab(vm: AppViewModel) {
     if (vm.newImage != null && candidates.none { it.sha256 == vm.newImage?.sha }) {
         Text(stringResource(R.string.chosen, vm.newImage!!.name))
     }
+    if (vm.newImage != null && !vm.busy) SideChannelSuggestion(vm)
     if (vm.calculatingPatch) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LinearProgressIndicator(Modifier.weight(1f))
@@ -1283,7 +1284,7 @@ private fun LoraTab(vm: AppViewModel) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.confirm_text, vm.newImage?.name ?: "", (p?.size ?: 0) / 1024.0,
-                        vm.estimateMinutes() ?: 0.0, vm.sideRadio().cliArgs()))
+                        vm.estimateMinutes() ?: 0.0, vm.sideRadio().let { "${it.label()} (${it.cliArgs()})" }))
                     if (vm.inPlace()) InPlaceWarning(detail = false)
                     if (vm.nrfCopy()) CopyNote()
                     if (vm.ignoreAirLimit) Text(stringResource(R.string.ignore_air_limit_warning), color = MaterialTheme.colorScheme.error)
@@ -1308,19 +1309,7 @@ private fun LoraTab(vm: AppViewModel) {
 
         Text(stringResource(R.string.side_channel), style = MaterialTheme.typography.titleSmall)
         Text(stringResource(R.string.side_channel_hint), style = MaterialTheme.typography.bodySmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            for (p in AppViewModel.SIDE_PRESETS) {
-                val selected = vm.sf.trim() == p.sf && vm.bwKhz.trim() == p.bw &&
-                    (p.freq == null || vm.freqMhz.trim() == p.freq)
-                val labelRes = p.label
-                androidx.compose.material3.FilterChip(
-                    selected = selected,
-                    onClick = { vm.applySidePreset(p) },
-                    enabled = !vm.busy,
-                    label = { Text(stringResource(labelRes), style = MaterialTheme.typography.labelSmall) },
-                )
-            }
-        }
+        SideChannelChips(vm)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             NumberField(vm.freqMhz, { vm.freqMhz = it }, "MHz", Modifier.weight(1.4f), !vm.busy)
             NumberField(vm.bwKhz, { vm.bwKhz = it }, "BW kHz", Modifier.weight(1f), !vm.busy)

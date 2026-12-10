@@ -24,7 +24,7 @@ enum class Phase { START, SWITCH, SEND, WAIT_AIR, FINISH, RESTART }
 class OtaSession(
     private val companion: CompanionRadio,
     private val repeater: Contact,
-    private val radio: SideRadio,
+    radio: SideRadio,
     private val side: SideSwitch,
     private val budget: AirtimeBudget,
     private val log: (String) -> Unit,
@@ -32,7 +32,16 @@ class OtaSession(
     private val progress: (sent: Int, total: Int) -> Unit,
     /** The repeater over Bluetooth (`start ble`): the update goes there, no side channel, no time-on-air limit. */
     private val ble: io.github.n3tk0.loraota.ble.RepeaterBleLink? = null,
+    /**
+     * The LoRa side channel to go on with when [radio] is GFSK and that does not work: refused by the repeater
+     * (older firmware), or lost half way (out of its shorter reach). Null: such an error stops the update.
+     */
+    private val fallback: SideRadio? = null,
 ) {
+    /** The side channel in use: [fallback] once GFSK gave up. */
+    var radio: SideRadio = radio
+        private set
+
     companion object {
         const val CHUNK = 128
         const val WINDOW = 8
@@ -45,6 +54,16 @@ class OtaSession(
         const val PACKET_GAP = 2.0                    // the companion waits as long as a packet took (airtime factor 1)
         const val BLE_WINDOW = 8                      // DATA over Bluetooth before a STATUS (the repeater queues 12 frames)
         const val BLE_BYTES_PER_SEC = 6_000           // a guess for the estimate, with the flash writes
+        // fast settings (GFSK: ~13 ms a packet): the repeater still needs time for the patch and a flash page erase
+        const val MIN_PACKET_GAP_SECS = 0.04
+        private const val ST_BAD_ARG = 9
+        const val FSK_FALLBACK_WAIT_MS = 150_000L     // a repeater lost on GFSK pauses after SESSION_TIMEOUT_SECS
+
+        /** The wait after a DATA packet of [airtimeSecs]: as long again as it took, and never under [MIN_PACKET_GAP_SECS]. */
+        fun packetDelaySecs(airtimeSecs: Double): Double = maxOf(airtimeSecs * PACKET_GAP, MIN_PACKET_GAP_SECS)
+
+        /** The STATUS after each window: request and reply on air (and the repeater's wait before it answers), plus the phone-companion round trips. */
+        fun windowOverheadSecs(radio: SideRadio): Double = 0.8 + 4 * radio.airtime(40)
     }
 
     private var onSide = false
@@ -93,11 +112,27 @@ class OtaSession(
         return OtaProtocol.parseInfo(r)
     }
 
+    private var makeBegin: (SideRadio) -> ByteArray = { ByteArray(0) }
+
+    /** GFSK is given up: the rest goes on [fallback]. */
+    private fun useFallback(why: String) {
+        val fb = fallback ?: return
+        log("$why: going on with ${fb.label()} (${fb.cliArgs()})")
+        radio = fb
+    }
+
     /** BEGIN (a new update or the paused one), then both on the side channel; where the repeater is. */
-    private suspend fun start(begin: ByteArray): OtaProtocol.Status {
+    private suspend fun start(): OtaProtocol.Status {
         phase(Phase.START, 0)
-        log("BEGIN")
+        log("BEGIN ${radio.label()}")
+        var begin = makeBegin(radio)
         var r = request(begin, 20_000, 2)
+        if (r != null && r.status == ST_BAD_ARG && radio.isFsk && fallback != null) {
+            // firmware before GFSK (or a radio that cannot) refuses sf 0: the same BEGIN on LoRa
+            useFallback("the repeater refused GFSK")
+            begin = makeBegin(radio)
+            r = request(begin, 20_000, 2)
+        }
         if (r != null && r.status != 0) throw OtaFailed(OtaProtocol.statusRes(r.status))
         // a paused update that went over Bluetooth has pieces too big for LoRa: drop it, start this one anew
         val c = r?.let { OtaProtocol.beginChunk(it) }
@@ -140,11 +175,11 @@ class OtaSession(
         val oldSha = io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(old)
         val newSha = io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(new)
         val total = (patch.size + CHUNK - 1) / CHUNK
-        val begin = OtaProtocol.begin(patch.size, new.size, newSha, oldSha, CHUNK, radio, SESSION_TIMEOUT_SECS, inPlace)
+        makeBegin = { r -> OtaProtocol.begin(patch.size, new.size, newSha, oldSha, CHUNK, r, SESSION_TIMEOUT_SECS, inPlace) }
         var stopped = false
         var after: OtaProtocol.Info? = null
         try {
-            var st = start(begin)
+            var st = start()
             var next = st.nextSeq
             var stalledMs = 0L   // time spent sending with no progress (waits for time on air not counted)
             progress(next, total)
@@ -160,7 +195,7 @@ class OtaSession(
                 val wait = budget.waitMs(need)
                 if (wait > PAUSE_AFTER_MS) {
                     pauseFor(wait)
-                    st = start(begin)
+                    st = start()
                     if (st.nextSeq > next) stalledMs = 0
                     next = st.nextSeq
                     continue
@@ -176,9 +211,9 @@ class OtaSession(
                     val t = radio.airtime(requestPacketSize(4 + bytes.size))
                     budget.add(t)
                     companion.sendRequest(repeater, OtaProtocol.data(next + i, bytes))
-                    delay((t * PACKET_GAP * 1000).toLong())
+                    delay((packetDelaySecs(t) * 1000).toLong())
                 }
-                st = status() ?: lost()
+                st = status() ?: (if (radio.isFsk && fallback != null) fskLost() else lost())
                 if (st.state != OtaProtocol.STATE_RECEIVING) throw OtaFailed(R.string.err_dropped)
                 if (st.nextSeq <= next) {
                     stalledMs += System.currentTimeMillis() - windowStart
@@ -269,6 +304,30 @@ class OtaSession(
             throw if (e is OtaFailed || e is CancellationException) e
                   else OtaFailed(R.string.err_paused, listOf(e.message ?: e.toString()), resumable = true)
         }
+    }
+
+    /**
+     * No answer on GFSK: the link is too weak for it (or someone stood in the way). The repeater pauses the update
+     * after [SESSION_TIMEOUT_SECS] and goes back to the normal channel; once it says PAUSED there, the same BEGIN
+     * goes on from where it stopped on [fallback].
+     */
+    private suspend fun fskLost(): OtaProtocol.Status {
+        normalRadio()
+        useFallback("no answer on GFSK")
+        log("waiting for the repeater to pause the update on the normal channel")
+        phase(Phase.WAIT_AIR, System.currentTimeMillis() + FSK_FALLBACK_WAIT_MS)
+        val until = System.currentTimeMillis() + FSK_FALLBACK_WAIT_MS
+        while (System.currentTimeMillis() < until) {
+            val r = request(OtaProtocol.status(), 20_000, 1)
+            if (r != null) {
+                val s = OtaProtocol.parseStatus(r)
+                if (s.state == OtaProtocol.STATE_FAILED) throw OtaFailed(OtaProtocol.statusRes(r.status))
+                if (s.state == OtaProtocol.STATE_PAUSED) return start()
+            } else {
+                delay(5_000)
+            }
+        }
+        throw OtaFailed(R.string.err_lost, resumable = true)
     }
 
     /**
@@ -386,7 +445,7 @@ fun estimateMinutes(radio: SideRadio, budget: AirtimeBudget, patchSize: Int): Do
     val perPacket = radio.airtime(requestPacketSize(4 + OtaSession.CHUNK))
     val statuses = (packets / OtaSession.WINDOW + 1) * radio.airtime(requestPacketSize(2))
     val onAir = packets * perPacket + statuses
-    val sending = packets * perPacket * OtaSession.PACKET_GAP + (packets / OtaSession.WINDOW + 1) * 3.0 + 40
+    val sending = packets * OtaSession.packetDelaySecs(perPacket) + (packets / OtaSession.WINDOW + 1) * OtaSession.windowOverheadSecs(radio) + 40
     val free = (budget.limitSecs - budget.usedSecs()).coerceAtLeast(0.0)
     val extraHours = if (onAir <= free) 0.0 else ceil((onAir - free) / budget.limitSecs)
     return (sending + extraHours * 3600) / 60.0

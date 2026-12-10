@@ -25,6 +25,7 @@ object OtaProtocol {
 
     const val FLAG_ENABLED = 1
     const val FLAG_UNCONFIRMED = 2
+    const val FLAG_FSK = 4   // the repeater's radio can run the side channel in GFSK (BEGIN with sf 0)
 
     const val BEGIN_IN_PLACE = 1   // the admin agrees to an update "in place" (see Info.inPlace)
 
@@ -62,6 +63,8 @@ object OtaProtocol {
         fun inPlace(newSize: Int) = newSize > maxNew && newSize <= maxInPlace
         fun fits(newSize: Int) = newSize <= maxNew || newSize <= maxInPlace
         val unconfirmed get() = flags and FLAG_UNCONFIRMED != 0
+        /** GFSK and SF5/SF6 on the side channel (an SX126x radio, firmware from 2026-12): see [SideProfiles]. */
+        val fsk get() = flags and FLAG_FSK != 0
         /** The git commit the firmware was built from (from [ident]); null for firmware that does not tell it. */
         val commit get() = parseIdent(ident).commit
     }
@@ -152,17 +155,30 @@ object OtaProtocol {
     }
 }
 
-/** Radio settings of the side channel the update runs on. */
+/**
+ * Radio settings of the side channel the update runs on. [sf] 0 is GFSK (firmware's helpers/radiolib/SX126xFsk.h):
+ * [bwHz] is then the bit rate in bit/s and [cr] is unused; BEGIN and 'tempradio' carry it the same way.
+ */
 data class SideRadio(val freqKhz: Int, val bwHz: Int, val sf: Int, val cr: Int) {
     val freqMhz get() = freqKhz / 1000.0
     val bwKhz get() = bwHz / 1000.0
+    val isFsk get() = sf == 0
 
     /** "freq,bw,sf,cr" for the console's 'tempradio' (comma separated, as upstream's and our firmware parse it). */
     fun cliArgs(): String = "%.3f,%s,%d,%d".format(java.util.Locale.ROOT, freqMhz,
         java.math.BigDecimal(bwHz).movePointLeft(3).stripTrailingZeros().toPlainString(), sf, cr)   // 31.25 stays 31.25
 
-    /** Seconds on air for a LoRa packet of [bytes] (explicit header, CRC, MeshCore's preamble). */
+    /** For people: "GFSK 100 kbps" or "LoRa SF7 / 125 kHz". */
+    fun label(): String = if (isFsk) "GFSK ${java.math.BigDecimal(bwHz).movePointLeft(3).stripTrailingZeros().toPlainString()} kbps"
+        else "LoRa SF$sf / ${java.math.BigDecimal(bwHz).movePointLeft(3).stripTrailingZeros().toPlainString()} kHz"
+
+    /** Seconds on air for a packet of [bytes]: LoRa (explicit header, CRC, MeshCore's preamble) or GFSK. */
     fun airtime(bytes: Int): Double {
+        if (isFsk) {
+            if (bwHz <= 0 || bytes < 0) return 0.0
+            // 32-bit preamble, 16-bit sync word, length byte, payload, CRC-16
+            return (32 + 16 + 8 + 8.0 * bytes + 16) / bwHz
+        }
         if (bwHz <= 0 || sf !in 5..12 || cr !in 5..8 || bytes < 0) return 0.0
         val tsym = 2.0.pow(sf) / bwHz
         val de = if (tsym > 0.016) 1 else 0

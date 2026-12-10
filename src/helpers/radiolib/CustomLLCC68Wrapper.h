@@ -3,13 +3,19 @@
 #include "CustomLLCC68.h"
 #include "RadioLibWrappers.h"
 #include "SX126xReset.h"
+#include "SX126xFsk.h"
 
 class CustomLLCC68Wrapper : public RadioLibWrapper {
 public:
   CustomLLCC68Wrapper(CustomLLCC68& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
 
+  bool paramsSupported(float freq, float bw, uint8_t sf, uint8_t cr) const override {
+    return sf != 0 || sideFskParamsValid(freq, bw);   // GFSK, bw = kbps
+  }
+
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
     idle();   // the chip ends up in STANDBY (SX127x always, SX126x on image calibration): next recvRaw() restarts RX
+    if (fskSetParams(freq, bw, sf, cr)) return;   // GFSK side channel (sf 0), or back from it to LoRa
     ((CustomLLCC68 *)_radio)->setFrequency(freq);
     ((CustomLLCC68 *)_radio)->setSpreadingFactor(sf);
     ((CustomLLCC68 *)_radio)->setBandwidth(bw);
@@ -33,7 +39,16 @@ public:
     return ((CustomLLCC68 *)_radio)->getRSSI(false);
   }
   float getLastRSSI() const override { return ((CustomLLCC68 *)_radio)->getRSSI(); }
-  float getLastSNR() const override { return ((CustomLLCC68 *)_radio)->getSNR(); }
+  float getLastSNR() const override { return _fsk ? fskSnr(getLastRSSI()) : ((CustomLLCC68 *)_radio)->getSNR(); }
+
+  bool fskSupported() const override { return true; }
+  bool enterFsk(float freq, float kbps) override {
+    if (!sx126xEnterFsk((SX126x *)_radio, freq, kbps)) return false;
+    ((CustomLLCC68 *)_radio)->setPreambleMillis(sideFskPreambleMillis());
+    ((CustomLLCC68 *)_radio)->setMaxPayloadMillis(sideFskPayloadMillis(kbps));
+    return true;
+  }
+  bool leaveFsk() override { return sx126xLeaveFsk((SX126x *)_radio); }
 
   float packetScore(float snr, int packet_len) override {
     int sf = ((CustomLLCC68 *)_radio)->spreadingFactor;

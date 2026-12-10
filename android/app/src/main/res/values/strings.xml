@@ -14,7 +14,7 @@
     <string name="new_firmware">Нов firmware</string>
     <string name="chosen">Избран: %1$s</string>
     <string name="side_channel">Страничен канал</string>
-    <string name="side_channel_hint">Обновяването минава на друга честота, за да не спира мрежата. По подразбиране 869.470 MHz, BW 125, под основния 869.618 MHz. В 869.40–869.65 MHz важи 10% време в ефир.</string>
+    <string name="side_channel_hint">Обновяването минава на друга честота, за да не спира мрежата. По подразбиране 869.470 MHz, BW 125, под основния 869.618 MHz. В 869.40–869.65 MHz важи 10% време в ефир. SF 0 е GFSK: тогава BW е скоростта в kbps (напр. 869.525, 100, 0).</string>
     <string name="duty">Ефир %</string>
     <string name="stop">Спри</string>
     <string name="msg_disconnected">Връзката с companion-а прекъсна.</string>
@@ -557,9 +557,6 @@
     <string name="delta_calculating">Изчислявам делта пача…</string>
     <string name="pick_recommended">Избери препоръчания</string>
     <string name="search_firmware">Филтрирай по платка или версия…</string>
-    <string name="preset_fast">Бърз (SF7 / 250)</string>
-    <string name="preset_default">Стандартен (SF7 / 125)</string>
-    <string name="preset_long">Далечен (SF9 / 125)</string>
     <string name="step_start">Старт</string>
     <string name="step_switch">Канал</string>
     <string name="step_send">Пакети</string>
@@ -1524,4 +1521,14 @@
         <item quantity="one">%d забележка</item>
         <item quantity="other">%d забележки</item>
     </plurals>
+    <string name="side_measure_first">Измери връзката (картата „Връзка“), за да ти предложа най-бързия страничен канал за този сигнал.</string>
+    <string name="side_link_weak">Сигналът е слаб (около %1$d dBm): нито един страничен канал няма 10 dB запас. Приближи се до рипитъра или ползвай SF9.</string>
+    <string name="side_is_best">Страничен канал %1$s: най-бързият за този сигнал (запас %2$d dB).</string>
+    <string name="side_suggest">Препоръка по сигнала: %1$s (запас %2$d dB), около %3$s пъти по-бързо.</string>
+    <string name="side_too_weak">Сигналът е слаб за %1$s (запас %2$d dB, трябват 10). Препоръка: %3$s (запас %4$d dB).</string>
+    <string name="side_use">Използвай</string>
+    <string name="side_fast_needs_fw">%1$s също би стигнал, но иска новия firmware на рипитъра и на companion-а (SX126x радио).</string>
+    <string name="side_margin">запас %1$d dB</string>
+    <string name="side_rate">%1$s KB/s</string>
+    <string name="side_fast_hint">GFSK и SF5/SF6 искат новия firmware и на рипитъра, и на companion-а (SX126x радио).</string>
 </resources>

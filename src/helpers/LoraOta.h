@@ -18,11 +18,14 @@ extern "C" {
 // Request (after the 4 byte REQ timestamp): [OTA_REQ_TYPE][op][args]
 // Reply   (after the 4 byte tag):           [op][status][data]
 //   INFO   -> [platform][state][flags][img_size u32][img_sha 32][max_new u32][max_in_place u32][ident...]
-//             flags: OTA_FLAG_ENABLED (`set ota on`), OTA_FLAG_UNCONFIRMED (new image not confirmed yet)
+//             flags: OTA_FLAG_ENABLED (`set ota on`), OTA_FLAG_UNCONFIRMED (new image not confirmed yet),
+//                    OTA_FLAG_FSK (the radio can run the side channel in GFSK, see BEGIN)
 //             max_in_place: a bigger image (up to this) only goes "in place", see OTA_BEGIN_IN_PLACE
 //   BEGIN  [patch_size u32][new_size u32][new_sha 32][old_sha 32][chunk u8]
 //          [freq_khz u32][bw_hz u32][sf][cr][timeout_s u16][flags u8] -> [chunk u8]
 //          freq_khz 0 = stay on the current radio settings
+//          sf 0 = GFSK (only when INFO has OTA_FLAG_FSK): bw_hz is then the bit rate in bit/s, cr unused
+//          (see helpers/radiolib/SX126xFsk.h). Firmware before that answers OTA_ERR_BAD_ARG: the admin uses LoRa.
 //          flags OTA_BEGIN_IN_PLACE: the admin agrees to an image bigger than max_new. The node keeps the
 //          delta and the end of the new image; the start is made again in RAM just before the reboot.
 //          A power cut while it copies leaves no firmware: someone has to go there (USB / BLE DFU).
@@ -71,6 +74,10 @@ extern "C" {
 
 #define OTA_FLAG_ENABLED       0x01
 #define OTA_FLAG_UNCONFIRMED   0x02
+#define OTA_FLAG_FSK           0x04
+
+#define OTA_FSK_MIN_BPS        4800
+#define OTA_FSK_MAX_BPS        300000
 
 #define OTA_PLATFORM_NONE      0
 #define OTA_PLATFORM_NRF52     1
@@ -108,8 +115,8 @@ public:
 };
 
 struct OtaRadioParams {
-  float freq, bw;
-  uint8_t sf, cr;
+  float freq, bw;   // MHz, kHz (GFSK: bw is the bit rate in kbps)
+  uint8_t sf, cr;   // sf 0: GFSK
 };
 
 typedef bool (*OtaRadioCheck)(void* ctx, const OtaRadioParams& p);   // can this node's radio do it?
@@ -143,6 +150,7 @@ private:
   OtaRadioParams _side;
   bool _on_side;
   bool _enabled;
+  bool _fsk_ok;
   unsigned long _paused_at;
   OtaRadioCheck _radio_check;
   void* _radio_ctx;
@@ -349,8 +357,9 @@ private:
     if (patch_size == 0 || chunk < OTA_MIN_CHUNK || chunk > OTA_MAX_CHUNK || new_size == 0) {
       return reply(out, OTA_OP_BEGIN, OTA_ERR_BAD_ARG);
     }
-    if (freq_khz != 0 && !(freq_khz >= 150000 && freq_khz <= 2500000 && bw_hz >= 7000 && bw_hz <= 500000
-                           && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8)) {
+    bool lora = bw_hz >= 7000 && bw_hz <= 500000 && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8;
+    bool fsk = _fsk_ok && sf == 0 && bw_hz >= OTA_FSK_MIN_BPS && bw_hz <= OTA_FSK_MAX_BPS;
+    if (freq_khz != 0 && !(freq_khz >= 150000 && freq_khz <= 2500000 && (lora || fsk))) {
       return reply(out, OTA_OP_BEGIN, OTA_ERR_BAD_ARG);
     }
     OtaRadioParams side;
@@ -465,7 +474,7 @@ public:
                                _patch_size(0), _new_size(0), _received(0), _written(0), _from_pos(0),
                                _next_seq(0), _img_size(0), _img_sha_ok(false), _last_activity(0),
                                _timeout_ms(OTA_DEFAULT_TIMEOUT * 1000), _action(ACT_NONE), _on_side(false),
-                               _enabled(false), _paused_at(0),
+                               _enabled(false), _fsk_ok(false), _paused_at(0),
                                _radio_check(NULL), _radio_ctx(NULL), _power_check(NULL), _power_ctx(NULL),
                                _sha_load(NULL), _sha_save(NULL), _sha_drop(NULL), _img_sha_kept(false), _sha_ctx(NULL),
                                _head(NULL), _head_pos(0) {
@@ -496,6 +505,8 @@ public:
     memset(_owner, 0, sizeof(_owner));
   }
   bool isEnabled() const { return _enabled; }
+  // the radio can run the side channel in GFSK (INFO says so, BEGIN takes sf 0)
+  void setFskSupported(bool on) { _fsk_ok = on; }
   void setRadioCheck(OtaRadioCheck check, void* ctx) { _radio_check = check; _radio_ctx = ctx; }
   void setPowerCheck(OtaPowerCheck check, void* ctx) { _power_check = check; _power_ctx = ctx; }
   bool isOnSideRadio() const { return _on_side; }
@@ -573,7 +584,8 @@ public:
       int n = reply(out, op, OTA_OK);
       out[n++] = _target->platform();
       out[n++] = _state;
-      out[n++] = (_enabled ? OTA_FLAG_ENABLED : 0) | (_target->isUnconfirmed() ? OTA_FLAG_UNCONFIRMED : 0);
+      out[n++] = (_enabled ? OTA_FLAG_ENABLED : 0) | (_target->isUnconfirmed() ? OTA_FLAG_UNCONFIRMED : 0)
+                 | (_fsk_ok ? OTA_FLAG_FSK : 0);
       putU32(&out[n], _img_size); n += 4;
       memcpy(&out[n], _img_sha, 32); n += 32;
       putU32(&out[n], _target->maxNewSize()); n += 4;

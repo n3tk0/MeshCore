@@ -310,6 +310,8 @@ public:
   virtual void saveIdentity(const mesh::LocalIdentity& new_id) = 0;
   virtual void clearStats() = 0;
   virtual void applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, int timeout_mins) = 0;
+  // sf 0 = GFSK with bw the bit rate in kbps (LoRa OTA side channel): only where the radio can
+  virtual bool tempRadioSupported(float freq, float bw, uint8_t sf, uint8_t cr) { return sf != 0; }
 
   virtual void startRegionsLoad() {
     // no op by default

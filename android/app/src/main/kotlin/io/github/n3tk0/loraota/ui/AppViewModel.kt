@@ -34,6 +34,7 @@ import io.github.n3tk0.loraota.ota.PausedUpdates
 import io.github.n3tk0.loraota.ota.Phase
 import io.github.n3tk0.loraota.ota.SavedRadio
 import io.github.n3tk0.loraota.ota.SavedRadios
+import io.github.n3tk0.loraota.ota.SideProfiles
 import io.github.n3tk0.loraota.ota.SideSwitch
 import io.github.n3tk0.loraota.ota.StockRadioSwitch
 import io.github.n3tk0.loraota.ota.TempRadioSwitch
@@ -223,6 +224,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var scanFinished by mutableStateOf(false)
     var companionName by mutableStateOf("")
     var companionOta by mutableStateOf(true)   // our companion firmware: it can go to the side channel
+    var companionFsk by mutableStateOf(false)  // and its radio can run it in GFSK / SF5-6 (`tempradio caps`)
     // stock companion firmware: the app moves it to the side channel with the standard radio command (no auto return)
     var companionStockSide by mutableStateOf(false)
     /** The companion can take part in a LoRa update (ours with `tempradio`, or stock with [companionStockSide]). */
@@ -660,6 +662,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         companionModel = ""
         companionVersion = ""
         companionOta = false
+        companionFsk = false
         companionStockSide = false
         radioRestored = false
         canReadRepeater = null
@@ -809,6 +812,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                             } catch (_: Exception) {
                                                 false
                                             }
+                                            probeCompanionFsk()
                                             afterCompanionStart(dev.address)
                                             canReadRepeater = try {
                                                 RepeaterBackup.supported(companion)
@@ -1044,6 +1048,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             companionDevice = device
             // left on the side channel by an update cut short; a stock companion has no such command
             companionOta = runCatching { tempRadioReply(companion.cli("tempradio off")) }.getOrDefault(false)
+            probeCompanionFsk()
             afterCompanionStart(device.address)
             canReadRepeater = probeCanReadRepeater()
             companionName = companion.nodeName.ifEmpty {
@@ -2519,6 +2524,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun tempRadioReply(reply: String): Boolean = reply.trim() == "OK"
 
+    /** Our companion firmware from 2026-12 says whether its radio can do GFSK; older firmware answers an error. */
+    private suspend fun probeCompanionFsk() {
+        companionFsk = companionOta && try {
+            companion.cli("tempradio caps").contains("fsk")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /**
      * Right after the companion's start: a stock one the app left on the side channel (connection lost during an
      * update) goes back to its saved settings; then whether a stock one can do an update (its settings are known).
@@ -2555,12 +2571,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }, savedRadios) { r, rep -> companion.setRadio(r.freqKhz, r.bwHz, r.sf, r.cr, rep) }
     }
 
-    private fun session(contact: Contact) = OtaSession(companion, contact, sideRadio(), sideSwitch(), budget.also { it.duty = duty() },
-        { log.add(it) }, { p, until -> phase = p; waitUntil = until; notifyProgress() }, { s, t ->
-        sent = s
-        total = t
-        notifyProgress()
-    }, companion.bleLink(contact))
+    private fun session(contact: Contact): OtaSession {
+        val r = sideRadio()
+        return OtaSession(companion, contact, r, sideSwitch(), budget.also { it.duty = duty() },
+            { log.add(it) }, { p, until -> phase = p; waitUntil = until; notifyProgress() }, { s, t ->
+            sent = s
+            total = t
+            notifyProgress()
+        }, companion.bleLink(contact), fallback = if (r.isFsk) SideProfiles.fallback(sideOptions()) else null)
+    }
 
     private fun notifyTitle() = str(R.string.notif_title, repeater?.name ?: "")
 
@@ -2793,15 +2812,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** A side channel preset; [freq] when the width needs its own centre to stay in 869.4-869.65 MHz. */
-    data class SidePreset(val sf: String, val bw: String, val freq: String?, val label: Int)
-
-    fun applySidePreset(p: SidePreset) {
-        sf = p.sf
-        bwKhz = p.bw
-        if (p.freq != null) freqMhz = p.freq
-    }
-
     fun pickRelease(f: FirmwareFile) = work {
         val data = withContext(Dispatchers.IO) { Releases.download(f, ctx.filesDir) }
         newImage = Image(f.file, data, f.env)
@@ -2842,12 +2852,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
 
-    fun sideRadio(): SideRadio = SideRadio(
-        ((freqMhz.replace(',', '.').toDoubleOrNull() ?: 869.47) * 1000).toInt().coerceIn(137_000, 1_020_000),
-        ((bwKhz.replace(',', '.').toDoubleOrNull() ?: 125.0) * 1000).toInt().coerceIn(7_800, 500_000),
-        (sf.trim().toIntOrNull() ?: 7).coerceIn(5, 12),
-        (cr.trim().toIntOrNull() ?: 5).coerceIn(5, 8),
-    )
+    /** The side channel as set; SF 0 is GFSK, with the BW field its bit rate in kbps. */
+    fun sideRadio(): SideRadio {
+        val fsk = sf.trim() == "0"
+        return SideRadio(
+            ((freqMhz.replace(',', '.').toDoubleOrNull() ?: 869.47) * 1000).toInt().coerceIn(137_000, 1_020_000),
+            ((bwKhz.replace(',', '.').toDoubleOrNull() ?: 125.0) * 1000).toInt().let { if (fsk) it.coerceIn(4_800, 300_000) else it.coerceIn(7_800, 500_000) },
+            if (fsk) 0 else (sf.trim().toIntOrNull() ?: 7).coerceIn(5, 12),
+            if (fsk) 0 else (cr.trim().toIntOrNull() ?: 5).coerceIn(5, 8),
+        )
+    }
+
+    /** Both ends can run the side channel in GFSK / SF5-6: the repeater (INFO) and our companion (`tempradio caps`). */
+    val canFastSide get() = info?.fsk == true && companionOta && companionFsk
+
+    /** The weaker direction of the measured link, in dBm (null: not measured yet), see [SideProfiles.linkDbm]. */
+    fun sideLinkDbm(): Double? = SideProfiles.linkDbm(status?.lastRssi?.takeIf { it < 0 }, linkOut, linkIn, companion.mainRadio()?.bwHz)
+
+    /** The side channel choices for this network, each with its margin on the measured link. */
+    fun sideOptions(): List<SideProfiles.Option> =
+        SideProfiles.options(SideProfiles.profiles(companion.mainRadio()?.freqKhz, sideRadio().freqKhz), sideLinkDbm(), canFastSide)
+
+    fun applySideRadio(r: SideRadio) {
+        freqMhz = "%.3f".format(java.util.Locale.ROOT, r.freqMhz)
+        bwKhz = java.math.BigDecimal(r.bwHz).movePointLeft(3).stripTrailingZeros().toPlainString()
+        sf = r.sf.toString()
+        cr = r.cr.toString()
+    }
 
     /** The new image only goes "in place" on this repeater: a power cut while it copies needs a visit. */
     fun inPlace(): Boolean {
@@ -7278,12 +7309,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         /** A save that wrote at most this many settings reads them back (`get`) instead of dropping the repeater's cache. */
         const val READ_BACK_MAX = 5
 
-        // 250 kHz fits the 869.4-869.65 MHz sub-band (10 % duty) only centred on 869.525
-        val SIDE_PRESETS = listOf(
-            SidePreset("7", "250", "869.525", R.string.preset_fast),
-            SidePreset("7", "125", null, R.string.preset_default),
-            SidePreset("9", "125", null, R.string.preset_long),
-        )
     }
 
     // ---- the repeater's battery chemistry, for the status card's bar (kept per repeater) ----

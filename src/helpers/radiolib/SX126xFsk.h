@@ -1,0 +1,79 @@
+#pragma once
+
+#include <RadioLib.h>
+
+// GFSK for the LoRa OTA side channel on SX126x-family chips (SX1262, SX1268, LLCC68, STM32WLx).
+//
+// The radio API keeps its (freq, bw, sf, cr): sf 0 means GFSK and bw is then the bit rate in kbps (cr unused).
+// So `tempradio 869.525,100,0,0,<mins>` and an OTA BEGIN with sf 0 switch to GFSK 100 kbps, and the next
+// setParams() with a LoRa sf (the normal settings) goes back to LoRa. Only the packet type and its settings
+// change: TCXO, regulator, PA, RF switch and RX gain stay as the chip's begin() left them.
+//
+// Settings (both ends must match): Gaussian BT 0.5, deviation 0.35 x bit rate (modulation index 0.7), RX
+// bandwidth with room for the deviation and a 20 kHz crystal error, 32-bit preamble, sync word "MC",
+// variable length up to 255, CRC-16 CCITT, whitening. A MeshCore packet goes in one GFSK packet as it is.
+//
+// 100 kbps takes ~170 kHz, so it fits the 250 kHz of 869.40-869.65 MHz centred on 869.525.
+
+#define SIDE_FSK_MIN_KBPS       4.8f
+#define SIDE_FSK_MAX_KBPS       300.0f
+#define SIDE_FSK_PREAMBLE_BITS  32
+#define SIDE_FSK_SYNC_0         0x4D   // 'M'
+#define SIDE_FSK_SYNC_1         0x43   // 'C'
+
+inline float sideFskDeviationKhz(float kbps) { return kbps * 0.35f; }
+
+// the narrowest SX126x GFSK RX bandwidth that holds the signal and the crystal error of both ends
+inline float sideFskRxBwKhz(float kbps) {
+  static const float BWS[] = { 4.8f, 5.8f, 7.3f, 9.7f, 11.7f, 14.6f, 19.5f, 23.4f, 29.3f, 39.0f, 46.9f, 58.6f, 78.2f,
+                               93.8f, 117.3f, 156.2f, 187.2f, 234.3f, 312.0f, 373.6f, 467.0f };
+  float need = kbps + 2.0f * sideFskDeviationKhz(kbps) + 20.0f;
+  for (float b : BWS) if (b >= need) return b;
+  return 467.0f;
+}
+
+inline bool sideFskParamsValid(float freq, float kbps) {
+  return freq >= 150.0f && freq <= 960.0f && kbps >= SIDE_FSK_MIN_KBPS - 0.01f && kbps <= SIDE_FSK_MAX_KBPS + 0.01f;
+}
+
+// From LoRa (or GFSK at other settings) to GFSK. The chip must be in standby. False: some setting failed
+// (the caller goes back to LoRa).
+inline bool sx126xEnterFsk(SX126x* r, float freq, float kbps) {
+  uint8_t gain = 0;
+  r->readRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);   // the packet type change calibrates: keep the RX gain
+  int16_t st = r->config(RADIOLIB_SX126X_PACKET_TYPE_GFSK);
+  if (st == RADIOLIB_ERR_NONE) st = r->setFrequency(freq);
+  if (st == RADIOLIB_ERR_NONE) st = r->setDataShaping(RADIOLIB_SHAPING_0_5);
+  if (st == RADIOLIB_ERR_NONE) st = r->setBitRate(kbps);
+  if (st == RADIOLIB_ERR_NONE) st = r->setFrequencyDeviation(sideFskDeviationKhz(kbps));
+  if (st == RADIOLIB_ERR_NONE) st = r->setRxBandwidth(sideFskRxBwKhz(kbps));
+  uint8_t sync[2] = { SIDE_FSK_SYNC_0, SIDE_FSK_SYNC_1 };
+  if (st == RADIOLIB_ERR_NONE) st = r->setSyncWord(sync, 2);
+  if (st == RADIOLIB_ERR_NONE) st = r->setPreambleLength(SIDE_FSK_PREAMBLE_BITS);
+  if (st == RADIOLIB_ERR_NONE) st = r->variablePacketLengthMode(RADIOLIB_SX126X_MAX_PACKET_LENGTH);
+  if (st == RADIOLIB_ERR_NONE) st = r->setCRC(2, 0x1D0F, 0x1021, true);
+  if (st == RADIOLIB_ERR_NONE) st = r->setWhitening(true, 0x01FF);
+  if (st == RADIOLIB_ERR_NONE) st = r->fixSensitivity();   // errata 15.1: register 0x0889 for everything but LoRa 500 kHz
+  r->writeRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);
+  return st == RADIOLIB_ERR_NONE;
+}
+
+// Back to LoRa: the packet type and the LoRa settings the frequency/SF/BW/CR setters do not write. The caller
+// then sets frequency, SF, BW, CR and preamble as for any change of LoRa settings.
+inline bool sx126xLeaveFsk(SX126x* r) {
+  uint8_t gain = 0;
+  r->readRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);
+  int16_t st = r->config(RADIOLIB_SX126X_PACKET_TYPE_LORA);
+  if (st == RADIOLIB_ERR_NONE) st = r->setSyncWord(RADIOLIB_SX126X_SYNC_WORD_PRIVATE);
+  if (st == RADIOLIB_ERR_NONE) st = r->setCRC(1);
+  if (st == RADIOLIB_ERR_NONE) st = r->explicitHeader();
+  r->writeRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);
+  return st == RADIOLIB_ERR_NONE;
+}
+
+// The longest a GFSK packet can be on air, for the "receiving" checks of the Custom* chips (preamble: 1 ms is
+// already ~100 bits at the lowest rates we use, so a few ms is plenty; payload: a 255-byte packet).
+inline uint32_t sideFskPreambleMillis() { return 10; }
+inline uint32_t sideFskPayloadMillis(float kbps) {
+  return (uint32_t)((255 + 2 + 3 + 4 + 1) * 8 / kbps) + 10;   // payload + CRC + sync + preamble + length, in ms
+}
