@@ -369,6 +369,8 @@ fun AppScreen(
                 initialValue = io.github.n3tk0.loraota.tools.NetworkMapData(emptyList(), emptyList()),
                 vm, key, mapStamp,
             ) { value = vm.buildNetworkMapDataAsync(latestContact) }
+            val online = rememberHasInternet()
+            LaunchedEffect(online) { if (online) vm.autoSyncMapDirectoryOnce() }
             Surface(Modifier.fillMaxSize()) {
                 NetworkMapContent(
                     data = mapData,

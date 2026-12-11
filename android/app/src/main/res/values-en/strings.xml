@@ -1578,4 +1578,5 @@ Press \'Check again\' to see the effect.</string>
     <string name="neighbors_title_partial">Neighbors (%1$d of %2$d)</string>
     <string name="neighbors_load_rest">Load the rest (%1$d)</string>
     <string name="path_map_edit">Change path</string>
+    <string name="route_map_no_position">no position</string>
 </resources>

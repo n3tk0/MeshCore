@@ -327,11 +327,12 @@ internal fun NetworkMapContent(
                     matchedIdx >= 0 -> "[${matchedIdx + 1}] ${n.name}"
                     direct -> "★ ${n.name}"
                     else -> n.name
-                }
+                } + if (n.approx) " · " + ctx.getString(R.string.route_map_no_position) else ""
                 m.icon = when {
                     isAmbiguous -> cachedPin(AColor.rgb(0xEF, 0x6C, 0x00), "${matchedIdx + 1}", 28)
                     matchedIdx >= 0 -> cachedPin(AColor.rgb(0x00, 0x91, 0xEA), "${matchedIdx + 1}", 28)
                     direct -> cachedPin(AColor.rgb(0x2E, 0x9E, 0x44), "★", 24)
+                    n.approx -> cachedPin(AColor.rgb(0x9E, 0x9E, 0x9E), "?", 20)
                     else -> cachedPin(AColor.rgb(0x45, 0x5A, 0x64), null, 13)
                 }
             }

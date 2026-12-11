@@ -1578,4 +1578,5 @@
     <string name="neighbors_title_partial">Съседи (%1$d от %2$d)</string>
     <string name="neighbors_load_rest">Зареди останалите (%1$d)</string>
     <string name="path_map_edit">Промени пътя</string>
+    <string name="route_map_no_position">без позиция</string>
 </resources>

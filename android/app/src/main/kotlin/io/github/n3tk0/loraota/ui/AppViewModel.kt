@@ -1804,13 +1804,71 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 extraNodes.add(io.github.n3tk0.loraota.tools.MapNode(e.pubKeyHex, e.name, lat, lon, ""))
             }
         }
-        return io.github.n3tk0.loraota.tools.NetworkMapLogic.build(
+        val built = io.github.n3tk0.loraota.tools.NetworkMapLogic.build(
             backups = offlineBackups.toList(),
             observed = fleetState.observedNeighbors,
             knownNames = fleetState.knownDeviceNames.toMap() + repeaterNamePool(),
             snippetByKeyOrName = snippets,
             extraNodes = extraNodes,
         ).copy(needsPosition = ref == null && fleetState.mapDirectory.size > 0)
+        if (focusTarget == null) return built
+        val approx = approxPathNodes(focusTarget, built.nodes)
+        return if (approx.isEmpty()) built else built.copy(nodes = built.nodes + approx)
+    }
+
+    /**
+     * The path picker's repeaters without a position: the target's own neighbours (a ring round the target) and the
+     * companion's direct repeaters (a ring round the companion, else a wider one round the target). Without them a
+     * target whose neighbours send no GPS showed nothing to pick.
+     */
+    private fun approxPathNodes(
+        target: Contact,
+        placed: List<io.github.n3tk0.loraota.tools.MapNode>,
+    ): List<io.github.n3tk0.loraota.tools.MapNode> {
+        val tKey = hex(target.publicKey).lowercase(java.util.Locale.ROOT)
+        val center = placed.firstOrNull { it.key == tKey || (it.key.length >= 8 && tKey.startsWith(it.key)) }
+            ?.let { it.lat to it.lon } ?: referenceCoords(target) ?: return emptyList()
+        val minLen = routeHashSize * 2
+        val names = fleetState.knownDeviceNames.toMap() + repeaterNamePool()
+        val taken = placed.map { it.key }.toMutableSet()
+        taken.add(tKey)
+        fun known(k: String) = taken.any { e ->
+            e == k || (minOf(e.length, k.length) >= 8 && (e.startsWith(k) || k.startsWith(e)))
+        }
+        fun nameOf(k: String, given: String?) = given?.takeIf { it.isNotBlank() }
+            ?: names[k] ?: names.entries.firstOrNull { k.length >= 8 && it.key.startsWith(k) }?.value
+            ?: k.take(8).uppercase(java.util.Locale.ROOT)
+        val nbrs = ArrayList<Pair<String, String>>()
+        val nbrList = fleetState.observedNeighbors[tKey]
+            ?: fleetState.observedNeighbors.entries.firstOrNull { it.key.equals(tKey, ignoreCase = true) }?.value
+            ?: emptyList()
+        for (n in nbrList.sortedByDescending { it.snrDb }) {
+            val k = (n.pubKeyHex ?: n.prefixHex).lowercase(java.util.Locale.ROOT)
+            if (k.length < minLen || known(k)) continue
+            taken.add(k)
+            nbrs.add(k to nameOf(k, n.resolvedName))
+        }
+        val direct = ArrayList<Pair<String, String>>()
+        for (k in companionDirectRepeaterKeys()) {
+            if (k.length < minLen || known(k)) continue
+            taken.add(k)
+            direct.add(k to nameOf(k, null))
+        }
+        val me = companion.selfCoords()
+        val out = ArrayList<io.github.n3tk0.loraota.tools.MapNode>()
+        out += io.github.n3tk0.loraota.tools.ApproxPlacement.ring(center, nbrs, 1.2)
+        out += if (me != null) io.github.n3tk0.loraota.tools.ApproxPlacement.ring(me, direct, 0.8)
+        else io.github.n3tk0.loraota.tools.ApproxPlacement.ring(center, direct, 2.2)
+        return out
+    }
+
+    private var mapDirAutoTried = false
+
+    /** The path picker opened online with no repeater directory: fetch it once, so repeaters get real positions. */
+    fun autoSyncMapDirectoryOnce() {
+        if (mapDirAutoTried || fleetState.mapDirectory.size > 0 || fleetState.mapDirectorySyncing) return
+        mapDirAutoTried = true
+        syncMapDirectory()
     }
 
     fun openRoute(c: Contact) {
