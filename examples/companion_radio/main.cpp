@@ -93,7 +93,8 @@ MultiSerialInterface interface_manager;
   #include <InternalFileSystem.h>
   #if defined(QSPIFLASH)
     #include <CustomLFS_QSPIFlash.h>
-    DataStore store(InternalFS, QSPIFlash, rtc_clock);
+    #include <helpers/nrf52/QspiFsSplit.h>   // QSPI_FS: the file system in the first MB of the flash (QSPI_FS_1MB)
+    DataStore store(InternalFS, QSPI_FS, rtc_clock);
   #else
     #if defined(EXTRAFS)
       #include <CustomLFS.h>
@@ -201,7 +202,7 @@ void setup() {
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
   InternalFS.begin();
   #if defined(QSPIFLASH)
-    if (!QSPIFlash.begin()) {
+    if (!qspiFsBegin(watchdogFeed)) {
       // debug output might not be available at this point, might be too early. maybe should fall back to InternalFS here?
       MESH_DEBUG_PRINTLN("CustomLFS_QSPIFlash: failed to initialize");
     } else {
