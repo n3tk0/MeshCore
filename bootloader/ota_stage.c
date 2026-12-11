@@ -526,9 +526,11 @@ __attribute__((optimize("no-thread-jumps"))) bool ota_stage_boot_rescue(bool app
 // A DFU also ends the sticky rescue: a new image may come. Not with the app's SoftDevice running
 // (DFU_MAGIC_OTA_APPJUM): it owns the flash then.
 void ota_stage_dfu_entry(void) {
+  // with the app's SoftDevice up, POWER is its (a write here would fault): the app wrote 0 or 0xBD itself
+  if ((NRF_POWER->GPREGRET & 0xFFu) == OTA_STAGE_APPJUM) return;
   uint32_t g = NRF_POWER->GPREGRET2 & 0xFFu;
   if (ota_boot_armed(g) || g == OTA_BOOT_DELIBERATE) NRF_POWER->GPREGRET2 = 0;
-  if ((NRF_POWER->GPREGRET & 0xFFu) != OTA_STAGE_APPJUM) want_clear();
+  want_clear();
 }
 
 #ifndef OTA_STAGE_HOST_TEST

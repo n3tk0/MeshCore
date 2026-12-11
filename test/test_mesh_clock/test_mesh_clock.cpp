@@ -74,15 +74,17 @@ TEST(MeshClock, RejectsStampsBeforeBuildOrFarInFuture) {
   EXPECT_EQ(1, mc.getSourceCount());
 }
 
-TEST(MeshClock, FutureSpanIs30DaysAndMinEpochKept) {
+TEST(MeshClock, FutureSpanIsOneYearAndMinEpochKept) {
   MeshClock mc = enabled();
-  EXPECT_EQ(30u * 86400u, MeshClock::FUTURE_SPAN_SECS);
+  EXPECT_EQ(365u * 86400u, MeshClock::FUTURE_SPAN_SECS);
   EXPECT_EQ(BUILD, mc.getMinEpoch());
   uint8_t k[MESH_CLOCK_KEY_LEN];
   key(k, 1);
-  EXPECT_TRUE(mc.addSample(k, BUILD + 30u * 86400u, 10));
+  EXPECT_TRUE(mc.addSample(k, BUILD + 200u * 86400u, 10));   // a firmware half a year old still syncs
   key(k, 2);
-  EXPECT_FALSE(mc.addSample(k, BUILD + 30u * 86400u + 1, 10));
+  EXPECT_TRUE(mc.addSample(k, BUILD + MeshClock::FUTURE_SPAN_SECS, 10));
+  key(k, 3);
+  EXPECT_FALSE(mc.addSample(k, BUILD + MeshClock::FUTURE_SPAN_SECS + 1, 10));
 }
 
 TEST(MeshClock, SkippedAdvertsAreCounted) {

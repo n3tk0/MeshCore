@@ -63,8 +63,9 @@ public:
   static constexpr uint16_t TIMEOUT_MAX = 1440;
 
   // Samples stamped more than this after the firmware build time are rejected.
-  // 30 days (this fork; Dutch: 5 years): forged far-future adverts cannot push the clock far ahead.
-  static constexpr uint32_t FUTURE_SPAN_SECS = 30UL * 86400UL;
+  // 1 year (Dutch: 5 years): forged far-future adverts cannot push the clock far ahead; a shorter span would
+  // refuse every honest stamp once the firmware is older than it.
+  static constexpr uint32_t FUTURE_SPAN_SECS = 365UL * 86400UL;   // from the build date: shorter would stop an old firmware syncing
 
   static constexpr uint32_t RESYNC_INTERVAL_SECS = 6UL * 3600UL;  // drift check after our own sync
   static constexpr uint32_t RESYNC_MIN_STEP_SECS = 30;     // smaller corrections are left alone

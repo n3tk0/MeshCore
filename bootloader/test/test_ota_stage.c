@@ -854,6 +854,11 @@ static void test_sticky(void) {
 
 static void test_dfu_entry(void) {
   printf("DFU asked for by the app: an armed counter and the deliberate token are cleared, other values stay\n");
+  fake_power.GPREGRET = 0xB1;   // the app's SoftDevice up: nothing touched
+  fake_power.GPREGRET2 = OTA_BOOT_ARMED + 1;
+  ota_stage_dfu_entry();
+  CHECK(fake_power.GPREGRET2 == OTA_BOOT_ARMED + 1);
+  fake_power.GPREGRET = 0x57;
   for (uint32_t g = 0; g < 256; g++) {
     fake_power.GPREGRET2 = g;
     ota_stage_dfu_entry();

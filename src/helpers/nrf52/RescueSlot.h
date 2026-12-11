@@ -59,7 +59,7 @@ static inline const RescueConfig* rescueConfig() {
 
 struct RescueConfigExt {
   uint32_t magic;          // RESCUE_CFG_EXT_MAGIC
-  uint32_t size;           // sizeof(RescueConfigExt); a longer one from a later version is read as far as this one knows
+  uint32_t size;           // sizeof(RescueConfigExt); another size (a later version) is not read: no battery limit then
   uint16_t off_mv;         // sleep under this (0: never)
   uint16_t reserved;
   float adc_mult;          // the repeater's ADC multiplier (0: the board's own)
@@ -330,10 +330,13 @@ public:
     w[0] = 0x00000001u | ((uint32_t) crc << 16);
     w[2] = _size;
     if (!clearRecords()) return;
-    if (!rescueWantErase()) return;   // a new app: the rescue firmware is not wanted at every start any more
     if (flash_nrf5x_write(RESCUE_BL_SETTINGS, w, sizeof(w)) < 0) return;
     flash_nrf5x_flush();
     if (memcmp((const void*)(uintptr_t) RESCUE_BL_SETTINGS, w, sizeof(w)) != 0) return;
+    // a new app: the rescue firmware is not wanted at every start any more. After the app is valid: a power cut
+    // in this page write then only costs the rescue settings (the app writes them again at its start), and a
+    // word left set only starts the rescue firmware once more, which tries the app after 30 min.
+    rescueWantErase();
     BootGuard::deliberate();
     __DSB();
     NVIC_SystemReset();

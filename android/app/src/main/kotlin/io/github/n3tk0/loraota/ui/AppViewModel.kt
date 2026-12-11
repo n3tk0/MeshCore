@@ -3946,6 +3946,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     throw x
                 } catch (x: io.github.n3tk0.loraota.ble.CompanionError) {
                     throw x
+                } catch (x: OtaFailed) {
+                    // stopped half way (link lost, low battery...): the repeater is paused with a part of the rescue
+                    // image, so no new BEGIN for the update now; it is resumed like any paused update
+                    if (x.resumable) throw x
+                    log.add(str(R.string.rescue_skipped_log, str(x.res, *x.args.toTypedArray())))
                 } catch (x: Exception) {
                     // no one to ask: the update goes on without the rescue firmware, and the log says so
                     val why = if (x is OtaFailed) str(x.res, *x.args.toTypedArray()) else (x.message ?: x.toString())
@@ -4323,7 +4328,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     companion.setDeviceTime(System.currentTimeMillis() / 1000L)
                     "OK - clock set"
                 } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
-                    "Err - cannot go backwards"   // the firmware refuses a time behind its clock; same text as a repeater
+                    // the firmware's own refusal (an error code): a time behind its clock; same text as a repeater.
+                    // No reply, a short one, TX off...: not that, so "no answer" as before
+                    if (e.errCode == null || e is io.github.n3tk0.loraota.ble.TxOffError) throw e
+                    "Err - cannot go backwards"
                 }
             } else if (kind == DeviceKind.COMPANION) {
                 companion.cli(cmd).removePrefix("> ").trim()

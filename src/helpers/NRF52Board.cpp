@@ -107,7 +107,9 @@ namespace BootGuard {
   }
   bool armed() { return g_boot_guard_armed; }
   void good() { if (ota_boot_armed(bootGuardNow())) bootGuardSet(OTA_BOOT_ARMED); }
-  void deliberate() { bootGuardSet(OTA_BOOT_DELIBERATE); }
+  // only a firmware that arms the counter (repeater, rescue) asks the bootloader to arm it after the reset;
+  // another one (companion...) would stay armed for good and its watchdog resets would add up to "crashes"
+  void deliberate() { bootGuardSet(g_boot_guard_armed ? OTA_BOOT_DELIBERATE : 0); }
   void tryMain() { bootGuardSet(OTA_BOOT_TRY_MAIN); }
   void rescueNow() { bootGuardSet(OTA_BOOT_RESCUE_NOW); }
 }

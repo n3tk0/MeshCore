@@ -1085,9 +1085,11 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
 
 #ifndef NO_MESH_CLOCK
   // mesh clock: was this origin heard before this advert? (checked before the table is updated)
-  bool was_neighbour = false;
 #if MAX_NEIGHBOURS
+  bool was_neighbour = false;
   for (int i = 0; i < MAX_NEIGHBOURS && !was_neighbour; i++) was_neighbour = id.matches(neighbours[i].id);
+#else
+  const bool was_neighbour = true;   // no neighbour table in this build: zero-hop adverts only
 #endif
 #endif
 

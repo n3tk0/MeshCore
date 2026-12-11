@@ -993,6 +993,10 @@ void SensorMesh::saveIdentity(const mesh::LocalIdentity& new_id) {
   store.save("_main", new_id);
 }
 
+bool SensorMesh::tempRadioSupported(float freq, float bw, uint8_t sf, uint8_t cr) {
+  return radio_driver.paramsSupported(freq, bw, sf, cr);
+}
+
 void SensorMesh::applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, int timeout_mins) {
   set_radio_at = futureMillis(2000);   // give CLI reply some time to be sent back, before applying temp radio params
   pending_freq = freq;
