@@ -1859,6 +1859,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         out += io.github.n3tk0.loraota.tools.ApproxPlacement.ring(center, nbrs, 1.2)
         out += if (me != null) io.github.n3tk0.loraota.tools.ApproxPlacement.ring(me, direct, 0.8)
         else io.github.n3tk0.loraota.tools.ApproxPlacement.ring(center, direct, 2.2)
+        // the middle of a longer path: the unplaced neighbours of every other repeater whose list we read and whose
+        // place we have (real or on a ring), on a small ring round it
+        val all = placed + out
+        var extra = 0
+        for ((obsRaw, list) in fleetState.observedNeighbors.toMap()) {
+            if (extra >= APPROX_EXTRA_MAX) break
+            val obs = obsRaw.lowercase(java.util.Locale.ROOT)
+            if (obs == tKey) continue
+            val at = all.firstOrNull { it.key == obs || (minOf(it.key.length, obs.length) >= 8 && (it.key.startsWith(obs) || obs.startsWith(it.key))) }
+                ?: continue
+            val items = ArrayList<Pair<String, String>>()
+            for (n in list.sortedByDescending { it.snrDb }) {
+                if (extra + items.size >= APPROX_EXTRA_MAX) break
+                val k = (n.pubKeyHex ?: n.prefixHex).lowercase(java.util.Locale.ROOT)
+                if (k.length < minLen || known(k)) continue
+                taken.add(k)
+                items.add(k to nameOf(k, n.resolvedName))
+            }
+            extra += items.size
+            out += io.github.n3tk0.loraota.tools.ApproxPlacement.ring(at.lat to at.lon, items, 0.6)
+        }
         return out
     }
 
@@ -6711,6 +6732,113 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- far repeaters: out of direct range, from what the app already knows ----
+
+    suspend fun farRepeatersAsync(): List<io.github.n3tk0.loraota.tools.FarRepeater> =
+        withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { farRepeaters() }.getOrDefault(emptyList()) }
+
+    private fun farRepeaters(): List<io.github.n3tk0.loraota.tools.FarRepeater> {
+        val contacts = repeaters.toList().filter { it.isRepeater }.map {
+            io.github.n3tk0.loraota.tools.FarRepeaters.KnownContact(hex(it.publicKey), it.name, it.hops, it.coords)
+        }
+        return io.github.n3tk0.loraota.tools.FarRepeaters.build(
+            contacts = contacts,
+            observed = fleetState.observedNeighbors.toMap(),
+            directory = fleetState.mapDirectory.entriesList,
+            names = fleetState.knownDeviceNames.toMap() + repeaterNamePool(),
+            exclude = nearbyRepeaters.toList().map { it.pubKeyHex },
+            self = companion.selfCoords(),
+            reference = referenceCoords(),
+        )
+    }
+
+    /** A far repeater in contacts: log in (saved password) or ask for the password, as the nearby ones. */
+    fun openFarRepeater(item: io.github.n3tk0.loraota.tools.FarRepeater) {
+        if (busy || nearbyListening) return
+        val contact = item.contactKeyHex?.let { k -> repeaters.firstOrNull { hex(it.publicKey).equals(k, ignoreCase = true) } } ?: return
+        message = ""
+        val saved = savedPassword(contact)
+        if (!saved.isNullOrEmpty()) login(contact, saved) else loginSheet = contact
+    }
+
+    /**
+     * Adds a far repeater to the companion's contacts. A neighbour of a repeater we can reach gets the path to that
+     * repeater plus one hop; anything else stays on flood until the companion learns a path.
+     */
+    fun addFarRepeater(item: io.github.n3tk0.loraota.tools.FarRepeater) = work {
+        if (!item.hasFullKey) throw Exception(str(R.string.nearby_err_prefix_only))
+        nearbyAddingKey = item.keyHex
+        working = str(R.string.nearby_adding)
+        try {
+            val pubKey = ManualRoutes.unhex(item.keyHex) ?: throw Exception(str(R.string.nearby_err_prefix_only))
+            val frame = NodeDiscover.newRepeaterContactFrame(pubKey, item.name.ifBlank { "Repeater ${item.shortId}" })
+            companion.addContact(frame)
+            loadRepeaters()
+            val added = repeaters.firstOrNull { NodeDiscover.sameNode(hex(it.publicKey), item.keyHex) }
+                ?: throw Exception(str(R.string.route_no_contact))
+            val via = item.viaKeyHex?.let { v -> repeaters.firstOrNull { NodeDiscover.sameNode(hex(it.publicKey), v) } }
+            val viaRoute = via?.let { ManualRoutes.routeOf(it.frame) }
+            var viaName: String? = null
+            if (via != null && viaRoute != null) {
+                val hashSize = if (viaRoute.hops.isNotEmpty()) viaRoute.hashSize else routeHashSize
+                val hops = io.github.n3tk0.loraota.tools.FarRepeaters.pathVia(
+                    viaRoute.hops, via.publicKey, hashSize, ManualRoutes.maxHops(hashSize),
+                )
+                if (hops != null) {
+                    applyRouteNow(added, ManualRoute(hashSize, hops))
+                    viaName = via.name.ifBlank { hex(via.publicKey).take(8).uppercase(java.util.Locale.ROOT) }
+                }
+            }
+            message = if (viaName != null) str(R.string.far_added_via, added.name.ifBlank { item.name }, viaName)
+            else str(R.string.far_added_flood, added.name.ifBlank { item.name })
+        } finally {
+            nearbyAddingKey = null
+        }
+    }
+
+    /**
+     * 'Search further': the open repeater and the other repeaters with a saved password and a known path (at most
+     * [FAR_SCAN_MAX]) are asked for their neighbours, within the LoRa airtime budget; every list widens 'Far'.
+     */
+    fun searchFarther() = work {
+        val open = repeater ?: throw Exception(str(R.string.far_need_login))
+        val others = repeaters.toList().filter {
+            it.isRepeater && !sameRepeater(it) && it.hops != null && hasSavedPassword(it)
+        }.sortedBy { it.hops ?: 99 }
+        val list = (listOf(open) + others).take(FAR_SCAN_MAX)
+        var read = 0
+        var budgetOut = false
+        for ((i, c) in list.withIndex()) {
+            working = str(R.string.far_scanning, c.name.ifBlank { hex(c.publicKey).take(8).uppercase(java.util.Locale.ROOT) }, i + 1, list.size)
+            if (companion.bleLink(c) == null && !fitsLoRaBudget(requestAirtime(c) * 2)) { budgetOut = true; break }
+            val target = if (sameRepeater(c)) c else {
+                val pw = savedPassword(c) ?: continue
+                try {
+                    signIn(c, pw, interactive = false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+            }
+            val got = fetchBinaryNeighbors32(target, onBudgetExhausted = { budgetOut = true }) ?: continue
+            fleetState.recordObservedNeighbors(hex(c.publicKey), got)
+            if (sameRepeater(c)) {
+                toolsState.neighborsTotal = binaryNeighborsTotal
+                toolsState.neighbors.clear()
+                toolsState.neighbors.addAll(got)
+                toolsState.neighborsLoaded = true
+                toolsState.neighborsError = null
+            }
+            read++
+            if (budgetOut) break
+        }
+        message = if (budgetOut) str(R.string.far_scan_budget, read) else str(R.string.far_scan_done, read)
+        messageIsError = budgetOut
+    }
+
     fun startSweep() = work {
         if (canReadRepeater == null) {
             canReadRepeater = probeCanReadRepeater()
@@ -7804,6 +7932,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val CLI_NAMES_MAX = 100
         /** Binary neighbour pages are read up to this many entries (firmware keeps 8..50). */
         const val NEIGHBORS_MAX = 64
+        /** 'Search further' asks at most this many repeaters for their neighbours. */
+        const val FAR_SCAN_MAX = 8
+        /** The path picker places at most this many neighbours of other repeaters on rings. */
+        const val APPROX_EXTRA_MAX = 60
     }
 
     // ---- the repeater's battery chemistry, for the status card's bar (kept per repeater) ----

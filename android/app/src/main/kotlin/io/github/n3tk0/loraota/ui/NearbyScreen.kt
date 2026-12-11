@@ -40,6 +40,12 @@ import io.github.n3tk0.loraota.R
 import io.github.n3tk0.loraota.ota.LinkQuality
 import io.github.n3tk0.loraota.ota.NodeDiscover
 import io.github.n3tk0.loraota.ota.hex
+import io.github.n3tk0.loraota.tools.FarRepeater
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 
 /**
  * Zero-hop nearby repeater discovery screen (`CMD_SEND_CONTROL_DATA` / `DISCOVER_REQ`).
@@ -98,6 +104,8 @@ fun NearbyScreen(vm: AppViewModel) {
     } else if (vm.nearbySearched && !vm.nearbyListening && vm.nearbyError.isEmpty()) {
         InfoCard(stringResource(R.string.nearby_empty))
     }
+
+    FarRepeatersSection(vm)
 
     vm.loginSheet?.let { c ->
         val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -256,6 +264,112 @@ private fun NearbyRepeaterCard(vm: AppViewModel, item: NodeDiscover.DiscoveredRe
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/** Repeaters out of direct range: neighbours of known repeaters, contacts with a path, the directory. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FarRepeatersSection(vm: AppViewModel) {
+    val stamp = vm.routeInputsStamp
+    val nearbyCount = vm.nearbyRepeaters.size
+    val far by produceState(emptyList<FarRepeater>(), vm, stamp, nearbyCount) { value = vm.farRepeatersAsync() }
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                stringResource(R.string.far_title, far.size),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                stringResource(R.string.far_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        OutlinedButton(
+            onClick = { vm.searchFarther() },
+            enabled = !vm.busy && !vm.nearbyListening && vm.repeater != null,
+        ) { Text(stringResource(R.string.far_search_btn)) }
+    }
+    if (vm.repeater == null) {
+        Text(
+            stringResource(R.string.far_need_login),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (far.isEmpty()) {
+        InfoCard(stringResource(R.string.far_empty))
+        return
+    }
+    val shown = if (showAll) far else far.take(FAR_FIRST)
+    for (item in shown) FarRepeaterCard(vm, item)
+    if (far.size > FAR_FIRST) {
+        OutlinedButton(onClick = { showAll = !showAll }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (showAll) stringResource(R.string.far_show_less) else stringResource(R.string.far_show_all, far.size))
+        }
+    }
+}
+
+private const val FAR_FIRST = 15
+
+@Composable
+private fun FarRepeaterCard(vm: AppViewModel, item: FarRepeater) {
+    val canOpen = item.inContacts && !vm.busy && !vm.nearbyListening
+    Card(
+        modifier = Modifier.fillMaxWidth().then(if (canOpen) Modifier.clickable { vm.openFarRepeater(item) } else Modifier),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val parts = buildList {
+                    if (item.viaKeyHex != null) {
+                        val via = item.viaName ?: item.viaKeyHex.take(8).uppercase(java.util.Locale.ROOT)
+                        val snr = item.snrDb?.let { String.format(java.util.Locale.ROOT, " %+.1f dB", it) } ?: ""
+                        add(stringResource(R.string.far_via, via) + snr)
+                    }
+                    item.distanceKm?.let { add(String.format(java.util.Locale.ROOT, "%.1f km", it)) }
+                    when {
+                        item.inContacts && item.contactHops != null ->
+                            add(pluralStringResource(R.plurals.nearby_in_contacts_hops, item.contactHops, item.contactHops))
+                        item.inContacts -> add(stringResource(R.string.far_in_contacts_flood))
+                    }
+                }
+                if (parts.isNotEmpty()) {
+                    Text(
+                        parts.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    item.shortId, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (!item.inContacts && item.hasFullKey) {
+                OutlinedButton(
+                    onClick = { vm.addFarRepeater(item) },
+                    enabled = !vm.busy && !vm.nearbyListening,
+                ) {
+                    Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.nearby_add))
                 }
             }
         }
