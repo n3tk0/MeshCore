@@ -690,14 +690,14 @@ Refer to the node's manual for the correct settings to use.
 
 ---
 
-#### Receive power save: listen in short windows (repeater and room server, SX1262/SX1268/LLCC68, this fork)
+#### Receive power save: listen in short windows (repeater, room server and companion, SX1262/SX1268/LLCC68/LR2021, this fork)
 **Usage:**
 - `get radio.rxps`
 - `set radio.rxps off|1|2|3`
 
 **Example reply:** `> 2, listen 42.0% (rx 47 ms, sleep 66 ms)`
 
-**Notes:** Off by default. The radio listens in windows timed so that a MeshCore preamble (32 symbols at SF5-8, 16 at SF9-12) is always caught; level 1 keeps the most margin. At SF9 and above there is hardly any room to sleep (`inactive`). Nodes older than v1.16 send a 16-symbol preamble at SF7/8 too and can be missed. The noise floor is then measured in a short burst every 60 s. Takes effect at once, kept in `/prefs.json` (`radio.rxps`). Details: [rx_power_save.md](rx_power_save.md). Ported from Dutch-MeshCore.
+**Notes:** Off by default. The radio listens in windows timed so that a MeshCore preamble (32 symbols at SF5-8, 16 at SF9-12) is always caught; level 1 keeps the most margin. At SF9 and above there is hardly any room to sleep (`inactive`). Nodes older than v1.16 send a 16-symbol preamble at SF7/8 too and can be missed. The noise floor is then measured in a short burst every 60 s. Takes effect at once, kept in `/prefs.json` (`radio.rxps`). A companion takes it over its CLI (the app's console or USB); it listens all the time while on the LoRa OTA side channel (`tempradio`). Details: [rx_power_save.md](rx_power_save.md). Ported from Dutch-MeshCore.
 
 ---
 

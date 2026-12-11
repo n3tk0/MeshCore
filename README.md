@@ -109,6 +109,10 @@ Build with PlatformIO, e.g. `pio run -e Faketec_v5_companion_radio_ble` (or `_us
 
 <!-- release-notes:companion:end -->
 
+### SenseCAP MeshTracker X1 companion
+
+The Seeed SenseCAP MeshTracker X1 (nRF52840 + Semtech LR2021, GPS, barometer, buzzer, vibration, one button, no screen) builds as `MeshTracker_X1_companion_radio_ble` / `_usb` and is in every companion release; the button works as upstream (2 presses: advert, 3: buzzer/vibration, 4: GPS, hold: off). On top of upstream this fork has, for the LR2021: receive power save (`set radio.rxps off|1|2|3` in the companion's CLI, off by default), the GFSK side channel for LoRa OTA (`tempradio caps` says `OK lora fsk`), the upstream fixes for back-to-back packets and stale FIFO reads (PRs #3956, #3512, not merged upstream yet), and a real power-off (upstream PR #4036: the radio and GPS were left powered, ~10.8 mA). Updates: USB (hold the button for 3 s while plugging in, copy the `.uf2` to the `X1` drive) or Bluetooth DFU in the app (the X1's bootloader advertises `MTX1_DFU` on the Meshtastic nRF52 bootloader 2.5+, `AdaDFU` on older ones). Our LoRa OTA bootloader does not cover the X1. Not hardware-tested yet.
+
 <!-- release-notes:repeater:start (tools/repeater-release-notes.sh puts the text from here to the end marker in the repeater release) -->
 ### Repeater mailbox (store & forward for direct messages)
 

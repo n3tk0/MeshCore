@@ -32,7 +32,13 @@ public:
     return "Seeed SenseCAP MeshTracker X1";
   }
 
-  void powerOff() override {
+  // Called by NRF52Board::powerOff() before SYSTEMOFF (upstream PR #4036, issue #3567: powerOff() used to call
+  // sd_power_system_off() directly, so the LR2021 and the GPS stayed powered and an "off" X1 drew ~10.8 mA).
+  // Order matters: first the base class resets and sleeps the LR2021 and stops the GPS while everything is
+  // still powered, then the board's power rails are cut.
+  void shutdownPeripherals() override {
+    NRF52Board::shutdownPeripherals();
+
     #ifdef HAS_GPS
         digitalWrite(GPS_VRTC_EN, LOW);
         digitalWrite(GPS_RESET, LOW);
@@ -52,6 +58,9 @@ public:
     #ifdef PIN_3V3_EN
         digitalWrite(PIN_3V3_EN, LOW);
     #endif
+  }
+
+  void powerOff() override {
 
     // set led on and wait for button release before poweroff
     #ifdef LED_PIN
@@ -68,6 +77,6 @@ public:
     nrf_gpio_cfg_sense_input(BUTTON_PIN, NRF_GPIO_PIN_PULLDOWN, NRF_GPIO_PIN_SENSE_HIGH);
     #endif
 
-    sd_power_system_off();
+    NRF52Board::powerOff();   // shutdownPeripherals() above, then SYSTEMOFF
   }
 };
