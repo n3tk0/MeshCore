@@ -1574,4 +1574,23 @@
     <string name="ota_rolled_back_note">Устройството се върна към предишния firmware (новият не се задържа).</string>
     <string name="err_battery_low">Батерията е под 3.7 V: зареди преди обновяване</string>
     <string name="dfu_saving_backup">Устройството запазва резервно копие…</string>
+    <string name="working_neighbors_progress">Чета съседите… %1$d от %2$d</string>
+    <string name="neighbors_title_partial">Съседи (%1$d от %2$d)</string>
+    <string name="neighbors_load_rest">Зареди останалите (%1$d)</string>
+    <string name="path_map_edit">Промени пътя</string>
+    <string name="route_map_no_position">без позиция</string>
+    <string name="far_title">Далечни рипитъри (%1$d)</string>
+    <string name="far_hint">Извън директен обхват: съседи на познати рипитъри, контакти с път и указателят с позиции.</string>
+    <string name="far_search_btn">Търси по-далеч</string>
+    <string name="far_need_login">„Търси по-далеч“ работи, когато си влязъл в рипитър.</string>
+    <string name="far_empty">Още няма далечни рипитъри. Влез в рипитър и натисни „Търси по-далеч“ или синхронизирай указателя с рипитъри.</string>
+    <string name="far_show_all">Покажи всички (%1$d)</string>
+    <string name="far_show_less">Покажи по-малко</string>
+    <string name="far_via">Съсед на %1$s</string>
+    <string name="far_in_contacts_flood">В контактите · flood</string>
+    <string name="far_added_via">„%1$s“ е добавен с път през %2$s.</string>
+    <string name="far_added_flood">„%1$s“ е добавен (flood, докато companion-ът научи път).</string>
+    <string name="far_scanning">Чета съседите на %1$s (%2$d/%3$d)…</string>
+    <string name="far_scan_done">Прочетени съседи на %1$d рипитъра.</string>
+    <string name="far_scan_budget">Лимитът за ефирно време свърши: прочетени съседи на %1$d рипитъра.</string>
 </resources>

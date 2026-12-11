@@ -1574,4 +1574,23 @@ Press \'Check again\' to see the effect.</string>
     <string name="ota_rolled_back_note">The device went back to the previous firmware (the new one did not hold).</string>
     <string name="err_battery_low">Battery below 3.7 V: charge before updating</string>
     <string name="dfu_saving_backup">The device is saving a backup…</string>
+    <string name="working_neighbors_progress">Reading neighbors… %1$d of %2$d</string>
+    <string name="neighbors_title_partial">Neighbors (%1$d of %2$d)</string>
+    <string name="neighbors_load_rest">Load the rest (%1$d)</string>
+    <string name="path_map_edit">Change path</string>
+    <string name="route_map_no_position">no position</string>
+    <string name="far_title">Far repeaters (%1$d)</string>
+    <string name="far_hint">Out of direct range: neighbors of known repeaters, contacts with a path and the repeater directory.</string>
+    <string name="far_search_btn">Search further</string>
+    <string name="far_need_login">\'Search further\' works while you are logged in to a repeater.</string>
+    <string name="far_empty">No far repeaters yet. Log in to a repeater and press \'Search further\', or sync the repeater directory.</string>
+    <string name="far_show_all">Show all (%1$d)</string>
+    <string name="far_show_less">Show less</string>
+    <string name="far_via">Neighbor of %1$s</string>
+    <string name="far_in_contacts_flood">In contacts · flood</string>
+    <string name="far_added_via">\'%1$s\' added with a path through %2$s.</string>
+    <string name="far_added_flood">\'%1$s\' added (flood until the companion learns a path).</string>
+    <string name="far_scanning">Reading the neighbors of %1$s (%2$d/%3$d)…</string>
+    <string name="far_scan_done">Read the neighbors of %1$d repeaters.</string>
+    <string name="far_scan_budget">Airtime limit reached: read the neighbors of %1$d repeaters.</string>
 </resources>

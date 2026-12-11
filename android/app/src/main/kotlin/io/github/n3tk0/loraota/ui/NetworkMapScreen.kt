@@ -80,6 +80,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.n3tk0.loraota.BuildConfig
 import io.github.n3tk0.loraota.R
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.CircularProgressIndicator
 import io.github.n3tk0.loraota.tools.ManualRoutes
 import io.github.n3tk0.loraota.tools.MapBounds
 import io.github.n3tk0.loraota.tools.MapLink
@@ -208,6 +211,10 @@ class RouteMapPickerConfig(
     val onApplyHopsText: (String) -> Unit,
     /** 'List': hands the draft over (via [onApplyHopsText]) and shows the path sheet instead of the map; null: no such button. */
     val onShowList: (() -> Unit)? = null,
+    /** The big Apply button: sets the picked path on the companion at once; null: only hands the draft over. */
+    val onConfirmHopsText: ((String) -> Unit)? = null,
+    /** Work running for the picker (e.g. reading the target's neighbours): shown on top of the map. */
+    val busyText: String? = null,
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -325,11 +332,12 @@ internal fun NetworkMapContent(
                     matchedIdx >= 0 -> "[${matchedIdx + 1}] ${n.name}"
                     direct -> "★ ${n.name}"
                     else -> n.name
-                }
+                } + if (n.approx) " · " + ctx.getString(R.string.route_map_no_position) else ""
                 m.icon = when {
                     isAmbiguous -> cachedPin(AColor.rgb(0xEF, 0x6C, 0x00), "${matchedIdx + 1}", 28)
                     matchedIdx >= 0 -> cachedPin(AColor.rgb(0x00, 0x91, 0xEA), "${matchedIdx + 1}", 28)
                     direct -> cachedPin(AColor.rgb(0x2E, 0x9E, 0x44), "★", 24)
+                    n.approx -> cachedPin(AColor.rgb(0x9E, 0x9E, 0x9E), "?", 20)
                     else -> cachedPin(AColor.rgb(0x45, 0x5A, 0x64), null, 13)
                 }
             }
@@ -596,8 +604,11 @@ internal fun NetworkMapContent(
                             Button(
                                 onClick = {
                                     routePicker.onApplyHopsText(draftText)
+                                    routePicker.onConfirmHopsText?.invoke(draftText)
                                     onBack()
                                 },
+                                // while the app is busy (reading neighbours) setting the path would be ignored
+                                enabled = routePicker.busyText == null,
                                 modifier = Modifier.weight(1.35f),
                             ) {
                                 Text(
@@ -637,6 +648,20 @@ internal fun NetworkMapContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
+                }
+            }
+            routePicker?.busyText?.let { t ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(10.dp),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(10.dp).padding(top = if (data.nodes.isEmpty()) 40.dp else 0.dp),
+                ) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(t, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             if (data.nodes.isEmpty()) {
