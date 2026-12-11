@@ -8,6 +8,7 @@ class CustomLR2021 : public LR2021 {
   uint32_t _maxPayloadMillis = 3934;
   uint32_t _activityAt = 0;
   bool _headerSeen = false;
+  bool _gfsk = false;   // GFSK side channel packets (enterFsk) instead of LoRa
   // last applied gain level per RX path, mirroring RadioLib's gainModeLf/gainModeHf defaults
   uint8_t _rx_gain_lf = RADIOLIB_LR2021_RX_BOOST_LF;
   uint8_t _rx_gain_hf = RADIOLIB_LR2021_RX_BOOST_HF;
@@ -141,7 +142,9 @@ class CustomLR2021 : public LR2021 {
       getRxFifoLevel(&fifoLevel);
       int16_t state = LR2021::readData(data, len);
       RADIOLIB_ASSERT(state);
-      if (fifoLevel != len) { return RADIOLIB_ERR_PACKET_TOO_SHORT; }
+      // LoRa: exactly the packet; GFSK (not measured on a chip yet): at least the packet, in case the FIFO
+      // level also counts the CRC or length bytes
+      if (_gfsk ? (fifoLevel < len) : (fifoLevel != len)) { return RADIOLIB_ERR_PACKET_TOO_SHORT; }
       return state;
     }
 
@@ -171,8 +174,15 @@ class CustomLR2021 : public LR2021 {
     // DC-DC switcher workaround is not needed then. False: some setting failed (the caller goes back to LoRa).
     bool enterFsk(float freq, float kbps, float rxBwKhz, float devKhz, const uint8_t* sync, size_t syncLen,
                   uint16_t preambleBits) {
+      // every GFSK setter below sends all modulation params from RadioLib's cache, which is still all zero
+      // (bit rate 0, no valid RX bandwidth code) when beginGFSK() never ran: fill it with valid values first
+      bitRate = (uint32_t)(kbps * 1000.0f);
+      frequencyDev = (uint32_t)(devKhz * 1000.0f);
+      pulseShape = RADIOLIB_LR2021_GFSK_BPSK_FLRC_OOK_SHAPING_GAUSS_BT_0_5;
+      rxBandwidth = RADIOLIB_LR2021_GFSK_OOK_RX_BW_153_8;
       uint8_t type = RADIOLIB_LR2021_PACKET_TYPE_GFSK;
       int16_t st = SPIcommand(RADIOLIB_LR2021_CMD_SET_PACKET_TYPE, true, &type, 1);
+      _gfsk = true;
       if (st == RADIOLIB_ERR_NONE) st = setFrequency(freq);
       if (st == RADIOLIB_ERR_NONE) st = setDataShaping(RADIOLIB_SHAPING_0_5);
       if (st == RADIOLIB_ERR_NONE) st = setRxBandwidth(rxBwKhz);
@@ -192,6 +202,7 @@ class CustomLR2021 : public LR2021 {
     bool leaveFsk() {
       uint8_t type = RADIOLIB_LR2021_PACKET_TYPE_LORA;
       int16_t st = SPIcommand(RADIOLIB_LR2021_CMD_SET_PACKET_TYPE, true, &type, 1);
+      if (st == RADIOLIB_ERR_NONE) _gfsk = false;
       if (st == RADIOLIB_ERR_NONE) st = setSyncWord(RADIOLIB_LR2021_LORA_SYNC_WORD_PRIVATE);
       if (st == RADIOLIB_ERR_NONE) st = setCRC(2);
       if (st == RADIOLIB_ERR_NONE) st = explicitHeader();
