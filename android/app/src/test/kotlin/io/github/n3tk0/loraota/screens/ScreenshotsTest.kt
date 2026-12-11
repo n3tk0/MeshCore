@@ -191,10 +191,13 @@ class ScreenshotsTest {
         val prefs = mapOf<String, Map<String, Any?>>(
             "settings" to mapOf("lang" to "bg", "auto_update_check" to false),   // no update check over the network
         ) + extraPrefs
+        lastDir = dir
         val app = FakeApp(paparazzi.context, dir, prefs)
         prepare(dir)
         return AppViewModel(app).also { vms += it }
     }
+
+    private var lastDir: File? = null
 
     /** Every view model of this test: its background work stops before the renderer is torn down. */
     private val vms = mutableListOf<AppViewModel>()
@@ -696,6 +699,27 @@ class ScreenshotsTest {
         vm.releases = fwFiles
         vm.step = Step.FLASH
         app(vm)
+    }
+
+    /** The flash screen of a repeater that has a previous firmware kept on the phone: the restore button. */
+    @Test fun flashRestorePrevious() {
+        phone(2600)
+        val vm = fleetVm()
+        vm.repeater = contact(r1)
+        vm.releases = fwFiles
+        val dir = io.github.n3tk0.loraota.flash.DfuHistory.dirFor(lastDir!!, r1.keyHex)
+        io.github.n3tk0.loraota.flash.DfuHistory.record(dir, "old".toByteArray(), "Xiao nrf52 repeater v1.2.0", "Xiao_nrf52_repeater", "v1.2.0", "a.zip", hoursAgo(48))
+        io.github.n3tk0.loraota.flash.DfuHistory.record(dir, "new".toByteArray(), "Xiao nrf52 repeater v1.3.0", "Xiao_nrf52_repeater", "v1.3.0", "b.zip", hoursAgo(1))
+        vm.step = Step.FLASH
+        app(vm)
+    }
+
+    /** The companion's own rollback: on trial, went back, and the button for its backup. */
+    @Test fun companionRollback() {
+        phone(900)
+        val vm = newVm()
+        vm.otaStatus = io.github.n3tk0.loraota.flash.OtaStatus(previousKept = true, onTrial = true, rolledBack = true)
+        shot { androidx.compose.foundation.layout.Column(Modifier.padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) { io.github.n3tk0.loraota.ui.OtaStatusNotes(vm) } }
     }
 
     /** The flash screen in its second mode: a device waiting in DFU mode. */

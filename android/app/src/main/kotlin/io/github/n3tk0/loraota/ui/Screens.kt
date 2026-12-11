@@ -934,6 +934,7 @@ private fun CompanionCollapsible(vm: AppViewModel, expanded: Boolean, onToggle: 
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 8.dp))
             }
+            OtaStatusNotes(vm)
             IconActionRow(
                 listOf(
                     IconAction(AppIcons.SystemUpdate, stringResource(R.string.companion_flash_short), { vm.openFlash(FlashTarget.COMPANION) }, !vm.busy),
@@ -943,6 +944,32 @@ private fun CompanionCollapsible(vm: AppViewModel, expanded: Boolean, onToggle: 
                 ),
             )
         }
+    }
+}
+
+/** `ota status` of our companion firmware: on trial / went back, and its own backup to go back to. */
+@Composable
+internal fun OtaStatusNotes(vm: AppViewModel) {
+    val st = vm.otaStatus ?: return
+    var ask by rememberSaveable { mutableStateOf(false) }
+    if (st.rolledBack) MessageCard(MessageLevel.WARNING, stringResource(R.string.ota_rolled_back_note))
+    if (st.onTrial) {
+        Text(stringResource(R.string.ota_trial_note), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp))
+    }
+    if (st.previousKept) {
+        OutlinedButton(onClick = { ask = true }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            Text(stringResource(R.string.ota_rollback_btn))
+        }
+    }
+    if (ask) {
+        AlertDialog(
+            onDismissRequest = { ask = false },
+            title = { Text(stringResource(R.string.ota_rollback_title)) },
+            text = { Text(stringResource(R.string.ota_rollback_text)) },
+            confirmButton = { TextButton(onClick = { ask = false; vm.otaRollback() }) { Text(stringResource(R.string.ota_rollback_btn)) } },
+            dismissButton = { TextButton(onClick = { ask = false }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 }
 
@@ -1440,6 +1467,22 @@ private fun FlashContent(vm: AppViewModel) {
         return
     }
     if (vm.flashLog.isNotEmpty() && !vm.busy) FlashLogCard(vm.flashLog)
+    // the phone kept the firmware that was on this device before the last write: back to it
+    val previous = remember(vm.dfuTarget, vm.flashTarget, vm.flashDone, vm.step) { vm.dfuPrevious() }
+    if (previous != null) {
+        OutlinedButton(onClick = { vm.restorePrevAsk = true }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.dfu_restore_prev, previous.label))
+        }
+        if (vm.restorePrevAsk) {
+            AlertDialog(
+                onDismissRequest = { vm.restorePrevAsk = false },
+                title = { Text(stringResource(R.string.dfu_restore_title)) },
+                text = { Text(stringResource(R.string.dfu_restore_text, previous.label)) },
+                confirmButton = { TextButton(onClick = { vm.restorePrevious() }) { Text(stringResource(R.string.dfu_restore_title)) } },
+                dismissButton = { TextButton(onClick = { vm.restorePrevAsk = false }) { Text(stringResource(R.string.cancel)) } },
+            )
+        }
+    }
     // a chosen image can be written straight to a device in DFU mode (the list), as before the mode switch existed
     if (dfuTarget == null) { if (vm.isStandaloneFlash || vm.flashImage != null) DfuRecovery(vm) else DfuRetryCard(vm) }
     SourceRow(vm.flashSource, !vm.busy, onRefresh = { if (vm.flashUpstream) vm.loadUpstream() else vm.loadReleases() }) { vm.flashSource = it }
@@ -1863,6 +1906,7 @@ internal fun RunningView(vm: AppViewModel) {
     if (flashing) {
         Text(stringResource(R.string.flash_progress, vm.flashPercent), style = MaterialTheme.typography.titleMedium)
         LinearProgressIndicator(progress = { vm.flashPercent / 100f }, modifier = Modifier.fillMaxWidth())
+        if (vm.flashSavingBackup) InfoCard(stringResource(R.string.dfu_saving_backup))
         vm.flashImage?.let { Text(it.label, style = MaterialTheme.typography.bodySmall) }
         if (vm.flashLog.isNotEmpty()) LogLines(vm.flashLog.takeLast(8))
     } else {

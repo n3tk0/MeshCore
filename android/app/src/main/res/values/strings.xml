@@ -1562,4 +1562,16 @@
     <string name="rescue_update_without">Обнови без rescue firmware</string>
     <string name="rescue_skipped_log">Без rescue firmware, обновяването продължава: %1$s</string>
     <string name="rescue_refresh">Първо: обновяване на rescue firmware %1$s (%2$.1f KB, около %3$.0f мин; в рипитъра е друга или повредена версия). Времето е включено в общото по-горе. Рипитърът не се рестартира за него.</string>
+    <string name="dfu_restore_prev">Върни предишния firmware (%1$s)</string>
+    <string name="dfu_restore_title">Върни предишния firmware</string>
+    <string name="dfu_restore_text">Ще запиша отново „%1$s“ на устройството. Не спирай захранването и стой наблизо.</string>
+    <string name="ota_rollback_btn">Върни предишния firmware</string>
+    <string name="ota_rollback_title">Върни предишния firmware?</string>
+    <string name="ota_rollback_text">Устройството ще се рестартира с предишния firmware и връзката ще се прекъсне.</string>
+    <string name="ota_rollback_sent">Устройството се рестартира с предишния firmware. Свържи се отново.</string>
+    <string name="ota_rollback_failed">Не стана: %1$s</string>
+    <string name="ota_trial_note">Новият firmware е на изпитание</string>
+    <string name="ota_rolled_back_note">Устройството се върна към предишния firmware (новият не се задържа).</string>
+    <string name="err_battery_low">Батерията е под 3.7 V: зареди преди обновяване</string>
+    <string name="dfu_saving_backup">Устройството запазва резервно копие…</string>
 </resources>

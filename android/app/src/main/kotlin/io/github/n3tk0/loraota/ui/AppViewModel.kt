@@ -224,6 +224,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** A scan ran to its end (not cut short): only then "no companions found" is a finding, not the state before the first search. */
     var scanFinished by mutableStateOf(false)
     var companionName by mutableStateOf("")
+    /** The companion's `ota status` at connect (our nRF52 firmware with rollback); null: it did not say. */
+    var otaStatus by mutableStateOf<io.github.n3tk0.loraota.flash.OtaStatus?>(null)
     var companionOta by mutableStateOf(true)   // our companion firmware: it can go to the side channel
     var companionFsk by mutableStateOf(false)  // and its radio can run it in GFSK / SF5-6 (`tempradio caps`)
     // stock companion firmware: the app moves it to the side channel with the standard radio command (no auto return)
@@ -403,6 +405,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var flashImage by mutableStateOf<FlashImage?>(null)
     var flashPlan by mutableStateOf<FlashPlan?>(null)
     var flashPercent by mutableStateOf(-1)   // -1: not writing
+    /** The bootloader may copy the running app to QSPI before it advertises (up to ~15 s): the screen says so. */
+    var flashSavingBackup by mutableStateOf(false)
 
     /** A LoRa update, a flash or a build running: the screen stays on (MainActivity). */
     val keepScreenOn get() = phase != null || flashPercent >= 0 || buildJob?.finished == false
@@ -663,6 +667,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         companionModel = ""
         companionVersion = ""
         companionOta = false
+        otaStatus = null
         companionFsk = false
         companionStockSide = false
         radioRestored = false
@@ -833,6 +838,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                         if (started) {
                                             ok = true
                                             checkTxOff()
+                                            checkOtaStatus()
                                             break
                                         } else {
                                             withContext(NonCancellable) { link.closeAndRefresh() }
@@ -1074,6 +1080,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             loadRepeaters()
             checkTxOff()
+            checkOtaStatus()
             step = Step.REPEATER
             schedulePendingOpen()
             schedulePendingCompanionUpdate()
@@ -1205,6 +1212,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             false
         }
         if (off) txOffAsk = true
+    }
+
+    /** `ota status` once at connect: our firmware with rollback answers it; stock firmware and errors are ignored. */
+    private suspend fun checkOtaStatus() {
+        otaStatus = null
+        if (!companionOta) return
+        otaStatus = try {
+            io.github.n3tk0.loraota.flash.OtaStatus.parse(companion.cli("ota status"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** 'Restore previous firmware' on the companion (its own backup): `ota rollback` restarts it into the old one. */
+    fun otaRollback() = work {
+        val r = companion.cli("ota rollback").trim()
+        if (r.removePrefix(">").trim().startsWith("Err", ignoreCase = true)) throw Exception(str(R.string.ota_rollback_failed, r))
+        // the device restarts: the link goes, back to the start
+        step = Step.COMPANION
+        withContext(NonCancellable) { runCatching { link.closeAndRefresh() } }
+        clearDeviceSession()
+        devices.clear()
+        scanFinished = false
+        message = str(R.string.ota_rollback_sent)
     }
 
     fun turnTxOn() {
@@ -3435,6 +3468,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val dev = flashCompanionDevice
             if (dev != null) {
                 if (!img.isZip) throw Exception(str(R.string.err_flash_need_zip))
+                requireBattery(try {
+                    companion.batteryMv()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null   // does not say: allowed
+                })
                 if (env != null && !BoardCheck.fitsCompanion(env)) warnings.add(str(R.string.warn_not_companion, env))
                 boardWarning(env, companionModel)?.let { warnings.add(it) }
                 autoBackup(DeviceKind.COMPANION)?.let { warnings.add(it) }
@@ -3484,6 +3524,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (env != null && BoardCheck.role(env) != Role.REPEATER) warnings.add(str(R.string.warn_not_repeater, env))
         val running = oldImage?.env
         if (env != null && running != null && env != running) warnings.add(str(R.string.warn_not_running, running, env))
+        if (img.isZip) {
+            // the battery from a sensor when there is one (a stock board's own reading can be bogus), else the status;
+            // a sensor current that says it charges lets it through
+            val sb = sensorBattery
+            val charging = sb != null && sb.signed && sb.amps > 0
+            if (!charging) requireBattery(sb?.let { (it.volts * 1000).toInt() } ?: status?.battMv)
+        }
         // before `start ota`: afterwards the repeater is in its bootloader
         autoBackup(DeviceKind.REPEATER)?.let { warnings.add(it) }
 
@@ -3619,6 +3666,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Refuses a Bluetooth DFU below 3.7 V; an unknown ([mv] null or 0) battery is allowed. */
+    private fun requireBattery(mv: Int?) {
+        if (mv != null && mv in 1 until 3700) throw Exception(str(R.string.err_battery_low))
+    }
+
     /** 'Cancel' on the dialog: an nRF52 repeater already advertises its DFU mode, a restart ends that. */
     fun flashCancel() {
         val p = flashPlan ?: return
@@ -3629,6 +3681,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun leaveDfuMode() {
         val r = repeater ?: return
         viewModelScope.launch { runCatching { companion.sendRemoteCli(r, "reboot") } }
+    }
+
+    // ---- the phone's own firmware history of a device (DFU .zip files), for 'Restore previous firmware' ----
+
+    /** The history's key: the connected companion's / the logged-in repeater's public key, else the BLE [address]. */
+    private fun historyKey(address: String?, fromLora: Boolean = true): String? {
+        if (flashTarget == FlashTarget.COMPANION && flashCompanionDevice != null) {
+            deviceKey(DeviceKind.COMPANION).takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        if (flashTarget == FlashTarget.REPEATER && fromLora) deviceKey(DeviceKind.REPEATER).takeIf { it.isNotEmpty() }?.let { return it }
+        return address?.takeIf { it.isNotEmpty() }
+    }
+
+    /** The key of the device the flash screen is on now (null: nothing known to key by). */
+    private fun screenHistoryKey(): String? = dfuTarget?.let { historyKey(it.address, fromLora = false) }
+        ?: if (flashTarget == FlashTarget.COMPANION && flashCompanionDevice == null) null else historyKey(null)
+
+    /** The previous firmware kept for the device of the flash screen, if any. */
+    fun dfuPrevious(): io.github.n3tk0.loraota.flash.DfuHistory.Entry? {
+        val key = screenHistoryKey() ?: return null
+        return io.github.n3tk0.loraota.flash.DfuHistory.read(io.github.n3tk0.loraota.flash.DfuHistory.dirFor(ctx.filesDir, key)).previous
+    }
+
+    var restorePrevAsk by mutableStateOf(false)
+
+    /** After the confirmation: the kept zip as the chosen image, then the usual flash check and its dialog. */
+    fun restorePrevious() {
+        restorePrevAsk = false
+        val key = screenHistoryKey() ?: return
+        val dir = io.github.n3tk0.loraota.flash.DfuHistory.dirFor(ctx.filesDir, key)
+        val e = io.github.n3tk0.loraota.flash.DfuHistory.read(dir).previous ?: return
+        val data = runCatching { io.github.n3tk0.loraota.flash.DfuHistory.previousZip(dir).readBytes() }.getOrNull() ?: return
+        flashImage = FlashImage(e.name, data, e.env, e.version)
+        flashCheck()
+    }
+
+    private fun recordDfuHistory(p: FlashPlan) {
+        val key = historyKey(p.address, p.fromLora) ?: return
+        val dir = io.github.n3tk0.loraota.flash.DfuHistory.dirFor(ctx.filesDir, key)
+        runCatching {
+            io.github.n3tk0.loraota.flash.DfuHistory.record(dir, p.image.data, p.image.label, p.image.env, p.image.version,
+                p.image.name, System.currentTimeMillis())
+        }
     }
 
     fun flashStart() {
@@ -3680,7 +3775,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             link.closeAndRefresh()
             delay(1500)
         }
-        BleDfu.flash(ctx, address, p.name, zip, isConnectedCompanion, log) { flashPercent = it }
+        flashSavingBackup = false
+        try {
+            BleDfu.flash(ctx, address, p.name, zip, isConnectedCompanion, log, { flashPercent = it }) { flashSavingBackup = it }
+        } finally {
+            flashSavingBackup = false
+        }
+        withContext(Dispatchers.IO) { recordDfuHistory(p) }
     }
 
     /** A staged update that broke after the companion took it: its old firmware still runs, no DFU retry card. */

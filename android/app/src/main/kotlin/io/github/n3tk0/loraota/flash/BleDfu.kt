@@ -142,7 +142,7 @@ object BleDfu {
      * [bonded]: a companion (PIN bond kept, also on the tries after); a repeater is never bonded.
      */
     suspend fun flash(ctx: Context, address: String, name: String, zip: File, bonded: Boolean, log: (String) -> Unit,
-              progress: (Int) -> Unit) {
+              progress: (Int) -> Unit, savingBackup: (Boolean) -> Unit = {}) {
         // up to 3 tries by themselves: as asked; the repeater way (no receipts, fresh services, the bootloader
         // also on the address + 1); then whatever bootloader waits near by (AdaDFU after a broken write)
         var lastAddress = address
@@ -150,14 +150,15 @@ object BleDfu {
         for (attempt in 1..3) {
             try {
                 when (attempt) {
-                    1 -> flashOnce(ctx, awaitAdvertising(ctx, address, 3_000, log), name, zip, bonded, log, progress)
+                    1 -> flashOnce(ctx, awaitAdvertising(ctx, address, 3_000, log), name, zip, bonded, log, progress,
+                        savingBackup = savingBackup)
                     // scan around the original address (the device itself or its bootloader on + 1), not around
                     // the last one: when that is already + 1 its own + 1 would be a different device
                     2 -> flashOnce(ctx, awaitAdvertising(ctx, address, 4_000, log, fallback = lastAddress), name, zip,
-                        bonded, log, progress, retry = true)
+                        bonded, log, progress, retry = true, savingBackup = savingBackup)
                     else -> {
                         val boot = findBootloader(ctx, address, log) ?: throw last!!
-                        flashOnce(ctx, boot.address, boot.name, zip, bonded, log, progress, retry = true)
+                        flashOnce(ctx, boot.address, boot.name, zip, bonded, log, progress, retry = true, savingBackup = savingBackup)
                     }
                 }
                 return
@@ -195,17 +196,22 @@ object BleDfu {
     private class GattFailed(msg: String, val address: String) : FlashFailed(msg)
 
     private suspend fun flashOnce(ctx: Context, address: String, name: String, zip: File, bonded: Boolean,
-                                  log: (String) -> Unit, progress: (Int) -> Unit, retry: Boolean = false) {
+                                  log: (String) -> Unit, progress: (Int) -> Unit, retry: Boolean = false,
+                                  savingBackup: (Boolean) -> Unit = {}) {
         // the forced scan for the bootloader's address + 1 needs Location on Android 7-11 as well
         if (scanNeedsLocationPermission(ctx)) throw FlashFailed(Lang.wrap(ctx).getString(R.string.msg_no_location_permission))
         if (scanNeedsLocation(ctx)) throw FlashFailed(Lang.wrap(ctx).getString(R.string.msg_location_off))
         val done = CompletableDeferred<Unit>()
         val listener = object : DfuProgressListenerAdapter() {
             override fun onProgressChanged(deviceAddress: String, percent: Int, speed: Float, avgSpeed: Float,
-                                           currentPart: Int, partsTotal: Int) = progress(percent)
-            override fun onDfuCompleted(deviceAddress: String) { done.complete(Unit) }
+                                           currentPart: Int, partsTotal: Int) { savingBackup(false); progress(percent) }
+            // the app has jumped to the bootloader: it may copy the running app to QSPI before it advertises
+            override fun onDeviceDisconnecting(deviceAddress: String?) { savingBackup(true) }
+            override fun onDfuProcessStarting(deviceAddress: String) { savingBackup(false) }
+            override fun onDfuCompleted(deviceAddress: String) { savingBackup(false); done.complete(Unit) }
             override fun onDfuAborted(deviceAddress: String) { done.completeExceptionally(FlashFailed(ABORTED)) }
             override fun onError(deviceAddress: String, error: Int, errorType: Int, message: String?) {
+                savingBackup(false)
                 val msg = message ?: "DFU error $error"
                 val commError = errorType == DfuBaseService.ERROR_TYPE_COMMUNICATION ||
                     errorType == DfuBaseService.ERROR_TYPE_COMMUNICATION_STATE
@@ -225,7 +231,7 @@ object BleDfu {
                 // the same address, GATT CONN TIMEOUT x3): it comes up on the address + 1 when it lost the
                 // app's peer data. Scan for both, then the same address as before
                 .setForceScanningForNewAddressInLegacyDfu(true)
-                .setScanTimeout(10_000)   // the bootloader starts its SoftDevice first
+                .setScanTimeout(30_000)   // the bootloader starts its SoftDevice first, and may copy the app to QSPI (~15 s)
             if (bonded) starter.setKeepBond(true)   // the companion's PIN bond stays, also on the retry
             if (bonded && !retry) {
                 starter.setPacketsReceiptNotificationsEnabled(true)

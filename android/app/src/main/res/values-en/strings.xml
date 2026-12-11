@@ -1562,4 +1562,16 @@ Press \'Check again\' to see the effect.</string>
     <string name="rescue_update_without">Update without rescue firmware</string>
     <string name="rescue_skipped_log">No rescue firmware, the update goes on: %1$s</string>
     <string name="rescue_refresh">First: update the rescue firmware %1$s (%2$.1f KB, about %3$.0f min; the repeater has a different or damaged one). The time is included in the total above. The repeater does not restart for it.</string>
+    <string name="dfu_restore_prev">Restore previous firmware (%1$s)</string>
+    <string name="dfu_restore_title">Restore previous firmware</string>
+    <string name="dfu_restore_text">This writes \"%1$s\" to the device again. Keep the power on and stay close.</string>
+    <string name="ota_rollback_btn">Restore previous firmware</string>
+    <string name="ota_rollback_title">Restore previous firmware?</string>
+    <string name="ota_rollback_text">The device restarts into the previous firmware and the connection drops.</string>
+    <string name="ota_rollback_sent">The device is restarting into the previous firmware. Connect again.</string>
+    <string name="ota_rollback_failed">Failed: %1$s</string>
+    <string name="ota_trial_note">New firmware on trial</string>
+    <string name="ota_rolled_back_note">The device went back to the previous firmware (the new one did not hold).</string>
+    <string name="err_battery_low">Battery below 3.7 V: charge before updating</string>
+    <string name="dfu_saving_backup">The device is saving a backup…</string>
 </resources>

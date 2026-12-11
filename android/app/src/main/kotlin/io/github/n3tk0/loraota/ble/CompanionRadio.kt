@@ -71,6 +71,7 @@ class CompanionRadio(private val link: CompanionLink) {
         const val CMD_SET_DEVICE_TIME = 6
         const val CMD_SEND_TXT_MSG = 2
         const val CMD_GET_CONTACTS = 4
+        const val CMD_GET_BATT_AND_STORAGE = 20
         const val CMD_DEVICE_QUERY = 22
         const val CMD_ADD_UPDATE_CONTACT = 9
         const val CMD_RESET_PATH = 13
@@ -114,6 +115,7 @@ class CompanionRadio(private val link: CompanionLink) {
         const val RESP_SELF_INFO = 5
         const val RESP_SENT = 6
         const val RESP_DEVICE_INFO = 13
+        const val RESP_BATT_AND_STORAGE = 12
         const val RESP_CLI_REPLY = 29
         const val RESP_PRIVATE_KEY = 14
         const val RESP_DISABLED = 15
@@ -518,6 +520,13 @@ class CompanionRadio(private val link: CompanionLink) {
 
     /** The companion's clock from [epochSecs] (it has no `clock sync` console command); an error when that would set it back. */
     suspend fun setDeviceTime(epochSecs: Long) = ok(byteArrayOf(CMD_SET_DEVICE_TIME.toByte()) + le(epochSecs.toInt()))
+
+    /** The battery in millivolts (RESP_BATT_AND_STORAGE: [12][mv u16 LE]...); null when it does not say. */
+    suspend fun batteryMv(): Int? {
+        val f = command(byteArrayOf(CMD_GET_BATT_AND_STORAGE.toByte()), 5000, RESP_BATT_AND_STORAGE)
+        if (f.size < 3) return null
+        return ((f[1].toInt() and 0xff) or ((f[2].toInt() and 0xff) shl 8)).takeIf { it > 0 }
+    }
 
     suspend fun cli(command: String): String {
         val f = command(byteArrayOf(CMD_RUN_CLI_COMMAND.toByte()) + command.toByteArray(), 5000, RESP_CLI_REPLY)
