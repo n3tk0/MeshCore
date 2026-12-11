@@ -105,8 +105,9 @@ typedef struct {
 } ota_rescue_info_t;
 
 // Crash counter in NRF_POWER->GPREGRET2 (kept over every reset but power-on and brown-out). The app and
-// the rescue firmware "arm" it at start (OTA_BOOT_ARMED, keeping the count) and set it back to
-// OTA_BOOT_ARMED after OTA_BOOT_GOOD_MS up; before a reset they mean to do they write OTA_BOOT_DELIBERATE.
+// the rescue firmware "arm" it at start (OTA_BOOT_ARMED, keeping the count); the app turns it off (0) after
+// OTA_BOOT_GOOD_MS up, so only crashes in a row soon after a start count; before a reset they mean to do they
+// write OTA_BOOT_DELIBERATE. Companions do not arm it (no rescue firmware, nothing staged to heal from).
 // The bootloader counts a start as a crash when the counter is armed and the reset came from the watchdog, a
 // CPU lockup or a soft reset (not the reset pin, System OFF, power-on); any other reset disarms it. A
 // deliberate reset is no crash, and the bootloader arms the counter (count 0) itself, so the new image is

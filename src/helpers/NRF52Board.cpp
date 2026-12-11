@@ -106,7 +106,8 @@ namespace BootGuard {
     NRF_POWER->GPREGRET2 = OTA_BOOT_ARMED + crashes();
   }
   bool armed() { return g_boot_guard_armed; }
-  void good() { if (ota_boot_armed(bootGuardNow())) bootGuardSet(OTA_BOOT_ARMED); }
+  // ran well: the counter is off until the next start (a later crash is not counted; the start after it arms again)
+  void good() { if (ota_boot_armed(bootGuardNow())) bootGuardSet(0); }
   // only a firmware that arms the counter (repeater, rescue) asks the bootloader to arm it after the reset;
   // another one (companion...) would stay armed for good and its watchdog resets would add up to "crashes"
   void deliberate() { bootGuardSet(g_boot_guard_armed ? OTA_BOOT_DELIBERATE : 0); }
