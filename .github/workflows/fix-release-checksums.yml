@@ -1,0 +1,48 @@
+name: Fix Release Checksums
+
+# When a file on a release was replaced without its SHA256SUMS / ota-manifest.json (the app then says the download
+# "does not match its checksum"), this rewrites those two from the files that are really on the release (GitHub's
+# own SHA256 of every asset) and uploads them. Nothing else on the release changes. Run it with the release tag,
+# e.g. companions-v1.19.0-c9.
+
+permissions:
+  contents: write
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release таг, напр. companions-v1.19.0-c9 или repeaters-v1.19.0-r10'
+        type: string
+        required: true
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone Repo
+        uses: actions/checkout@v6
+
+      - name: Fix SHA256SUMS and ota-manifest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^[0-9A-Za-z._-]+$ ]] || { echo "::error::bad tag '$TAG'"; exit 1; }
+          mkdir -p fix
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | "\(.name)\t\(.size)\t\(.digest // "")"' > fix/assets.tsv
+          echo "$(wc -l < fix/assets.tsv) files on $TAG"
+          for n in SHA256SUMS ota-manifest.json; do
+            grep -q "^$n"$'\t' fix/assets.tsv || { echo "::error::$TAG has no $n"; exit 1; }
+            gh release download "$TAG" --pattern "$n" --dir fix
+          done
+          cp fix/SHA256SUMS fix/SHA256SUMS.old
+          cp fix/ota-manifest.json fix/ota-manifest.json.old
+          python3 tools/release-fix-sums.py fix/assets.tsv fix/SHA256SUMS fix/ota-manifest.json | tee fix/log.txt
+          if cmp -s fix/SHA256SUMS fix/SHA256SUMS.old && cmp -s fix/ota-manifest.json fix/ota-manifest.json.old; then
+            echo "everything matches already"
+            exit 0
+          fi
+          gh release upload "$TAG" fix/SHA256SUMS fix/ota-manifest.json --clobber
+          { echo "### $TAG"; echo '```'; cat fix/log.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
