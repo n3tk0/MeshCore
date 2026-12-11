@@ -601,8 +601,6 @@ internal fun NetworkMapContent(
                                     routePicker.onConfirmHopsText?.invoke(draftText)
                                     onBack()
                                 },
-                                // two nodes behind one picked hash: the sheet shows the draft to fix it instead
-                                enabled = ambiguousHops.isEmpty() || routePicker.onConfirmHopsText == null,
                                 modifier = Modifier.weight(1.35f),
                             ) {
                                 Text(

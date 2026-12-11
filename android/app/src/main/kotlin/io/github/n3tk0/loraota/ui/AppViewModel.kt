@@ -5994,7 +5994,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         working = cmd
         if (canReadRepeater != true) {
             companion.sendRemoteCli(r, cmd)
-            toolsState.neighbors.removeAll { it.prefixHex == prefixHex }
+            if (toolsState.neighbors.removeAll { it.prefixHex == prefixHex } && toolsState.neighborsTotal > 0) toolsState.neighborsTotal--
             fleetState.recordObservedNeighbors(hex(r.publicKey), toolsState.neighbors)
             message = str(R.string.neighbors_removed)
             return@work
@@ -6006,7 +6006,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (reply == null) throw Exception(str(R.string.health_no_answer))
         if (!reply.startsWith("OK", ignoreCase = true)) throw Exception(reply)
-        toolsState.neighbors.removeAll { it.prefixHex == prefixHex }
+        if (toolsState.neighbors.removeAll { it.prefixHex == prefixHex } && toolsState.neighborsTotal > 0) toolsState.neighborsTotal--
         fleetState.recordObservedNeighbors(hex(r.publicKey), toolsState.neighbors)
         message = str(R.string.neighbors_removed)
     }
