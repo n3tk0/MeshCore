@@ -104,6 +104,9 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+internal const val TILE_CACHE_MAX_BYTES = 100L * 1024 * 1024
+internal const val TILE_CACHE_TRIM_BYTES = 80L * 1024 * 1024
+
 /** osmdroid keeps its tiles inside the app's own storage (no storage permission); the user agent carries no personal data. */
 internal fun initOsmdroid(ctx: Context) {
     val cfg = Configuration.getInstance()
@@ -111,6 +114,9 @@ internal fun initOsmdroid(ctx: Context) {
     val base = File(ctx.filesDir, "osmdroid").apply { mkdirs() }
     cfg.osmdroidBasePath = base
     cfg.osmdroidTileCache = File(base, "tiles").apply { mkdirs() }
+    // the tile cache stays small: osmdroid trims it to the second figure when it grows past the first
+    cfg.tileFileSystemCacheMaxBytes = TILE_CACHE_MAX_BYTES
+    cfg.tileFileSystemCacheTrimBytes = TILE_CACHE_TRIM_BYTES
 }
 
 private fun linkColor(c: SnrClass): Int = when (c) {
@@ -240,6 +246,7 @@ internal fun NetworkMapContent(
     var selected by remember { mutableStateOf(initialSelectedLink) }
     var dl by remember { mutableStateOf<DlState>(DlState.Idle) }
     var task by remember { mutableStateOf<CacheManager.CacheManagerTask?>(null) }
+    var savedWriter by remember { mutableStateOf<org.osmdroid.tileprovider.modules.IFilesystemCache?>(null) }
     // frozen for as long as this map is open: a refreshed contact must not reset the draft being edited
     val frozenInitialHops = rememberSaveable { routePicker?.initialHopsText ?: "" }
     var draftText by rememberSaveable { mutableStateOf(frozenInitialHops) }
@@ -489,8 +496,9 @@ internal fun NetworkMapContent(
                                     val mv = mapView ?: return@TextButton
                                     val bb = mv.boundingBox
                                     val minZ = mv.zoomLevelDouble.toInt().coerceIn(3, 19)
-                                    val maxZ = (minZ + 3).coerceAtMost(19)
-                                    val n = TileMath.tileCount(MapBounds(bb.latNorth, bb.latSouth, bb.lonEast, bb.lonWest), minZ, maxZ)
+                                    val area = MapBounds(bb.latNorth, bb.latSouth, bb.lonEast, bb.lonWest)
+                                    val maxZ = TileMath.deepestAllowed(area, minZ)
+                                    val n = TileMath.tileCount(area, minZ, maxZ)
                                     dl = if (TileMath.allowed(n)) DlState.Confirm(n, minZ, maxZ, bb) else DlState.TooMany(n)
                                 },
                             ) {
@@ -717,11 +725,14 @@ internal fun NetworkMapContent(
                 TextButton(onClick = {
                     val mv = mapView ?: return@TextButton
                     dl = DlState.Running(0f)
-                    task = CacheManager(mv).downloadAreaAsync(
+                    // saved areas go to their own file (never trimmed), not into the 100 MB browsing cache
+                    val saved = SavedAreaTiles.writer(ctx)
+                    savedWriter = saved
+                    task = CacheManager(mv, saved).downloadAreaAsync(
                         ctx, s.bb, s.minZ, s.maxZ,
                         object : CacheManager.CacheManagerCallback {
-                            override fun onTaskComplete() { dl = DlState.Done(true) }
-                            override fun onTaskFailed(errors: Int) { dl = DlState.Done(false) }
+                            override fun onTaskComplete() { saved.onDetach(); dl = DlState.Done(true) }
+                            override fun onTaskFailed(errors: Int) { saved.onDetach(); dl = DlState.Done(false) }
                             override fun updateProgress(progress: Int, currentZoomLevel: Int, zoomMin: Int, zoomMax: Int) {
                                 dl = DlState.Running((progress / 100f).coerceIn(0f, 1f))
                             }
@@ -744,7 +755,7 @@ internal fun NetworkMapContent(
             title = { Text(stringResource(R.string.map_saving)) },
             text = { LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth()) },
             confirmButton = {
-                TextButton(onClick = { task?.cancel(true); task = null; dl = DlState.Idle }) {
+                TextButton(onClick = { task?.cancel(true); task = null; savedWriter?.onDetach(); savedWriter = null; dl = DlState.Idle }) {
                     Text(stringResource(R.string.map_cancel))
                 }
             },

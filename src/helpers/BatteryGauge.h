@@ -11,6 +11,7 @@
 // the cell sits at the top voltage with only a trickle going in. Before either, the percentage comes
 // from the voltage as before. Pure logic: the caller feeds it readings and keeps the capacity.
 
+#define GAUGE_NO_CLOCK_DAY 100000UL   // day numbers from here on: uptime days, the clock is not set
 #define GAUGE_FULL_MV          4150    // at or above, with only a trickle going in = full
 #define GAUGE_EMPTY_MV         3300    // at or below while discharging = empty (learning ends here)
 #define GAUGE_FULL_TRICKLE_MA    15    // charge current below this (or capacity / 20) at the top = full
@@ -86,13 +87,21 @@ public:
   bool takeCapacityChanged() { bool c = _capacity_changed; _capacity_changed = false; return c; }
 
   // A reading: the battery voltage and its current (positive = out of the battery).
-  // 'day' is a day number (e.g. RTC seconds / 86400); the daily counters roll over when it changes.
+  // 'day' is a day number (e.g. local clock seconds / 86400, or GAUGE_NO_CLOCK_DAY + uptime days while the clock is
+  // not set); the daily counters roll over only when it moves on. A clock that becomes known, is lost again, or is
+  // put back (a resync over midnight, a wrong time corrected) is no new day: today's counts go on.
   void update(uint32_t now_ms, uint16_t mv, float discharge_ma, uint32_t day) {
     if (mv < 2000 || mv > 5000) return;   // not a battery reading
     if (day != _day) {
-      if (_day != 0) { _in_yday = _in_today; _out_yday = _out_today; }
-      _in_today = _out_today = 0;
-      _day = day;
+      bool clock_now = day < GAUGE_NO_CLOCK_DAY, clock_before = _day != 0 && _day < GAUGE_NO_CLOCK_DAY;
+      if (_day != 0 && clock_now == clock_before && day > _day) {   // the next day (or later: then nothing yesterday)
+        _in_yday = day == _day + 1 ? _in_today : 0;
+        _out_yday = day == _day + 1 ? _out_today : 0;
+        _in_today = _out_today = 0;
+        _day = day;
+      } else if (_day == 0 || (clock_now && !clock_before) || (clock_now && day + 1 < _day)) {
+        _day = day;   // the first reading, the clock just set, or put back days (a wrong time corrected)
+      }               // (the clock lost, or a step back over midnight: the day it had stays, no new day after it)
     }
     _last_mv = mv;
     _last_ma = discharge_ma;

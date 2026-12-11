@@ -7,11 +7,13 @@ typedef struct { volatile uint32_t READY, CONFIG, ERASEPAGE; } fake_nvmc_t;
 typedef struct { volatile uint32_t RUNSTATUS, RREN, RR[8]; } fake_wdt_t;
 typedef struct { volatile uint32_t SCK, CSN, IO0, IO1, IO2, IO3; } fake_qspi_psel_t;
 typedef struct { volatile uint32_t SRC, DST, CNT; } fake_qspi_read_t;
+typedef struct { volatile uint32_t PTR, LEN; } fake_qspi_erase_t;
 typedef struct {
   fake_qspi_psel_t PSEL;
-  fake_qspi_read_t READ;
+  fake_qspi_read_t READ, WRITE;
+  fake_qspi_erase_t ERASE;
   volatile uint32_t IFCONFIG0, IFCONFIG1, ENABLE, EVENTS_READY, TASKS_ACTIVATE, TASKS_DEACTIVATE,
-                    CINSTRCONF, CINSTRDAT0, TASKS_READSTART;
+                    CINSTRCONF, CINSTRDAT0, TASKS_READSTART, TASKS_WRITESTART, TASKS_ERASESTART;
 } fake_qspi_t;
 
 fake_nvmc_t* fake_nvmc(void);

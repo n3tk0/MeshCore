@@ -69,10 +69,19 @@ const char* NRF52Board::getResetReasonString(uint32_t reason) {
 #include "nrf52/BootGuard.h"
 #include "nrf52/OtaStage.h"
 
+#ifndef QSPIFLASH
+// Our bootloader may keep a copy of this app in the QSPI flash before a BLE/USB DFU, for a rollback (OtaStage.h,
+// OTA_DFU_BACKUP_ADDR): this word tells it the QSPI flash there is free. Not with the file system in the QSPI flash.
+extern "C" __attribute__((used, aligned(4))) const uint32_t mc_ota_qspi_free = OTA_QSPI_FREE_MAGIC;
+#endif
+
 static uint8_t g_boot_guard_at_start = 0;
 static bool g_boot_guard_armed = false;   // this firmware armed the counter (repeater, rescue): keep it armed
 static void __attribute__((constructor(101))) boot_guard_capture() {
   g_boot_guard_at_start = (uint8_t) NRF_POWER->GPREGRET2;
+#ifndef QSPIFLASH
+  (void) *(const volatile uint32_t*) &mc_ota_qspi_free;   // read once: the linker keeps the word in the image
+#endif
 }
 
 static void bootGuardSet(uint8_t v) {
@@ -106,8 +115,11 @@ namespace BootGuard {
     NRF_POWER->GPREGRET2 = OTA_BOOT_ARMED + crashes();
   }
   bool armed() { return g_boot_guard_armed; }
-  void good() { if (ota_boot_armed(bootGuardNow())) bootGuardSet(OTA_BOOT_ARMED); }
-  void disarm() { bootGuardSet(0); }
+  // ran well: the counter is off until the next start (a later crash is not counted; the start after it arms again)
+  void good() { if (ota_boot_armed(bootGuardNow())) bootGuardSet(0); }
+  // only a firmware that arms the counter (repeater, rescue) asks the bootloader to arm it after the reset;
+  // another one (companion...) would stay armed for good and its watchdog resets would add up to "crashes"
+  void deliberate() { bootGuardSet(g_boot_guard_armed ? OTA_BOOT_DELIBERATE : 0); }
   void tryMain() { bootGuardSet(OTA_BOOT_TRY_MAIN); }
   void rescueNow() { bootGuardSet(OTA_BOOT_RESCUE_NOW); }
 }
@@ -126,7 +138,7 @@ static void __attribute__((constructor(101))) nrf52_early_reset_capture() {
   g_nrf52_reset_reason = NRF_POWER->RESETREAS;
   g_nrf52_shutdown_reason = NRF_POWER->GPREGRET2;
   if (ota_boot_armed(g_nrf52_shutdown_reason) || g_nrf52_shutdown_reason == OTA_BOOT_TRY_MAIN
-      || g_nrf52_shutdown_reason == OTA_BOOT_RESCUE_NOW) {
+      || g_nrf52_shutdown_reason == OTA_BOOT_RESCUE_NOW || g_nrf52_shutdown_reason == OTA_BOOT_DELIBERATE) {
     g_nrf52_shutdown_reason = 0;   // the bootloader's crash counter (BootGuard.h), not a shutdown reason
   }
 }
@@ -481,6 +493,7 @@ bool NRF52Board::getBootloaderVersion(char* out, size_t max_len) {
 // then starts the app again. A soft reset drops the D+ pull-up for far too short a time for the
 // PC to see the app's USB device leave, so it does not enumerate the bootloader in time and the
 // board comes straight back to the app. Detach first and give the PC time to see the unplug.
+// Both paths leave OTA_BOOT_DELIBERATE: our bootloader's DFU branch clears it (the new image is not a crash).
 bool NRF52Board::rebootToBootloader(bool usb) {
   if (usb) {
 #ifdef USE_TINYUSB
@@ -490,10 +503,10 @@ bool NRF52Board::rebootToBootloader(bool usb) {
     NRF_USBD->USBPULLUP = 0;
 #endif
     delay(USB_DFU_DETACH_MILLIS);
-    BootGuard::disarm();
+    BootGuard::deliberate();
     enterUf2Dfu();
   } else {
-    BootGuard::disarm();
+    BootGuard::deliberate();
     enterOTADfu();
   }
   return false;   // not reached
@@ -511,10 +524,10 @@ bool NRF52Board::usbHostConnected() {
 }
 
 static SoftwareTimer gdfu_reset_timer;
-static void gdfu_reset_cb(TimerHandle_t) { BootGuard::disarm(); enterOTADfu(); }
+static void gdfu_reset_cb(TimerHandle_t) { BootGuard::deliberate(); enterOTADfu(); }
 
 void NRF52Board::reboot() {
-  BootGuard::disarm();
+  BootGuard::deliberate();
   NVIC_SystemReset();
 }
 
@@ -539,7 +552,7 @@ bool NRF52Board::startOTAUpdate(const char *id, char reply[]) {
   strcpy(reply, "Err - no Bluetooth here");
   return false;
 #else
-  BootGuard::disarm();   // the BLE DFU resets into the bootloader, and after the update into the new app
+  BootGuard::deliberate();   // the BLE DFU resets into the bootloader, and after the update into the new app
 
   // Config the peripheral connection with maximum bandwidth
   // more SRAM required by SoftDevice

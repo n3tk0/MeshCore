@@ -12,7 +12,7 @@ public:
   CustomSX1276Wrapper(CustomSX1276& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
 
   bool paramsSupported(float freq, float bw, uint8_t sf, uint8_t cr) const override {
-    return freq >= 137.0f && freq <= 1020.0f && isStandardLoRaBandwidth(bw) && sf >= 6 && sf <= 12;
+    return freq >= 137.0f && freq <= 1020.0f && isStandardLoRaBandwidth(bw) && sf >= 7 && sf <= 12;   // SF6 needs implicit header
   }
 
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {

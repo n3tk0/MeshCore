@@ -22,6 +22,20 @@ class BootloaderInfoTest {
     }
 
     @Test
+    fun mcota4() {
+        val b = BootloaderInfo.parse(
+            "ours ver=0.9.2-OTAFIX2.3-BP1.4-mcota4 board=nRF52840-ProMicro-v1 date=2026-12-10 sd=S140/6.1.1 feat=staged,dblble,rescue,sticky"
+        )!!
+        assertTrue(b.staged && b.doubleResetBle && b.rescue && b.sticky)
+        assertFalse(b.rollback)
+        assertFalse(b.heal)
+        // mcota3 has no sticky word: the same logic works for both
+        val old = BootloaderInfo.parse("ours ver=0.9.2-OTAFIX2.3-BP1.4-mcota3 feat=staged,dblble,rescue")!!
+        assertTrue(old.rescue)
+        assertFalse(old.sticky)
+    }
+
+    @Test
     fun stockAndOld() {
         val b = BootloaderInfo.parse("> otafix ver=0.9.2-OTAFIX2.3-BP1.4 board=nRF52840-ProMicro date=2025-03-01")!!
         assertEquals(BootloaderInfo.Kind.OTAFIX, b.kind)

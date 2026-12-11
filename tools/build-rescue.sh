@@ -23,9 +23,10 @@ def strs(o):
         for x in o.values(): yield from strs(x)
 for name, o in json.load(sys.stdin):
     if name == "env:" + sys.argv[1]: print(" ".join(strs(o)))
-' "$envname") || opts=""
+' "$envname") || { echo "$envname: pio project config failed"; exit 1; }
 case "$opts" in *simple_repeater*) ;; *) echo "$envname: not a repeater env"; exit 3 ;; esac
 case "$opts" in *QSPI_STORAGE*) echo "$envname: has QSPI flash, no rescue firmware"; exit 3 ;; esac
+case "$opts" in *extrafs*) echo "$envname: extra file system, no room for rescue"; exit 3 ;; esac
 case "$opts" in *nrf52*|*NRF52*) ;; *) echo "$envname: not nRF52"; exit 3 ;; esac
 
 # a lite build: no sensors, screen, GPS, debug (nothing of that runs in the rescue firmware)

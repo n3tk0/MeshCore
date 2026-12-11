@@ -168,6 +168,7 @@ bool RadioLibWrapper::tryStartRxDuty() {
   return false;
 #else
   if (_rxps_level == RXPS_LEVEL_OFF) return false;
+  if (_rxps_suspend) return false;   // LoRa side-channel OTA: listen all the time
   if (_fsk) return false;   // GFSK side channel (LoRa OTA): the duty timing is LoRa's, listen all the time
 
   RxDutyTiming t;
@@ -191,6 +192,17 @@ RxDutyResult RadioLibWrapper::getRxPowerSaveTiming(RxDutyTiming* t) {
   if (_rxps_level == RXPS_LEVEL_OFF || !rxDutyInputs(sf, bw, transition_us)) return RXPS_ERR_PARAMS;
   // the preamble every MeshCore node sends at this SF
   return calcRxDutyTiming(sf, bw, preambleLengthForSF(sf), _rxps_level, transition_us, t);
+}
+
+void RadioLibWrapper::suspendRxDuty(bool suspend) {
+#ifndef NO_RX_POWERSAVE
+  if (_rxps_suspend == suspend) return;
+  _rxps_suspend = suspend;
+  if (_rx_duty) {   // re-arm: recvRaw() starts the other receive mode
+    _rx_duty = false;
+    if (state == STATE_RX) state = STATE_IDLE;
+  }
+#endif
 }
 
 bool RadioLibWrapper::setRxPowerSave(uint8_t level) {
@@ -336,7 +348,9 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
 }
 
 uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
-  return _radio->getTimeOnAir(len_bytes) / 1000;
+  uint32_t ms = (_radio->getTimeOnAir(len_bytes) + 999) / 1000;   // round up
+  if (_fsk && ms < 5) ms = 5;   // GFSK floor
+  return ms;
 }
 
 bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {

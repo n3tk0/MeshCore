@@ -7,6 +7,10 @@
 #include <Mesh.h>
 #if defined(NRF52_PLATFORM)
 #include <helpers/nrf52/BootloaderInfo.h>
+#include <helpers/nrf52/OtaTrial.h>
+// a new firmware (LoRa OTA from the app, or a BLE/USB DFU our bootloader kept the old one for) is kept once it
+// ran this long, or when an app connects; before that our bootloader goes back to the old one after crashes
+#define TRIAL_CONFIRM_MILLIS   (10 * 60 * 1000UL)
 #endif
 
 #ifdef WITH_COMPANION_OTA
@@ -20,7 +24,6 @@
   // the app on this link owns the update; nothing comes in over the radio
   static const uint8_t OTA_APP_KEY[PUB_KEY_SIZE] = {0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0};
   #define OTA_COMMIT_DELAY     1500                  // the END reply reaches the app first
-  #define OTA_CONFIRM_MILLIS   (15 * 60 * 1000UL)    // a new image that ran this long is kept (or the app connected)
   #define OTA_MIN_BATT_MV      3600
 #endif
 
@@ -1351,7 +1354,6 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   temp_radio_until = 0;
 #ifdef WITH_COMPANION_OTA
   ota_commit_at = 0;
-  ota_verdict_done = false;
   ota_ident[0] = 0;
 #endif
   memset(advert_paths, 0, sizeof(advert_paths));
@@ -1595,7 +1597,10 @@ void MyMesh::handleCmdFrame(size_t len) {
     _iter_started = false; // stop any left-over ContactsIterator
     cli_capture_until = 0;  // another app (or the same one again): console replies to the queue
 #ifdef WITH_COMPANION_OTA
-    ota_target.confirm();   // an app got in over the link: a new firmware works
+    ota_target.confirm();  // first: it keeps a cached trial flag for the OTA INFO
+#endif
+#if defined(NRF52_PLATFORM)
+    OtaTrial::confirm();   // an app got in over the link: a new firmware works
 #endif
     int i = 0;
     out_frame[i++] = RESP_CODE_SELF_INFO;
@@ -2722,6 +2727,34 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     return true;
   }
 
+#if defined(NRF52_PLATFORM)
+  // the firmware before the last update (LoRa OTA from the app, or a BLE/USB DFU our bootloader kept a copy for):
+  // 'ota status' says if there is one, 'ota rollback' (app only) restarts into it
+  if (strcmp(command, "ota status") == 0) {
+    static const char* backs[] = { "", ", rolled back (trial)", ", rolled back after crashes", ", rolled back by hand" };
+    int rb = OtaTrial::rolledBack();
+    sprintf(reply, "> %s%s%s", OtaTrial::unconfirmed() ? "new firmware not confirmed yet" : "running",
+            OtaTrial::hasPrevious() ? ", previous kept" : ", no previous", rb >= 0 && rb < 4 ? backs[rb] : "");
+    return true;
+  }
+  if (strcmp(command, "ota rollback") == 0) {
+    bool busy = false;
+#ifdef WITH_COMPANION_OTA
+    busy = lora_ota.isActive();
+#endif
+    if (!_cli_from_app) {
+      strcpy(reply, "Error: only from the app");
+    } else if (busy || !OtaTrial::hasPrevious()) {
+      strcpy(reply, "Err - no previous firmware");
+    } else {
+      flushPendingWrites();
+      OtaTrial::rollback();   // does not return when it works
+      strcpy(reply, "Err - no previous firmware");
+    }
+    return true;
+  }
+#endif
+
   // the LoRa OTA side channel: 'tempradio <freq>,<bw>,<sf>,<cr>,<mins>' (as on repeaters; spaces work too), back by itself
   // after mins or when the app disconnects, or 'tempradio off'. sf 0 is GFSK with bw the bit rate in kbps
   // ('tempradio 869.525,100,0,0,10'); 'tempradio caps' says what this radio can do ("OK lora fsk").
@@ -3288,6 +3321,16 @@ void MyMesh::loop() {
     temp_radio_until = 0;
     radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
   }
+#if defined(NRF52_PLATFORM)
+  static bool trial_done = false;
+  if (!trial_done && millis() > TRIAL_CONFIRM_MILLIS) {   // ran this long without a crash: kept
+    trial_done = true;
+#ifdef WITH_COMPANION_OTA
+    ota_target.confirm();   // first: it keeps a cached trial flag for the OTA INFO
+#endif
+    OtaTrial::confirm();
+  }
+#endif
 #ifdef WITH_COMPANION_OTA
   otaLoop();
 #endif
@@ -3329,10 +3372,6 @@ void MyMesh::otaAction() {
 }
 
 void MyMesh::otaLoop() {
-  if (!ota_verdict_done && millis() > OTA_CONFIRM_MILLIS) {   // ran this long without a crash: kept
-    ota_verdict_done = true;
-    ota_target.confirm();
-  }
   if (lora_ota.checkTimeout(millis())) otaAction();
   if (ota_commit_at && millisHasNowPassed(ota_commit_at)) {
     ota_commit_at = 0;

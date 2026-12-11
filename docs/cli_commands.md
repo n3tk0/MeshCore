@@ -65,11 +65,12 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - `clock mesh on|off`
 - `clock mesh quorum <3-16>` (default 5), `clock mesh window <10-3600 secs>` (default 300), `clock mesh timeout <10-1440 mins>` (default 360)
 
-**Example reply:** `> on, waiting, src 3/5 w300s t360m, last never, now 20:50 15/5/2024 UTC`
+**Example reply:** `> on, waiting, src 3/5 w300s t360m, last never, now 20:50 15/5/2024 UTC, skip stamp 0 hop 41 new 6`
 
 **Notes:**
 - Off by default. For a repeater with no RTC, GPS or app that sets its clock: until then `filter age`, the malformed-time check and time-based limits stay inactive (the clock boots at 2024).
-- Each verified advert (signature checked) is one sample per node; stamps before the firmware build date or more than 1 year after it are refused (Dutch: 5 years). Once `quorum` nodes agree within `window` seconds of the median, and they are a majority, the clock is set to their median. Shared contacts are not used.
+- Each verified advert (signature checked) heard with no hop between, from a repeater already in the neighbour table before that advert, is one sample per node. Flood adverts, adverts from a node heard for the first time, and shared contacts are not used. Stamps before the firmware build date or more than 1 year after it are refused (Dutch: 5 years). Once `quorum` nodes agree within `window` seconds of the median, and they are a majority, the clock is set to their median. Without a neighbour table (`MAX_NEIGHBOURS` 0) every zero-hop advert counts.
+- The state line ends with `skip stamp S hop H new N` once something was skipped: S = bad stamp (before build / too far ahead), H = heard over a hop, N = direct but origin not yet a known neighbour.
 - Only an unset clock is set. A clock set by `time`, `clock sync` (also by the app at login) or GPS is never touched (`standby`). After its own sync it corrects 30 s-10 min of drift every 6 h. While the clock is mesh clock's, `time` and `clock sync` may also set it back (forged adverts could have pushed it ahead); that hands the clock to the admin. A reboot that keeps the clock (RTC chip, ESP32 time backup) goes on with drift correction instead of `standby` (`own` in `/prefs.json`).
 - Advert stamps are not a root of trust (identities cost nothing): this gives a plausible time, not an authoritative one. Ported from Dutch-MeshCore. Kept in `/prefs.json` (`clock`).
 
@@ -144,21 +145,23 @@ On an nRF52 repeater of this fork: also opens the Bluetooth link for the app (as
 **Parameters:**
 - `ota sha`: SHA-256 of the running firmware image (64 hex characters) and its size in bytes, e.g. `> 9f86...0a08 412345 bytes`. It is the value the LoRa OTA app compares with the SHA-256 of the `.bin` files in the GitHub releases (`ota-manifest.json`, `SHA256SUMS`) to find the exact firmware to make the delta from. It is kept in the file `/ota_sha` (valid for this build only), so only the first call after a new firmware hashes the image (a few seconds). `Err - not now` while an update is running.
 - `ota status` also shows the ident: `<version> <date> <commit>|<board> <build>`.
-- `ota status` also says when the bootloader went back to the firmware that ran before the last update: `rolled back (trial)` (the new one was never confirmed), `rolled back after crashes` (bootloader mcota3, QSPI boards: it crashed 3 times in a row within 10 minutes of its start), `rolled back by hand` (`ota rollback`).
+- `ota status` also says when the bootloader went back to the firmware that ran before the last update: `rolled back (trial)` (the new one was never confirmed), `rolled back after crashes` (bootloader mcota3, QSPI boards: it crashed 3 times in a row within 10 minutes of its start; mcota4 does this only for a new firmware still on trial, or when a confirmed one was damaged and its copy too), `rolled back by hand` (`ota rollback`).
 
-### Rescue firmware (nRF52 repeaters without QSPI flash, bootloader mcota3)
+### Rescue firmware (nRF52 repeaters without QSPI flash, bootloader mcota3 or newer)
 **Usage:**
 - `rescue info`
 - `rescue`
 
 **Parameters:**
-- `rescue info`: whether this repeater can have a rescue firmware (bootloader and layout) and whether it is installed and whole. The LoRa OTA app installs it before the first update.
-- `rescue`: restarts into the rescue firmware in 3 s (to test it). The bootloader also starts it by itself when the firmware is not valid or crashed 3 times in a row within 10 minutes of its start.
+- `rescue info`: whether this repeater can have a rescue firmware (bootloader and layout) and whether it is installed and whole (its CRC is read again here; at start it is read once and cached for the LoRa OTA INFO and for `rescue`). The LoRa OTA app installs it before the first update.
+- `rescue`: restarts into the rescue firmware in 3 s (to test it); `Err - rescue firmware damaged (see rescue info)` when its CRC is wrong. The bootloader also starts it by itself when the firmware is not valid or crashed 3 times in a row within 10 minutes of its start; with bootloader mcota4 (`feat=...,sticky`) it then stays the rescue firmware over a power cut or the reset pin, until it has been asked for the firmware again (`start main`, its own retry) and that ran 10 minutes, or a new image or a DFU came. `rescue` by hand is not sticky.
 
 In the rescue firmware (it answers the admin login with the same password; no Bluetooth, no USB serial) the console has only:
 - `ver`: its ident (`rescue-<version> ...`).
 - `ota status`: the LoRa OTA state.
-- `start main` / `reboot`: start the normal firmware again (it also tries that every 6 hours).
+- `start main` / `reboot`: start the normal firmware again (it also tries that by itself: first 30 minutes after it started, then every 6 hours; mcota3: every 6 hours). One more crash and it is back.
+
+The rescue firmware also guards the battery: with the repeater's `battsave` `off` step (else a little under `critical`), the radio goes off below that voltage and it sleeps until the battery is back (+150 mV) or there is external power. The limit is written by the repeater (at start and when `battsave` changes); none written: no protection.
 
 Send a firmware with the LoRa OTA app: it is sent whole (no delta), so it takes longer.
 
@@ -396,12 +399,12 @@ For the xiao-solar-lite v0.6 (CN3791) board in `Xiao_nrf52_solar_repeater` (`-D 
 
 ### Diagnose (repeater, room server, companion)
 **Usage:**
-- `diagnose start quick|full|trace`
+- `diagnose start quick|full|trace`; `full` needs `diagnose start full confirm`
 - `diagnose` (progress or last result)
 - `diagnose result [page]`
 - `diagnose stop`
 
-A measuring run that tells why a node hears or reaches badly. It never blocks the radio, keeps everything in RAM until the end and then saves the result in `/diag_last` (a power cut leaves the old result or none). The same engine runs on repeaters, room servers and companions (Faketec UI: Settings > Input > Hardware > Diagnose).
+A measuring run that tells why a node hears or reaches badly. It never blocks the radio, keeps everything in RAM until the end and then saves the result in `/diag_last` (a power cut leaves the old result or none). The same engine runs on repeaters, room servers and companions (Faketec UI: Settings > Input > Hardware > Diagnose; `Full` there asks "Full run?" first).
 
 - `quick` (about 80 s): reset reason, clock, free flash; battery before and during one zero-hop advert (the sag); chip state (`de`, `txr`, tx power, rxgain, agc, int.thresh); 60 s of idle RSSI once a second with the receive, CRC-error and duplicate counts of that minute; the repeaters heard directly in the last hour; the repeater's self test pieces.
 - `trace` (about 2 min) is `quick` plus only the trace step below (no A/B tests, nothing is changed): the way to check a weak median SNR, which `quick` alone cannot tell from neighbours that are just far away.
@@ -409,7 +412,7 @@ A measuring run that tells why a node hears or reaches badly. It never blocks th
 - While a run is under way **any `set ...` command, `tempradio`, an OTA that starts, a power step that switches the radio off and a save of the settings by anything else first stops the run** and puts the settings back, so a test value can never be written by another command.
 
 **Replies:**
-- `diagnose start quick` / `full` / `trace`: `OK - quick ~80 s`, `OK - full ~15 min`, `OK - trace ~2 min`, `Err - usage: diagnose start quick|full|trace`, `Err - running`, `Err - not now` (an OTA or a temporary radio setting is active)
+- `diagnose start quick` / `full confirm` / `trace`: `OK - quick ~80 s`, `OK - full ~15 min`, `OK - trace ~2 min`, `Err - usage: diagnose start quick|full|trace`, `Err - running`, `Err - not now` (an OTA or a temporary radio setting is active). Plain `diagnose start full` starts nothing and answers `Warn - full run degrades receive for ~6 min (A/B arms); send `diagnose start full confirm``; only the `confirm` form starts it (the Android app sends that)
 - `diagnose`: `run quick 4/6 noise 25s` (step number / steps, step name, seconds left in it; the steps are snap, power, chip, noise, nbr, extra, and for `trace` also trace as step 7 of 7, for `full` trace and agcA, agcB, gainA, gainB as step 8), `done quick 2w 1h` (`done trace ...` after a trace run) (2 warnings, run started 1 h ago; no age without a valid clock), `idle` (nothing stored), `stopped`
 - `diagnose result [page]`: `d<page>/<pages>|k=v k=v ...`, every reply at most 150 characters, whole `k=v` words only; page 1 by default. `Err - no result`, `Err - running`, `Err - bad page`
 - `diagnose stop`: `OK - stopped`
@@ -1698,7 +1701,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 **Usage:** `bootloader`
 
 What `INFO_UF2.TXT` says (version, board, date), read from the bootloader's flash, so no double reset is needed. Works on repeaters, room servers, sensors and companions (their console). The first word is the kind:
-- `ours`: our OTAFIX with the staged LoRa OTA install (`bootloader/` in this repo, MOT1 marker); `feat=staged,rollback` when it can also roll back from the QSPI flash; `,dblble` (mcota2) when a double reset with no USB host opens Bluetooth DFU for 5 minutes
+- `ours`: our OTAFIX with the staged LoRa OTA install (`bootloader/` in this repo, MOT1 marker); `feat=staged,rollback` when it can also roll back from the QSPI flash; `,dblble` (mcota2) when a double reset with no USB host opens Bluetooth DFU for 5 minutes; `,rescue` and `,heal` (mcota3); `,sticky` (mcota4: deliberate resets are not crashes, the rescue firmware stays over a power cut, a DFU clears the crash counter)
 - `otafix`: stock OTAFIX (LoRa OTA works, but no power-cut protection or rollback)
 - `gdfu`: GDFU (jbrazio/gdfu-bootloader): firmware over SX1262 GFSK with the GDFU app and proxy, no Bluetooth DFU. `start ota` reboots straight into it (upstream 25f9f38); LoRa OTA (delta) still works
 - `adafruit`: Adafruit UF2 bootloader without OTAFIX

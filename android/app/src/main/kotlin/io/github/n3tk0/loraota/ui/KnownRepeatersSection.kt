@@ -15,8 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -61,8 +61,8 @@ internal fun checkedText(ms: Long?): String {
 
 /**
  * "My repeaters" on the start screen (no companion connected): what the phone knows about each repeater
- * from earlier health checks and backups. A row opens its offline details; "Connect and open" connects
- * the last companion and logs in to that repeater once its contacts are loaded.
+ * from earlier health checks and backups. A tap on a row connects the last companion and logs in to that
+ * repeater once its contacts are loaded; a long press opens its offline details.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -121,25 +121,25 @@ private fun KnownRepeaterCard(vm: AppViewModel, row: KnownRepeaterRow) {
     RepeaterRowCard(
         info = knownRowInfo(row),
         enabled = !vm.busy,
-        onClick = { vm.openKnownOffline(row) },
+        onClick = { vm.connectAndOpen(row) },   // the whole card connects and opens; a long press: the offline details
+        onLongClick = { vm.openKnownOffline(row) },
         pinned = true.takeIf { row.pinned },   // a star only on the pinned ones: here it is not a button
         badges = {
             vm.updateFor(row.key)?.let { UpdateBadge(it) }
             vm.mailboxSummaries[row.key]?.let { MailboxBadge(it, vm.badgeSelfKey) }
         },
         extra = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    checkedText(row.lastCheckedMs),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                // the last companion's "Connect" is the one filled button of the screen
-                FilledTonalButton(onClick = { vm.connectAndOpen(row) }, enabled = !vm.busy) {
-                    Text(stringResource(R.string.known_connect_open))
-                }
-            }
+            Text(
+                checkedText(row.lastCheckedMs),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        trailing = {
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.known_connect_open),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         },
     )
 }

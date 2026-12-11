@@ -108,12 +108,6 @@ fun SettingsScreen(
         }
     }
 
-    val openMapJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { srcUri ->
-        if (srcUri != null) {
-            vm.importMapDirectory(srcUri)
-        }
-    }
-
     fun launchInstall(apk: File) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
             showUnknownSourcesDialog = true
@@ -381,7 +375,7 @@ fun SettingsScreen(
         }
     }
 
-    // ---- 4. Firmware cache & Field preparation ----
+    // ---- 4. Firmware cache (field preparation and the repeater map: Offline data) ----
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.settings_cache), style = MaterialTheme.typography.titleMedium)
@@ -395,69 +389,16 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            vm.fieldPrepProgress?.let { p ->
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(p, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { vm.openFieldPrepPicker() },
-                    enabled = !vm.busy,
-                ) {
-                    Text(stringResource(R.string.field_prep_btn))
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(
                     onClick = { vm.clearFirmwareCache() },
                     enabled = !vm.busy && vm.cacheBytes > 0L,
                 ) {
                     Text(stringResource(R.string.settings_cache_clear))
                 }
-            }
-            Text(
-                stringResource(R.string.field_prep_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            HorizontalDivider()
-            Text(stringResource(R.string.map_dir_title), style = MaterialTheme.typography.titleSmall)
-            Text(
-                if (vm.mapDirectoryCount > 0) stringResource(R.string.map_dir_summary, vm.mapDirectoryCount)
-                else stringResource(R.string.map_dir_empty),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (vm.mapDirectoryCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (vm.mapDirectorySyncing) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(
-                    stringResource(R.string.map_dir_syncing),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                TextButton(onClick = { vm.cancelMapDirectorySync() }) { Text(stringResource(R.string.stop)) }
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { vm.syncMapDirectory() },
-                    enabled = !vm.mapDirectorySyncing,
-                ) {
-                    Text(stringResource(R.string.map_dir_sync_btn))
-                }
-                OutlinedButton(
-                    onClick = { openMapJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                    enabled = !vm.mapDirectorySyncing,
-                ) {
-                    Text(stringResource(R.string.map_dir_import_btn))
-                }
-                if (vm.mapDirectoryCount > 0) {
-                    TextButton(
-                        onClick = { vm.clearMapDirectory() },
-                        enabled = !vm.busy && !vm.mapDirectorySyncing,
-                    ) {
-                        Text(stringResource(R.string.map_dir_clear_btn))
-                    }
+                // preparing for the field and the repeater map (offline directory) are in one place: Offline data
+                TextButton(onClick = { vm.openOffline() }) {
+                    Text(stringResource(R.string.settings_offline_link))
                 }
             }
         }

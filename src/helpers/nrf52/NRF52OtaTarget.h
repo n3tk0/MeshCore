@@ -128,7 +128,7 @@ static void nrf52OtaCopyAndReset(uint32_t dst, const Nrf52OtaPiece* pieces, uint
   NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren;
   while (NRF_NVMC->READY == 0) { }
 
-  NRF_POWER->GPREGRET2 = 0;   // a reset we mean to do (BootGuard.h); the SoftDevice is off
+  NRF_POWER->GPREGRET2 = OTA_BOOT_DELIBERATE;   // a reset we mean to do (BootGuard.h); the SoftDevice is off
   __DSB();
   SCB->AIRCR = (0x5FAUL << SCB_AIRCR_VECTKEY_Pos) | SCB_AIRCR_SYSRESETREQ_Msk;
   __DSB();
@@ -283,7 +283,7 @@ class NRF52OtaTarget : public OtaTarget {
   }
 
   static void resetNow() {
-    BootGuard::disarm();
+    BootGuard::deliberate();
     __DSB();
     NVIC_SystemReset();
   }
@@ -638,7 +638,8 @@ public:
   }
 
   // the bootloader went back to the image that ran before the last update: 0 no, 1 its trial ran out,
-  // 2 the new one crashed again and again after it was confirmed (mcota3), 3 `ota rollback`
+  // 2 the new one crashed again and again after it was confirmed (mcota3; later bootloaders only when it was
+  // damaged and its copy too), 3 `ota rollback`
   int rolledBack() {
     const ota_stage_t* r = ota_stage_find();
     if (r == NULL || r->rb_done != OTA_STAGE_SET) return 0;
@@ -646,14 +647,23 @@ public:
     return r->confirmed == OTA_STAGE_SET ? 2 : 1;
   }
 
+  // there is an image from before the last update (LoRa OTA or, with OTA_STAGE_FEAT_DFU_BACKUP, a BLE/USB DFU) to go
+  // back to; not when the last DFU did not change the app (its backup is the same image)
+  bool hasPrevious() {
+    const ota_stage_t* r = lastInstall();
+    return r != NULL && (r->flags & OTA_STAGE_BACKUP) && r->rb_started != OTA_STAGE_SET && r->failed != OTA_STAGE_SET
+           && r->backup_crc != r->crc;
+  }
+
   // the image that ran before the last update (kept in the QSPI flash): the bootloader copies it back
   bool rollback() {
+    if (!hasPrevious()) return false;
     const ota_stage_t* r = lastInstall();
-    if (r == NULL || !(r->flags & OTA_STAGE_BACKUP) || r->rb_started == OTA_STAGE_SET || r->failed == OTA_STAGE_SET) {
-      return false;
-    }
-    // the staged .bin may carry up to 255 B of .uf2 padding past what the image runs; the CRC covers all of it
-    if (r->size < imageSize() || r->size - imageSize() >= 256 || internalCrc32(appStart(), r->size) != r->crc) return false;   // flashed some other way since
+    // the staged .bin may carry up to 255 B of .uf2 padding past what the image runs; the CRC covers all of it.
+    // After a DFU the bootloader measured the app up to its last programmed word (old pages after it count too).
+    bool from_dfu = (r->flags & OTA_STAGE_FROM_DFU) != 0;
+    if (!from_dfu && (r->size < imageSize() || r->size - imageSize() >= 256)) return false;
+    if (internalCrc32(appStart(), r->size) != r->crc) return false;   // flashed some other way since
     if (r->rb_request != OTA_STAGE_SET && !markWord(&r->rb_request)) return false;
     resetNow();
     return true;

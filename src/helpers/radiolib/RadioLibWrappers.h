@@ -31,6 +31,7 @@ protected:
   bool _rx_duty = false;        // the current receive was started duty-cycled
   bool _rxps_rearm = false;     // left duty cycle for a noise floor burst, go back when idle
   bool _rxps_cal_due = false;
+  bool _rxps_suspend = false;   // continuous receive for now (LoRa side-channel OTA), level kept
   bool _rxps_cached = false;    // last packet's RSSI/SNR were read before re-arming
   uint32_t _rxps_next_cal = 0;
   float _rxps_rssi = 0, _rxps_snr = 0;
@@ -75,7 +76,12 @@ protected:
 #else
   bool fskSetParams(float, float, uint8_t, uint8_t) { return false; }
 #endif
-  void resetNoiseFloor() { _noise_floor = 0; _num_floor_samples = 0; _floor_sample_sum = 0; }
+  void resetNoiseFloor() {
+    _noise_floor = 0; _num_floor_samples = 0; _floor_sample_sum = 0;
+#ifndef NO_RX_POWERSAVE
+    _rxps_next_cal = millis();   // duty-cycled receive: measure the floor again at once
+#endif
+  }
   // GFSK has no SNR in its packet status: RSSI over the noise floor (a guess before the floor is known)
   float fskSnr(float rssi) const { return rssi - (_noise_floor != 0 ? _noise_floor : -105); }
 
@@ -154,6 +160,7 @@ public:
   virtual bool supportsRxPowerSave() const { return false; }
   bool setRxPowerSave(uint8_t level);   // false if unsupported or level out of range
   uint8_t getRxPowerSave() const { return _rxps_level; }
+  void suspendRxDuty(bool suspend);   // true: listen all the time, false: back to the level
   RxDutyResult getRxPowerSaveTiming(RxDutyTiming* t);   // for the current radio params
   bool isRxDutyActive() const { return _rx_duty; }
   

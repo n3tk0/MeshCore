@@ -74,6 +74,29 @@ TEST(MeshClock, RejectsStampsBeforeBuildOrFarInFuture) {
   EXPECT_EQ(1, mc.getSourceCount());
 }
 
+TEST(MeshClock, FutureSpanIsOneYearAndMinEpochKept) {
+  MeshClock mc = enabled();
+  EXPECT_EQ(365u * 86400u, MeshClock::FUTURE_SPAN_SECS);
+  EXPECT_EQ(BUILD, mc.getMinEpoch());
+  uint8_t k[MESH_CLOCK_KEY_LEN];
+  key(k, 1);
+  EXPECT_TRUE(mc.addSample(k, BUILD + 200u * 86400u, 10));   // a firmware half a year old still syncs
+  key(k, 2);
+  EXPECT_TRUE(mc.addSample(k, BUILD + MeshClock::FUTURE_SPAN_SECS, 10));
+  key(k, 3);
+  EXPECT_FALSE(mc.addSample(k, BUILD + MeshClock::FUTURE_SPAN_SECS + 1, 10));
+}
+
+TEST(MeshClock, SkippedAdvertsAreCounted) {
+  MeshClock mc = enabled();
+  mc.noteSkipped(false);
+  mc.noteSkipped(false);
+  mc.noteSkipped(true);
+  EXPECT_EQ(2u, mc.getNotDirectCount());
+  EXPECT_EQ(1u, mc.getNotKnownCount());
+  EXPECT_EQ(0, mc.getSourceCount());   // skipped adverts never become samples
+}
+
 TEST(MeshClock, DedupesByOrigin) {
   MeshClock mc = enabled();
   for (int i = 0; i < 10; i++) EXPECT_TRUE(hear(mc, 7, 100 + i));
@@ -327,8 +350,4 @@ TEST(MeshClock, ResumeAfterRebootKeepsDriftSync) {
   EXPECT_EQ(mc.getState(), MeshClock::SYNCED);
   mc.markExternal(MeshClock::SRC_ADMIN);
   EXPECT_FALSE(mc.ownsClock());
-}
-
-TEST(MeshClock, FutureSpanIsOneYear) {
-  EXPECT_EQ(MeshClock::FUTURE_SPAN_SECS, 365UL * 86400UL);
 }

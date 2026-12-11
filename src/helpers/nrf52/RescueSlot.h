@@ -50,15 +50,63 @@ static inline const RescueConfig* rescueConfig() {
   return c;
 }
 
-// written only when it changed (one page, erased each time)
-static inline bool rescueConfigSave(RescueConfig& c) {
+// A second record, at +0x100 of the same page with its own size and CRC (RescueConfig stays as it was, so a rescue
+// firmware from before it, or a repeater from before it, still read each other's page): the battery. The repeater
+// writes the voltage under which the rescue firmware (radio always on) stops and sleeps, as its power steps say
+// (`battsave`); 0 = no protection (also when the page has no such record: an older repeater wrote it).
+#define RESCUE_CFG_EXT_MAGIC   0x31424352u   // "RCB1"
+#define RESCUE_CFG_EXT_OFFSET  0x100u
+
+struct RescueConfigExt {
+  uint32_t magic;          // RESCUE_CFG_EXT_MAGIC
+  uint32_t size;           // sizeof(RescueConfigExt); another size (a later version) is not read: no battery limit then
+  uint16_t off_mv;         // sleep under this (0: never)
+  uint16_t reserved;
+  float adc_mult;          // the repeater's ADC multiplier (0: the board's own)
+  uint32_t crc;            // CRC-32 of everything above
+};
+
+static_assert(sizeof(RescueConfig) <= RESCUE_CFG_EXT_OFFSET, "RescueConfig must end before its extension record");
+static_assert(RESCUE_CFG_EXT_OFFSET + sizeof(RescueConfigExt) <= OTA_RESCUE_WANT_ADDR - OTA_RESCUE_CFG_ADDR,
+              "the sticky-rescue words (OtaStage.h) are at the end of the page");
+
+static inline uint32_t rescueCfgExtCrc(const RescueConfigExt* e) {
+  return ota_stage_crc32(0, (const uint8_t*) e, (uint32_t) offsetof(RescueConfigExt, crc));
+}
+
+static inline const RescueConfigExt* rescueConfigExt() {
+  const RescueConfigExt* e = (const RescueConfigExt*)(uintptr_t)(OTA_RESCUE_CFG_ADDR + RESCUE_CFG_EXT_OFFSET);
+  if (e->magic != RESCUE_CFG_EXT_MAGIC || e->size != sizeof(RescueConfigExt) || e->crc != rescueCfgExtCrc(e)) return NULL;
+  return e;
+}
+
+// written only when it changed (one page, erased each time; the sticky-rescue words at its end are kept)
+static inline bool rescueConfigSave(RescueConfig& c, RescueConfigExt& e) {
   c.magic = RESCUE_CFG_MAGIC;
   c.size = sizeof(RescueConfig);
   c.crc = rescueCfgCrc(&c);
-  if (memcmp((const void*)(uintptr_t) OTA_RESCUE_CFG_ADDR, &c, sizeof(c)) == 0) return true;
-  if (flash_nrf5x_write(OTA_RESCUE_CFG_ADDR, &c, sizeof(c)) < 0) return false;
+  e.magic = RESCUE_CFG_EXT_MAGIC;
+  e.size = sizeof(RescueConfigExt);
+  e.crc = rescueCfgExtCrc(&e);
+  const void* at_c = (const void*)(uintptr_t) OTA_RESCUE_CFG_ADDR;
+  const void* at_e = (const void*)(uintptr_t)(OTA_RESCUE_CFG_ADDR + RESCUE_CFG_EXT_OFFSET);
+  bool same_c = memcmp(at_c, &c, sizeof(c)) == 0, same_e = memcmp(at_e, &e, sizeof(e)) == 0;
+  if (same_c && same_e) return true;
+  if (!same_c && flash_nrf5x_write(OTA_RESCUE_CFG_ADDR, &c, sizeof(c)) < 0) return false;
+  if (!same_e && flash_nrf5x_write(OTA_RESCUE_CFG_ADDR + RESCUE_CFG_EXT_OFFSET, &e, sizeof(e)) < 0) return false;
   flash_nrf5x_flush();
-  return memcmp((const void*)(uintptr_t) OTA_RESCUE_CFG_ADDR, &c, sizeof(c)) == 0;
+  return memcmp(at_c, &c, sizeof(c)) == 0 && memcmp(at_e, &e, sizeof(e)) == 0;
+}
+
+// The sticky-rescue words (OtaStage.h) erased: the app ran well after a try, or a new image is in place. One page
+// write; the rest of the page (RescueConfig) is kept. Nothing to do (and no write) when no word was ever written.
+static inline bool rescueWantErase() {
+  if (!ota_rescue_want_dirty()) return true;
+  uint8_t erased[OTA_RESCUE_WANT_WORDS * 4];
+  memset(erased, 0xFF, sizeof(erased));
+  if (flash_nrf5x_write(OTA_RESCUE_WANT_ADDR, erased, sizeof(erased)) < 0) return false;
+  flash_nrf5x_flush();
+  return !ota_rescue_want_dirty();
 }
 
 static inline void rescueFeedWatchdog() {
@@ -83,6 +131,12 @@ static inline uint32_t rescueFlashCrc32(uint32_t addr, uint32_t size) {
 static inline bool rescueBootloader() {
   const volatile uint32_t* info = (const volatile uint32_t*) OTA_STAGE_BL_INFO_ADDR;
   return info[0] == OTA_STAGE_BL_INFO_MAGIC && (info[1] & OTA_STAGE_FEAT_RESCUE) != 0;
+}
+
+// ... and keeps the rescue firmware over a power cut, and counts its tries of the app (mcota4)
+static inline bool rescueBootloaderSticky() {
+  const volatile uint32_t* info = (const volatile uint32_t*) OTA_STAGE_BL_INFO_ADDR;
+  return info[0] == OTA_STAGE_BL_INFO_MAGIC && (info[1] & OTA_STAGE_FEAT_STICKY) != 0;
 }
 
 // The rescue firmware's place, written by the repeater. The image is a whole one (the delta comes from nothing);
@@ -279,7 +333,11 @@ public:
     if (flash_nrf5x_write(RESCUE_BL_SETTINGS, w, sizeof(w)) < 0) return;
     flash_nrf5x_flush();
     if (memcmp((const void*)(uintptr_t) RESCUE_BL_SETTINGS, w, sizeof(w)) != 0) return;
-    BootGuard::disarm();
+    // a new app: the rescue firmware is not wanted at every start any more. After the app is valid: a power cut
+    // in this page write then only costs the rescue settings (the app writes them again at its start), and a
+    // word left set only starts the rescue firmware once more, which tries the app after 30 min.
+    rescueWantErase();
+    BootGuard::deliberate();
     __DSB();
     NVIC_SystemReset();
   }

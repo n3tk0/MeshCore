@@ -84,8 +84,16 @@ class CliHistoryStore(ctx: Context) {
         else -> null
     }
 
+    /** Forgets the commands of repeaters whose transcript was deleted as old, and the old global "repeater" list (unused). */
+    fun forget(repeaters: Collection<String>) {
+        val e = prefs.edit().remove(LEGACY_REPEATER_KEY)
+        for (r in repeaters) key(r)?.let { e.remove(it) }
+        e.apply()
+    }
+
     private companion object {
         const val PREFS = "cli_history"
+        const val LEGACY_REPEATER_KEY = "repeater"
     }
 }
 
@@ -200,6 +208,13 @@ class RepeaterToolsState(ctx: Context) {
 
     private val logStore = CliLogStore(ctx)
     private val cliLoadLock = Mutex()
+    private val repeaterLoadGen = LoadGeneration()
+    private val companionLoadGen = LoadGeneration()
+
+    /** At app start: transcripts of repeaters unused for 90 days go, with their saved commands. Call off the main thread. */
+    fun cleanupOldCli(nowMs: Long = System.currentTimeMillis()) {
+        historyStore.forget(logStore.pruneOld(nowMs))
+    }
 
     /** The repeater whose console is shown (public key hex), "" when none: its saved transcript and commands. */
     var repeaterCliDevice = ""
@@ -235,10 +250,14 @@ class RepeaterToolsState(ctx: Context) {
         if (device.isEmpty()) return
         cliLoadLock.withLock {
             if (repeaterCliDevice != device || repeaterCliLoaded == device) return
+            val gen = repeaterLoadGen.begin()
             val (log, hist) = withContext(Dispatchers.IO) { logStore.load(device) to historyStore.load(device) }
             if (repeaterCliDevice != device) return
-            repeaterCliLog.clear()
-            repeaterCliLog.addAll(log)
+            // a Clear while the lines were being read: they are the old ones, the console stays as the Clear left it
+            if (repeaterLoadGen.valid(gen)) {
+                repeaterCliLog.clear()
+                repeaterCliLog.addAll(log)
+            }
             repeaterCliHistory.clear()
             repeaterCliHistory.addAll(hist)
             repeaterCliLoaded = device
@@ -250,11 +269,14 @@ class RepeaterToolsState(ctx: Context) {
         if (companionCliLoaded) return
         cliLoadLock.withLock {
             if (companionCliLoaded) return
+            val gen = companionLoadGen.begin()
             val (log, hist) = withContext(Dispatchers.IO) {
                 logStore.load(CliLogCodec.COMPANION) to historyStore.load(CliLogCodec.COMPANION)
             }
-            companionCliLog.clear()
-            companionCliLog.addAll(log)
+            if (companionLoadGen.valid(gen)) {
+                companionCliLog.clear()
+                companionCliLog.addAll(log)
+            }
             companionCliHistory.clear()
             companionCliHistory.addAll(hist)
             companionCliLoaded = true
@@ -278,10 +300,12 @@ class RepeaterToolsState(ctx: Context) {
     /** Clears a console and deletes its saved transcript (the commands behind the arrows stay). */
     fun clearCliLog(isCompanion: Boolean) {
         if (isCompanion) {
+            companionLoadGen.invalidate()
             companionCliLog.clear()
             companionSessionStarted = false
             logStore.delete(CliLogCodec.COMPANION)
         } else {
+            repeaterLoadGen.invalidate()
             repeaterCliLog.clear()
             repeaterSessionStarted = false
             if (repeaterCliDevice.isNotEmpty()) logStore.delete(repeaterCliDevice)

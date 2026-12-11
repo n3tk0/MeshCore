@@ -69,8 +69,22 @@ class NetworkMapLogicTest {
         val z10 = TileMath.tilesAtZoom(b, 10)
         assertTrue(z10 in 20..60, "z10=$z10")
         assertEquals(TileMath.tilesAtZoom(b, 10) + TileMath.tilesAtZoom(b, 11), TileMath.tileCount(b, 10, 11))
-        assertTrue(TileMath.allowed(2500))
-        assertTrue(!TileMath.allowed(2501))
+        assertTrue(TileMath.allowed(250))
+        assertTrue(!TileMath.allowed(251))
         assertTrue(!TileMath.allowed(0))
+    }
+
+    @Test
+    fun deepestZoomKeepsTheRequestUnderTheCap() {
+        val b = MapBounds(north = 43.0, south = 42.9, east = 23.1, west = 23.0)   // a small area
+        val z = TileMath.deepestAllowed(b, 10)
+        assertTrue(z in 10..13)
+        assertTrue(TileMath.tileCount(b, 10, z) <= TileMath.MAX_TILES)
+        if (z < 13) assertTrue(TileMath.tileCount(b, 10, z + 1) > TileMath.MAX_TILES)
+        // a big area: even the first zoom alone is over the cap, and stays refused
+        val big = MapBounds(north = 50.0, south = 40.0, east = 30.0, west = 10.0)
+        assertEquals(10, TileMath.deepestAllowed(big, 10))
+        assertTrue(!TileMath.allowed(TileMath.tileCount(big, 10, 10)))
+        assertEquals(19, TileMath.deepestAllowed(MapBounds(0.0, 0.0, 0.0, 0.0), 18, depth = 3, limit = 19))
     }
 }

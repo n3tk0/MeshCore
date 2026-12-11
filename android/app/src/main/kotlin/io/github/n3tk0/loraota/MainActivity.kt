@@ -11,6 +11,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -23,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import io.github.n3tk0.loraota.theme.AccentTheme
 import io.github.n3tk0.loraota.ui.AppScreen
@@ -92,7 +94,7 @@ class MainActivity : ComponentActivity() {
                 else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 onDispose { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             }
-            MaterialTheme(colorScheme = colorScheme) {
+            MaterialTheme(colorScheme = colorScheme, typography = AppTypography) {
                 AppScreen(
                     vm = vm,
                     themeMode = themeMode,
@@ -139,6 +141,11 @@ val DarkColors = darkColorScheme(
 )
 
 /** The warning level of the messages (see [MessageCard]): amber, which the Material scheme has no role for. */
+/** The Material type scale with the smallest label raised from 11 to 12 sp: no help text below 12 sp. */
+val AppTypography = Typography().let { t ->
+    t.copy(labelSmall = t.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp))
+}
+
 class AmberColors(val container: Color, val onContainer: Color, val accent: Color)
 
 val LightAmber = AmberColors(container = Color(0xFFFFE9B8), onContainer = Color(0xFF3D2A00), accent = Color(0xFF9A5B00))

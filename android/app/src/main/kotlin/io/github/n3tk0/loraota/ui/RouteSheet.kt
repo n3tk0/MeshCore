@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -146,7 +147,7 @@ internal fun RouteHost(vm: AppViewModel) {
     }
 }
 
-/** "Аз ↑ A ↑ B ↑ Repeater"; direct and flood in words. [hops] null: flood. */
+/** "Аз → A → B → Repeater"; direct and flood in words. [hops] null: flood. */
 @Composable
 internal fun routeChain(vm: AppViewModel, c: Contact, hops: List<ByteArray>?): String {
     if (hops == null) return stringResource(R.string.route_flood)
@@ -157,7 +158,7 @@ internal fun routeChain(vm: AppViewModel, c: Contact, hops: List<ByteArray>?): S
         vm.routeHopNames(c, hops)
     }
     return (listOf(me) + names + c.name.ifEmpty { ManualRoutes.hex(c.publicKey).take(8).uppercase() })
-        .joinToString(" ↑ ")
+        .joinToString(" → ")
 }
 
 /** The hops the companion has for [c] now; null: flood. */
@@ -295,7 +296,7 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                "${s.hopNames.joinToString(" ↑ ")} → $targetLabel",
+                                "${s.hopNames.joinToString(" → ")} → $targetLabel",
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f),
                             )
@@ -312,153 +313,166 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
             }
         }
 
-        // a new route: hops picked one by one, or typed
-        Text(stringResource(R.string.route_new), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-        Text(stringResource(R.string.route_pick_title), style = MaterialTheme.typography.labelMedium)
-        if (parse.error == null && parse.hops.isNotEmpty()) {
-            Text(routeChain(vm, c, parse.hops), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
-        } else if (parse.error == null) {
-            Text(stringResource(R.string.route_none_picked), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // two steps: now, remembered and suggested above; the editor (hops, search, hex) opens after "Change"
+        var editing by rememberSaveable(key) { mutableStateOf(false) }
+        val showEditor = editing || (text.isNotBlank() && text != defaultText)
+        if (!showEditor) {
+            OutlinedButton(onClick = { editing = true }, enabled = canAct, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.route_change_btn))
+            }
         }
-        val chipHopNames = remember(vm, key, draftHex, inputsStamp) { vm.routeHopNames(c, parse.hops) }
-        val matchedTrace = vm.routeTrace?.takeIf { it.route != null && it.tracedHopsHex == draftHex }?.route
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            for ((i, h) in parse.hops.withIndex()) {
-                matchedTrace?.hops?.getOrNull(i)?.let { SnrPill(it) }
-                val name = chipHopNames.getOrElse(i) { vm.routeHopName(h) }
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.padding(end = 2.dp, bottom = 4.dp),
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        if (showEditor) {
+            // a new route: hops picked one by one, or typed
+            Text(stringResource(R.string.route_new), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Text(stringResource(R.string.route_pick_title), style = MaterialTheme.typography.labelMedium)
+            if (parse.error == null && parse.hops.isNotEmpty()) {
+                Text(routeChain(vm, c, parse.hops), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+            } else if (parse.error == null) {
+                Text(stringResource(R.string.route_none_picked), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val chipHopNames = remember(vm, key, draftHex, inputsStamp) { vm.routeHopNames(c, parse.hops) }
+            val matchedTrace = vm.routeTrace?.takeIf { it.route != null && it.tracedHopsHex == draftHex }?.route
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                for ((i, h) in parse.hops.withIndex()) {
+                    matchedTrace?.hops?.getOrNull(i)?.let { SnrPill(it) }
+                    val name = chipHopNames.getOrElse(i) { vm.routeHopName(h) }
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.padding(end = 2.dp, bottom = 4.dp),
                     ) {
-                        Text(
-                            "${i + 1}. $name",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                        if (i > 0) {
+                        Row(
+                            Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                "${i + 1}. $name",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            if (i > 0) {
+                                HopChipAction(
+                                    "←", stringResource(R.string.route_hop_earlier, name), canAct,
+                                    MaterialTheme.colorScheme.primary,
+                                ) { vm.updateRouteDraft(key, nowHex, ManualRoutes.move(text, i, i - 1)) }
+                            }
+                            if (i < parse.hops.lastIndex) {
+                                HopChipAction(
+                                    "→", stringResource(R.string.route_hop_later, name), canAct,
+                                    MaterialTheme.colorScheme.primary,
+                                ) { vm.updateRouteDraft(key, nowHex, ManualRoutes.move(text, i, i + 1)) }
+                            }
                             HopChipAction(
-                                "←", stringResource(R.string.route_hop_earlier, name), canAct,
-                                MaterialTheme.colorScheme.primary,
-                            ) { vm.updateRouteDraft(key, nowHex, ManualRoutes.move(text, i, i - 1)) }
+                                "✕", stringResource(R.string.route_hop_remove, name), canAct,
+                                MaterialTheme.colorScheme.onSecondaryContainer,
+                            ) { vm.updateRouteDraft(key, nowHex, ManualRoutes.removeAt(text, i)) }
                         }
-                        if (i < parse.hops.lastIndex) {
-                            HopChipAction(
-                                "→", stringResource(R.string.route_hop_later, name), canAct,
-                                MaterialTheme.colorScheme.primary,
-                            ) { vm.updateRouteDraft(key, nowHex, ManualRoutes.move(text, i, i + 1)) }
-                        }
-                        HopChipAction(
-                            "✕", stringResource(R.string.route_hop_remove, name), canAct,
-                            MaterialTheme.colorScheme.onSecondaryContainer,
-                        ) { vm.updateRouteDraft(key, nowHex, ManualRoutes.removeAt(text, i)) }
                     }
                 }
+                if (parse.hops.isNotEmpty()) {
+                    matchedTrace?.hops?.getOrNull(parse.hops.size)?.let { SnrPill(it) }
+                }
             }
-            if (parse.hops.isNotEmpty()) {
-                matchedTrace?.hops?.getOrNull(parse.hops.size)?.let { SnrPill(it) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { vm.updateRouteDraft(key, nowHex, ManualRoutes.dropLast(text)) }, enabled = canAct && text.isNotBlank()) {
+                    Text(stringResource(R.string.route_remove_last))
+                }
+                TextButton(onClick = { vm.updateRouteDraft(key, nowHex, ManualRoutes.reverse(text)) }, enabled = canAct && parse.hops.size >= 2) {
+                    Text(stringResource(R.string.route_reverse))
+                }
+                TextButton(onClick = { vm.updateRouteDraft(key, nowHex, "") }, enabled = canAct && text.isNotBlank()) {
+                    Text(stringResource(R.string.route_clear))
+                }
+                TextButton(onClick = { vm.routeMapOpen = true }, enabled = canAct) {
+                    Text(stringResource(R.string.route_pick_map))
+                }
             }
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = { vm.updateRouteDraft(key, nowHex, ManualRoutes.dropLast(text)) }, enabled = canAct && text.isNotBlank()) {
-                Text(stringResource(R.string.route_remove_last))
-            }
-            TextButton(onClick = { vm.updateRouteDraft(key, nowHex, ManualRoutes.reverse(text)) }, enabled = canAct && parse.hops.size >= 2) {
-                Text(stringResource(R.string.route_reverse))
-            }
-            TextButton(onClick = { vm.updateRouteDraft(key, nowHex, "") }, enabled = canAct && text.isNotBlank()) {
-                Text(stringResource(R.string.route_clear))
-            }
-            TextButton(onClick = { vm.routeMapOpen = true }, enabled = canAct) {
-                Text(stringResource(R.string.route_pick_map))
-            }
-        }
-        OutlinedTextField(
-            value = query, onValueChange = { query = it }, singleLine = true, enabled = canAct,
-            label = { Text(stringResource(R.string.route_search)) }, modifier = Modifier.fillMaxWidth(),
-        )
-        val nextHeader = if (parse.hops.isEmpty()) {
-            stringResource(R.string.route_next_from_me)
-        } else {
-            stringResource(
-                R.string.route_next_after,
-                chipHopNames.lastOrNull() ?: ManualRoutes.hex(parse.hops.last()).uppercase(Locale.ROOT),
+            OutlinedTextField(
+                value = query, onValueChange = { query = it }, singleLine = true, enabled = canAct,
+                label = { Text(stringResource(R.string.route_search)) }, modifier = Modifier.fillMaxWidth(),
             )
-        }
-        Text(nextHeader, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (shown.isEmpty()) {
-            Text(stringResource(R.string.route_no_matches), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Column(Modifier.fillMaxWidth()) {
-            for (s in shown) {
-                val hash = s.keyHex.take(hashSize * 2)
-                Row(
-                    Modifier.fillMaxWidth().clickable(enabled = canAct) { vm.updateRouteDraft(key, nowHex, ManualRoutes.append(text, hash)) }.padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        if (s.isDirectOrNeighbor) "★ ${s.name}" else s.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (s.isDirectOrNeighbor) {
-                        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.small) {
+            val nextHeader = if (parse.hops.isEmpty()) {
+                stringResource(R.string.route_next_from_me)
+            } else {
+                stringResource(
+                    R.string.route_next_after,
+                    chipHopNames.lastOrNull() ?: ManualRoutes.hex(parse.hops.last()).uppercase(Locale.ROOT),
+                )
+            }
+            Text(nextHeader, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (shown.isEmpty()) {
+                Text(stringResource(R.string.route_no_matches), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Column(Modifier.fillMaxWidth()) {
+                for (s in shown) {
+                    val hash = s.keyHex.take(hashSize * 2)
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = canAct) { vm.updateRouteDraft(key, nowHex, ManualRoutes.append(text, hash)) }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            if (s.isDirectOrNeighbor) "★ ${s.name}" else s.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (s.isDirectOrNeighbor) {
+                            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.small) {
+                                Text(
+                                    stringResource(if (parse.hops.isEmpty()) R.string.route_badge_direct else R.string.route_badge_neighbor),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+                        s.snrDb?.let { snr ->
                             Text(
-                                stringResource(if (parse.hops.isEmpty()) R.string.route_badge_direct else R.string.route_badge_neighbor),
+                                String.format(Locale.ROOT, "%+.1f dB", snr),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
-                    }
-                    s.snrDb?.let { snr ->
+                        s.distanceKm?.let { km ->
+                            val distLabel = String.format(Locale.ROOT, "%.1f km %s", km, s.cardinal ?: "").trim()
+                            Text(
+                                distLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Text(
-                            String.format(Locale.ROOT, "%+.1f dB", snr),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    s.distanceKm?.let { km ->
-                        val distLabel = String.format(Locale.ROOT, "%.1f km %s", km, s.cardinal ?: "").trim()
-                        Text(
-                            distLabel,
-                            style = MaterialTheme.typography.labelSmall,
+                            hash.uppercase(Locale.ROOT),
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text(
-                        hash.uppercase(Locale.ROOT),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
+            OutlinedTextField(
+                value = text, onValueChange = { vm.updateRouteDraft(key, nowHex, it) }, enabled = canAct,
+                label = { Text(stringResource(R.string.route_hex_label)) },
+                isError = parse.error != null, modifier = Modifier.fillMaxWidth(),
+                supportingText = {
+                    when (parse.error) {
+                        RouteError.BAD_HEX -> Text(stringResource(R.string.route_err_bad_hex, parse.badToken ?: ""))
+                        RouteError.WRONG_SIZE -> Text(stringResource(R.string.route_err_size, parse.badToken ?: "", hashSize, hashSize * 2))
+                        RouteError.TOO_MANY -> Text(stringResource(R.string.route_err_many, ManualRoutes.maxHops(hashSize)))
+                        null -> Text(pluralStringResource(R.plurals.route_hash_info, hashSize, hashSize))
+                    }
+                },
+            )
+
         }
-        OutlinedTextField(
-            value = text, onValueChange = { vm.updateRouteDraft(key, nowHex, it) }, enabled = canAct,
-            label = { Text(stringResource(R.string.route_hex_label)) },
-            isError = parse.error != null, modifier = Modifier.fillMaxWidth(),
-            supportingText = {
-                when (parse.error) {
-                    RouteError.BAD_HEX -> Text(stringResource(R.string.route_err_bad_hex, parse.badToken ?: ""))
-                    RouteError.WRONG_SIZE -> Text(stringResource(R.string.route_err_size, parse.badToken ?: "", hashSize, hashSize * 2))
-                    RouteError.TOO_MANY -> Text(stringResource(R.string.route_err_many, ManualRoutes.maxHops(hashSize)))
-                    null -> Text(pluralStringResource(R.plurals.route_hash_info, hashSize, hashSize))
-                }
-            },
-        )
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Button(onClick = { vm.setRoute(c, parse.hops) }, enabled = canAct && parse.error == null && parse.hops.isNotEmpty()) {
-                Text(stringResource(R.string.route_set))
+            if (showEditor) {
+                Button(onClick = { vm.setRoute(c, parse.hops) }, enabled = canAct && parse.error == null && parse.hops.isNotEmpty()) {
+                    Text(stringResource(R.string.route_set))
+                }
             }
             OutlinedButton(onClick = { vm.setRoute(c, emptyList()) }, enabled = canAct) { Text(stringResource(R.string.route_direct_btn)) }
             OutlinedButton(onClick = { vm.resetRoute(c) }, enabled = canAct) { Text(stringResource(R.string.route_reset_btn)) }

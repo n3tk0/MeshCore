@@ -136,6 +136,11 @@ fun DiagnoseCard(vm: AppViewModel) {
                     }
                     Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                // "Run it" in the folded card: the button is there, not behind the fold
+                if (!open && result == null && !vm.diagUnsupported) {
+                    Button(onClick = { vm.diagStart(vm.diagMode) }, enabled = !vm.busy) { Text(stringResource(R.string.diag_run_short)) }
+                    Spacer(Modifier.width(8.dp))
+                }
                 Icon(
                     if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -163,6 +168,16 @@ fun DiagnoseCard(vm: AppViewModel) {
                 }
             }
         }
+    }
+
+    if (vm.diagConfirmFull != null) {
+        AlertDialog(
+            onDismissRequest = { vm.diagConfirmFullCancel() },
+            title = { Text(stringResource(R.string.diag_full_confirm_title)) },
+            text = { Text(stringResource(R.string.diag_full_confirm_text)) },
+            confirmButton = { TextButton(onClick = { vm.diagConfirmFullStart() }) { Text(stringResource(R.string.diag_full_confirm_start)) } },
+            dismissButton = { TextButton(onClick = { vm.diagConfirmFullCancel() }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 
     confirm?.let { rec ->

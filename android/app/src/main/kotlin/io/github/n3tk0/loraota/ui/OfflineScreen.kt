@@ -30,6 +30,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -790,6 +793,23 @@ private fun OfflineFirmwareTab(
                     ) {
                         Text(stringResource(R.string.map_dir_clear_btn))
                     }
+                }
+            }
+            HorizontalDivider()
+            // the map areas saved from the network map: a cache of their own, never trimmed
+            val tilesCtx = LocalContext.current
+            var tileBytes by remember { mutableStateOf(0L) }
+            LaunchedEffect(Unit) { tileBytes = withContext(Dispatchers.IO) { SavedAreaTiles.bytes(tilesCtx) } }
+            Text(stringResource(R.string.map_tiles_title), style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (tileBytes > 0L) stringResource(R.string.map_tiles_summary, formatSize(tileBytes))
+                else stringResource(R.string.map_tiles_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (tileBytes > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (tileBytes > 0L) {
+                TextButton(onClick = { SavedAreaTiles.clear(tilesCtx); tileBytes = SavedAreaTiles.bytes(tilesCtx) }) {
+                    Text(stringResource(R.string.map_tiles_delete))
                 }
             }
         }

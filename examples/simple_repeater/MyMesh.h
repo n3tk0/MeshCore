@@ -1,5 +1,6 @@
 #pragma once
 
+#include <helpers/LocalTime.h>
 #include <helpers/radiolib/SideFskConfig.h>
 
 #include <Arduino.h>
@@ -201,6 +202,9 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
 #endif
 #ifdef OTA_RESCUE
   unsigned long rescue_go_at = 0;       // millis: `rescue`, the reset into the rescue firmware
+  bool rescue_checked = false;          // the rescue firmware's CRC was checked (once at start, again after an install)
+  bool rescue_intact = false;           // ... and it is whole (OTA_FLAG_RESCUE_OK, the `rescue` command)
+  bool rescueIntact(bool recheck = false);
   void syncRescueConfig();              // the settings page the rescue firmware reads (identity, password, radio)
 #endif
 #ifdef WITH_REPEATER_BLE
@@ -370,6 +374,11 @@ public:
 
   void begin(FILESYSTEM* fs);
   void sendNodeDiscoverReq();
+  // the clock in local time (tz.offset / EU summer time, as `clock` shows it); as it is while it is not set
+  uint32_t localClock() {
+    uint32_t utc = getRTCClock()->getCurrentTime();
+    return utc < 1735689600UL ? utc : ui::localTime(utc, _prefs.tz_offset, _prefs.tz_dst);
+  }
   const char* getFirmwareVer() override { return FIRMWARE_VERSION; }
   const char* getBuildDate() override { return FIRMWARE_BUILD_DATE; }
   const char* getRole() override { return "repeater"; }
@@ -395,9 +404,7 @@ public:
 
   // CommonCLICallbacks
   void applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, int timeout_mins) override;
-#if SIDE_FSK
   bool tempRadioSupported(float freq, float bw, uint8_t sf, uint8_t cr) override;
-#endif
   bool formatFileSystem() override;
   void sendSelfAdvertisement(int delay_millis, bool flood) override;
   void updateAdvertTimer() override;

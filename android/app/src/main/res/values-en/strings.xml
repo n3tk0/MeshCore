@@ -12,6 +12,7 @@
     <string name="image">Firmware</string>
     <string name="running_firmware">Running firmware (.bin)</string>
     <string name="new_firmware">New firmware</string>
+    <string name="pick_firmware_first">Choose firmware</string>
     <string name="chosen">Chosen: %1$s</string>
     <string name="side_channel">Side channel</string>
     <string name="side_channel_hint">The update runs on another frequency so the network does not stop. Default 869.470 MHz, BW 125, below the 869.618 MHz main channel. 869.40–869.65 MHz allows 10% time on air. SF 0 is GFSK: BW is then the bit rate in kbps (e.g. 869.525, 100, 0).</string>
@@ -835,6 +836,7 @@
     <!-- Offline viewer -->
     <string name="offline_short">Offline</string>
     <string name="offline_title">Offline data</string>
+    <string name="settings_offline_link">Offline data ›</string>
     <string name="offline_tab_health">Health</string>
     <string name="offline_tab_backups">Backups</string>
     <string name="offline_no_health">No saved health checks on this phone yet.</string>
@@ -872,6 +874,10 @@
     <string name="map_dir_synced">Cached %1$d repeaters from map directory.</string>
     <string name="map_dir_empty_file">No valid repeaters found in the JSON.</string>
     <string name="map_dir_cleared">Repeater directory cache cleared.</string>
+    <string name="map_tiles_title">Downloaded maps</string>
+    <string name="map_tiles_summary">Saved areas: %1$s. They are never deleted automatically (browsing is separate, up to 100 MB).</string>
+    <string name="map_tiles_empty">No saved areas. Save an area from the network map.</string>
+    <string name="map_tiles_delete">Delete</string>
     <!-- CLI RTT, snippets & tap-to-copy -->
     <string name="cli_add_snippet">Add</string>
     <string name="cli_remove_snippet">Remove</string>
@@ -1076,7 +1082,7 @@
     <string name="compare_contacts">Contacts</string>
     <string name="compare_contacts_count">%1$d → %2$d (%3$s)</string>
     <string name="compare_secret_changed">value differs (hidden)</string>
-    <string name="map_title">Network map</string>
+    <string name="map_title">Map</string>
     <string name="map_open">Network map</string>
     <string name="map_open_hint">Repeaters with GPS and the links between them (SNR)</string>
     <string name="map_back">Back</string>
@@ -1092,7 +1098,7 @@
     <string name="map_save_failed">The download did not fully succeed. Try again with an internet connection.</string>
     <string name="map_no_nodes">No repeaters with GPS coordinates (lat/lon = 0 are skipped).</string>
     <string name="map_save_confirm">%1$d tiles (zoom %2$d–%3$d) will be downloaded from OpenStreetMap for the visible area. Continue?</string>
-    <string name="map_save_too_many">The area is too large: %1$d tiles (maximum %2$d). Zoom in and try again.</string>
+    <string name="map_save_too_many">The area is too large: %1$d tiles (at most %2$d at a time). Zoom in or pick a smaller area and try again.</string>
 
     <!-- link quality (trace) -->
     <string name="working_link">Measuring the link…</string>
@@ -1267,7 +1273,7 @@
     <string name="companion_backup_short">Backup</string>
     <string name="q_open_short">Update several</string>
     <string name="releases_refresh_desc">Refresh the list</string>
-    <string name="qa_clock_short">Sync</string>
+    <string name="qa_clock_short">Clock</string>
     <string name="qa_advert_short">Advert</string>
     <string name="qa_ping_short">Ping ×5</string>
     <string name="qa_status_short">Status</string>
@@ -1312,6 +1318,7 @@
         <item quantity="other">%d bytes per hop</item>
     </plurals>
     <string name="route_new">New path</string>
+    <string name="route_change_btn">Change</string>
     <string name="route_pick_title">Hops in order, from you to the repeater</string>
     <string name="route_none_picked">No hops picked yet.</string>
     <string name="route_search">Search a repeater to add as a hop</string>
@@ -1406,6 +1413,7 @@
     <string name="diag_trace_hint">About 2 minutes. Like the quick check, then it sends a short signal to the nearest neighbours and measures the link in both directions. Nothing is changed.</string>
     <string name="diag_airtime_note">A full check of a remote repeater uses some air time and keeps the repeater busy for about 15 minutes. Do not run it while the network depends on it.</string>
     <string name="diag_run">Run check</string>
+    <string name="diag_run_short">Run</string>
     <string name="diag_stop">Stop</string>
     <string name="diag_phone_test">Test with my companion</string>
     <string name="diag_phone_result">The repeater hears you at %1$.1f dB, you hear it at %2$.1f dB. This is used in the analysis.</string>
@@ -1442,6 +1450,11 @@ The command \'%2$s\' will run on the device and stay saved there.</string>
     <string name="diag_history">Recent checks (%1$d)</string>
     <string name="diag_not_now">The device cannot start now (an OTA update or a temporary radio is active). Try again later.</string>
     <string name="diag_lost">The device stopped answering. The check may still be running in it. Open this screen again in a moment.</string>
+    <string name="diag_budget">The air time limit is used up: following stopped. The check may still be running in the device. Open this screen again later.</string>
+    <string name="busy_try_again">Busy right now (an exchange with the device is under way). Try again in a moment.</string>
+    <string name="diag_full_confirm_title">Run the full check?</string>
+    <string name="diag_full_confirm_text">During the A/B tests of the full check the device\'s receiving is degraded for about 6 minutes: it may miss messages from the network. The whole check takes about 15 minutes and its state is polled every 45 seconds. Do not run it while the network depends on this device. Continue?</string>
+    <string name="diag_full_confirm_start">Run full check</string>
     <string name="diag_stopped">The check was stopped. The settings are back as they were.</string>
     <string name="diag_no_result">There is no stored result in the device.</string>
     <string name="diag_partial">The result came in part (a page is missing). What arrived is shown.</string>
@@ -1539,9 +1552,26 @@ Press \'Check again\' to see the effect.</string>
     <string name="side_fast_hint">GFSK and SF5/SF6 need the new firmware on both the repeater and the companion (SX126x radio).</string>
     <string name="err_rescue_not_in_place">The rescue firmware was not written on the repeater. Update again in a while.</string>
     <string name="rescue_running_name">(rescue firmware: whole image)</string>
-    <string name="rescue_first">First: rescue firmware %1$s (%2$.1f KB, about %3$.0f min). It keeps the repeater reachable if the new firmware does not start. The repeater does not restart for it.</string>
+    <string name="rescue_first">First: rescue firmware %1$s (%2$.1f KB, about %3$.0f min). It keeps the repeater reachable if the new firmware does not start. The repeater does not restart for it. The time is included in the total above.</string>
     <string name="rescue_missing">The repeater can take a rescue firmware, but no release has one for this board. The update goes on without it.</string>
     <string name="rescue_installing">Sending the rescue firmware, then the update itself.</string>
     <string name="rescue_running_hint">The repeater runs its rescue firmware: its own firmware did not start. Pick firmware for the board; it is sent whole (longer than a delta).</string>
     <string name="rescue_ok_note">Rescue firmware: installed.</string>
+    <string name="rescue_fail_prepare">The rescue firmware could not be prepared: %1$s. Continue without it?</string>
+    <string name="rescue_fail_install">The rescue firmware could not be installed: %1$s. Continue without it?</string>
+    <string name="rescue_update_without">Update without rescue firmware</string>
+    <string name="rescue_skipped_log">No rescue firmware, the update goes on: %1$s</string>
+    <string name="rescue_refresh">First: update the rescue firmware %1$s (%2$.1f KB, about %3$.0f min; the repeater has a different or damaged one). The time is included in the total above. The repeater does not restart for it.</string>
+    <string name="dfu_restore_prev">Restore previous firmware (%1$s)</string>
+    <string name="dfu_restore_title">Restore previous firmware</string>
+    <string name="dfu_restore_text">This writes \"%1$s\" to the device again. Keep the power on and stay close.</string>
+    <string name="ota_rollback_btn">Restore previous firmware</string>
+    <string name="ota_rollback_title">Restore previous firmware?</string>
+    <string name="ota_rollback_text">The device restarts into the previous firmware and the connection drops.</string>
+    <string name="ota_rollback_sent">The device is restarting into the previous firmware. Connect again.</string>
+    <string name="ota_rollback_failed">Failed: %1$s</string>
+    <string name="ota_trial_note">New firmware on trial</string>
+    <string name="ota_rolled_back_note">The device went back to the previous firmware (the new one did not hold).</string>
+    <string name="err_battery_low">Battery below 3.7 V: charge before updating</string>
+    <string name="dfu_saving_backup">The device is saving a backup…</string>
 </resources>

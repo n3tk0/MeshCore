@@ -11,15 +11,23 @@ public:
   CustomLLCC68Wrapper(CustomLLCC68& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
 
   bool paramsSupported(float freq, float bw, uint8_t sf, uint8_t cr) const override {
-    return sf != 0 || sideFskParamsValid(freq, bw);   // GFSK, bw = kbps
+    if (sf == 0) return sideFskParamsValid(freq, bw);   // GFSK, bw = kbps
+    // LLCC68: 125, 250 or 500 kHz only; SF max depends on bw (9 at 125 kHz, 10 at 250, 11 at 500)
+    uint8_t sf_max = bw < 200.0f ? 9 : bw < 400.0f ? 10 : 11;
+    return freq >= 150.0f && freq <= 960.0f && isStandardLoRaBandwidth(bw) && bw >= 125.0f && sf >= 5 && sf <= sf_max;
   }
 
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
     idle();   // the chip ends up in STANDBY (SX127x always, SX126x on image calibration): next recvRaw() restarts RX
     if (fskSetParams(freq, bw, sf, cr)) return;   // GFSK side channel (sf 0), or back from it to LoRa
     ((CustomLLCC68 *)_radio)->setFrequency(freq);
-    ((CustomLLCC68 *)_radio)->setSpreadingFactor(sf);
-    ((CustomLLCC68 *)_radio)->setBandwidth(bw);
+    // the chip checks SF against the bandwidth it has now: SF first when narrowing, else bandwidth first
+    if (((CustomLLCC68 *)_radio)->setSpreadingFactor(sf) != RADIOLIB_ERR_NONE) {
+      ((CustomLLCC68 *)_radio)->setBandwidth(bw);
+      ((CustomLLCC68 *)_radio)->setSpreadingFactor(sf);
+    } else {
+      ((CustomLLCC68 *)_radio)->setBandwidth(bw);
+    }
     ((CustomLLCC68 *)_radio)->setCodingRate(cr);
     updatePreamble(sf);
     PacketMillis pm = calcMaxPacketMillis(sf, bw, cr, preambleLengthForSF(sf));

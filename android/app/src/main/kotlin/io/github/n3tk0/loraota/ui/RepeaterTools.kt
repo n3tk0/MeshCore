@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -37,6 +38,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -95,16 +97,23 @@ fun QuickActionsCard(vm: AppViewModel) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.qa_title), style = MaterialTheme.typography.titleMedium)
-            // five actions in one row: a restart is the only red one
-            IconActionRow(
-                listOf(
-                    IconAction(AppIcons.Schedule, stringResource(R.string.qa_clock_short), { vm.syncRepeaterClock() }, !vm.busy),
-                    IconAction(Icons.AutoMirrored.Filled.Send, stringResource(R.string.qa_advert_short), { vm.sendRepeaterAdvert(flood = true) }, !vm.busy),
-                    IconAction(AppIcons.Signal, stringResource(R.string.qa_ping_short), { vm.runRepeaterPingTest(5) }, !vm.busy && !vm.pingRunning),
-                    IconAction(Icons.Default.Refresh, stringResource(R.string.qa_status_short), { vm.recheck() }, !vm.busy),
-                    IconAction(AppIcons.Restart, stringResource(R.string.qa_reboot), { confirmReboot = true }, !vm.busy, danger = true),
-                ),
-            )
+            // four actions in a row; the restart (asks first) stands apart on the right
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconActionRow(
+                    listOf(
+                        IconAction(AppIcons.Schedule, stringResource(R.string.qa_clock_short), { vm.syncRepeaterClock() }, !vm.busy),
+                        IconAction(Icons.AutoMirrored.Filled.Send, stringResource(R.string.qa_advert_short), { vm.sendRepeaterAdvert(flood = true) }, !vm.busy),
+                        IconAction(AppIcons.Signal, stringResource(R.string.qa_ping_short), { vm.runRepeaterPingTest(5) }, !vm.busy && !vm.pingRunning),
+                        IconAction(Icons.Default.Refresh, stringResource(R.string.qa_status_short), { vm.recheck() }, !vm.busy),
+                    ),
+                    Modifier.weight(1f),
+                )
+                VerticalDivider(Modifier.height(40.dp).padding(horizontal = 2.dp))
+                IconActionRow(
+                    listOf(IconAction(AppIcons.Restart, stringResource(R.string.qa_reboot), { confirmReboot = true }, !vm.busy, danger = true)),
+                    Modifier.width(64.dp),
+                )
+            }
             vm.lastClockReply?.let { reply ->
                 Text(
                     reply,

@@ -26,6 +26,16 @@ static uint32_t _atoi(const char* sp) {
   return n;
 }
 
+// strtof()/atoi() would take "abc" as 0, "nan", "0x10" or "5abc": a plain decimal number only, spaces after it
+static bool isNumberText(const char* s) {
+  while (*s == ' ') s++;
+  if (*s == '+' || *s == '-') s++;
+  int digits = 0, dots = 0;
+  for (; isdigit((unsigned char)*s) || *s == '.'; s++) (*s == '.') ? dots++ : digits++;
+  while (*s == ' ') s++;
+  return digits > 0 && dots <= 1 && *s == 0;
+}
+
 static bool isValidName(const char *n) {
   while (*n) {
     if (*n == '[' || *n == ']' || *n == '\\' || *n == ':' || *n == ',' || *n == '?' || *n == '*') return false;
@@ -298,13 +308,19 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       int num = mesh::Utils::parseTextParts(tmp, parts, 5);
       float freq  = num > 0 ? strtof(parts[0], nullptr) : 0.0f;
       float bw    = num > 1 ? strtof(parts[1], nullptr) : 0.0f;
-      uint8_t sf  = num > 2 ? atoi(parts[2]) : 0;
-      uint8_t cr  = num > 3 ? atoi(parts[3]) : 0;
+      int sf_in   = num > 2 ? atoi(parts[2]) : 0;   // range checked before it is narrowed (263 is not 7)
+      int cr_in   = num > 3 ? atoi(parts[3]) : 0;
+      uint8_t sf  = (sf_in >= 0 && sf_in <= 12) ? sf_in : 0xFF;
+      uint8_t cr  = (cr_in >= 0 && cr_in <= 8) ? cr_in : 0xFF;
       int temp_timeout_mins  = num > 4 ? atoi(parts[4]) : 0;
+      bool numeric = num == 5;
+      for (int i = 0; i < num; i++) numeric = numeric && isNumberText(parts[i]);
       // sf 0: GFSK, bw = bit rate in kbps (cr unused), e.g. `tempradio 869.525,100,0,0,10`
-      bool lora = sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f;
+      bool lora = numeric && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f
+                  && _callbacks->tempRadioSupported(freq, bw, sf, cr);
 #if SIDE_FSK
-      bool fsk = sf == 0 && bw >= 4.8f && bw <= 250.0f && _callbacks->tempRadioSupported(freq, bw, sf, cr);
+      bool fsk = numeric && sf == 0 && temp_timeout_mins <= 60 && bw >= 4.8f && bw <= 250.0f
+                 && _callbacks->tempRadioSupported(freq, bw, sf, cr);
 #else
       const bool fsk = false;   // no GFSK in this build
 #endif

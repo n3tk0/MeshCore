@@ -76,7 +76,7 @@ object OtaProtocol {
         val rescue get() = flags and FLAG_RESCUE != 0
         /** Its rescue firmware is in place. */
         val rescueOk get() = flags and FLAG_RESCUE_OK != 0
-        /** It takes a rescue firmware (bootloader mcota3, no QSPI flash): installed before the first update. */
+        /** It takes a rescue firmware (bootloader mcota3 or newer, no QSPI flash): installed before the first update. */
         val rescueCan get() = flags and FLAG_RESCUE_CAN != 0
         /** The git commit the firmware was built from (from [ident]); null for firmware that does not tell it. */
         val commit get() = parseIdent(ident).commit

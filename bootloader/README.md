@@ -9,7 +9,7 @@ fetches OTAFIX at a fixed commit, applies them and builds.
 | `ota_stage.c` | the staged install, run at every start before the DFU checks |
 | `../src/helpers/nrf52/OtaStage.h` | the record format, shared with the firmware (copied in as `src/ota_stage.h`) |
 | `otafix.patch` | the hook in `main.c`, the build, the feature marker in the linker script, QSPI pins per board |
-| `test/` | host test of `ota_stage.c`: install, rollback, power cuts at every step |
+| `test/` | host test of `ota_stage.c`: install, rollback, heal, crash counter, sticky rescue, power cuts at every step |
 
 ## What it changes
 
@@ -37,7 +37,7 @@ DFU client keeps the window open; a cut link gets a new one. Bit 2 of the featur
 in the `bootloader` command) says a board has it. The LoRa OTA app's ⋮ > Bluetooth DFU update lists such
 devices. A firmware that is not valid (a broken write) still waits in Bluetooth DFU with no timeout, as before.
 
-### Rescue firmware and self-heal (mcota3)
+### Rescue firmware and self-heal (mcota3, refined in mcota4)
 
 **Rescue firmware** (repeaters without QSPI flash). A small second firmware (`examples/rescue_repeater`,
 ~105-120 KB, built by `tools/build-rescue.sh`) lives in its own 128 KB at `0xCD000-0xED000`, between the
@@ -51,9 +51,28 @@ no Bluetooth, no USB serial, no advert, no forwarding. The bootloader starts it 
   it makes on purpose), or
 - the admin typed `rescue` (for a test).
 
+**Sticky (mcota4).** When the rescue firmware is started because of crashes or an invalid app, the bootloader
+remembers it in flash (`OTA_RESCUE_WANT`, one of 8 words at `0xECFE0`, written once), so a power cut or the
+reset pin does not start the broken app again. `rescue` by hand is not sticky. It ends when:
+
+- the rescue firmware asks for the app (`start main`, its own retry) and the app then runs 10 minutes (the
+  firmware erases the words), or
+- a new image is installed: a staged install, a LoRa OTA through the rescue firmware, or any DFU (USB/UF2,
+  serial, 1200 baud, double reset; not a Bluetooth DFU started from the running app: after one of those during
+  a try, type `start main` or wait for the retry).
+
+A word is cleared by writing 0 over it (no erase, nWRITE stays 2) and the app erases all 8 when it has run well,
+so the bootloader never erases the page (it holds the rescue config). All 8 used and not yet erased: no
+stickiness until the app has run 10 minutes (as in mcota3). Flashing a new app with SWD does not clear it: use `start main`.
+
 In the rescue firmware the LoRa OTA app sees `FLAG_RESCUE` in INFO and sends a whole firmware image (a
 delta from no bytes). The rescue firmware writes it over the app, marks it valid and restarts. It tries the
-app again every 6 hours on its own (`start main`). The app is limited to end at `0xCD000` (684 KB on
+app again on its own (`start main`): the first time 30 minutes after it started, then every 6 hours (mcota4 notes
+the first try in a second word, `OTA_RESCUE_RETRY`; with mcota3 it is always 6 hours). One more crash of the app after
+a try and the rescue firmware is back. It also guards the battery: the repeater writes the voltage of its `battsave`
+off step (else 150 mV under `critical`, or 300 mV under `low`) in the config page; below it, with no external
+power, the radio goes off and the MCU idles until the battery is 150 mV above it, then it restarts. No limit
+written (an old repeater, `battsave off`, a battery only an INA226 / BQ25798 can measure): no protection, as before. The app is limited to end at `0xCD000` (684 KB on
 S140 v6 boards) when the bootloader has this feature; the app installs the rescue firmware (`BEGIN` with
 `OTA_BEGIN_RESCUE`, to its place, no restart) before the first update of such a repeater.
 
@@ -61,15 +80,31 @@ S140 v6 boards) when the bootloader has this feature; the app installs the rescu
 valid. The bootloader then checks the app against the last finished record (CRC-32):
 
 - damaged: the same image again from the QSPI flash (`0x000000`); if that is damaged too, the older one (`0x130000`);
-- whole: a bug in it, so the image that ran before goes back (as at the end of a trial); `ota status` then says
-  `rolled back after crashes`;
+- whole and still on trial (not confirmed): a bug in it, so the image that ran before goes back; `ota status`
+  then says `rolled back (trial)`;
+- whole and **confirmed** (mcota4): left alone, never rolled back (it ran well once; the cause may be data or
+  hardware). The app is just started, nothing is written and the crash counter keeps its value (the next crash
+  counts on, up to 15; the app resets it after 10 minutes up). mcota3 rolled such an image back too;
 - already the older one: only put back when damaged.
 
 The app gets 3 new tries after that. The copy erases the vector table first and writes it last, so a power cut half
 way leaves an app that does not look bootable, and the next start copies again. A normal DFU (UF2, Bluetooth)
 erases the records, so a new image is never undone. Boards without QSPI start the rescue firmware instead.
 
-Bits 8 (rescue) and 16 (self-heal, QSPI boards only) of the features word say a bootloader has them (`feat=...,rescue,heal`).
+Bits 8 (rescue), 16 (self-heal, QSPI boards only) and 32 (mcota4: the items below) of the features word say a
+bootloader has them (`feat=...,rescue,heal,sticky`).
+
+### Crash counter, deliberate resets and DFU (mcota4)
+
+The counter in `GPREGRET2` (`0xC0`+n, armed) counts a start as a crash only after a watchdog, lockup or soft reset.
+Before a reset it means to do, the firmware writes `0xBD` (`OTA_BOOT_DELIBERATE`) instead of 0 (`BootGuard::deliberate()`:
+`reboot`, OTA commit, rescue install, Bluetooth DFU, UF2 DFU). The bootloader turns `0xBD` into armed with count 0 at
+once, so the new image is guarded from its first instruction and not only from the app's early constructor. mcota3 does
+not know `0xBD` (it is no value of `0xC0`-`0xCF`) and leaves it alone: the app arms the counter itself, as before.
+
+When the app asks for a DFU (the GPREGRET magics: USB, serial, the 1200 baud touch, Bluetooth), the bootloader does not
+count anything; it clears an armed counter or `0xBD`, so the start after the DFU is not counted as a crash. Any other DFU
+entry (double reset, buttons) also ends the sticky rescue (above).
 
 Firmware with an old bootloader still updates the old way (and now also stores the image's CRC16, which
 the stock bootloader checks at every start).
@@ -106,7 +141,7 @@ needs a visit with USB or Bluetooth DFU).
 
 ### Every repeater board
 
-"Ours" means `update-<file>_bootloader-0.9.2-OTAFIX2.3-BP1.4-mcota3_nosd.uf2` from a `bootloader-v*`
+"Ours" means `update-<file>_bootloader-0.9.2-OTAFIX2.3-BP1.4-mcota4_nosd.uf2` from a `bootloader-v*`
 release (or the Build Bootloader artifacts). Use it only when `INFO_UF2.TXT` on the board's drive names
 the same board; if it names another, keep the stock one.
 
@@ -190,7 +225,7 @@ Needs `arm-none-eabi-gcc` and `pip install intelhex`. Output: `bootloader/_out/<
 
 ## Install
 
-Double-tap RST, copy `update-<board>_bootloader-…-mcota3_nosd.uf2` to the drive. Use the file for your
+Double-tap RST, copy `update-<board>_bootloader-…-mcota4_nosd.uf2` to the drive. Use the file for your
 board (`INFO_UF2.TXT` on the drive names the board the bootloader was built for; on a Xiao use Sense
 only if it says `SeeedXiaoSense`).
 
@@ -202,8 +237,8 @@ free on a repeater; on a companion with ExtraFS do the erase that the OTAFIX REA
 | where | what |
 | --- | --- |
 | `0xCD000` | the rescue firmware (up to `0xEBFF0`), its info block at `0xEBFF0` (`RSQ1`, size, CRC-32) (mcota3, no QSPI) |
-| `0xEC000` | the rescue firmware's config page (identity, admin password, radio), written by the app firmware |
-| `0xFD7F8` | `"MOT1"` + features (1 staged install, 2 QSPI + rollback, 4 double reset without USB -> Bluetooth DFU, 8 rescue firmware, 16 self-heal): the firmware reads it |
+| `0xEC000` | the rescue firmware's config page (identity, admin password, radio at `+0`; battery limit at `+0x100`), written by the app firmware; the sticky-rescue words at `+0xFE0` (8 words, mcota4) are the bootloader's |
+| `0xFD7F8` | `"MOT1"` + features (1 staged install, 2 QSPI + rollback, 4 double reset without USB -> Bluetooth DFU, 8 rescue firmware, 16 self-heal, 32 sticky rescue / deliberate resets): the firmware reads it |
 | `0xFF000` | bootloader settings (28 bytes), then from `0x400` 24 record slots of 128 bytes |
 | QSPI `0x000000` | the new image (repeaters with `QSPI_STORAGE`) |
 | QSPI `0x0D0000` | the repeater's mailbox (24 slots of 16 KB) |

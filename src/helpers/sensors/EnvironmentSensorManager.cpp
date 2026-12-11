@@ -1237,7 +1237,7 @@ int EnvironmentSensorManager::externalPower() {
 // the day the gauges' 'today' counts in; no clock (it boots in May 2024): days since boot, their own range
 uint32_t EnvironmentSensorManager::gaugeDay() const {
   uint32_t t = day_clock ? day_clock() : 0;
-  return t >= 1735689600UL ? t / 86400 : 100000 + millis() / 86400000UL;
+  return t >= 1735689600UL ? t / 86400 : GAUGE_NO_CLOCK_DAY + millis() / 86400000UL;
 }
 
 BatteryGauge* EnvironmentSensorManager::getBatteryGauge() {

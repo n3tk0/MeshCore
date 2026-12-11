@@ -21,6 +21,9 @@ class BootloaderInfo(val kind: Kind, val values: Map<String, String>) {
     /** mcota3: checks the installed app at every start and copies it back when it is damaged. */
     val heal: Boolean get() = values["feat"]?.split(',')?.contains("heal") == true
 
+    /** mcota4: a deliberate reset is no crash, the rescue firmware stays over a power cut, a DFU clears the crash counter. */
+    val sticky: Boolean get() = values["feat"]?.split(',')?.contains("sticky") == true
+
     /** GDFU takes firmware only over its GFSK radio (GDFU app + proxy): no Bluetooth DFU. Also told by its version. */
     val gdfu: Boolean get() = kind == Kind.GDFU || isGdfuVersion(version)
 

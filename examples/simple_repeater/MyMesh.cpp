@@ -138,6 +138,7 @@
 #define PSAVE_CHECK_EVERY        60000   // a battery reading for the power steps
 #define PSAVE_OFF_CHECK_EVERY   600000   // in the 'off' step: is the battery back?
 #define PSAVE_OFF_WAKE_MV          150   // ... this much above the 'off' limit (or external power)
+#define RESCUE_OFF_BELOW_CRIT_MV   150   // the rescue firmware's limit when 'off' is not used: this far under 'critical'
 #define BATT_CAP_FILE            "/batt_cap"
 #define CHARGER_FILE             "/charger"
 #define SOLAR_BOARD_FILE         "/board"        // the solar board kept (SOLAR_BOARD_AUTO), one byte
@@ -1082,6 +1083,16 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
 #endif
   mesh::Mesh::onAdvertRecv(packet, id, timestamp, app_data, app_data_len); // chain to super impl
 
+#ifndef NO_MESH_CLOCK
+  // mesh clock: was this origin heard before this advert? (checked before the table is updated)
+#if MAX_NEIGHBOURS
+  bool was_neighbour = false;
+  for (int i = 0; i < MAX_NEIGHBOURS && !was_neighbour; i++) was_neighbour = id.matches(neighbours[i].id);
+#else
+  const bool was_neighbour = true;   // no neighbour table in this build: zero-hop adverts only
+#endif
+#endif
+
   // if this a zero hop advert (and not via 'Share'), add it to neighbours
   if (packet->getPathHashCount() == 0 && !isShare(packet)) {
     AdvertDataParser parser(app_data, app_data_len);
@@ -1106,10 +1117,15 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
   }
 
 #ifndef NO_MESH_CLOCK
-  // mesh clock sync: every verified advert (Mesh checked the signature) is a time sample, except a
-  // shared contact, which may be a stale re-send
+  // mesh clock sync: only a verified zero-hop advert (not a shared contact, which may be a stale
+  // re-send) from an origin we had already heard as a neighbour is a time sample
   if (mesh_clock.isEnabled() && !isShare(packet)) {
-    if (mesh_clock.addSample(id.pub_key, timestamp, (uint32_t)(uptime_millis / 1000))) checkMeshClock();
+    bool direct = packet->getPathHashCount() == 0;
+    if (direct && was_neighbour) {
+      if (mesh_clock.addSample(id.pub_key, timestamp, (uint32_t)(uptime_millis / 1000))) checkMeshClock();
+    } else {
+      mesh_clock.noteSkipped(direct);
+    }
   }
 #endif
 }
@@ -1533,7 +1549,8 @@ void MyMesh::begin(FILESYSTEM *fs) {
 #ifdef SOLAR_MPPT_PWM_PIN
   loadMppt();
 #endif
-  sensors.setDayClock([]() -> uint32_t { return the_instance->getRTCClock()->getCurrentTime(); });
+  // the battery's day (today / yesterday in `battery`) ends at local midnight, not at 00:00 UTC
+  sensors.setDayClock([]() -> uint32_t { return the_instance->localClock(); });
 #ifdef WITH_TELEMETRY_HISTORY
   loadHistory();
   history_next = futureMillis(TH_DAY_MINS * 60000UL);
@@ -1626,11 +1643,9 @@ void MyMesh::sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint3
   }
 }
 
-#if SIDE_FSK
 bool MyMesh::tempRadioSupported(float freq, float bw, uint8_t sf, uint8_t cr) {
   return radio_driver.paramsSupported(freq, bw, sf, cr);
 }
-#endif
 
 void MyMesh::applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, int timeout_mins) {
   set_radio_at = futureMillis(2000); // give CLI reply some time to be sent back, before applying temp radio params
@@ -2038,19 +2053,21 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   } else if (strcmp(command, "rescue info") == 0) {
     const ota_rescue_info_t* ri = ota_rescue_info();
     if (!NRF52RescueSlotTarget::possible()) {
-      strcpy(reply, "> not possible here (needs bootloader mcota3)");
+      strcpy(reply, "> not possible here (needs bootloader mcota3 or newer)");
     } else if (ri == NULL) {
       strcpy(reply, "> not installed");
     } else {
       sprintf(reply, "> installed, %lu bytes, crc %08lx, %s, config %s", (unsigned long)ri->size, (unsigned long)ri->crc,
-              lora_ota.isActive() ? "not checked now" : NRF52RescueSlotTarget::intact() ? "intact" : "DAMAGED",
+              lora_ota.isActive() ? "not checked now" : rescueIntact(true) ? "intact" : "DAMAGED",   // checked again here
               rescueConfig() ? "ok" : "missing");
     }
-  } else if (strcmp(command, "rescue") == 0) {   // start the rescue firmware (it goes back here after 6 h)
+  } else if (strcmp(command, "rescue") == 0) {   // start the rescue firmware (it tries this one again after 30 min, then every 6 h)
     if (lora_ota.isActive()) {
       strcpy(reply, "Err - OTA in progress");
     } else if (!NRF52RescueSlotTarget::installed() || !rescueConfig()) {
       strcpy(reply, "Err - no rescue firmware");
+    } else if (!rescueIntact()) {   // the CRC from the start of this firmware (`rescue info` checks again)
+      strcpy(reply, "Err - rescue firmware damaged (see rescue info)");
     } else {
       rescue_go_at = futureMillis(3000);   // the reply goes out first
       strcpy(reply, "OK - rescue firmware in 3 s");
@@ -2108,7 +2125,7 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     // the clock was set by mesh clock (adverts can be forged): an admin may set it back, which the
     // common `time` / `clock sync` refuse
     uint32_t target = is_time ? (uint32_t)atol(&command[5]) : sender_timestamp;
-    if (sets_clock && mesh_clock.ownsClock() && target >= MESH_CLOCK_MIN_EPOCH && target < curr) {
+    if (sets_clock && mesh_clock.ownsClock() && target >= mesh_clock.getMinEpoch() && target < curr) {
       getRTCClock()->setCurrentTime(is_time ? target : target + 1);
       CommonGpsPrefs::onClockSetManually(sensors);
       strcpy(reply, "OK - clock set back from mesh time");
@@ -2203,6 +2220,12 @@ void MyMesh::handleMeshClockCommand(const char* args, char* reply) {
               MeshClock::stateName(st), mesh_clock.getSourceCount(), (int)mesh_clock.getQuorum(),
               (unsigned)mesh_clock.getWindow(), (unsigned)mesh_clock.getTimeout(),
               last_s, step_s[0] ? " " : "", step_s, now_s);
+      // why adverts were not used: bad stamp / heard over a hop / direct but not yet a known neighbour
+      uint32_t rj = mesh_clock.getRejectedCount(), nd = mesh_clock.getNotDirectCount(), nk = mesh_clock.getNotKnownCount();
+      if (rj | nd | nk) {
+        size_t n = strlen(reply);
+        snprintf(reply + n, 160 - n, ", skip stamp %lu hop %lu new %lu", (unsigned long)rj, (unsigned long)nd, (unsigned long)nk);
+      }
     }
   } else if (strcmp(args, "on") == 0 || strcmp(args, "off") == 0) {
     _prefs.clock_mesh = args[1] == 'n' ? 1 : 0;
@@ -2285,6 +2308,9 @@ void MyMesh::loop() {
 #ifdef WITH_BRIDGE
   bridge.loop();
 #endif
+#ifdef OTA_RESCUE
+  if (!rescue_checked && !lora_ota.isActive()) rescueIntact();   // once, right after start (~80 ms of CRC), cached
+#endif
 
   mesh::Mesh::loop();
 
@@ -2336,6 +2362,7 @@ void MyMesh::loop() {
     MESH_DEBUG_PRINTLN("Radio params restored");
 #ifdef WITH_LORA_OTA
     ota_radio_away = false;
+    radio_driver.suspendRxDuty(false);
 #endif
   }
 
@@ -2845,7 +2872,7 @@ void MyMesh::otaPrepare() {
   uint8_t f = 0;
   if (NRF52RescueSlotTarget::possible()) {
     f |= OTA_FLAG_RESCUE_CAN;
-    if (NRF52RescueSlotTarget::installed() && rescueConfig()) f |= OTA_FLAG_RESCUE_OK;
+    if (NRF52RescueSlotTarget::installed() && rescueConfig() && rescueIntact()) f |= OTA_FLAG_RESCUE_OK;
   }
   lora_ota.setInfoFlags(f);
 #endif
@@ -2853,6 +2880,15 @@ void MyMesh::otaPrepare() {
 #endif
 
 #ifdef OTA_RESCUE
+// the rescue firmware is whole: its CRC-32 is read once (a CRC of 115 KB takes ~80 ms), not at every INFO
+bool MyMesh::rescueIntact(bool recheck) {
+  if (!rescue_checked || recheck) {
+    rescue_intact = NRF52RescueSlotTarget::installed() && NRF52RescueSlotTarget::intact();
+    rescue_checked = true;
+  }
+  return rescue_intact;
+}
+
 void MyMesh::syncRescueConfig() {
   if (!NRF52RescueSlotTarget::possible()) return;
   RescueConfig c;
@@ -2870,7 +2906,19 @@ void MyMesh::syncRescueConfig() {
   c.cr = _prefs.cr;
   c.tx_power = _prefs.tx_power_dbm;
   c.airtime_factor = _prefs.airtime_factor;
-  if (!rescueConfigSave(c)) MESH_DEBUG_PRINTLN("rescue: could not save its settings");
+  // the battery: the rescue firmware keeps its radio on all the time, so it sleeps at the 'off' step's voltage
+  // (battsave); with no such step (the default) a little under 'critical' (or 'low'), the node's own limits.
+  // The board must be able to measure it (not an INA226 / BQ25798 only battery). 0 = no protection.
+  RescueConfigExt e;
+  memset(&e, 0, sizeof(e));
+  const PowerSaverConfig& ps = psave.config();
+  if (ps.enabled && !sensors.batteryOnlyFromSensor()) {
+    if (ps.off_mv) e.off_mv = ps.off_mv;
+    else if (ps.crit_mv > RESCUE_OFF_BELOW_CRIT_MV + 2500) e.off_mv = ps.crit_mv - RESCUE_OFF_BELOW_CRIT_MV;
+    else if (ps.low_mv > 2800) e.off_mv = ps.low_mv - 300;
+  }
+  e.adc_mult = _prefs.adc_multiplier;
+  if (!rescueConfigSave(c, e)) MESH_DEBUG_PRINTLN("rescue: could not save its settings");
   memset(&c, 0, sizeof(c));
 }
 #endif
@@ -2882,6 +2930,7 @@ void MyMesh::applyOtaAction() {
     const OtaRadioParams& side = lora_ota.sideRadio();
     ota_on_side = true;
     ota_radio_away = true;
+    radio_driver.suspendRxDuty(true);   // no rx duty cycle while on the side channel
     pending_freq = side.freq;
     pending_bw = side.bw;
     pending_sf = side.sf;
@@ -2949,6 +2998,9 @@ void MyMesh::otaLoop() {
   #endif
     lora_ota.commit();   // does not return when it works (the rescue firmware: returns, in place now)
     if (lora_ota.getState() != OTA_STATE_IDLE) MESH_DEBUG_PRINTLN("LoRa OTA: could not boot the new image");
+  #ifdef OTA_RESCUE
+    rescue_checked = false;   // a rescue firmware may have been installed: checked again in the next pass
+  #endif
     applyOtaAction();
   }
 #ifdef OTA_RESCUE
@@ -3099,7 +3151,11 @@ void MyMesh::loadPowerSave() {
 }
 
 bool MyMesh::savePowerSave() {
-  return writeSmallFile(_fs, PSAVE_FILE, &psave.config(), sizeof(PowerSaverConfig));
+  bool ok = writeSmallFile(_fs, PSAVE_FILE, &psave.config(), sizeof(PowerSaverConfig));
+#ifdef OTA_RESCUE
+  if (ok) syncRescueConfig();   // the rescue firmware's battery limit follows
+#endif
+  return ok;
 }
 
 void MyMesh::powerSaveLoop() {

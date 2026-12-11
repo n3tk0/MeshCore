@@ -1,7 +1,10 @@
 package io.github.n3tk0.loraota.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +52,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -295,7 +306,7 @@ internal fun RouteBadge(hops: Int?) {
  * One repeater: name, then status dot, battery, firmware and route in one wrapping line, then what the caller adds
  * ([extra] under the line, [trailing] at the end). [pinned] null: no star; true / false: the star, a button when [onTogglePin] is set.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun RepeaterRowCard(
     info: RepeaterRowInfo,
@@ -308,8 +319,16 @@ internal fun RepeaterRowCard(
     trailing: @Composable RowScope.() -> Unit = {},
     /** The ⋮ in the top-right corner (the route menu); null: none. */
     menu: (@Composable () -> Unit)? = null,
+    /** A long press on the card (the click is [onClick]); null: none. */
+    onLongClick: (() -> Unit)? = null,
 ) {
-    Card(Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(enabled = enabled, onClick = onClick) else it }) {
+    Card(
+        Modifier.fillMaxWidth().let {
+            if (onClick == null) it
+            else if (onLongClick != null) it.combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
+            else it.clickable(enabled = enabled, onClick = onClick)
+        },
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
@@ -372,6 +391,31 @@ internal class IconAction(
     val danger: Boolean = false,
 )
 
+/** Scrolls sideways and fades the edge where more is hidden, so a cut chip does not look like the end of the row. */
+@Composable
+internal fun Modifier.fadingHorizontalScroll(): Modifier {
+    val state = rememberScrollState()
+    return this
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val w = 28.dp.toPx()
+            if (state.canScrollForward) {
+                drawRect(
+                    Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - w, endX = size.width),
+                    topLeft = Offset(size.width - w, 0f), size = Size(w, size.height), blendMode = BlendMode.DstIn,
+                )
+            }
+            if (state.canScrollBackward) {
+                drawRect(
+                    Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = w),
+                    topLeft = Offset.Zero, size = Size(w, size.height), blendMode = BlendMode.DstIn,
+                )
+            }
+        }
+        .horizontalScroll(state)
+}
+
 /** Equal icon-over-label buttons in one row. */
 @Composable
 internal fun IconActionRow(actions: List<IconAction>, modifier: Modifier = Modifier) {
@@ -395,7 +439,7 @@ internal fun IconActionRow(actions: List<IconAction>, modifier: Modifier = Modif
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
-                    onTextLayout = { r -> if (r.didOverflowWidth && scale > 0.7f) scale -= 0.05f },
+                    onTextLayout = { r -> if (r.didOverflowWidth && scale > 0.55f) scale -= 0.05f },
                     color = (if (a.danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
                         .let { if (a.enabled) it else it.copy(alpha = 0.38f) },
                 )

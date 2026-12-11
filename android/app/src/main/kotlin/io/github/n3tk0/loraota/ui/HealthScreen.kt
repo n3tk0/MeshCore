@@ -363,9 +363,8 @@ private fun SelfTestRows(t: SelfTest) {
         )
     }
     v["qspi"]?.let { HealthRow(stringResource(R.string.health_flash), stringResource(if (it == "ok") R.string.hv_fine else R.string.hv_no_answer)) }
+    // volts and percent are in the chip above the card: only what it does not show is here
     val batt = buildList {
-        t.batteryMv?.let { add(String.format(Locale.ROOT, "%.2f V", it / 1000.0)) }
-        t.batteryPercent?.let { add("$it%") }
         when (val h = t.hoursLeft) {
             null -> {}
             -2 -> add(stringResource(R.string.health_charging))
@@ -415,12 +414,12 @@ private fun BootloaderCard(b: BootloaderInfo) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     stringResource(
-                        when (b.kind) {
-                            BootloaderInfo.Kind.OURS -> R.string.bl_ours
-                            BootloaderInfo.Kind.OTAFIX -> R.string.bl_otafix
-                            BootloaderInfo.Kind.GDFU -> R.string.bl_gdfu
-                            BootloaderInfo.Kind.ADAFRUIT -> R.string.bl_adafruit
-                            BootloaderInfo.Kind.NONE -> R.string.bl_none
+                        when {
+                            b.gdfu -> R.string.bl_gdfu   // also by its version text
+                            b.kind == BootloaderInfo.Kind.OURS -> R.string.bl_ours
+                            b.kind == BootloaderInfo.Kind.OTAFIX -> R.string.bl_otafix
+                            b.kind == BootloaderInfo.Kind.ADAFRUIT -> R.string.bl_adafruit
+                            b.kind == BootloaderInfo.Kind.NONE -> R.string.bl_none
                             else -> R.string.bl_other
                         }
                     ),
@@ -437,10 +436,10 @@ private fun BootloaderCard(b: BootloaderInfo) {
                     stringResource(if (b.rollback) R.string.bl_feat_rollback else if (b.staged) R.string.bl_feat_staged else R.string.hv_off),
                 )
             }
-            val hint = when (b.kind) {
-                BootloaderInfo.Kind.OURS -> null
-                BootloaderInfo.Kind.OTAFIX -> R.string.bl_hint_otafix
-                BootloaderInfo.Kind.GDFU -> R.string.bl_hint_gdfu
+            val hint = when {
+                b.gdfu -> R.string.bl_hint_gdfu
+                b.kind == BootloaderInfo.Kind.OURS -> null
+                b.kind == BootloaderInfo.Kind.OTAFIX -> R.string.bl_hint_otafix
                 else -> R.string.bl_hint_other
             }
             hint?.let {

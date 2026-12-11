@@ -97,7 +97,8 @@ static void enterSystemOff() {
   #define WAKE_BUZZ_MILLIS      120
   #define DFU_MAGIC_SKIP        0x6D   // Adafruit nRF52 bootloader, src/main.c
   // GPREGRET2 is retained through system off (cleared by a power-on); Faketec does not build
-  // NRF52_POWER_MANAGEMENT, the only other user of it
+  // NRF52_POWER_MANAGEMENT. The bootloader's crash counter (OtaStage.h, 0xBD..0xCF) shares this byte, but only a
+  // firmware that arms it (repeater, rescue) writes those values: the Faketec companion never does
   #define QUIET_HAPTICS_FLAG    0x80
 
 static bool quietHaptics() { return (NRF_POWER->GPREGRET2 & QUIET_HAPTICS_FLAG) != 0; }

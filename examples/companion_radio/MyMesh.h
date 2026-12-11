@@ -468,7 +468,6 @@ private:
   unsigned long temp_radio_until;   // millis, 0 = normal radio settings (see 'tempradio')
 #ifdef WITH_COMPANION_OTA
   unsigned long ota_commit_at;      // millis, 0 = none: boot the new image then (after the END reply went out)
-  bool ota_verdict_done;
   char ota_ident[61];
   void otaInit();
   void otaLoop();
