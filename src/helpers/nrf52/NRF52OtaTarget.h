@@ -647,14 +647,23 @@ public:
     return r->confirmed == OTA_STAGE_SET ? 2 : 1;
   }
 
+  // there is an image from before the last update (LoRa OTA or, with OTA_STAGE_FEAT_DFU_BACKUP, a BLE/USB DFU) to go
+  // back to; not when the last DFU did not change the app (its backup is the same image)
+  bool hasPrevious() {
+    const ota_stage_t* r = lastInstall();
+    return r != NULL && (r->flags & OTA_STAGE_BACKUP) && r->rb_started != OTA_STAGE_SET && r->failed != OTA_STAGE_SET
+           && r->backup_crc != r->crc;
+  }
+
   // the image that ran before the last update (kept in the QSPI flash): the bootloader copies it back
   bool rollback() {
+    if (!hasPrevious()) return false;
     const ota_stage_t* r = lastInstall();
-    if (r == NULL || !(r->flags & OTA_STAGE_BACKUP) || r->rb_started == OTA_STAGE_SET || r->failed == OTA_STAGE_SET) {
-      return false;
-    }
-    // the staged .bin may carry up to 255 B of .uf2 padding past what the image runs; the CRC covers all of it
-    if (r->size < imageSize() || r->size - imageSize() >= 256 || internalCrc32(appStart(), r->size) != r->crc) return false;   // flashed some other way since
+    // the staged .bin may carry up to 255 B of .uf2 padding past what the image runs; the CRC covers all of it.
+    // After a DFU the bootloader measured the app up to its last programmed word (old pages after it count too).
+    bool from_dfu = (r->flags & OTA_STAGE_FROM_DFU) != 0;
+    if (!from_dfu && (r->size < imageSize() || r->size - imageSize() >= 256)) return false;
+    if (internalCrc32(appStart(), r->size) != r->crc) return false;   // flashed some other way since
     if (r->rb_request != OTA_STAGE_SET && !markWord(&r->rb_request)) return false;
     resetNow();
     return true;

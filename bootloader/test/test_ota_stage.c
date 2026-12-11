@@ -979,11 +979,16 @@ static void test_dfu_backup(void) {
 }
 
 static void test_dfu_backup_stock_app(void) {
-  printf("DFU backup: a firmware that cannot confirm (no OTA_STAGE_MAGIC in it) gets a confirmed record\n");
+  printf("DFU backup: a firmware that cannot confirm gets a confirmed record; one that may keep files in the QSPI flash none\n");
   static uint8_t stock[200 * 1024];
   fill(stock, sizeof(stock), 7);
   memcpy(stock, img_new, 8);   // the vector table
-  for (uint32_t i = 0; i + 4 <= sizeof(stock); i += 4) if (*(uint32_t*)(stock + i) == OTA_STAGE_MAGIC) stock[i] ^= 1;
+  for (uint32_t i = 0; i + 4 <= sizeof(stock); i += 4) {
+    uint32_t v = *(uint32_t*)(stock + i);
+    if (v == OTA_STAGE_MAGIC || v == OTA_QSPI_FREE_MAGIC) stock[i] ^= 1;
+  }
+  uint32_t qfree = OTA_QSPI_FREE_MAGIC;
+  memcpy(stock + 68, &qfree, 4);   // leaves the QSPI flash alone, but does not read the records
   reset_node();
   ota_stage_dfu_backup();
   fake_dfu(stock, sizeof(stock));
@@ -992,6 +997,22 @@ static void test_dfu_backup_stock_app(void) {
   CHECK(r && r->confirmed == OTA_STAGE_SET);
   for (int i = 0; i < 5; i++) boot_once(POWER_RESETREAS_DOG_Msk);
   CHECK(app_is(stock, sizeof(stock)));
+
+  stock[68] ^= 1;   // now its files may be in the QSPI flash: no record, the flash not even woken
+  reset_node();
+  ota_stage_dfu_backup();
+  fake_dfu(stock, sizeof(stock));
+  qspi_asleep = 1;
+  boot_once(POWER_RESETREAS_SREQ_Msk);
+  CHECK(ota_stage_find() == NULL && qspi_asleep);
+  qspi_asleep = 0;
+
+  printf("DFU backup: never from an app without OTA_QSPI_FREE_MAGIC (its files may be in the QSPI flash)\n");
+  fake_dfu(stock, sizeof(stock));
+  memset(qflash, 0x5A, QSPI_SIZE);   // its files
+  long e = qspi_erases, w = qspi_writes;
+  ota_stage_dfu_backup();
+  CHECK(qspi_erases == e && qspi_writes == w && qflash[OTA_DFU_BACKUP_ADDR] == 0x5A && qflash[OTA_DFU_HDR_ADDR] == 0x5A);
 }
 
 static void test_dfu_backup_on_trial(void) {
@@ -1009,7 +1030,7 @@ static void test_dfu_backup_on_trial(void) {
   static uint8_t third[250 * 1024];
   fill(third, sizeof(third), 9);
   memcpy(third, img_new, 8);
-  memcpy(third + 64, &(uint32_t){OTA_STAGE_MAGIC}, 4);
+  memcpy(third + 64, img_new + 64, 8);   // knows the records, leaves the QSPI backup alone
   fake_dfu(third, sizeof(third));
   boot_once(POWER_RESETREAS_SREQ_Msk);
   for (int i = 0; i < 3; i++) boot_once(POWER_RESETREAS_DOG_Msk);
@@ -1050,8 +1071,11 @@ int main(void) {
   uint32_t vec[2] = { 0x20040000u, APP + 0x101u };
   memcpy(img_old, vec, sizeof(vec));
   memcpy(img_new, vec, sizeof(vec));
-  uint32_t magic = OTA_STAGE_MAGIC;   // our firmware has it in its code (it reads the records)
+  uint32_t magic = OTA_STAGE_MAGIC, qfree = OTA_QSPI_FREE_MAGIC;   // our firmware has both in its code
   memcpy(img_new + 64, &magic, 4);
+  memcpy(img_new + 68, &qfree, 4);
+  memcpy(img_old + 64, &magic, 4);
+  memcpy(img_old + 68, &qfree, 4);
 
   test_nothing();
   test_internal();

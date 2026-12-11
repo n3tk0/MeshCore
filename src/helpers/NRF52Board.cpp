@@ -69,10 +69,19 @@ const char* NRF52Board::getResetReasonString(uint32_t reason) {
 #include "nrf52/BootGuard.h"
 #include "nrf52/OtaStage.h"
 
+#ifndef QSPIFLASH
+// Our bootloader may keep a copy of this app in the QSPI flash before a BLE/USB DFU, for a rollback (OtaStage.h,
+// OTA_DFU_BACKUP_ADDR): this word tells it the QSPI flash there is free. Not with the file system in the QSPI flash.
+extern "C" __attribute__((used, aligned(4))) const uint32_t mc_ota_qspi_free = OTA_QSPI_FREE_MAGIC;
+#endif
+
 static uint8_t g_boot_guard_at_start = 0;
 static bool g_boot_guard_armed = false;   // this firmware armed the counter (repeater, rescue): keep it armed
 static void __attribute__((constructor(101))) boot_guard_capture() {
   g_boot_guard_at_start = (uint8_t) NRF_POWER->GPREGRET2;
+#ifndef QSPIFLASH
+  (void) *(const volatile uint32_t*) &mc_ota_qspi_free;   // read once: the linker keeps the word in the image
+#endif
 }
 
 static void bootGuardSet(uint8_t v) {

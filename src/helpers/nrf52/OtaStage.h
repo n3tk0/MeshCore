@@ -96,6 +96,10 @@ _Static_assert(OTA_STAGE_TRIAL_BOOTS >= 1 && OTA_STAGE_TRIAL_BOOTS <= 14, "OTA_S
 #define OTA_DFU_HDR_ADDR        0x1FF000u   // the last 4 KB of the 2 MB flash (the app never reaches it)
 #define OTA_DFU_BACKUP_MAX      (OTA_DFU_HDR_ADDR - OTA_DFU_BACKUP_ADDR)
 #define OTA_DFU_HDR_MAGIC       0x314B424Du   // "MBK1"
+// The bootloader only copies an app that has this word in it: it leaves the QSPI flash from OTA_DFU_BACKUP_ADDR on
+// alone (our repeaters' QspiStorage layout, or no use of the QSPI flash at all). A companion with its file system
+// in the QSPI flash (QSPIFLASH: Xiao, Wio Tracker L1...) and other firmware never have it. NRF52Board.cpp holds it.
+#define OTA_QSPI_FREE_MAGIC     0x3146514Du   // "MQF1"
 
 typedef struct {
   uint32_t magic;   // OTA_DFU_HDR_MAGIC

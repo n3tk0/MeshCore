@@ -463,6 +463,15 @@ static uint32_t app_used(void) {
   return (uint32_t)((uintptr_t) p - DFU_BANK_0_REGION_START);
 }
 
+// the app has this word in it (aligned): OTA_STAGE_MAGIC, it reads the records (ota_stage_find()) and so can confirm;
+// OTA_QSPI_FREE_MAGIC, it leaves the backup in the QSPI flash alone
+static bool app_has(uint32_t size, uint32_t word) {
+  for (uint32_t a = DFU_BANK_0_REGION_START; a + 4 <= DFU_BANK_0_REGION_START + size; a += 4) {
+    if (*(const uint32_t*)(uintptr_t) a == word) return true;
+  }
+  return false;
+}
+
 // the header, when it is one (into buf)
 static const ota_dfu_hdr_t* hdr_read(void) {
   const ota_dfu_hdr_t* h = (const ota_dfu_hdr_t*) buf;
@@ -488,8 +497,9 @@ static bool hdr_write(uint32_t size, uint32_t crc) {
 // Before a BLE/USB DFU (main.c, with a valid app): the running app to the QSPI flash. The header is erased
 // first and written last, so a power cut leaves no header rather than a wrong one. A few seconds for a big app.
 void ota_stage_dfu_backup(void) {
-  if (!app_bootable() || !qspi_begin()) return;
-  uint32_t size = app_used(), crc = crc_flash(DFU_BANK_0_REGION_START, size);
+  uint32_t size = app_used();
+  if (!app_bootable() || !app_has(size, OTA_QSPI_FREE_MAGIC) || !qspi_begin()) return;   // (its files may be there)
+  uint32_t crc = crc_flash(DFU_BANK_0_REGION_START, size);
   const ota_stage_t* r = ota_stage_find();
   if (r != 0 && ota_stage_on_trial(r)) {
     // not this one: the image before it is the good one, and the LoRa OTA put it there (the header follows it)
@@ -512,19 +522,13 @@ void ota_stage_dfu_backup(void) {
 // At a start with no record (a DFU erased them) and a DFU backup: a record for the app as after a LoRa OTA.
 // A changed app runs on trial (this start is its first), the same one gets a confirmed record. Written once:
 // the next start finds it.
-// An app that does not know the records (stock MeshCore, another firmware) could never confirm: it gets a confirmed
-// one (rollback only by hand: another DFU). Ours has OTA_STAGE_MAGIC as a word in its code (ota_stage_find()).
-static bool knows_records(uint32_t size) {
-  for (uint32_t a = DFU_BANK_0_REGION_START; a + 4 <= DFU_BANK_0_REGION_START + size; a += 4) {
-    if (*(const uint32_t*)(uintptr_t) a == OTA_STAGE_MAGIC) return true;
-  }
-  return false;
-}
-
 static void dfu_record(void) {
   ota_stage_t* slot = ota_stage_free_slot();
-  // only on a page with no record at all (a DFU erased it), not after a half-written one
-  if (slot != (ota_stage_t*)(uintptr_t)(OTA_STAGE_PAGE + OTA_STAGE_FIRST) || !app_bootable() || !qspi_begin()) return;
+  // only on a page with no record at all (a DFU erased it), not after a half-written one; and the QSPI flash is
+  // not touched for an app that may keep its files there (it may not wake the flash from deep power down)
+  uint32_t size = app_used();
+  if (slot != (ota_stage_t*)(uintptr_t)(OTA_STAGE_PAGE + OTA_STAGE_FIRST) || !app_bootable()
+      || !app_has(size, OTA_QSPI_FREE_MAGIC) || !qspi_begin()) return;
   const ota_dfu_hdr_t* h = hdr_read();
   if (h == 0) return;
   ota_stage_t t;
@@ -535,15 +539,16 @@ static void dfu_record(void) {
   t.flags = OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP | OTA_STAGE_FROM_DFU;
   t.dst = DFU_BANK_0_REGION_START;
   t.src = 0xFFFFFFFFu;   // no copy of the new image: heal() can only roll it back
-  t.size = app_used();
-  t.crc = crc_flash(DFU_BANK_0_REGION_START, t.size);
+  t.size = size;
+  t.crc = crc_flash(DFU_BANK_0_REGION_START, size);
   t.backup = OTA_DFU_BACKUP_ADDR;
   t.backup_size = h->size;
   t.backup_crc = h->crc;
   t.head_crc = ota_stage_head_crc(&t);
   t.started = OTA_STAGE_SET;
   t.installed = OTA_STAGE_SET;
-  if (t.crc == t.backup_crc || !knows_records(t.size)) t.confirmed = OTA_STAGE_SET;
+  // an app that cannot confirm (it does not read the records): a confirmed record, no trial
+  if (t.crc == t.backup_crc || !app_has(size, OTA_STAGE_MAGIC)) t.confirmed = OTA_STAGE_SET;
   else t.boots = OTA_STAGE_SET;   // this start: trial start 1
   for (uint32_t k = 0; k < OTA_STAGE_SLOT / 4; k++) {
     if (w[k] != OTA_STAGE_UNSET) flash_word((volatile uint32_t*) slot + k, w[k]);
