@@ -1701,7 +1701,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 **Usage:** `bootloader`
 
 What `INFO_UF2.TXT` says (version, board, date), read from the bootloader's flash, so no double reset is needed. Works on repeaters, room servers, sensors and companions (their console). The first word is the kind:
-- `ours`: our OTAFIX with the staged LoRa OTA install (`bootloader/` in this repo, MOT1 marker); `feat=staged,rollback` when it can also roll back from the QSPI flash; `,dblble` (mcota2) when a double reset with no USB host opens Bluetooth DFU for 5 minutes; `,rescue` and `,heal` (mcota3); `,sticky` (mcota4: deliberate resets are not crashes, the rescue firmware stays over a power cut, a DFU clears the crash counter)
+- `ours`: our OTAFIX with the staged LoRa OTA install (`bootloader/` in this repo, MOT1 marker); `feat=staged,rollback` when it can also roll back from the QSPI flash; `,dblble` (mcota2) when a double reset with no USB host opens Bluetooth DFU for 5 minutes; `,rescue` and `,heal` (mcota3); `,sticky` (mcota4: deliberate resets are not crashes, the rescue firmware stays over a power cut, a DFU clears the crash counter); `,dfubak` (mcota4, QSPI boards: a copy of the running firmware before a Bluetooth/USB DFU, so the new one runs on trial and can be rolled back)
 - `otafix`: stock OTAFIX (LoRa OTA works, but no power-cut protection or rollback)
 - `gdfu`: GDFU (jbrazio/gdfu-bootloader): firmware over SX1262 GFSK with the GDFU app and proxy, no Bluetooth DFU. `start ota` reboots straight into it (upstream 25f9f38); LoRa OTA (delta) still works
 - `adafruit`: Adafruit UF2 bootloader without OTAFIX
