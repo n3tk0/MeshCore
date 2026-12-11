@@ -108,10 +108,10 @@ fun QuickActionsCard(vm: AppViewModel) {
                     ),
                     Modifier.weight(1f),
                 )
-                VerticalDivider(Modifier.height(40.dp).padding(horizontal = 6.dp))
+                VerticalDivider(Modifier.height(40.dp).padding(horizontal = 2.dp))
                 IconActionRow(
                     listOf(IconAction(AppIcons.Restart, stringResource(R.string.qa_reboot), { confirmReboot = true }, !vm.busy, danger = true)),
-                    Modifier.width(72.dp),
+                    Modifier.width(64.dp),
                 )
             }
             vm.lastClockReply?.let { reply ->

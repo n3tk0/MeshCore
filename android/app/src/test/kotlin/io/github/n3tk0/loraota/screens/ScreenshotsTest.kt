@@ -52,6 +52,7 @@ import io.github.n3tk0.loraota.ui.SweepEntry
 import io.github.n3tk0.loraota.ui.SweepStatus
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
@@ -910,5 +911,56 @@ class ScreenshotsTest {
         f.offlineFirmwares.addAll(fwFiles.map { CachedFirmwareItem(it, hasCachedOta = true, hasCachedDfu = true) })
         for (d in fleet) f.knownDeviceNames[d.keyHex] = d.name
         app(vm)
+    }
+
+    // ---- the dialogs and the side channel (new in the 2026-12 critique) ----
+
+    /** The Firmware tab with a rescue firmware that could not be installed: the dialog asks whether to update without it. */
+    @Test fun rescueInstallDialog() {
+        phone(3000)
+        val vm = newVm()
+        loggedIn(vm, tab = RepeaterTab.FIRMWARE)
+        vm.releases = fwFiles
+        vm.runningUnknown = false
+        vm.rescueIssue = AppViewModel.RescueIssue(AppViewModel.RescueStage.INSTALL, "Рипитърът не потвърди rescue firmware-а")
+        app(vm)
+    }
+
+    /** The Health tab asking before the full diagnosis (it keeps a remote repeater busy for about 15 minutes). */
+    @Test fun diagnoseFullConfirmDialog() {
+        phone(2600)
+        val vm = newVm()
+        loggedIn(vm, tab = RepeaterTab.HEALTH)
+        vm.fleetState.fleetHealth[r1.keyHex] = HealthStore.Record(hoursAgo(1), healthLine(3987, 72))
+        vm.healthRecords = listOf(HealthStore.Record(hoursAgo(1), healthLine(3987, 72)))
+        vm.selfTest = io.github.n3tk0.loraota.ota.SelfTest.parse(healthLine(3987, 72))
+        vm.diagConfirmFull = false
+        app(vm)
+        vm.diagLeave()
+    }
+
+    /** The side channel in the Firmware tab: the GFSK suggestion card and, in Advanced, the settings to pick from. */
+    @Test fun sideChannelGfsk() {
+        phone(1450)
+        val vm = newVm()
+        loggedIn(vm, tab = RepeaterTab.FIRMWARE)
+        val i = vm.info!!
+        vm.info = OtaProtocol.Info(i.platform, i.state, i.flags or OtaProtocol.FLAG_FSK, i.imageSize, i.imageSha, i.maxNew, i.maxInPlace, i.ident)
+        vm.companionFsk = true
+        shot {
+            androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surface) {
+                androidx.compose.foundation.layout.Column(
+                    Modifier.padding(16.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                ) {
+                    io.github.n3tk0.loraota.ui.SideChannelSuggestion(vm)
+                    androidx.compose.material3.Text(
+                        stringResource(io.github.n3tk0.loraota.R.string.side_channel),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    io.github.n3tk0.loraota.ui.SideChannelChips(vm)
+                }
+            }
+        }
     }
 }

@@ -439,7 +439,7 @@ internal fun IconActionRow(actions: List<IconAction>, modifier: Modifier = Modif
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
-                    onTextLayout = { r -> if (r.didOverflowWidth && scale > 0.7f) scale -= 0.05f },
+                    onTextLayout = { r -> if (r.didOverflowWidth && scale > 0.55f) scale -= 0.05f },
                     color = (if (a.danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
                         .let { if (a.enabled) it else it.copy(alpha = 0.38f) },
                 )
