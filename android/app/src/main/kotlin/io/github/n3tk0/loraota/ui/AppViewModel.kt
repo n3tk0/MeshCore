@@ -1862,6 +1862,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return out
     }
 
+    /** True when [c] is the repeater that is open (logged in) now: only it can be asked for its neighbours. */
+    fun isOpenRepeater(c: Contact): Boolean = sameRepeater(c)
+
     private var mapDirAutoTried = false
 
     /** The path picker opened online with no repeater directory: fetch it once, so repeaters get real positions. */

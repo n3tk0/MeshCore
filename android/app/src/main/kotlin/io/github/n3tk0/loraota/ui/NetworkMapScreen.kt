@@ -80,6 +80,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.n3tk0.loraota.BuildConfig
 import io.github.n3tk0.loraota.R
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.CircularProgressIndicator
 import io.github.n3tk0.loraota.tools.ManualRoutes
 import io.github.n3tk0.loraota.tools.MapBounds
 import io.github.n3tk0.loraota.tools.MapLink
@@ -210,6 +213,8 @@ class RouteMapPickerConfig(
     val onShowList: (() -> Unit)? = null,
     /** The big Apply button: sets the picked path on the companion at once; null: only hands the draft over. */
     val onConfirmHopsText: ((String) -> Unit)? = null,
+    /** Work running for the picker (e.g. reading the target's neighbours): shown on top of the map. */
+    val busyText: String? = null,
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -602,6 +607,8 @@ internal fun NetworkMapContent(
                                     routePicker.onConfirmHopsText?.invoke(draftText)
                                     onBack()
                                 },
+                                // while the app is busy (reading neighbours) setting the path would be ignored
+                                enabled = routePicker.busyText == null,
                                 modifier = Modifier.weight(1.35f),
                             ) {
                                 Text(
@@ -641,6 +648,20 @@ internal fun NetworkMapContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
+                }
+            }
+            routePicker?.busyText?.let { t ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(10.dp),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(10.dp).padding(top = if (data.nodes.isEmpty()) 40.dp else 0.dp),
+                ) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(t, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             if (data.nodes.isEmpty()) {

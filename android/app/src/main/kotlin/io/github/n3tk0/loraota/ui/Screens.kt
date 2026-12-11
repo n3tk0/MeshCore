@@ -371,6 +371,11 @@ fun AppScreen(
             ) { value = vm.buildNetworkMapDataAsync(latestContact) }
             val online = rememberHasInternet()
             LaunchedEffect(online) { if (online) vm.autoSyncMapDirectoryOnce() }
+            // the neighbours of the open repeater fill the ring of hops without a position, as the neighbours card does
+            val canAskNeighbors = vm.isOpenRepeater(c)
+            LaunchedEffect(key, canAskNeighbors, vm.neighborsLoaded, vm.busy, vm.neighborsError) {
+                if (canAskNeighbors && !vm.neighborsLoaded && vm.neighborsError == null && !vm.busy) vm.loadNeighbors()
+            }
             Surface(Modifier.fillMaxSize()) {
                 NetworkMapContent(
                     data = mapData,
@@ -385,6 +390,7 @@ fun AppScreen(
                         directKeys = vm.directRepeaterKeys(),
                         onApplyHopsText = { vm.routePickerApplied(key, nowHex, it) },
                         onShowList = { vm.routeMapOpen = false },
+                        busyText = if (vm.busy) vm.working.ifBlank { null } else null,
                         onConfirmHopsText = { picked ->
                             val parsed = ManualRoutes.parse(picked, hashSize)
                             if (parsed.error == null) vm.setRoute(c, parsed.hops)
