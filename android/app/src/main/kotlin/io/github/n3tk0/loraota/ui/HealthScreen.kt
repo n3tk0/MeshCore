@@ -363,9 +363,8 @@ private fun SelfTestRows(t: SelfTest) {
         )
     }
     v["qspi"]?.let { HealthRow(stringResource(R.string.health_flash), stringResource(if (it == "ok") R.string.hv_fine else R.string.hv_no_answer)) }
+    // volts and percent are in the chip above the card: only what it does not show is here
     val batt = buildList {
-        t.batteryMv?.let { add(String.format(Locale.ROOT, "%.2f V", it / 1000.0)) }
-        t.batteryPercent?.let { add("$it%") }
         when (val h = t.hoursLeft) {
             null -> {}
             -2 -> add(stringResource(R.string.health_charging))

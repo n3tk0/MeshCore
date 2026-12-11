@@ -146,7 +146,7 @@ internal fun RouteHost(vm: AppViewModel) {
     }
 }
 
-/** "Аз ↑ A ↑ B ↑ Repeater"; direct and flood in words. [hops] null: flood. */
+/** "Аз → A → B → Repeater"; direct and flood in words. [hops] null: flood. */
 @Composable
 internal fun routeChain(vm: AppViewModel, c: Contact, hops: List<ByteArray>?): String {
     if (hops == null) return stringResource(R.string.route_flood)
@@ -157,7 +157,7 @@ internal fun routeChain(vm: AppViewModel, c: Contact, hops: List<ByteArray>?): S
         vm.routeHopNames(c, hops)
     }
     return (listOf(me) + names + c.name.ifEmpty { ManualRoutes.hex(c.publicKey).take(8).uppercase() })
-        .joinToString(" ↑ ")
+        .joinToString(" → ")
 }
 
 /** The hops the companion has for [c] now; null: flood. */
@@ -295,7 +295,7 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                "${s.hopNames.joinToString(" ↑ ")} → $targetLabel",
+                                "${s.hopNames.joinToString(" → ")} → $targetLabel",
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f),
                             )

@@ -136,6 +136,11 @@ fun DiagnoseCard(vm: AppViewModel) {
                     }
                     Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                // "Run it" in the folded card: the button is there, not behind the fold
+                if (!open && result == null && !vm.diagUnsupported) {
+                    Button(onClick = { vm.diagStart(vm.diagMode) }, enabled = !vm.busy) { Text(stringResource(R.string.diag_run_short)) }
+                    Spacer(Modifier.width(8.dp))
+                }
                 Icon(
                     if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,

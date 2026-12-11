@@ -12,6 +12,7 @@ import androidx.core.app.ActivityOptionsCompat
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import androidx.compose.material3.ColorScheme
+import io.github.n3tk0.loraota.AppTypography
 import io.github.n3tk0.loraota.DarkColors
 import io.github.n3tk0.loraota.appColorScheme
 import io.github.n3tk0.loraota.theme.AccentTheme
@@ -227,7 +228,7 @@ class ScreenshotsTest {
     private fun shot(dark: Boolean = false, scheme: ColorScheme? = null, content: @Composable () -> Unit) {
         paparazzi.snapshot {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
-                MaterialTheme(colorScheme = scheme ?: if (dark) DarkColors else LightColors) { content() }
+                MaterialTheme(colorScheme = scheme ?: if (dark) DarkColors else LightColors, typography = AppTypography) { content() }
             }
         }
     }

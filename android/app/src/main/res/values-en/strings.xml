@@ -1076,7 +1076,7 @@
     <string name="compare_contacts">Contacts</string>
     <string name="compare_contacts_count">%1$d → %2$d (%3$s)</string>
     <string name="compare_secret_changed">value differs (hidden)</string>
-    <string name="map_title">Network map</string>
+    <string name="map_title">Map</string>
     <string name="map_open">Network map</string>
     <string name="map_open_hint">Repeaters with GPS and the links between them (SNR)</string>
     <string name="map_back">Back</string>
@@ -1267,7 +1267,7 @@
     <string name="companion_backup_short">Backup</string>
     <string name="q_open_short">Update several</string>
     <string name="releases_refresh_desc">Refresh the list</string>
-    <string name="qa_clock_short">Sync</string>
+    <string name="qa_clock_short">Clock</string>
     <string name="qa_advert_short">Advert</string>
     <string name="qa_ping_short">Ping ×5</string>
     <string name="qa_status_short">Status</string>
@@ -1406,6 +1406,7 @@
     <string name="diag_trace_hint">About 2 minutes. Like the quick check, then it sends a short signal to the nearest neighbours and measures the link in both directions. Nothing is changed.</string>
     <string name="diag_airtime_note">A full check of a remote repeater uses some air time and keeps the repeater busy for about 15 minutes. Do not run it while the network depends on it.</string>
     <string name="diag_run">Run check</string>
+    <string name="diag_run_short">Run</string>
     <string name="diag_stop">Stop</string>
     <string name="diag_phone_test">Test with my companion</string>
     <string name="diag_phone_result">The repeater hears you at %1$.1f dB, you hear it at %2$.1f dB. This is used in the analysis.</string>

@@ -233,7 +233,7 @@ internal fun LinkCard(vm: AppViewModel) {
             AnimatedVisibility(expanded) {
               Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (direct) asymmetryText(vm.linkOut, vm.linkIn)?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = Color(0xFFF57C00))
+                Text(it, style = MaterialTheme.typography.labelSmall, color = amberColors().accent)
             }
             if (routeView != null) {
                 val names = listOf(stringResource(R.string.link_you)) + routeView.names
@@ -294,7 +294,7 @@ internal fun LinkCard(vm: AppViewModel) {
                     if (ds == LinkState.OK) {
                         HopRow(stringResource(R.string.link_you), stringResource(R.string.link_repeater), vm.directOut ?: 0.0, vm.directIn ?: 0.0)
                         asymmetryText(vm.directOut, vm.directIn)?.let {
-                            Text(it, style = MaterialTheme.typography.labelSmall, color = Color(0xFFF57C00))
+                            Text(it, style = MaterialTheme.typography.labelSmall, color = amberColors().accent)
                         }
                     }
                 }

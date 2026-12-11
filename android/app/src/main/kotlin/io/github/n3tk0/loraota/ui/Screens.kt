@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -727,7 +726,7 @@ private fun RepeaterStep(vm: AppViewModel) {
     }
     RepeaterUpdateCard(vm)
     // the actions on the whole fleet: one row of chips that scrolls sideways
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().fadingHorizontalScroll(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AssistChip(onClick = { vm.openNearby() }, enabled = !vm.busy, label = { Text(stringResource(R.string.nearby_open)) })
         if (vm.companionCanOta) {
             AssistChip(onClick = { vm.openQueue() }, enabled = !vm.busy, label = { Text(stringResource(R.string.q_open_short)) })
@@ -754,7 +753,7 @@ private fun RepeaterStep(vm: AppViewModel) {
             FleetFilter.ISSUES to R.string.filter_issues,
             FleetFilter.PINNED to R.string.filter_pinned,
         )
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().fadingHorizontalScroll(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((f, labelRes) in filters) {
                 FilterChip(
                     selected = filter == f,

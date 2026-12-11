@@ -65,14 +65,14 @@
     <string name="st_unsupported">Този рипитър няма OTA по LoRa.</string>
     <string name="st_flash">Грешка при запис във flash паметта на рипитъра.</string>
     <string name="st_busy">Рипитърът вече се обновява от друг admin.</string>
-    <string name="st_not_direct">Рипитърът не те чува директно (има hop). Застани до него.</string>
+    <string name="st_not_direct">Рипитърът не те чува директно (има скок). Застани до него.</string>
     <string name="st_bad_arg">Рипитърът не приема тези настройки на страничния канал.</string>
     <string name="st_old_image">Рипитърът работи с друг firmware, не с този, от който е направена delta-та.</string>
     <string name="st_bad_image">Новият firmware не е за тази платка.</string>
     <string name="st_disabled">OTA е изключено на рипитъра. Пусни `set ota on` в конзолата му.</string>
     <string name="st_unknown">Рипитърът върна непозната грешка.</string>
     <string name="err_side_channel">Companion-ът не може да мине на страничния канал: %1$s</string>
-    <string name="err_no_answer">Рипитърът не отговаря. Той трябва да е до теб, без hop.</string>
+    <string name="err_no_answer">Рипитърът не отговаря. Той трябва да е до теб, без скок.</string>
     <string name="err_no_side">Рипитърът не се чува на страничния канал.</string>
     <string name="err_not_started">Рипитърът не започна обновяването.</string>
     <string name="err_air_too_small">Лимитът за време в ефир е твърде малък за дори един пакет. Провери настройките на страничния канал.</string>
@@ -94,11 +94,11 @@
     <string name="enable_ota">Включи OTA</string>
     <string name="msg_ota_on">OTA е включено.</string>
     <string name="msg_ota_on_failed">Рипитърът не включи OTA. Опитай пак или пусни `set ota on` в конзолата му.</string>
-    <string name="route_direct">до теб, без hop</string>
+    <string name="route_direct">до теб, без скок</string>
     <string name="route_unknown">пътят не е известен</string>
     <plurals name="route_hops">
-        <item quantity="one">през %d hop</item>
-        <item quantity="other">през %d hop-а</item>
+        <item quantity="one">през %d скок</item>
+        <item quantity="other">през %d скока</item>
     </plurals>
     <string name="forget_password">Забрави паролата</string>
     <string name="notif_channel">Обновяване</string>
@@ -123,8 +123,8 @@
     <string name="status_route_direct">Директен</string>
     <string name="status_route_unknown">Маршрут ?</string>
     <plurals name="status_route_hops">
-        <item quantity="one">%d hop</item>
-        <item quantity="other">%d hop-а</item>
+        <item quantity="one">%d скок</item>
+        <item quantity="other">%d скока</item>
     </plurals>
     <string name="status_uptime">Uptime</string>
     <string name="status_noise">Шум</string>
@@ -185,7 +185,7 @@
     <string name="back_flash_text">Ако го прекъснеш, устройството остава в режим за обновяване. Изчакай да свърши (1–3 минути).</string>
     <string name="search_repeater">Търси рипитър</string>
     <string name="section_direct">До теб</string>
-    <string name="section_hops">През hop</string>
+    <string name="section_hops">През скок</string>
     <string name="section_unknown">Маршрутът не е известен</string>
     <string name="password_saved">Паролата е запазена</string>
     <string name="companion">Companion</string>
@@ -198,7 +198,7 @@
     <string name="ready_title">Готов ли е за обновяване по LoRa?</string>
     <string name="ready_supported">Рипитърът има OTA по LoRa</string>
     <string name="ready_ota_on">OTA е включено</string>
-    <string name="ready_direct">До теб, без hop</string>
+    <string name="ready_direct">До теб, без скок</string>
     <string name="ready_companion">Companion-ът може да мине на страничния канал</string>
     <string name="ready_running">Базовият .bin за делта е намерен</string>
     <string name="ready_new">Избран е нов firmware</string>
@@ -211,10 +211,10 @@
     <string name="power_note">Не спирай захранването и стой наблизо, докато свърши.</string>
     <string name="more">Още</string>
     <string name="less">По-малко</string>
-    <string name="ready_no_route">До теб, без hop (маршрутът не е известен)</string>
+    <string name="ready_no_route">До теб, без скок (маршрутът не е известен)</string>
     <plurals name="ready_hops">
-        <item quantity="one">До теб, без hop (сега %d hop)</item>
-        <item quantity="other">До теб, без hop (сега %d hop-а)</item>
+        <item quantity="one">До теб, без скок (сега %d скок)</item>
+        <item quantity="other">До теб, без скок (сега %d скока)</item>
     </plurals>
     <string name="no_ota_short">Входът е успешен, но рипитърът не отговаря на OTA по LoRa: вероятно е със стандартен firmware. Запиши нашия от раздел „По Bluetooth / Wi-Fi“.</string>
     <!-- firmware from GitHub: releases, a new build, a file -->
@@ -360,7 +360,7 @@
     <string name="set_guest_password">Гост парола</string>
     <string name="set_ro_password">Парола само за четене</string>
     <string name="set_owner_info">Информация за собственика</string>
-    <string name="set_flood_max">Flood макс. hop-ове</string>
+    <string name="set_flood_max">Flood макс. скокове</string>
     <string name="set_ota">LoRa OTA</string>
     <string name="group_settings">Настройки</string>
     <string name="group_channels">Канали</string>
@@ -505,7 +505,7 @@
     <string name="q_open">Обнови няколко рипитъра</string>
     <string name="q_title">Обновяване на няколко</string>
     <string name="q_hint_short">Обновява избраните рипитъри по LoRa един след друг, до едно и също издание.</string>
-    <string name="q_hint" formatted="false">Обновява избраните рипитъри по LoRa един след друг, до едно и също издание: всеки получава файла за своя борд. Влиза с пазената парола, прави backup, после обновява. Само тези без hop може да се обновят; най-близките са първи. Спазва ограничението за ефир (10% на час), затова може да отнеме часове. Ако спре (Стоп, затворено приложение, изгубен companion), продължава оттам. Рипитър, на който новият файл трябва да се копира на мястото на стария, се пропуска: него обнови сам.</string>
+    <string name="q_hint" formatted="false">Обновява избраните рипитъри по LoRa един след друг, до едно и също издание: всеки получава файла за своя борд. Влиза с пазената парола, прави backup, после обновява. Само тези без скок може да се обновят; най-близките са първи. Спазва ограничението за ефир (10% на час), затова може да отнеме часове. Ако спре (Стоп, затворено приложение, изгубен companion), продължава оттам. Рипитър, на който новият файл трябва да се копира на мястото на стария, се пропуска: него обнови сам.</string>
     <string name="q_pick_release">Издание</string>
     <string name="q_no_releases">Няма издания с LoRa OTA файлове (няма интернет?).</string>
     <string name="q_pick_repeaters">Рипитъри</string>
@@ -521,7 +521,7 @@
     <string name="q_stock_companion">Не се знаят радио настройките на този companion, затова не може да обновява по LoRa.</string>
     <string name="q_not_found">не е в контактите на companion-а</string>
     <string name="q_no_password">няма пазена парола</string>
-    <string name="q_not_direct">не е без hop</string>
+    <string name="q_not_direct">не е без скок</string>
     <string name="q_no_ota">няма LoRa OTA (стандартен firmware?)</string>
     <string name="q_ota_off">OTA е изключено (set ota on)</string>
     <string name="q_unknown_firmware">работещият firmware не е от изданията</string>
@@ -1076,7 +1076,7 @@
     <string name="compare_contacts">Контакти</string>
     <string name="compare_contacts_count">%1$d → %2$d (%3$s)</string>
     <string name="compare_secret_changed">стойността е различна (скрита)</string>
-    <string name="map_title">Карта на мрежата</string>
+    <string name="map_title">Карта</string>
     <string name="map_open">Карта на мрежата</string>
     <string name="map_open_hint">Рипитъри с GPS и връзките между тях (SNR)</string>
     <string name="map_back">Назад</string>
@@ -1101,7 +1101,7 @@
     <string name="link_snr">%1$.1f dB</string>
     <string name="link_unknown">—</string>
     <string name="link_rssi">RSSI %1$d dBm</string>
-    <string name="link_last_hop">последен hop</string>
+    <string name="link_last_hop">последен скок</string>
     <string name="link_measure">Измери пак</string>
     <string name="link_follow">Следи</string>
     <string name="link_follow_stop">Спри (%1$d s)</string>
@@ -1113,18 +1113,18 @@
     <string name="link_state_budget">лимитът за ефир е изчерпан</string>
     <string name="link_not_direct_unknown">няма директна връзка (маршрутът не е известен)</string>
     <plurals name="link_not_direct">
-        <item quantity="one">няма директна връзка (%d hop)</item>
-        <item quantity="other">няма директна връзка (%d hop-а)</item>
+        <item quantity="one">няма директна връзка (%d скок)</item>
+        <item quantity="other">няма директна връзка (%d скока)</item>
     </plurals>
     <string name="link_you">Ти</string>
     <string name="link_repeater">Рипитър</string>
     <plurals name="link_hops_short">
-        <item quantity="one">%d hop</item>
-        <item quantity="other">%d hop-а</item>
+        <item quantity="one">%d скок</item>
+        <item quantity="other">%d скока</item>
     </plurals>
     <plurals name="link_weakest">
-        <item quantity="one">най-слабо · %d hop</item>
-        <item quantity="other">най-слабо · %d hop-а</item>
+        <item quantity="one">най-слабо · %d скок</item>
+        <item quantity="other">най-слабо · %d скока</item>
     </plurals>
     <string name="link_tap_measure">Докосни, за да измериш пак</string>
     <string name="link_asym_phone">Телефонът чува рипитъра по-слабо: шум около теб или нисък tx на рипитъра</string>
@@ -1133,8 +1133,8 @@
     <string name="link_hide_details">Скрий подробности</string>
     <string name="link_check_direct">Провери директно</string>
     <plurals name="link_direct_ok">
-        <item quantity="one">директно, въпреки маршрута през %d hop</item>
-        <item quantity="other">директно, въпреки маршрута през %d hop-а</item>
+        <item quantity="one">директно, въпреки маршрута през %d скок</item>
+        <item quantity="other">директно, въпреки маршрута през %d скока</item>
     </plurals>
     <string name="link_direct_ok_flood">директно, без познат маршрут</string>
     <string name="link_direct_none">няма директна връзка</string>
@@ -1150,8 +1150,8 @@
     <!-- Nearby repeaters (zero-hop discovery) -->
     <string name="nearby_open">Търси близки</string>
     <string name="nearby_title">Близки рипитъри</string>
-    <string name="nearby_hint_short">Изпраща директна zero-hop заявка в ефира и слуша 10 с за рипитъри в обхват.</string>
-    <string name="nearby_hint">Работи без препредаване (0 hop) — отговарят само рипитъри, които чуват companion-а директно (освен скритите или с изключено препредаване). Показва SNR в двете посоки (↑ как те чува рипитърът, ↓ как го чуваш ти) и RSSI. Новите рипитъри можеш да добавиш директно в контактите на companion-а.</string>
+    <string name="nearby_hint_short">Изпраща директна заявка без скокове в ефира и слуша 10 с за рипитъри в обхват.</string>
+    <string name="nearby_hint">Работи без препредаване (0 скока) — отговарят само рипитъри, които чуват companion-а директно (освен скритите или с изключено препредаване). Показва SNR в двете посоки (↑ как те чува рипитърът, ↓ как го чуваш ти) и RSSI. Новите рипитъри можеш да добавиш директно в контактите на companion-а.</string>
     <string name="nearby_search">Търси близки</string>
     <string name="nearby_searching">Слушам за близки рипитъри… (%1$d с)</string>
     <string name="nearby_stop">Спри (%1$d с)</string>
@@ -1167,14 +1167,14 @@
     <string name="nearby_added">„%1$s“ е добавен в контактите на companion-а.</string>
     <string name="nearby_in_contacts">В контактите · директен</string>
     <plurals name="nearby_in_contacts_hops">
-        <item quantity="one">В контактите · директен (маршрут %1$d hop)</item>
-        <item quantity="other">В контактите · директен (маршрут %1$d hop-а)</item>
+        <item quantity="one">В контактите · директен (маршрут %1$d скок)</item>
+        <item quantity="other">В контактите · директен (маршрут %1$d скока)</item>
     </plurals>
     <string name="nearby_not_in_contacts">Нов · не е в контактите</string>
     <string name="nearby_err_companion">Companion-ът не можа да изпрати discover заявка (%1$s). Провери дали firmware-ът му поддържа протокол v8+.</string>
     <string name="nearby_err_prefix_only">Рипитърът върна само кратък префикс на ключа и не може да се добави директно.</string>
     <string name="mailbox_title">Mailbox</string>
-    <string name="mailbox_subtitle">Пази лични съобщения за до 4 получатели, докато ги няма, и им ги предава, щом ги чуе без хоп.</string>
+    <string name="mailbox_subtitle">Пази лични съобщения за до 4 получатели, докато ги няма, и им ги предава, щом ги чуе без скок.</string>
     <string name="mailbox_hint_load">Натисни „Зареди“, за да прочетеш пощата от рипитъра (2 съобщения по LoRa).</string>
     <string name="mailbox_unsupported">Firmware-ът на този рипитър няма mailbox.</string>
     <string name="mailbox_loaded">Пощата е прочетена.</string>
@@ -1210,11 +1210,11 @@
     <string name="mailbox_ttl">Пази писмата (часове, 1–720)</string>
     <string name="mailbox_ttl_now">Сега: %1$d ч</string>
     <string name="mailbox_away">„Отсъства“ след (минути, 0–1440)</string>
-    <string name="mailbox_away_now">Сега: %1$d мин. Пази писма само за получател, нечут без хоп толкова време.</string>
+    <string name="mailbox_away_now">Сега: %1$d мин. Пази писма само за получател, нечут без скок толкова време.</string>
     <string name="mailbox_range_err">Извън обхвата.</string>
     <string name="mailbox_clear">Изтрий пазените писма</string>
     <string name="mailbox_clear_text">Всички пазени писма се изтриват. Получателите остават.</string>
-    <string name="mailbox_hop_warn">Companion-ът ти не е директно до този рипитър. Пощата се предава само когато те чуе без хоп.</string>
+    <string name="mailbox_hop_warn">Companion-ът ти не е директно до този рипитър. Пощата се предава само когато те чуе без скок.</string>
     <string name="mailbox_badge">✉ %1$d</string>
     <string name="mailbox_badge_self">✉ %1$d · и ти</string>
     <string name="mailbox_badge_off">✉ изкл.</string>
@@ -1267,7 +1267,7 @@
     <string name="companion_backup_short">Backup</string>
     <string name="q_open_short">Обнови няколко</string>
     <string name="releases_refresh_desc">Опресни списъка</string>
-    <string name="qa_clock_short">Синхронизация</string>
+    <string name="qa_clock_short">Часовник</string>
     <string name="qa_advert_short">Advert</string>
     <string name="qa_ping_short">Ping ×5</string>
     <string name="qa_status_short">Статус</string>
@@ -1396,8 +1396,8 @@
     <string name="diag_fetching">Взимам резултата от устройството…</string>
     <string name="diag_step_of">Стъпка %1$d от %2$d</string>
     <string name="diag_last_none">Последна проверка: %1$s · всичко е наред</string>
-    <string name="diag_unsupported_short">Не се поддържа от този фърмуер</string>
-    <string name="diag_unsupported">Това устройство още не знае командата diagnose. Обнови фърмуера му, за да ползваш диагностиката.</string>
+    <string name="diag_unsupported_short">Не се поддържа от този firmware</string>
+    <string name="diag_unsupported">Това устройство още не знае командата diagnose. Обнови firmware-а му, за да ползваш диагностиката.</string>
     <string name="diag_mode_quick">Бърза</string>
     <string name="diag_mode_full">Пълна</string>
     <string name="diag_mode_trace">Trace</string>
@@ -1406,6 +1406,7 @@
     <string name="diag_trace_hint">Около 2 минути. Като бързата проверка, а после изпраща кратък сигнал до най-близките съседи и мери връзката в двете посоки. Нищо не се сменя.</string>
     <string name="diag_airtime_note">Пълната проверка на далечен рипитър ползва от ефирното време и за около 15 минути рипитърът е зает. Не я пускай, докато той е нужен на мрежата.</string>
     <string name="diag_run">Пусни проверка</string>
+    <string name="diag_run_short">Пусни</string>
     <string name="diag_stop">Спри</string>
     <string name="diag_phone_test">Тест с моя companion</string>
     <string name="diag_phone_result">Рипитърът те чува с %1$.1f dB, ти него с %2$.1f dB. Включва се в анализа.</string>
