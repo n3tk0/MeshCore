@@ -57,8 +57,8 @@ public:
   virtual uint8_t getFEMTxGain() const = 0;
   virtual void setFEMTxGain(uint8_t g) = 0;
 
-  // rx power save (receive duty cycle) level; only node types that persist it (repeater, room server)
-  // override these: the companion replies "unsupported"
+  // rx power save (receive duty cycle) level; only node types that persist it (repeater, room server, companion)
+  // override these: the others reply "unsupported"
   virtual bool hasRxPowerSave() const { return false; }
   virtual uint8_t getRxPowerSave() const { return 0; }
   virtual void setRxPowerSave(uint8_t level) { }

@@ -87,6 +87,10 @@ class CustomLR2021 : public LR2021 {
     bool getRxBoostedGainMode() const { return (isHighFreqPath() ? _rx_gain_hf : _rx_gain_lf) != 0; }
 
     int16_t startReceive() override {
+      // forget the previous packet, so a back-to-back packet doesn't inherit its timestamp (upstream PR #3956)
+      _activityAt = 0; _headerSeen = false;
+      // RX commands are refused (-706) unless the chip is in standby, e.g. from duty-cycled receive (rx power save)
+      standby();
       // include the PREAMBLE_DETECTED irq bit in reported flags
       return LR2021::startReceive(RADIOLIB_LR2021_RX_TIMEOUT_INF, RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED), RADIOLIB_IRQ_RX_DEFAULT_MASK, 0);
     }
@@ -94,19 +98,13 @@ class CustomLR2021 : public LR2021 {
     bool isReceiving() {
       uint32_t irq = getIrqStatus();
       bool preamble = irq & RADIOLIB_LR2021_IRQ_PREAMBLE_DETECTED;  // bit 5
-      bool header   = irq & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID;  // bit 6
-      bool hdrErr   = irq & RADIOLIB_LR2021_IRQ_LORA_HDR_CRC_ERROR; // bit 9
+      bool header   = irq & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID;  // bit 6 (GFSK: sync word valid)
       uint32_t now  = millis();
-      if (hdrErr) {
-        clearIrqFlags(RADIOLIB_LR2021_IRQ_PREAMBLE_DETECTED | RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID | RADIOLIB_LR2021_IRQ_LORA_HDR_CRC_ERROR);
-        _activityAt = 0;
-        _headerSeen = false;
-        return false;
-      }
+      // upstream PR #3512: no early return on a header CRC error or a cleared header flag (a reset here
+      // could drop the next packet's preamble); the state is only forgotten and the checks below go on
       if (!header && _headerSeen) {
         // something cleared the header flag, reset our state.
         _activityAt = 0; _headerSeen = false;
-        return false;
       }
 
       if (header) {
@@ -133,6 +131,75 @@ class CustomLR2021 : public LR2021 {
       return false;
     }
     
+    int16_t readData(uint8_t* data, size_t len) override {
+      // a new packet starts from scratch (upstream PR #3956: MarkRose's variant, since recvRaw() keeps the chip
+      // in RX without calling startReceive() between packets)
+      _activityAt = 0; _headerSeen = false;
+      // upstream PR #3512: the FIFO can hold fewer bytes than the packet length (a ghost RX_DONE with an
+      // empty FIFO, a late read with the next packet half written, leftovers of a cleared FIFO): reject those
+      uint16_t fifoLevel = 0;
+      getRxFifoLevel(&fifoLevel);
+      int16_t state = LR2021::readData(data, len);
+      RADIOLIB_ASSERT(state);
+      if (fifoLevel != len) { return RADIOLIB_ERR_PACKET_TOO_SHORT; }
+      return state;
+    }
+
+    // chip mode from the status word (bits 2:0: 0 sleep, 1 standby RC, 2 standby XOSC, 3 FS, 4 RX, 5 TX)
+    bool isInRx() {
+      uint8_t stat1 = 0, stat2 = 0;
+      if (getStatus(&stat1, &stat2, NULL) != RADIOLIB_ERR_NONE) return true;   // unknown: leave it as it is
+      return (stat2 & 0x07) == 0x04;
+    }
+
+    // receive duty cycle (rx power save): same IRQ flags as startReceive(). The chip must be in standby to take
+    // the command (as for every RX/config command on the LR2021).
+    int16_t startRxDutyCycle(uint32_t rx_us, uint32_t sleep_us) {
+      _activityAt = 0; _headerSeen = false;
+      standby();
+      mod->setRfSwitchState(Module::MODE_RX);
+      return LR2021::startReceiveDutyCycle(rx_us, sleep_us,
+          RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED), RADIOLIB_IRQ_RX_DEFAULT_MASK);
+    }
+    // sleep -> listen overhead RadioLib subtracts from the programmed sleep (LR2021::startReceiveDutyCycle)
+    uint32_t rxDutyTransitionUs() const { return tcxoDelay + 1000; }
+    float getBandwidthKhz() const { return bandwidthKhz; }
+
+    // GFSK for the LoRa OTA side channel (SX126xFsk.h has the settings; both ends must match). RadioLib's own
+    // way to GFSK (setModem/beginGFSK) resets the chip, so only the packet type is changed here (LR2021 command
+    // SetPacketType, as RadioLib's private setPacketType). The regulator stays as begin() left it (LDO): RadioLib's
+    // DC-DC switcher workaround is not needed then. False: some setting failed (the caller goes back to LoRa).
+    bool enterFsk(float freq, float kbps, float rxBwKhz, float devKhz, const uint8_t* sync, size_t syncLen,
+                  uint16_t preambleBits) {
+      uint8_t type = RADIOLIB_LR2021_PACKET_TYPE_GFSK;
+      int16_t st = SPIcommand(RADIOLIB_LR2021_CMD_SET_PACKET_TYPE, true, &type, 1);
+      if (st == RADIOLIB_ERR_NONE) st = setFrequency(freq);
+      if (st == RADIOLIB_ERR_NONE) st = setDataShaping(RADIOLIB_SHAPING_0_5);
+      if (st == RADIOLIB_ERR_NONE) st = setRxBandwidth(rxBwKhz);
+      if (st == RADIOLIB_ERR_NONE) st = setFrequencyDeviation(devKhz);
+      if (st == RADIOLIB_ERR_NONE) st = setBitRate(kbps);
+      if (st == RADIOLIB_ERR_NONE) st = setSyncWord(const_cast<uint8_t*>(sync), syncLen);   // MSB first, as SX126x
+      if (st == RADIOLIB_ERR_NONE) st = setPreambleLength(preambleBits);
+      if (st == RADIOLIB_ERR_NONE) st = variablePacketLengthMode(255);
+      if (st == RADIOLIB_ERR_NONE) st = setCRC(2, 0x1D0F, 0x1021, true);
+      if (st == RADIOLIB_ERR_NONE) st = setWhitening(true, 0x01FF);   // SX126x/LR11xx whitening
+      if (st == RADIOLIB_ERR_NONE) setRxBoostedGainMode(isHighFreqPath() ? _rx_gain_hf : _rx_gain_lf);   // keep the RX gain
+      MESH_DEBUG_PRINTLN("CustomLR2021: GFSK -> %d", st);
+      return st == RADIOLIB_ERR_NONE;
+    }
+    // back to LoRa packets: the caller then sets frequency, SF, BW, CR, preamble and side detectors as for any
+    // change of LoRa settings
+    bool leaveFsk() {
+      uint8_t type = RADIOLIB_LR2021_PACKET_TYPE_LORA;
+      int16_t st = SPIcommand(RADIOLIB_LR2021_CMD_SET_PACKET_TYPE, true, &type, 1);
+      if (st == RADIOLIB_ERR_NONE) st = setSyncWord(RADIOLIB_LR2021_LORA_SYNC_WORD_PRIVATE);
+      if (st == RADIOLIB_ERR_NONE) st = setCRC(2);
+      if (st == RADIOLIB_ERR_NONE) st = explicitHeader();
+      if (st == RADIOLIB_ERR_NONE) setRxBoostedGainMode(isHighFreqPath() ? _rx_gain_hf : _rx_gain_lf);
+      MESH_DEBUG_PRINTLN("CustomLR2021: LoRa -> %d", st);
+      return st == RADIOLIB_ERR_NONE;
+    }
+
     void setPreambleMillis(uint32_t preambleMillis) {
       _preambleMillis = preambleMillis;
       MESH_DEBUG_PRINTLN("Set _preambleMillis=%u", _preambleMillis);

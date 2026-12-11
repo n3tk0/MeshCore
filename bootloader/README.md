@@ -200,7 +200,7 @@ copy leaves the node in the bootloader.
 | Elecrow ThinkNode M4 | `ThinkNode_M4_repeater` | |
 | Elecrow ThinkNode M8 | `ThinkNode_M8_repeater` | |
 | Keepteen LT1 | `KeepteenLT1_repeater` | |
-| Seeed Mesh Tracker X1 | `MeshTracker_X1_repeater` | |
+| Seeed SenseCAP MeshTracker X1 | `MeshTracker_X1_repeater` | |
 | Seeed Wio-WM1110 | `wio_wm1110_repeater` | |
 | B&Q Nano G2 Ultra | `Nano_G2_Ultra_repeater` | |
 
