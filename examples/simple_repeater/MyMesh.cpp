@@ -1549,7 +1549,8 @@ void MyMesh::begin(FILESYSTEM *fs) {
 #ifdef SOLAR_MPPT_PWM_PIN
   loadMppt();
 #endif
-  sensors.setDayClock([]() -> uint32_t { return the_instance->getRTCClock()->getCurrentTime(); });
+  // the battery's day (today / yesterday in `battery`) ends at local midnight, not at 00:00 UTC
+  sensors.setDayClock([]() -> uint32_t { return the_instance->localClock(); });
 #ifdef WITH_TELEMETRY_HISTORY
   loadHistory();
   history_next = futureMillis(TH_DAY_MINS * 60000UL);

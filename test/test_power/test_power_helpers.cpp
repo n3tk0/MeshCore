@@ -35,6 +35,31 @@ TEST(BatteryGauge, CountsInAndOutPerDay) {
   EXPECT_EQ(g.inToday(), 0);
 }
 
+TEST(BatteryGauge, DayRollsOnlyForward) {
+  BatteryGauge g;
+  uint32_t t = 0;
+  const uint32_t up = GAUGE_NO_CLOCK_DAY;   // uptime days: the clock is not set yet
+  g.update(t, 3900, 100, up);
+  for (int i = 0; i < 360; i++) { t += 10000; g.update(t, 3900, 100, up); }   // 1 h at 100 mA
+  EXPECT_EQ(100, g.outToday());
+  t += 10000; g.update(t, 3900, 100, 20433);   // the clock set: the same day goes on
+  EXPECT_EQ(100, g.outToday());
+  EXPECT_EQ(0, g.outYesterday());
+  t += 10000; g.update(t, 3900, 100, up);      // the clock lost again: no new day
+  t += 10000; g.update(t, 3900, 100, 20433);
+  t += 10000; g.update(t, 3900, 100, 20432);   // put back (a wrong time corrected): no new day
+  t += 10000; g.update(t, 3900, 100, 20433);
+  EXPECT_EQ(101, g.outToday());
+  EXPECT_EQ(0, g.outYesterday());
+  t += 10000; g.update(t, 3900, 100, 20434);   // midnight
+  EXPECT_EQ(101, g.outYesterday());
+  t += 10000; g.update(t, 3900, 100, 20437);   // days later: nothing for yesterday
+  EXPECT_EQ(0, g.outYesterday());
+  t += 10000; g.update(t, 3900, 100, 20400);   // a wrong time put back by days: that day from now on
+  t += 10000; g.update(t, 3900, 100, 20401);
+  EXPECT_EQ(1, g.outYesterday());
+}
+
 TEST(BatteryGauge, LongGapIsNotIntegrated) {
   BatteryGauge g;
   g.update(0, 3900, 100, 1);

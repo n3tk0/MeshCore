@@ -1,5 +1,6 @@
 #pragma once
 
+#include <helpers/LocalTime.h>
 #include <helpers/radiolib/SideFskConfig.h>
 
 #include <Arduino.h>
@@ -373,6 +374,11 @@ public:
 
   void begin(FILESYSTEM* fs);
   void sendNodeDiscoverReq();
+  // the clock in local time (tz.offset / EU summer time, as `clock` shows it); as it is while it is not set
+  uint32_t localClock() {
+    uint32_t utc = getRTCClock()->getCurrentTime();
+    return utc < 1735689600UL ? utc : ui::localTime(utc, _prefs.tz_offset, _prefs.tz_dst);
+  }
   const char* getFirmwareVer() override { return FIRMWARE_VERSION; }
   const char* getBuildDate() override { return FIRMWARE_BUILD_DATE; }
   const char* getRole() override { return "repeater"; }
