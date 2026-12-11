@@ -1596,6 +1596,9 @@ void MyMesh::handleCmdFrame(size_t len) {
 
     _iter_started = false; // stop any left-over ContactsIterator
     cli_capture_until = 0;  // another app (or the same one again): console replies to the queue
+#ifdef WITH_COMPANION_OTA
+    ota_target.confirm();  // first: it keeps a cached trial flag for the OTA INFO
+#endif
 #if defined(NRF52_PLATFORM)
     OtaTrial::confirm();   // an app got in over the link: a new firmware works
 #endif
@@ -3322,6 +3325,9 @@ void MyMesh::loop() {
   static bool trial_done = false;
   if (!trial_done && millis() > TRIAL_CONFIRM_MILLIS) {   // ran this long without a crash: kept
     trial_done = true;
+#ifdef WITH_COMPANION_OTA
+    ota_target.confirm();   // first: it keeps a cached trial flag for the OTA INFO
+#endif
     OtaTrial::confirm();
   }
 #endif

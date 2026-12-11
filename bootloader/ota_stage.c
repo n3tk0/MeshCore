@@ -16,6 +16,7 @@
 #define PAGE            4096u
 #define SETTINGS_WORD0  (*(volatile uint32_t*) OTA_STAGE_PAGE)   // u16 bank_0, u16 bank_0_crc
 #define OTA_STAGE_APPJUM 0xB1u   // GPREGRET: the app jumped here with its SoftDevice running (main.c)
+#define OTA_STAGE_SERIAL 0x4Eu   // GPREGRET: serial-only DFU (DFU_MAGIC_SERIAL_ONLY_RESET, main.c)
 
 // read by the app: this bootloader does staged installs (and from the QSPI flash, with rollback),
 // a double reset with no USB host falls back to BLE DFU (main.c, otafix.patch), it starts the rescue
@@ -506,9 +507,11 @@ static bool qspi_free(uint32_t size) {
   return buf[0] == OTA_QSPI_FREE_MAGIC && buf[1] == ~OTA_QSPI_FREE_MAGIC;
 }
 
-// Before a BLE/USB DFU (main.c, with a valid app): the running app to the QSPI flash. The header is erased
+// Before a BLE/USB DFU (main.c): the running app to the QSPI flash. The header is erased
 // first and written last, so a power cut leaves no header rather than a wrong one. A few seconds for a big app.
+// Not for a serial DFU (the 1200 baud touch): a host tool such as adafruit-nrfutil looks for the port right after it.
 void ota_stage_dfu_backup(void) {
+  if ((NRF_POWER->GPREGRET & 0xFFu) == OTA_STAGE_SERIAL) return;
   uint32_t size = app_used();
   if (!app_bootable() || !qspi_free(size)) {   // (its files may be there)
     qspi_end();

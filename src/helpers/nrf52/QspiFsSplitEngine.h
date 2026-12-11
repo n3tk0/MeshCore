@@ -49,6 +49,7 @@ public:
       QFS_LOG("QSPI FS: a cut move found at block %u: restoring", (unsigned)blk);
       abase = blk;
       pgIdx = 0xFFFFFFFFu;
+      archiveLive = true;
       if (!restore(ent, len)) return fail("restore failed (the archive stays for the next start)");
       h.rawErase(blk * QFS_BLOCK_SIZE);
       if (!ensureSig()) return fail("signature not written");
@@ -97,6 +98,7 @@ public:
     }
     QFS_LOG("QSPI FS: %u entries, %u bytes archived at block %u", (unsigned)entries, (unsigned)datalen, (unsigned)abase);
     pgIdx = 0xFFFFFFFFu;
+    archiveLive = true;
     if (!restore(entries, datalen)) return fail("restore failed (the archive stays for the next start)");
     h.rawErase(abase * QFS_BLOCK_SIZE);
     if (!ensureSig()) return fail("signature not written");
@@ -134,7 +136,13 @@ private:
   int mode;                              // 0 count, 1 write the archive
   uint32_t cnt, dlen, estBlocks;
 
-  QfsResult fail(const char* why) { QFS_LOG("QSPI FS: %s", why); if (!h.mounted()) h.mountFull(); return QFS_R_ERROR; }
+  bool archiveLive = false;              // an archive holds the files: never mount the whole flash over it
+  QfsResult fail(const char* why) {
+    QFS_LOG("QSPI FS: %s", why);
+    // with the archive kept for the next start, a mount of the whole flash would let new files be written over it
+    if (!h.mounted()) { if (archiveLive) h.mountSmall(); else h.mountFull(); }
+    return QFS_R_ERROR;
+  }
 
   static int travCb(void* p, lfs_block_t b) { ((QfsBitmap*)p)->set(b); return 0; }
 

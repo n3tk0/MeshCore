@@ -929,6 +929,13 @@ static void boot_once(uint32_t resetreas) {
 }
 
 static void test_dfu_backup(void) {
+  printf("DFU backup: none for a serial DFU (the 1200 baud touch)\n");
+  reset_node();
+  fake_power.GPREGRET = 0x4E;
+  ota_stage_dfu_backup();
+  fake_power.GPREGRET = 0;
+  CHECK(qhdr() == NULL);
+
   printf("DFU backup: copy before the DFU, the new image on trial, only crashes count, then back\n");
   reset_node();
   ota_stage_dfu_backup();

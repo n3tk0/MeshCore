@@ -183,7 +183,7 @@ index e512c1b..20cb7b1 100644
  /* BUTTON
   *------------------------------------------------------------------*/
 diff --git a/src/main.c b/src/main.c
-index bd99713..f227d3e 100644
+index bd99713..28d68dc 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -48,6 +48,7 @@
@@ -301,7 +301,7 @@ index bd99713..f227d3e 100644
    // Enter DFU mode accordingly to input
    if (dfu_start || !valid_app) {
 +    // MeshCore: the running app to the QSPI flash first, for a rollback after the DFU (QSPI boards)
-+    if (bootloader_app_is_valid()) ota_stage_dfu_backup();
++    ota_stage_dfu_backup();
 +    _rescue_boot = false;   // MeshCore: after a DFU the (new) app, as before
 +    if (!_sd_inited) ota_stage_dfu_entry();   // ... and the rescue firmware is not wanted any more (sticky)
      if (_ota_dfu) {
