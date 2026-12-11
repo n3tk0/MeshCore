@@ -29,6 +29,7 @@
 // flags
 #define OTA_STAGE_SRC_QSPI      0x01u   // src (and backup) are addresses in the QSPI flash
 #define OTA_STAGE_BACKUP        0x02u   // the old image is at backup: run the new one on trial
+#define OTA_STAGE_FROM_DFU      0x04u   // the bootloader wrote it after a BLE/USB DFU (OTA_STAGE_FEAT_DFU_BACKUP)
 
 #define OTA_STAGE_SET           0u            // a state word that happened
 #define OTA_STAGE_UNSET         0xFFFFFFFFu   // ... and one that did not
@@ -82,6 +83,26 @@ _Static_assert(OTA_STAGE_TRIAL_BOOTS >= 1 && OTA_STAGE_TRIAL_BOOTS <= 14, "OTA_S
 #define OTA_STAGE_FEAT_RESCUE   0x08u
 #define OTA_STAGE_FEAT_HEAL     0x10u
 #define OTA_STAGE_FEAT_STICKY   0x20u   // mcota4: deliberate reset token, sticky rescue, a DFU clears the crash counter
+#define OTA_STAGE_FEAT_DFU_BACKUP 0x40u // mcota4, QSPI boards: rollback after a BLE/USB DFU too (below)
+
+// DFU backup (OTA_STAGE_FEAT_DFU_BACKUP). A BLE or USB DFU writes over the app in place, so the bootloader first
+// copies the running app to the QSPI flash (OTA_DFU_BACKUP_ADDR, the LoRa OTA backup place) and writes a header
+// (ota_dfu_hdr_t) after it. Skipped when the copy there is already this app, and when the app runs on trial (its
+// backup, the image before it, is the good one: the header is pointed at that). The DFU erases the records; at the
+// next start with no record the bootloader writes one (OTA_STAGE_FROM_DFU, src not usable): a changed app runs on
+// trial against the backup as after a LoRa OTA, the same app gets a confirmed record (the DFU did not change it).
+// The app confirms it, asks for `ota rollback`, or the trial runs out, all as for a LoRa OTA.
+#define OTA_DFU_BACKUP_ADDR     0x130000u
+#define OTA_DFU_HDR_ADDR        0x1FF000u   // the last 4 KB of the 2 MB flash (the app never reaches it)
+#define OTA_DFU_BACKUP_MAX      (OTA_DFU_HDR_ADDR - OTA_DFU_BACKUP_ADDR)
+#define OTA_DFU_HDR_MAGIC       0x314B424Du   // "MBK1"
+
+typedef struct {
+  uint32_t magic;   // OTA_DFU_HDR_MAGIC
+  uint32_t size;    // bytes of the app at OTA_DFU_BACKUP_ADDR
+  uint32_t crc;     // CRC-32 of them
+  uint32_t inv;     // ~OTA_DFU_HDR_MAGIC
+} ota_dfu_hdr_t;
 
 // Rescue firmware (boards without QSPI flash, mcota3): a small firmware in the last 128 KB before the
 // file system that can only log in the admin and take a LoRa OTA image (zero-hop). The bootloader starts

@@ -4,8 +4,10 @@
 //   0x000000 - 0x0CFFFF  LoRa OTA: the new image (the internal flash then needs no room for it)
 //   0x0D0000 - 0x12FFFF  mailbox: a ring of 16 KB slots, each save goes to the next (wear spread, and
 //                        a power cut mid-save keeps the slot before)
-//   0x130000 - 0x1FFFFF  LoRa OTA: the image that ran before (rollback by our bootloader, see OtaStage.h)
-// Both images get 832 KB, more than the whole app area (792 KB), so rollback never has to be skipped.
+//   0x130000 - 0x1FEFFF  LoRa OTA (and our bootloader before a BLE/USB DFU): the image that ran before
+//                        (rollback by our bootloader, see OtaStage.h)
+//   0x1FF000 - 0x1FFFFF  our bootloader: the header of a DFU backup (OTA_DFU_HDR_ADDR)
+// Both images get 828 KB or more, more than the whole app area (792 KB), so rollback never has to be skipped.
 // Before 2026-10-22: 1 MB / 512 KB / 512 KB. A record written then keeps its own backup address, and
 // old mailbox slots that now fall in the ring still load (each has its magic and CRC).
 // The peripheral is turned on for each use and off again after a short idle time: it draws current.
@@ -22,7 +24,7 @@
 #define QSPI_MAILBOX_SLOT    0x4000
 #define QSPI_MAILBOX_SLOTS   24
 #define QSPI_BACKUP_ADDR     0x130000
-#define QSPI_BACKUP_SIZE     0x0D0000
+#define QSPI_BACKUP_SIZE     0x0CF000   // up to the DFU backup header (OtaStage.h OTA_DFU_HDR_ADDR)
 #define QSPI_SECTOR          4096
 #define QSPI_IDLE_OFF_MS     2000
 

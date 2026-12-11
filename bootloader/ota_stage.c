@@ -23,7 +23,7 @@
 // the rescue firmware that stays over a power cut and a DFU that clears the crash counter (mcota4)
 #define FEATURES_ALL (OTA_STAGE_FEAT_STAGED | OTA_STAGE_FEAT_DBL_BLE | OTA_STAGE_FEAT_RESCUE | OTA_STAGE_FEAT_STICKY)
 #ifdef OTA_STAGE_QSPI_SCK
-  #define FEATURES (FEATURES_ALL | OTA_STAGE_FEAT_QSPI | OTA_STAGE_FEAT_HEAL)
+  #define FEATURES (FEATURES_ALL | OTA_STAGE_FEAT_QSPI | OTA_STAGE_FEAT_HEAL | OTA_STAGE_FEAT_DFU_BACKUP)
 #else
   #define FEATURES FEATURES_ALL
 #endif
@@ -144,6 +144,16 @@ static bool qspi_cmd(uint8_t opcode, uint32_t len) {   // len: opcode + data byt
 
 static bool qspi_on;
 
+// the flash is done with a write or an erase (status WIP 0); a 64 KB erase may take a second or two
+static bool qspi_idle(void) {
+  for (uint32_t n = 0; n < 4000000u; n++) {
+    if ((n & 0xFFFu) == 0) wdt_feed();
+    if (!qspi_cmd(0x05, 2)) return false;                      // read status
+    if ((NRF_QSPI->CINSTRDAT0 & 1u) == 0) return true;
+  }
+  return false;
+}
+
 // boards that switch the flash's supply: on, as the app does at start (after a reset the pins float)
 static void qspi_power(void) {
 #ifdef OTA_STAGE_QSPI_PWR_1
@@ -197,15 +207,9 @@ static bool qspi_begin(void) {
   NRF_QSPI->ENABLE = 1;
   NRF_QSPI->EVENTS_READY = 0;
   NRF_QSPI->TASKS_ACTIVATE = 1;
-  if (qspi_wait()) {
-    for (uint32_t n = 0; n < 1000000u; n++) {                  // a write may still be going on
-      if ((n & 0xFFFu) == 0) wdt_feed();
-      if (!qspi_cmd(0x05, 2)) break;                           // read status
-      if ((NRF_QSPI->CINSTRDAT0 & 1u) == 0) {
-        qspi_on = true;
-        return true;
-      }
-    }
+  if (qspi_wait() && qspi_idle()) {                           // a write may still be going on
+    qspi_on = true;
+    return true;
   }
   NRF_QSPI->TASKS_DEACTIVATE = 1;
   *(volatile uint32_t*) 0x40029010ul = 1;   // anomaly 122: QSPI keeps drawing current otherwise
@@ -231,6 +235,24 @@ static bool qspi_read(uint32_t addr, uint32_t len) {
   NRF_QSPI->EVENTS_READY = 0;
   NRF_QSPI->TASKS_READSTART = 1;
   return qspi_wait();
+}
+
+// DFU backup (see OtaStage.h): the peripheral sends the write enable itself; then the status is polled
+static bool qspi_write(uint32_t addr, uint32_t len) {   // len: a multiple of 4, from buf
+  NRF_QSPI->WRITE.DST = addr;
+  NRF_QSPI->WRITE.SRC = (uint32_t)(uintptr_t) buf;
+  NRF_QSPI->WRITE.CNT = len;
+  NRF_QSPI->EVENTS_READY = 0;
+  NRF_QSPI->TASKS_WRITESTART = 1;
+  return qspi_wait() && qspi_idle();
+}
+
+static bool qspi_erase(uint32_t addr, uint32_t len) {   // len: 0 = 4 KB, 1 = 64 KB
+  NRF_QSPI->ERASE.PTR = addr;
+  NRF_QSPI->ERASE.LEN = len;
+  NRF_QSPI->EVENTS_READY = 0;
+  NRF_QSPI->TASKS_ERASESTART = 1;
+  return qspi_wait() && qspi_idle();
 }
 
 #endif
@@ -420,10 +442,128 @@ static bool heal(void) {
 }
 #endif
 
+static bool app_bootable(void);
+
+#define RR_CRASH (POWER_RESETREAS_DOG_Msk | POWER_RESETREAS_LOCKUP_Msk | POWER_RESETREAS_SREQ_Msk)
+
+// this start came from the watchdog, a CPU lockup or a soft reset only (the app clears RESETREAS: it is this reset's)
+static bool crash_reset(void) {
+  uint32_t rr = NRF_POWER->RESETREAS;
+  return (rr & RR_CRASH) && (rr & ~RR_CRASH) == 0;
+}
+
+#ifdef OTA_STAGE_QSPI_SCK
+// DFU backup (see OtaStage.h)
+
+// bytes of the app up to its last programmed word (the file system starts at OTA_RESCUE_END; a QSPI board has
+// no rescue firmware). Pages an older, bigger image left after it count too: harmless, they are copied as well.
+static uint32_t app_used(void) {
+  const uint32_t* p = (const uint32_t*)(uintptr_t) OTA_RESCUE_END;
+  while ((uintptr_t) p > DFU_BANK_0_REGION_START && p[-1] == 0xFFFFFFFFu) p--;
+  return (uint32_t)((uintptr_t) p - DFU_BANK_0_REGION_START);
+}
+
+// the header, when it is one (into buf)
+static const ota_dfu_hdr_t* hdr_read(void) {
+  const ota_dfu_hdr_t* h = (const ota_dfu_hdr_t*) buf;
+  if (!qspi_read(OTA_DFU_HDR_ADDR, sizeof(*h)) || h->magic != OTA_DFU_HDR_MAGIC || h->inv != ~OTA_DFU_HDR_MAGIC
+      || h->size == 0 || h->size > OTA_DFU_BACKUP_MAX) return 0;
+  return h;
+}
+
+static bool hdr_is(uint32_t size, uint32_t crc) {
+  const ota_dfu_hdr_t* h = hdr_read();
+  return h != 0 && h->size == size && h->crc == crc;
+}
+
+static bool hdr_write(uint32_t size, uint32_t crc) {
+  if (!qspi_erase(OTA_DFU_HDR_ADDR, 0)) return false;
+  buf[0] = OTA_DFU_HDR_MAGIC;
+  buf[1] = size;
+  buf[2] = crc;
+  buf[3] = ~OTA_DFU_HDR_MAGIC;
+  return qspi_write(OTA_DFU_HDR_ADDR, 16);
+}
+
+// Before a BLE/USB DFU (main.c, with a valid app): the running app to the QSPI flash. The header is erased
+// first and written last, so a power cut leaves no header rather than a wrong one. A few seconds for a big app.
+void ota_stage_dfu_backup(void) {
+  if (!app_bootable() || !qspi_begin()) return;
+  uint32_t size = app_used(), crc = crc_flash(DFU_BANK_0_REGION_START, size);
+  const ota_stage_t* r = ota_stage_find();
+  if (r != 0 && ota_stage_on_trial(r)) {
+    // not this one: the image before it is the good one, and the LoRa OTA put it there (the header follows it)
+    if ((r->flags & OTA_STAGE_SRC_QSPI) && r->backup == OTA_DFU_BACKUP_ADDR && !hdr_is(r->backup_size, r->backup_crc)) {
+      hdr_write(r->backup_size, r->backup_crc);
+    }
+  } else if (size <= OTA_DFU_BACKUP_MAX && !hdr_is(size, crc) && qspi_erase(OTA_DFU_HDR_ADDR, 0)) {
+    bool ok = true;
+    for (uint32_t off = 0; ok && off < size; off += PAGE) {
+      if ((off & 0xFFFFu) == 0) ok = qspi_erase(OTA_DFU_BACKUP_ADDR + off, 1);
+      uint32_t n = size - off < PAGE ? size - off : PAGE;
+      for (uint32_t w = 0; w < PAGE / 4; w++) buf[w] = ((const uint32_t*)(uintptr_t)(DFU_BANK_0_REGION_START + off))[w];
+      ok = ok && qspi_write(OTA_DFU_BACKUP_ADDR + off, n);   // n: app_used() is a multiple of 4
+    }
+    if (ok && src_crc(OTA_STAGE_SRC_QSPI, OTA_DFU_BACKUP_ADDR, size, crc)) hdr_write(size, crc);
+  }
+  qspi_end();
+}
+
+// At a start with no record (a DFU erased them) and a DFU backup: a record for the app as after a LoRa OTA.
+// A changed app runs on trial (this start is its first), the same one gets a confirmed record. Written once:
+// the next start finds it.
+// An app that does not know the records (stock MeshCore, another firmware) could never confirm: it gets a confirmed
+// one (rollback only by hand: another DFU). Ours has OTA_STAGE_MAGIC as a word in its code (ota_stage_find()).
+static bool knows_records(uint32_t size) {
+  for (uint32_t a = DFU_BANK_0_REGION_START; a + 4 <= DFU_BANK_0_REGION_START + size; a += 4) {
+    if (*(const uint32_t*)(uintptr_t) a == OTA_STAGE_MAGIC) return true;
+  }
+  return false;
+}
+
+static void dfu_record(void) {
+  ota_stage_t* slot = ota_stage_free_slot();
+  // only on a page with no record at all (a DFU erased it), not after a half-written one
+  if (slot != (ota_stage_t*)(uintptr_t)(OTA_STAGE_PAGE + OTA_STAGE_FIRST) || !app_bootable() || !qspi_begin()) return;
+  const ota_dfu_hdr_t* h = hdr_read();
+  if (h == 0) return;
+  ota_stage_t t;
+  uint32_t* w = (uint32_t*) &t;
+  for (uint32_t k = 0; k < OTA_STAGE_SLOT / 4; k++) w[k] = OTA_STAGE_UNSET;
+  t.magic = OTA_STAGE_MAGIC;
+  t.version = OTA_STAGE_VERSION;
+  t.flags = OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP | OTA_STAGE_FROM_DFU;
+  t.dst = DFU_BANK_0_REGION_START;
+  t.src = 0xFFFFFFFFu;   // no copy of the new image: heal() can only roll it back
+  t.size = app_used();
+  t.crc = crc_flash(DFU_BANK_0_REGION_START, t.size);
+  t.backup = OTA_DFU_BACKUP_ADDR;
+  t.backup_size = h->size;
+  t.backup_crc = h->crc;
+  t.head_crc = ota_stage_head_crc(&t);
+  t.started = OTA_STAGE_SET;
+  t.installed = OTA_STAGE_SET;
+  if (t.crc == t.backup_crc || !knows_records(t.size)) t.confirmed = OTA_STAGE_SET;
+  else t.boots = OTA_STAGE_SET;   // this start: trial start 1
+  for (uint32_t k = 0; k < OTA_STAGE_SLOT / 4; k++) {
+    if (w[k] != OTA_STAGE_UNSET) flash_word((volatile uint32_t*) slot + k, w[k]);
+  }
+}
+#else
+void ota_stage_dfu_backup(void) { }
+#endif
+
 void ota_stage_run(void) {
   wdt_feed();
   const ota_stage_t* r = ota_stage_find();
-  if (r == 0 || r->failed == OTA_STAGE_SET || r->rb_done == OTA_STAGE_SET) return;
+  if (r == 0) {
+#ifdef OTA_STAGE_QSPI_SCK
+    dfu_record();
+    qspi_end();
+#endif
+    return;
+  }
+  if (r->failed == OTA_STAGE_SET || r->rb_done == OTA_STAGE_SET) return;
   if (r->dst != DFU_BANK_0_REGION_START) {
     mark(&r->failed);
     return;
@@ -440,7 +580,9 @@ void ota_stage_run(void) {
       mark(&r->failed);   // the app was changed some other way (e.g. by SWD): no more trial
     } else {
       uint32_t used = ota_stage_boots_used(r);
-      if (used >= OTA_STAGE_TRIAL_BOOTS) {
+      if ((r->flags & OTA_STAGE_FROM_DFU) && !crash_reset()) {
+        // after a DFU only crashes count: a companion may be switched off and on before its app connects
+      } else if (used >= OTA_STAGE_TRIAL_BOOTS) {
         roll_back(r);
       } else {
         mark_boot(r, used);
@@ -456,8 +598,6 @@ void ota_stage_run(void) {
 /*------------------------------------------------------------------*/
 /* Rescue firmware and the crash counter (see ota_stage.h)
  *------------------------------------------------------------------*/
-#define RR_CRASH (POWER_RESETREAS_DOG_Msk | POWER_RESETREAS_LOCKUP_Msk | POWER_RESETREAS_SREQ_Msk)
-
 // the app's vector table looks like one (a power cut while heal() copied leaves it erased)
 static bool app_bootable(void) {
   const uint32_t* v = (const uint32_t*)(uintptr_t) DFU_BANK_0_REGION_START;
@@ -482,7 +622,6 @@ static bool rescue_ok(void) {
 // no jump threading: it copied the tail of this function for each way through it (the T114 bootloader was full)
 __attribute__((optimize("no-thread-jumps"))) bool ota_stage_boot_rescue(bool app_valid) {
   uint32_t g = NRF_POWER->GPREGRET2 & 0xFFu, was = g;
-  uint32_t rr = NRF_POWER->RESETREAS;   // the app clears it (the core's init()), so it is this reset's
   bool now = false, try_main = false;
   if (g == OTA_BOOT_TRY_MAIN) {
     g = OTA_BOOT_ARMED + OTA_BOOT_CRASHES - 1;   // one more crash and it is back
@@ -494,7 +633,7 @@ __attribute__((optimize("no-thread-jumps"))) bool ota_stage_boot_rescue(bool app
   } else if (g == OTA_BOOT_DELIBERATE) {
     g = OTA_BOOT_ARMED;   // not a crash, and guarded from here on (count 0)
   } else if (ota_boot_armed(g)) {
-    if ((rr & RR_CRASH) && (rr & ~RR_CRASH) == 0) {
+    if (crash_reset()) {
       if ((g & 0x0Fu) < 0x0Fu) g++;
     } else {
       g = 0;   // the reset pin, a wake from System OFF...: not a crash

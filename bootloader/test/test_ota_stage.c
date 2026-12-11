@@ -15,6 +15,7 @@
 void ota_stage_run(void);
 bool ota_stage_boot_rescue(bool app_valid);
 void ota_stage_dfu_entry(void);
+void ota_stage_dfu_backup(void);
 fake_power_t fake_power;
 
 #define FLASH_LO   0x26000u
@@ -30,6 +31,7 @@ static uint8_t* qflash;
 static long ops, cut_at = -1;
 static jmp_buf cut;
 static int failures;
+static long qspi_writes, qspi_erases;
 static int qspi_asleep;   // the flash in deep power down: ACTIVATE never gets READY until 0xAB
 
 // the flash's SPI pins as qspi_wake() drives them: 0xAB with CSN low wakes it
@@ -85,6 +87,22 @@ fake_qspi_t* fake_qspi(void) {
     qspi.CINSTRCONF = 0;
     qspi.CINSTRDAT0 = 0;
     qspi.EVENTS_READY = 1;
+  }
+  if (qspi.TASKS_WRITESTART) {   // NOR: only bits 1 -> 0
+    qspi.TASKS_WRITESTART = 0;
+    qspi_writes++;
+    if (qspi.WRITE.DST + qspi.WRITE.CNT <= QSPI_SIZE)
+      for (uint32_t i = 0; i < qspi.WRITE.CNT; i++) qflash[qspi.WRITE.DST + i] &= ((const uint8_t*)(uintptr_t) qspi.WRITE.SRC)[i];
+    qspi.EVENTS_READY = 1;
+    if (cut_at >= 0 && ops++ == cut_at) longjmp(cut, 1);
+  }
+  if (qspi.TASKS_ERASESTART) {
+    qspi.TASKS_ERASESTART = 0;
+    qspi_erases++;
+    uint32_t n = qspi.ERASE.LEN == 0 ? 0x1000u : 0x10000u;
+    if ((qspi.ERASE.PTR & (n - 1)) == 0 && qspi.ERASE.PTR + n <= QSPI_SIZE) memset(qflash + qspi.ERASE.PTR, 0xFF, n);
+    qspi.EVENTS_READY = 1;
+    if (cut_at >= 0 && ops++ == cut_at) longjmp(cut, 1);
   }
   if (qspi.TASKS_READSTART) {
     qspi.TASKS_READSTART = 0;
@@ -883,6 +901,142 @@ static void test_rescue_limits_app(void) {
   CHECK(r->failed == OTA_STAGE_SET && r->started == OTA_STAGE_UNSET && app_is(img_old, sizeof(img_old)));
 }
 
+
+// a BLE/USB DFU as the stock code does it: the settings page erased, the new image over the app (and the rest erased)
+static void fake_dfu(const uint8_t* img, uint32_t n) {
+  memset(mem(OTA_STAGE_PAGE), 0xFF, 4096);
+  memset(settings_writes, 0, sizeof(settings_writes));
+  memset(mem(APP), 0xFF, OTA_RESCUE_END - APP);
+  memcpy(mem(APP), img, n);
+  uint32_t* st = (uint32_t*) mem(OTA_STAGE_PAGE);
+  st[0] = 0x00000001u;   // bank_0 valid, no CRC
+  st[2] = n;
+  settings_writes[0] = settings_writes[2] = 1;
+  snapshot_settings();
+}
+
+static const ota_dfu_hdr_t* qhdr(void) {
+  const ota_dfu_hdr_t* h = (const ota_dfu_hdr_t*)(qflash + OTA_DFU_HDR_ADDR);
+  return h->magic == OTA_DFU_HDR_MAGIC && h->inv == ~OTA_DFU_HDR_MAGIC ? h : NULL;
+}
+
+static void boot_once(uint32_t resetreas) {
+  fake_power.RESETREAS = resetreas;
+  ota_stage_run();
+  ota_stage_boot_rescue(true);
+  check_settings_writes(2);
+  fake_power.RESETREAS = 0;
+}
+
+static void test_dfu_backup(void) {
+  printf("DFU backup: copy before the DFU, the new image on trial, only crashes count, then back\n");
+  reset_node();
+  ota_stage_dfu_backup();
+  const ota_dfu_hdr_t* h = qhdr();
+  CHECK(h && h->size == sizeof(img_old) && h->crc == ota_stage_crc32(0, img_old, sizeof(img_old)));
+  CHECK(memcmp(qflash + OTA_DFU_BACKUP_ADDR, img_old, sizeof(img_old)) == 0);
+  long e = qspi_erases, w = qspi_writes;
+  ota_stage_dfu_backup();   // the same app again (a double reset, then BLE): nothing written
+  CHECK(qspi_erases == e && qspi_writes == w);
+  CHECK(qspi_asleep);
+
+  fake_dfu(img_new, sizeof(img_new));
+  boot_once(POWER_RESETREAS_SREQ_Msk);   // the reset the DFU ends with
+  const ota_stage_t* r = ota_stage_find();
+  CHECK(r && (r->flags & OTA_STAGE_FROM_DFU) && ota_stage_on_trial(r) && ota_stage_boots_used(r) == 1);
+  CHECK(r && r->size == sizeof(img_new) && r->backup == OTA_DFU_BACKUP_ADDR && r->backup_size == sizeof(img_old));
+  boot_once(POWER_RESETREAS_RESETPIN_Msk);   // switched off and on: no crash
+  boot_once(0);
+  CHECK(r && ota_stage_boots_used(r) == 1 && app_is(img_new, sizeof(img_new)));
+  boot_once(POWER_RESETREAS_DOG_Msk);
+  boot_once(POWER_RESETREAS_LOCKUP_Msk);
+  CHECK(r && ota_stage_boots_used(r) == 3 && app_is(img_new, sizeof(img_new)));
+  boot_once(POWER_RESETREAS_DOG_Msk);
+  CHECK(r && r->rb_done == OTA_STAGE_SET && app_is(img_old, sizeof(img_old)));
+
+  printf("DFU backup: confirmed by the app, kept\n");
+  reset_node();
+  ota_stage_dfu_backup();
+  fake_dfu(img_new, sizeof(img_new));
+  boot_once(POWER_RESETREAS_SREQ_Msk);
+  r = ota_stage_find();
+  CHECK(r != NULL);
+  if (r) ((ota_stage_t*) r)->confirmed = OTA_STAGE_SET;   // the app
+  for (int i = 0; i < 5; i++) boot_once(POWER_RESETREAS_DOG_Msk);
+  CHECK(app_is(img_new, sizeof(img_new)) && r && r->rb_done == OTA_STAGE_UNSET);
+
+  printf("DFU backup: no new image (the DFU timed out): a confirmed record, no trial\n");
+  reset_node();
+  ota_stage_dfu_backup();
+  memset(mem(OTA_STAGE_PAGE), 0xFF, 4096);   // only the page (as a cancelled DFU may)
+  memset(settings_writes, 0, sizeof(settings_writes));
+  snapshot_settings();
+  boot_once(POWER_RESETREAS_SREQ_Msk);
+  r = ota_stage_find();
+  CHECK(r && r->confirmed == OTA_STAGE_SET && !ota_stage_on_trial(r));
+  boot_once(POWER_RESETREAS_SREQ_Msk);   // written once
+  CHECK(ota_stage_find() == r && ota_stage_free_slot() == (ota_stage_t*)(uintptr_t)(OTA_STAGE_PAGE + OTA_STAGE_FIRST + OTA_STAGE_SLOT));
+}
+
+static void test_dfu_backup_stock_app(void) {
+  printf("DFU backup: a firmware that cannot confirm (no OTA_STAGE_MAGIC in it) gets a confirmed record\n");
+  static uint8_t stock[200 * 1024];
+  fill(stock, sizeof(stock), 7);
+  memcpy(stock, img_new, 8);   // the vector table
+  for (uint32_t i = 0; i + 4 <= sizeof(stock); i += 4) if (*(uint32_t*)(stock + i) == OTA_STAGE_MAGIC) stock[i] ^= 1;
+  reset_node();
+  ota_stage_dfu_backup();
+  fake_dfu(stock, sizeof(stock));
+  boot_once(POWER_RESETREAS_SREQ_Msk);
+  const ota_stage_t* r = ota_stage_find();
+  CHECK(r && r->confirmed == OTA_STAGE_SET);
+  for (int i = 0; i < 5; i++) boot_once(POWER_RESETREAS_DOG_Msk);
+  CHECK(app_is(stock, sizeof(stock)));
+}
+
+static void test_dfu_backup_on_trial(void) {
+  printf("DFU backup: a DFU while a LoRa OTA image runs on trial keeps the image before it\n");
+  reset_node();
+  stage_qspi(1);
+  write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
+  ota_stage_run();   // installs img_new, on trial
+  check_settings_writes(2);
+  CHECK(app_is(img_new, sizeof(img_new)));
+  ota_stage_dfu_backup();
+  const ota_dfu_hdr_t* h = qhdr();
+  CHECK(h && h->size == sizeof(img_old) && h->crc == ota_stage_crc32(0, img_old, sizeof(img_old)));
+  CHECK(memcmp(qflash + OTA_DFU_BACKUP_ADDR, img_old, sizeof(img_old)) == 0);
+  static uint8_t third[250 * 1024];
+  fill(third, sizeof(third), 9);
+  memcpy(third, img_new, 8);
+  memcpy(third + 64, &(uint32_t){OTA_STAGE_MAGIC}, 4);
+  fake_dfu(third, sizeof(third));
+  boot_once(POWER_RESETREAS_SREQ_Msk);
+  for (int i = 0; i < 3; i++) boot_once(POWER_RESETREAS_DOG_Msk);
+  CHECK(app_is(img_old, sizeof(img_old)));
+}
+
+static void test_dfu_backup_power_cuts(void) {
+  printf("DFU backup: a power cut anywhere in the copy leaves no header (no record after the DFU)\n");
+  int bad = 0;
+  for (long at = 0; at < 400; at += 7) {
+    reset_node();
+    ota_stage_dfu_backup();   // a good backup of img_old first
+    fake_dfu(img_new, sizeof(img_new));
+    boot_once(POWER_RESETREAS_SREQ_Msk);
+    const ota_stage_t* r = ota_stage_find();
+    if (r) ((ota_stage_t*) r)->confirmed = OTA_STAGE_SET;   // the app
+    ops = 0;
+    cut_at = at;
+    if (setjmp(cut) == 0) ota_stage_dfu_backup();   // now img_new over it, cut somewhere
+    cut_at = -1;
+    const ota_dfu_hdr_t* h = qhdr();
+    // either the old header and copy, none, or the new ones: never a header that does not match the copy
+    if (h && (h->size > QSPI_SIZE || ota_stage_crc32(0, qflash + OTA_DFU_BACKUP_ADDR, h->size) != h->crc)) bad++;
+  }
+  CHECK(bad == 0);
+}
+
 int main(void) {
   void* f = mmap((void*)(uintptr_t) FLASH_LO, FLASH_HI - FLASH_LO, PROT_READ | PROT_WRITE,
                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
@@ -896,6 +1050,8 @@ int main(void) {
   uint32_t vec[2] = { 0x20040000u, APP + 0x101u };
   memcpy(img_old, vec, sizeof(vec));
   memcpy(img_new, vec, sizeof(vec));
+  uint32_t magic = OTA_STAGE_MAGIC;   // our firmware has it in its code (it reads the records)
+  memcpy(img_new + 64, &magic, 4);
 
   test_nothing();
   test_internal();
@@ -919,6 +1075,10 @@ int main(void) {
   test_deliberate();
   test_sticky();
   test_dfu_entry();
+  test_dfu_backup();
+  test_dfu_backup_stock_app();
+  test_dfu_backup_on_trial();
+  test_dfu_backup_power_cuts();
   test_power_cuts("install from internal flash", 0, 0);
   test_power_cuts("install from QSPI", 1, 0);
   test_power_cuts("rollback from QSPI", 1, 1);
