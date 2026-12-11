@@ -12,6 +12,7 @@
     <string name="image">Firmware</string>
     <string name="running_firmware">Running firmware (.bin)</string>
     <string name="new_firmware">New firmware</string>
+    <string name="pick_firmware_first">Choose firmware</string>
     <string name="chosen">Chosen: %1$s</string>
     <string name="side_channel">Side channel</string>
     <string name="side_channel_hint">The update runs on another frequency so the network does not stop. Default 869.470 MHz, BW 125, below the 869.618 MHz main channel. 869.40–869.65 MHz allows 10% time on air. SF 0 is GFSK: BW is then the bit rate in kbps (e.g. 869.525, 100, 0).</string>
@@ -835,6 +836,7 @@
     <!-- Offline viewer -->
     <string name="offline_short">Offline</string>
     <string name="offline_title">Offline data</string>
+    <string name="settings_offline_link">Offline data ›</string>
     <string name="offline_tab_health">Health</string>
     <string name="offline_tab_backups">Backups</string>
     <string name="offline_no_health">No saved health checks on this phone yet.</string>
@@ -872,6 +874,10 @@
     <string name="map_dir_synced">Cached %1$d repeaters from map directory.</string>
     <string name="map_dir_empty_file">No valid repeaters found in the JSON.</string>
     <string name="map_dir_cleared">Repeater directory cache cleared.</string>
+    <string name="map_tiles_title">Downloaded maps</string>
+    <string name="map_tiles_summary">Saved areas: %1$s. They are never deleted automatically (browsing is separate, up to 100 MB).</string>
+    <string name="map_tiles_empty">No saved areas. Save an area from the network map.</string>
+    <string name="map_tiles_delete">Delete</string>
     <!-- CLI RTT, snippets & tap-to-copy -->
     <string name="cli_add_snippet">Add</string>
     <string name="cli_remove_snippet">Remove</string>
@@ -1312,6 +1318,7 @@
         <item quantity="other">%d bytes per hop</item>
     </plurals>
     <string name="route_new">New path</string>
+    <string name="route_change_btn">Change</string>
     <string name="route_pick_title">Hops in order, from you to the repeater</string>
     <string name="route_none_picked">No hops picked yet.</string>
     <string name="route_search">Search a repeater to add as a hop</string>

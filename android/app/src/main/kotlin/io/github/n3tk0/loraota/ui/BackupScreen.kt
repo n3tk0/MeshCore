@@ -93,11 +93,18 @@ fun BackupScreen(vm: AppViewModel) {
         askPassword = true
     }
     var actions by remember { mutableStateOf<Backup?>(null) }
-    for (b in mine) BackupRow(vm, b, false) { actions = b }
+    var comparing by remember { mutableStateOf<Pair<Backup, Backup>?>(null) }
+    // "Compare" sets a backup against the one before it from the same device
+    fun olderOf(list: List<Backup>, b: Backup): Backup? = list.getOrNull(list.indexOf(b) + 1)
+    for (b in mine) BackupRow(vm, b, false, olderOf(mine, b), { comparing = it to b }, { actions = b })
     if (others.isNotEmpty()) {
         Text(stringResource(R.string.backup_other_devices), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-        for (b in others) BackupRow(vm, b, true) { actions = b }
+        for (b in others) {
+            val same = others.filter { it.deviceKey == b.deviceKey }
+            BackupRow(vm, b, true, olderOf(same, b), { comparing = it to b }, { actions = b })
+        }
     }
+    comparing?.let { (x, y) -> BackupCompareDialog(x, y) { comparing = null } }
     // a tap opens what can be done with it: a restore reads the device first (a minute over LoRa)
     actions?.let { b ->
         ModalBottomSheet(onDismissRequest = { actions = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -170,17 +177,26 @@ private fun stamp(b: Backup): String {
 }
 
 @Composable
-private fun BackupRow(vm: AppViewModel, b: Backup, other: Boolean, onOpen: () -> Unit) {
+private fun BackupRow(vm: AppViewModel, b: Backup, other: Boolean, older: Backup?, onCompare: (Backup) -> Unit, onOpen: () -> Unit) {
     Card(Modifier.fillMaxWidth().clickable(enabled = !vm.busy, onClick = onOpen)) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stamp(b), style = MaterialTheme.typography.titleMedium)
-                Text((if (other) b.deviceName + " · " else "") +
-                    stringResource(if (b.auto) R.string.backup_auto else R.string.backup_manual), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(summary(b), style = MaterialTheme.typography.bodySmall)
-                if (b.hasIncomplete) {
-                    Text(stringResource(R.string.backup_filter_incomplete_short), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        Column {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(stamp(b), style = MaterialTheme.typography.titleMedium)
+                    Text((if (other) b.deviceName + " · " else "") +
+                        stringResource(if (b.auto) R.string.backup_auto else R.string.backup_manual), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(summary(b), style = MaterialTheme.typography.bodySmall)
+                    if (b.hasIncomplete) {
+                        Text(stringResource(R.string.backup_filter_incomplete_short), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            // the actions are on the card, not only behind a tap
+            Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { vm.startRestore(b) }, enabled = !vm.busy) { Text(stringResource(R.string.backup_restore)) }
+                if (older != null) {
+                    TextButton(onClick = { onCompare(older) }, enabled = !vm.busy) { Text(stringResource(R.string.offline_backup_compare)) }
                 }
             }
         }

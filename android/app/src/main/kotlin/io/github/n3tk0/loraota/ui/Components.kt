@@ -1,7 +1,9 @@
 package io.github.n3tk0.loraota.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -304,7 +306,7 @@ internal fun RouteBadge(hops: Int?) {
  * One repeater: name, then status dot, battery, firmware and route in one wrapping line, then what the caller adds
  * ([extra] under the line, [trailing] at the end). [pinned] null: no star; true / false: the star, a button when [onTogglePin] is set.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun RepeaterRowCard(
     info: RepeaterRowInfo,
@@ -317,8 +319,16 @@ internal fun RepeaterRowCard(
     trailing: @Composable RowScope.() -> Unit = {},
     /** The ⋮ in the top-right corner (the route menu); null: none. */
     menu: (@Composable () -> Unit)? = null,
+    /** A long press on the card (the click is [onClick]); null: none. */
+    onLongClick: (() -> Unit)? = null,
 ) {
-    Card(Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(enabled = enabled, onClick = onClick) else it }) {
+    Card(
+        Modifier.fillMaxWidth().let {
+            if (onClick == null) it
+            else if (onLongClick != null) it.combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
+            else it.clickable(enabled = enabled, onClick = onClick)
+        },
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),

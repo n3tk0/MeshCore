@@ -12,6 +12,7 @@
     <string name="image">Firmware</string>
     <string name="running_firmware">Текущ firmware (.bin)</string>
     <string name="new_firmware">Нов firmware</string>
+    <string name="pick_firmware_first">Избери firmware</string>
     <string name="chosen">Избран: %1$s</string>
     <string name="side_channel">Страничен канал</string>
     <string name="side_channel_hint">Обновяването минава на друга честота, за да не спира мрежата. По подразбиране 869.470 MHz, BW 125, под основния 869.618 MHz. В 869.40–869.65 MHz важи 10% време в ефир. SF 0 е GFSK: тогава BW е скоростта в kbps (напр. 869.525, 100, 0).</string>
@@ -835,6 +836,7 @@
     <!-- Offline viewer -->
     <string name="offline_short">Офлайн</string>
     <string name="offline_title">Офлайн данни</string>
+    <string name="settings_offline_link">Офлайн данни ›</string>
     <string name="offline_tab_health">Здраве</string>
     <string name="offline_tab_backups">Backup-и</string>
     <string name="offline_no_health">Няма запазени здравни проверки на този телефон.</string>
@@ -872,6 +874,10 @@
     <string name="map_dir_synced">Кеширани %1$d рипитъра от картата.</string>
     <string name="map_dir_empty_file">Файлът не съдържа валидни рипитъри.</string>
     <string name="map_dir_cleared">Указателят с рипитъри е изчистен.</string>
+    <string name="map_tiles_title">Свалени карти</string>
+    <string name="map_tiles_summary">Запазени райони: %1$s. Не се изтриват сами (разглеждането е отделно, до 100 MB).</string>
+    <string name="map_tiles_empty">Няма запазени райони. Запази район от картата на мрежата.</string>
+    <string name="map_tiles_delete">Изтрий</string>
     <!-- CLI RTT, snippets & tap-to-copy -->
     <string name="cli_add_snippet">Добави</string>
     <string name="cli_remove_snippet">Премахни</string>
@@ -1312,6 +1318,7 @@
         <item quantity="other">%d байта на скок</item>
     </plurals>
     <string name="route_new">Нов път</string>
+    <string name="route_change_btn">Промени</string>
     <string name="route_pick_title">Скокове по ред, от теб към рипитъра</string>
     <string name="route_none_picked">Още няма избрани скокове.</string>
     <string name="route_search">Търси рипитър за скок</string>

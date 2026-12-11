@@ -577,12 +577,13 @@ private fun BottomStatus(vm: AppViewModel, hasNavBarBelow: Boolean = false) {
                         color = MaterialTheme.colorScheme.error)
                 }
                 Button(onClick = { vm.update() }, enabled = ready && !vm.busy, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(if (continuing) R.string.resume else R.string.update))
+                    // grey for a reason in the label: no firmware chosen yet
+                    Text(stringResource(if (vm.newImage == null) R.string.pick_firmware_first else if (continuing) R.string.resume else R.string.update))
                 }
             }
             if (flashBar) {
                 Button(onClick = { vm.flashCheck() }, enabled = vm.flashImage != null && !vm.busy, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.flash_start))
+                    Text(stringResource(if (vm.flashImage == null) R.string.pick_firmware_first else R.string.flash_start))
                 }
             }
         }
@@ -1320,37 +1321,36 @@ private fun LoraTab(vm: AppViewModel) {
         )
     }
 
-    HorizontalDivider()
-    TextButton(onClick = { advanced = !advanced }) {
-        Text(stringResource(if (advanced) R.string.advanced_hide else R.string.advanced))
-    }
-    if (advanced) {
-        Text(stringResource(R.string.image) + ": ${info.imageSize} B, SHA-256 ${hex(info.imageSha).take(12)}…",
-            fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-        Text(stringResource(R.string.running_firmware), style = MaterialTheme.typography.titleSmall)
-        Text(vm.oldImage?.name ?: "—", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = { pickOld.launch(arrayOf("*/*")) }, enabled = !vm.busy) { Text(stringResource(R.string.pick_running)) }
+    // "Advanced" is a card under the list, not a lone link
+    CollapsibleCard(stringResource(R.string.advanced), advanced, { advanced = !advanced }) {
+        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.image) + ": ${info.imageSize} B, SHA-256 ${hex(info.imageSha).take(12)}…",
+                fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.running_firmware), style = MaterialTheme.typography.titleSmall)
+            Text(vm.oldImage?.name ?: "—", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = { pickOld.launch(arrayOf("*/*")) }, enabled = !vm.busy) { Text(stringResource(R.string.pick_running)) }
 
-        Text(stringResource(R.string.side_channel), style = MaterialTheme.typography.titleSmall)
-        Text(stringResource(R.string.side_channel_hint), style = MaterialTheme.typography.bodySmall)
-        SideChannelChips(vm)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NumberField(vm.freqMhz, { vm.freqMhz = it }, "MHz", Modifier.weight(1.4f), !vm.busy)
-            NumberField(vm.bwKhz, { vm.bwKhz = it }, "BW kHz", Modifier.weight(1f), !vm.busy)
+            Text(stringResource(R.string.side_channel), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.side_channel_hint), style = MaterialTheme.typography.bodySmall)
+            SideChannelChips(vm)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumberField(vm.freqMhz, { vm.freqMhz = it }, "MHz", Modifier.weight(1.4f), !vm.busy)
+                NumberField(vm.bwKhz, { vm.bwKhz = it }, "BW kHz", Modifier.weight(1f), !vm.busy)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumberField(vm.sf, { vm.sf = it }, "SF", Modifier.weight(1f), !vm.busy)
+                NumberField(vm.cr, { vm.cr = it }, "CR", Modifier.weight(1f), !vm.busy)
+                NumberField(vm.dutyPercent, { vm.dutyPercent = it }, stringResource(R.string.duty), Modifier.weight(1f), !vm.busy && !vm.ignoreAirLimit)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = !vm.busy) { vm.ignoreAirLimit = !vm.ignoreAirLimit }) {
+                Text(stringResource(R.string.ignore_air_limit), modifier = Modifier.weight(1f))
+                Switch(checked = vm.ignoreAirLimit, onCheckedChange = { vm.ignoreAirLimit = it }, enabled = !vm.busy)
+            }
+            if (vm.ignoreAirLimit) DangerCard(stringResource(R.string.ignore_air_limit_warning))
+            for (line in vm.log.takeLast(10)) Text(line, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NumberField(vm.sf, { vm.sf = it }, "SF", Modifier.weight(1f), !vm.busy)
-            NumberField(vm.cr, { vm.cr = it }, "CR", Modifier.weight(1f), !vm.busy)
-            NumberField(vm.dutyPercent, { vm.dutyPercent = it }, stringResource(R.string.duty), Modifier.weight(1f), !vm.busy && !vm.ignoreAirLimit)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = !vm.busy) { vm.ignoreAirLimit = !vm.ignoreAirLimit }) {
-            Text(stringResource(R.string.ignore_air_limit), modifier = Modifier.weight(1f))
-            Switch(checked = vm.ignoreAirLimit, onCheckedChange = { vm.ignoreAirLimit = it }, enabled = !vm.busy)
-        }
-        if (vm.ignoreAirLimit) DangerCard(stringResource(R.string.ignore_air_limit_warning))
-        for (line in vm.log.takeLast(10)) Text(line, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
     }
 }
 

@@ -246,6 +246,7 @@ internal fun NetworkMapContent(
     var selected by remember { mutableStateOf(initialSelectedLink) }
     var dl by remember { mutableStateOf<DlState>(DlState.Idle) }
     var task by remember { mutableStateOf<CacheManager.CacheManagerTask?>(null) }
+    var savedWriter by remember { mutableStateOf<org.osmdroid.tileprovider.modules.IFilesystemCache?>(null) }
     // frozen for as long as this map is open: a refreshed contact must not reset the draft being edited
     val frozenInitialHops = rememberSaveable { routePicker?.initialHopsText ?: "" }
     var draftText by rememberSaveable { mutableStateOf(frozenInitialHops) }
@@ -724,11 +725,14 @@ internal fun NetworkMapContent(
                 TextButton(onClick = {
                     val mv = mapView ?: return@TextButton
                     dl = DlState.Running(0f)
-                    task = CacheManager(mv).downloadAreaAsync(
+                    // saved areas go to their own file (never trimmed), not into the 100 MB browsing cache
+                    val saved = SavedAreaTiles.writer(ctx)
+                    savedWriter = saved
+                    task = CacheManager(mv, saved).downloadAreaAsync(
                         ctx, s.bb, s.minZ, s.maxZ,
                         object : CacheManager.CacheManagerCallback {
-                            override fun onTaskComplete() { dl = DlState.Done(true) }
-                            override fun onTaskFailed(errors: Int) { dl = DlState.Done(false) }
+                            override fun onTaskComplete() { saved.onDetach(); dl = DlState.Done(true) }
+                            override fun onTaskFailed(errors: Int) { saved.onDetach(); dl = DlState.Done(false) }
                             override fun updateProgress(progress: Int, currentZoomLevel: Int, zoomMin: Int, zoomMax: Int) {
                                 dl = DlState.Running((progress / 100f).coerceIn(0f, 1f))
                             }
@@ -751,7 +755,7 @@ internal fun NetworkMapContent(
             title = { Text(stringResource(R.string.map_saving)) },
             text = { LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth()) },
             confirmButton = {
-                TextButton(onClick = { task?.cancel(true); task = null; dl = DlState.Idle }) {
+                TextButton(onClick = { task?.cancel(true); task = null; savedWriter?.onDetach(); savedWriter = null; dl = DlState.Idle }) {
                     Text(stringResource(R.string.map_cancel))
                 }
             },
