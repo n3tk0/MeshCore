@@ -55,7 +55,7 @@ release_id() {
   done
 }
 RID=""
-for n in 1 2 3 4 5; do RID=$(release_id) && break; sleep $((10 * n)); done
+for n in 1 2 3 4 5; do RID=$(release_id) && break; [ "$n" -lt 5 ] && sleep $((10 * n)); done
 [ -n "$RID" ] || { echo "::error::release $TAG not found"; exit 1; }
 
 # name<TAB>sha256 of what is up already (a re-run after a failure skips those; an asset with no digest is sent again)

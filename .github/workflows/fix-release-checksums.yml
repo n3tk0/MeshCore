@@ -31,7 +31,17 @@ jobs:
           set -euo pipefail
           [[ "$TAG" =~ ^[0-9A-Za-z._-]+$ ]] || { echo "::error::bad tag '$TAG'"; exit 1; }
           mkdir -p fix
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | "\(.name)\t\(.size)\t\(.digest // "")"' > fix/assets.tsv
+          # the asset list page by page (the release object's own list is not promised to hold them all)
+          RID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.id')
+          : > fix/assets.tsv
+          page=1
+          while :; do
+            out=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RID/assets?per_page=100&page=$page" \
+              --jq '.[] | "\(.name)\t\(.size)\t\(.digest // "")"')
+            [ -z "$out" ] && break
+            echo "$out" >> fix/assets.tsv
+            page=$((page + 1))
+          done
           echo "$(wc -l < fix/assets.tsv) files on $TAG"
           for n in SHA256SUMS ota-manifest.json; do
             grep -q "^$n"$'\t' fix/assets.tsv || { echo "::error::$TAG has no $n"; exit 1; }
