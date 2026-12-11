@@ -153,6 +153,7 @@ static inline void formatBootloaderInfo(const BootloaderInfo& bi, char* out, siz
     BL_ADD(" feat=%s%s%s%s%s", (bi.features & 1) ? "staged" : "-", (bi.features & 2) ? ",rollback" : "",
            (bi.features & 4) ? ",dblble" : "", (bi.features & 8) ? ",rescue" : "", (bi.features & 16) ? ",heal" : "");
     if (bi.features & 32) BL_ADD(",sticky");
+    if (bi.features & 64) BL_ADD(",dfubak");
   }
 #undef BL_ADD
 }

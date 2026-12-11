@@ -89,10 +89,21 @@ valid. The bootloader then checks the app against the last finished record (CRC-
 
 The app gets 3 new tries after that. The copy erases the vector table first and writes it last, so a power cut half
 way leaves an app that does not look bootable, and the next start copies again. A normal DFU (UF2, Bluetooth)
-erases the records, so a new image is never undone. Boards without QSPI start the rescue firmware instead.
+erases the old records (with mcota4 on QSPI boards it then starts a new trial, see below). Boards without QSPI start the rescue firmware instead.
 
-Bits 8 (rescue), 16 (self-heal, QSPI boards only) and 32 (mcota4: the items below) of the features word say a
-bootloader has them (`feat=...,rescue,heal,sticky`).
+**Rollback after a Bluetooth/USB DFU (mcota4, QSPI boards).** A stock DFU erases the app first, so there is nothing to
+go back to. Ours copies the running app to the QSPI backup (`0x130000`, header `MBK1` at `0x1FF000`, erased first and
+written last) when it enters a Bluetooth or USB/UF2 DFU, before the old app is erased (not for a serial DFU: a host tool looks for the port at once); the same app already there is not copied again, and an
+older backup is kept while the app is still on trial. The next start after the DFU writes a record (`OTA_STAGE_FROM_DFU`):
+the new image runs on trial and 3 crashes roll it back as after a LoRa OTA; it is confirmed by the firmware (a repeater
+as after an OTA, a companion when the app connects or after 10 minutes) and at once when it is the same app or one that
+does not read the records (no `OTA_STAGE_MAGIC` in it). After a DFU only crash resets count as trial starts (a companion may
+be switched off and on before it is confirmed). The app must carry the marker `MQF1` (QSPI free for us) or `MQ1M` plus its signature (file
+system only in the first MB of the QSPI flash): without one the bootloader leaves the QSPI flash alone. `ota rollback`
+(repeater CLI, companion CLI from the app) and the app's "Restore previous firmware" use it by hand.
+
+Bits 8 (rescue), 16 (self-heal, QSPI boards only), 32 (mcota4: the items below) and 64 (mcota4, QSPI boards: rollback
+after a DFU) of the features word say a bootloader has them (`feat=...,rescue,heal,sticky,dfubak`).
 
 ### Crash counter, deliberate resets and DFU (mcota4)
 
@@ -238,7 +249,7 @@ free on a repeater; on a companion with ExtraFS do the erase that the OTAFIX REA
 | --- | --- |
 | `0xCD000` | the rescue firmware (up to `0xEBFF0`), its info block at `0xEBFF0` (`RSQ1`, size, CRC-32) (mcota3, no QSPI) |
 | `0xEC000` | the rescue firmware's config page (identity, admin password, radio at `+0`; battery limit at `+0x100`), written by the app firmware; the sticky-rescue words at `+0xFE0` (8 words, mcota4) are the bootloader's |
-| `0xFD7F8` | `"MOT1"` + features (1 staged install, 2 QSPI + rollback, 4 double reset without USB -> Bluetooth DFU, 8 rescue firmware, 16 self-heal, 32 sticky rescue / deliberate resets): the firmware reads it |
+| `0xFD7F8` | `"MOT1"` + features (1 staged install, 2 QSPI + rollback, 4 double reset without USB -> Bluetooth DFU, 8 rescue firmware, 16 self-heal, 32 sticky rescue / deliberate resets, 64 rollback after a DFU): the firmware reads it |
 | `0xFF000` | bootloader settings (28 bytes), then from `0x400` 24 record slots of 128 bytes |
 | QSPI `0x000000` | the new image (repeaters with `QSPI_STORAGE`) |
 | QSPI `0x0D0000` | the repeater's mailbox (24 slots of 16 KB) |
