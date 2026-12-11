@@ -998,6 +998,31 @@ static void test_dfu_backup_stock_app(void) {
   for (int i = 0; i < 5; i++) boot_once(POWER_RESETREAS_DOG_Msk);
   CHECK(app_is(stock, sizeof(stock)));
 
+  printf("DFU backup: a companion with its files in the first MB (OTA_QSPI_FS1M_MAGIC + signature)\n");
+  {
+    static uint8_t comp[220 * 1024];
+    fill(comp, sizeof(comp), 11);
+    memcpy(comp, img_new, 64);
+    uint32_t w[2] = { OTA_STAGE_MAGIC, OTA_QSPI_FS1M_MAGIC };
+    memcpy(comp + 64, w, 8);
+    reset_node();
+    fake_dfu(comp, sizeof(comp));
+    memset(qflash, 0x5A, 0x100000);   // its files
+    ota_stage_dfu_backup();           // no signature yet: nothing
+    CHECK(qhdr() == NULL && !qspi_asleep);
+    uint32_t sig[2] = { OTA_QSPI_FREE_MAGIC, ~OTA_QSPI_FREE_MAGIC };
+    memcpy(qflash + OTA_QSPI_SIG_ADDR, sig, 8);
+    ota_stage_dfu_backup();
+    const ota_dfu_hdr_t* h = qhdr();
+    CHECK(h && h->size == sizeof(comp) && !qspi_asleep && qflash[0] == 0x5A && qflash[0xFFFFF] == 0x5A);
+    CHECK(memcmp(qflash + OTA_QSPI_SIG_ADDR, sig, 8) == 0);
+    comp[100] ^= 1;   // a new build of it
+    fake_dfu(comp, sizeof(comp));
+    boot_once(POWER_RESETREAS_SREQ_Msk);
+    const ota_stage_t* r = ota_stage_find();
+    CHECK(r && ota_stage_on_trial(r) && !qspi_asleep);
+  }
+
   stock[68] ^= 1;   // now its files may be in the QSPI flash: no record, the flash not even woken
   reset_node();
   ota_stage_dfu_backup();

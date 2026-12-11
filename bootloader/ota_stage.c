@@ -218,14 +218,17 @@ static bool qspi_begin(void) {
   return false;
 }
 
+static bool qspi_awake;   // leave the flash out of deep power down: the app's file system driver may not wake it
+
 static void qspi_end(void) {
   if (!qspi_on) return;
-  qspi_cmd(0xB9, 1);                        // deep power down: under 1 uA instead of ~15 uA standby
+  if (!qspi_awake) qspi_cmd(0xB9, 1);       // deep power down: under 1 uA instead of ~15 uA standby
   NRF_QSPI->TASKS_DEACTIVATE = 1;
   *(volatile uint32_t*) 0x40029010ul = 1;   // anomaly 122: QSPI keeps drawing current otherwise
   *(volatile uint32_t*) 0x40029054ul = 1;
   NRF_QSPI->ENABLE = 0;
   qspi_on = false;
+  qspi_awake = false;
 }
 
 static bool qspi_read(uint32_t addr, uint32_t len) {
@@ -494,11 +497,23 @@ static bool hdr_write(uint32_t size, uint32_t crc) {
   return qspi_write(OTA_DFU_HDR_ADDR, 16);
 }
 
+// the app leaves the QSPI flash from OTA_DFU_BACKUP_ADDR on alone (see OtaStage.h); the flash is begun when true
+static bool qspi_free(uint32_t size) {
+  if (app_has(size, OTA_QSPI_FREE_MAGIC)) return qspi_begin();
+  if (!app_has(size, OTA_QSPI_FS1M_MAGIC)) return false;
+  qspi_awake = true;   // its files are in the flash: as the app expects it
+  if (!qspi_begin() || !qspi_read(OTA_QSPI_SIG_ADDR, 8)) return false;
+  return buf[0] == OTA_QSPI_FREE_MAGIC && buf[1] == ~OTA_QSPI_FREE_MAGIC;
+}
+
 // Before a BLE/USB DFU (main.c, with a valid app): the running app to the QSPI flash. The header is erased
 // first and written last, so a power cut leaves no header rather than a wrong one. A few seconds for a big app.
 void ota_stage_dfu_backup(void) {
   uint32_t size = app_used();
-  if (!app_bootable() || !app_has(size, OTA_QSPI_FREE_MAGIC) || !qspi_begin()) return;   // (its files may be there)
+  if (!app_bootable() || !qspi_free(size)) {   // (its files may be there)
+    qspi_end();
+    return;
+  }
   uint32_t crc = crc_flash(DFU_BANK_0_REGION_START, size);
   const ota_stage_t* r = ota_stage_find();
   if (r != 0 && ota_stage_on_trial(r)) {
@@ -527,8 +542,7 @@ static void dfu_record(void) {
   // only on a page with no record at all (a DFU erased it), not after a half-written one; and the QSPI flash is
   // not touched for an app that may keep its files there (it may not wake the flash from deep power down)
   uint32_t size = app_used();
-  if (slot != (ota_stage_t*)(uintptr_t)(OTA_STAGE_PAGE + OTA_STAGE_FIRST) || !app_bootable()
-      || !app_has(size, OTA_QSPI_FREE_MAGIC) || !qspi_begin()) return;
+  if (slot != (ota_stage_t*)(uintptr_t)(OTA_STAGE_PAGE + OTA_STAGE_FIRST) || !app_bootable() || !qspi_free(size)) return;
   const ota_dfu_hdr_t* h = hdr_read();
   if (h == 0) return;
   ota_stage_t t;

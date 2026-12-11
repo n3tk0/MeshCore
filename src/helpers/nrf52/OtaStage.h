@@ -94,12 +94,18 @@ _Static_assert(OTA_STAGE_TRIAL_BOOTS >= 1 && OTA_STAGE_TRIAL_BOOTS <= 14, "OTA_S
 // The app confirms it, asks for `ota rollback`, or the trial runs out, all as for a LoRa OTA.
 #define OTA_DFU_BACKUP_ADDR     0x130000u
 #define OTA_DFU_HDR_ADDR        0x1FF000u   // the last 4 KB of the 2 MB flash (the app never reaches it)
-#define OTA_DFU_BACKUP_MAX      (OTA_DFU_HDR_ADDR - OTA_DFU_BACKUP_ADDR)
+#define OTA_QSPI_SIG_ADDR       0x1FE000u   // a companion's "the top of the QSPI flash is free" (below)
+#define OTA_DFU_BACKUP_MAX      (OTA_QSPI_SIG_ADDR - OTA_DFU_BACKUP_ADDR)
 #define OTA_DFU_HDR_MAGIC       0x314B424Du   // "MBK1"
 // The bootloader only copies an app that has this word in it: it leaves the QSPI flash from OTA_DFU_BACKUP_ADDR on
 // alone (our repeaters' QspiStorage layout, or no use of the QSPI flash at all). A companion with its file system
 // in the QSPI flash (QSPIFLASH: Xiao, Wio Tracker L1...) and other firmware never have it. NRF52Board.cpp holds it.
 #define OTA_QSPI_FREE_MAGIC     0x3146514Du   // "MQF1"
+// A companion with its file system in the QSPI flash that keeps it to the first MB (QSPI_FS_1MB, after a one-time
+// move of its files) has OTA_QSPI_FS1M_MAGIC in it instead, and writes {OTA_QSPI_FREE_MAGIC, ~OTA_QSPI_FREE_MAGIC} at
+// OTA_QSPI_SIG_ADDR once its file system is that small: then too the bootloader may copy. Never written by a firmware
+// that may use the top of the flash, and a firmware without OTA_QSPI_FS1M_MAGIC (stock, older) never counts it.
+#define OTA_QSPI_FS1M_MAGIC     0x4D31514Du   // "MQ1M"
 
 typedef struct {
   uint32_t magic;   // OTA_DFU_HDR_MAGIC
