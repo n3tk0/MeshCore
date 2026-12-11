@@ -1574,4 +1574,8 @@ Press \'Check again\' to see the effect.</string>
     <string name="ota_rolled_back_note">The device went back to the previous firmware (the new one did not hold).</string>
     <string name="err_battery_low">Battery below 3.7 V: charge before updating</string>
     <string name="dfu_saving_backup">The device is saving a backup…</string>
+    <string name="working_neighbors_progress">Reading neighbors… %1$d of %2$d</string>
+    <string name="neighbors_title_partial">Neighbors (%1$d of %2$d)</string>
+    <string name="neighbors_load_rest">Load the rest (%1$d)</string>
+    <string name="path_map_edit">Change path</string>
 </resources>

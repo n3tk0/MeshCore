@@ -208,6 +208,8 @@ class RouteMapPickerConfig(
     val onApplyHopsText: (String) -> Unit,
     /** 'List': hands the draft over (via [onApplyHopsText]) and shows the path sheet instead of the map; null: no such button. */
     val onShowList: (() -> Unit)? = null,
+    /** The big Apply button: sets the picked path on the companion at once; null: only hands the draft over. */
+    val onConfirmHopsText: ((String) -> Unit)? = null,
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -596,8 +598,11 @@ internal fun NetworkMapContent(
                             Button(
                                 onClick = {
                                     routePicker.onApplyHopsText(draftText)
+                                    routePicker.onConfirmHopsText?.invoke(draftText)
                                     onBack()
                                 },
+                                // two nodes behind one picked hash: the sheet shows the draft to fix it instead
+                                enabled = ambiguousHops.isEmpty() || routePicker.onConfirmHopsText == null,
                                 modifier = Modifier.weight(1.35f),
                             ) {
                                 Text(

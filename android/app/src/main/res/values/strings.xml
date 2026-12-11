@@ -1574,4 +1574,8 @@
     <string name="ota_rolled_back_note">Устройството се върна към предишния firmware (новият не се задържа).</string>
     <string name="err_battery_low">Батерията е под 3.7 V: зареди преди обновяване</string>
     <string name="dfu_saving_backup">Устройството запазва резервно копие…</string>
+    <string name="working_neighbors_progress">Чета съседите… %1$d от %2$d</string>
+    <string name="neighbors_title_partial">Съседи (%1$d от %2$d)</string>
+    <string name="neighbors_load_rest">Зареди останалите (%1$d)</string>
+    <string name="path_map_edit">Промени пътя</string>
 </resources>

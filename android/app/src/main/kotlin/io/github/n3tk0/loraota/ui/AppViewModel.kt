@@ -595,6 +595,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val neighbors get() = toolsState.neighbors
     val neighborsLoaded get() = toolsState.neighborsLoaded
     val neighborsError get() = toolsState.neighborsError
+    val neighborsTotal get() = toolsState.neighborsTotal
     val lastClockReply get() = toolsState.lastClockReply
     var needsRelogin: Boolean
         get() = toolsState.needsRelogin
@@ -5567,17 +5568,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun fetchBinaryNeighbors32(
         r: Contact,
-        maxTotal: Int = 15,
+        maxTotal: Int = NEIGHBORS_MAX,
         onBudgetExhausted: (() -> Unit)? = null,
+        startOffset: Int = 0,
+        already: List<NeighborEntry> = emptyList(),
     ): List<NeighborEntry>? {
         val overLora = companion.bleLink(r) == null
         val rKey = hex(r.publicKey)
         var useV1 = neighborMethods[rKey] != NeighborMethod.V0
         val repPool = repeaterNamePool()
         val devPool = nonChatDevicePool()
-        val out = ArrayList<NeighborEntry>()
+        val out = ArrayList<NeighborEntry>(already)
         val seenKeys = HashSet<String>()
-        var offset = 0
+        for (e in already) (e.pubKeyHex ?: e.prefixHex).lowercase(java.util.Locale.ROOT).let { seenKeys.add(it) }
+        var offset = startOffset
+        var retried = false
+        binaryNeighborsTotal = 0
         while (offset < maxTotal) {
             val secs = if (overLora) requestAirtime(r) else 0.0
             if (overLora && !fitsLoRaBudget(secs)) {
@@ -5630,13 +5636,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (page == null) {
-                if (useV1 && offset == 0) {
+                if (useV1 && offset == 0 && neighborMethods[rKey] == null) {
                     useV1 = false   // no answer or unsupported: try v0
+                    continue
+                }
+                // a lost packet on a busy channel: ask for the same page once more before giving up
+                if (raw == null && !retried) {
+                    retried = true
                     continue
                 }
                 return if (offset == 0) null else out.sortedBy { it.secsAgo }
             }
+            retried = false
             neighborMethods[rKey] = if (useV1) NeighborMethod.V1 else NeighborMethod.V0
+            binaryNeighborsTotal = page.totalCount
             if (offset == 0 && page.totalCount == 0) return emptyList()
             for (e in page.entries) {
                 val keyHex = e.pubKeyHex.lowercase(java.util.Locale.ROOT)
@@ -5650,8 +5663,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (page.entries.isEmpty()) break
             offset += page.entries.size
             if (offset >= minOf(page.totalCount, maxTotal)) break
+            working = str(R.string.working_neighbors_progress, out.size, page.totalCount)
         }
         return out.sortedBy { it.secsAgo }
+    }
+
+    /** The repeater's own neighbour count from the last binary page (0: unknown, e.g. CLI). */
+    private var binaryNeighborsTotal = 0
+
+    /** 'Load the rest': asks for the pages after the ones the list already has (a page was lost or the budget ran out). */
+    fun loadMoreNeighbors() = work {
+        val r = repeater ?: return@work
+        val have = toolsState.neighbors.toList()
+        working = str(R.string.working_neighbors_progress, have.size, toolsState.neighborsTotal)
+        var budgetExhausted = false
+        val more = try {
+            fetchBinaryNeighbors32(r, onBudgetExhausted = { budgetExhausted = true }, startOffset = have.size, already = have)
+        } catch (_: io.github.n3tk0.loraota.ble.TxOffError) {
+            txOffAsk = true
+            message = str(R.string.err_tx_off)
+            messageIsError = true
+            return@work
+        }
+        if (more == null || more.size <= have.size) {
+            message = str(if (budgetExhausted) R.string.link_state_budget else R.string.health_no_answer)
+            messageIsError = true
+            return@work
+        }
+        if (binaryNeighborsTotal > 0) toolsState.neighborsTotal = binaryNeighborsTotal
+        toolsState.neighbors.clear()
+        toolsState.neighbors.addAll(more)
+        fleetState.recordObservedNeighbors(hex(r.publicKey), more)
+        if (budgetExhausted) {
+            message = str(R.string.link_state_budget)
+            messageIsError = true
+        }
     }
 
     /**
@@ -5757,6 +5803,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             toolsState.neighborsError = null
+            toolsState.neighborsTotal = binaryNeighborsTotal
             toolsState.neighbors.clear()
             toolsState.neighbors.addAll(enriched)
             toolsState.neighborsLoaded = true
@@ -5792,6 +5839,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             neighborMethods[rKey] = NeighborMethod.CLI_NAMES
             toolsState.neighborsError = null
             toolsState.neighbors.clear()
+            toolsState.neighborsTotal = 0
             toolsState.neighbors.addAll(namedCli)
             toolsState.neighborsLoaded = true
             fleetState.recordObservedNeighbors(hex(r.publicKey), namedCli)
@@ -5831,6 +5879,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         toolsState.neighborsError = null
         val parsedNeighbors = NeighborsParser.parse(reply, lookupPool) { fallbackNameLookup(it, r) }
         toolsState.neighbors.clear()
+        toolsState.neighborsTotal = 0
         toolsState.neighbors.addAll(parsedNeighbors)
         toolsState.neighborsLoaded = true
         fleetState.recordObservedNeighbors(hex(r.publicKey), parsedNeighbors)
@@ -5851,6 +5900,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@work
             }
             if (upgraded != null) {
+                toolsState.neighborsTotal = binaryNeighborsTotal
                 toolsState.neighbors.clear()
                 toolsState.neighbors.addAll(upgraded)
                 fleetState.recordObservedNeighbors(hex(r.publicKey), upgraded)
@@ -7691,6 +7741,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val READ_BACK_MAX = 5
         /** `neighbors.names` pages are fetched until the firmware sends no more marker, but at most this many rows. */
         const val CLI_NAMES_MAX = 100
+        /** Binary neighbour pages are read up to this many entries (firmware keeps 8..50). */
+        const val NEIGHBORS_MAX = 64
     }
 
     // ---- the repeater's battery chemistry, for the status card's bar (kept per repeater) ----

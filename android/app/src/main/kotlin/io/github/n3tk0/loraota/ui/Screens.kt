@@ -383,6 +383,10 @@ fun AppScreen(
                         directKeys = vm.directRepeaterKeys(),
                         onApplyHopsText = { vm.routePickerApplied(key, nowHex, it) },
                         onShowList = { vm.routeMapOpen = false },
+                        onConfirmHopsText = { picked ->
+                            val parsed = ManualRoutes.parse(picked, hashSize)
+                            if (parsed.error == null) vm.setRoute(c, parsed.hops)
+                        },
                     ),
                 )
             }
