@@ -3,7 +3,8 @@
 #   tools/release-upload.sh <tag> <target sha> <title> <body file> <dir with the files>
 # The release is made (or found again, on a re-run) as a draft, the files go up one at a time with a pause,
 # a failed upload is retried with a growing wait (rate limit: ~80 writes a minute, ~500 an hour), files already
-# there with the same size are skipped, and only when every file is up does the release stop being a draft
+# there with the same SHA256 are skipped (not the same size: a rebuild can differ by a byte or keep its size, and
+# SHA256SUMS / ota-manifest.json must list exactly the files that are up), and only when every file is up does the release stop being a draft
 # (not marked Latest). Needs gh with GH_TOKEN (contents: write) and GH_REPO or a checkout.
 set -euo pipefail
 TAG=$1 SHA=$2 TITLE=$3 BODY=$4 DIR=$5
@@ -13,9 +14,9 @@ TRIES=${RELEASE_UPLOAD_TRIES:-8}
 retry() {  # retry <what> <command...>
   local what=$1 n=1 wait; shift
   until "$@"; do
-    [ "$n" -ge "$TRIES" ] && { echo "::error::$what failed $TRIES times"; return 1; }
+    [ "$n" -ge "$TRIES" ] && { echo "::error::$what failed $TRIES times" >&2; return 1; }
     wait=$((60 * n))
-    echo "::warning::$what failed (try $n of $TRIES), waiting ${wait}s"
+    echo "::warning::$what failed (try $n of $TRIES), waiting ${wait}s" >&2
     sleep "$wait"; n=$((n + 1))
   done
 }
@@ -43,19 +44,40 @@ else
   retry "draft $TAG" gh release create "$TAG" --draft --target "$SHA" --title "$TITLE" --notes-file "$BODY"
 fi
 
-# name<TAB>size of what is up already (a re-run after a failure skips those)
+# the release's id (REST: a draft has no tag yet, so releases/tags/<tag> does not find it)
+release_id() {
+  local page=1 out t id
+  while :; do
+    out=$(gh api "repos/{owner}/{repo}/releases?per_page=100&page=$page" --jq '.[] | "\(.tag_name)\t\(.id)"') || return 1
+    [ -z "$out" ] && return 1
+    while IFS=$'\t' read -r t id; do [ "$t" = "$TAG" ] && { echo "$id"; return 0; }; done <<< "$out"
+    page=$((page + 1))
+  done
+}
+RID=""
+for n in 1 2 3 4 5; do RID=$(release_id) && break; [ "$n" -lt 5 ] && sleep $((10 * n)); done
+[ -n "$RID" ] || { echo "::error::release $TAG not found"; exit 1; }
+
+# name<TAB>sha256 of what is up already (a re-run after a failure skips those; an asset with no digest is sent again)
 declare -A HAVE=()
-while IFS=$'\t' read -r name size; do
-  [ -n "$name" ] && HAVE[$name]=$size
-done < <(gh release view "$TAG" --json assets --jq '.assets[] | "\(.name)\t\(.size)"')
+page=1
+while :; do
+  out=$(retry "assets of $TAG" gh api "repos/{owner}/{repo}/releases/$RID/assets?per_page=100&page=$page" \
+    --jq '.[] | "\(.name)\t\(.digest // "")"')
+  [ -z "$out" ] && break
+  while IFS=$'\t' read -r name digest; do
+    [ -n "$name" ] && HAVE[$name]=$digest
+  done <<< "$out"
+  page=$((page + 1))
+done
 
 total=0 sent=0
 for f in "$DIR"/*; do
   [ -f "$f" ] || continue
   total=$((total + 1))
   name=$(basename "$f")
-  size=$(stat -c %s "$f")
-  if [ "${HAVE[$name]:-}" = "$size" ]; then continue; fi
+  sum="sha256:$(sha256sum "$f" | cut -d' ' -f1)"
+  if [ "${HAVE[$name]:-}" = "$sum" ]; then continue; fi
   retry "upload $name" gh release upload "$TAG" "$f" --clobber
   sent=$((sent + 1))
   sleep "$PAUSE"
