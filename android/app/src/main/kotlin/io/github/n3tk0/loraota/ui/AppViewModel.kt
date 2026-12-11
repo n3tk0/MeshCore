@@ -3700,8 +3700,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The previous firmware kept for the device of the flash screen, if any. */
     fun dfuPrevious(): io.github.n3tk0.loraota.flash.DfuHistory.Entry? {
+        val dir = previousDir() ?: return null
+        return io.github.n3tk0.loraota.flash.DfuHistory.read(dir).previous
+    }
+
+    /** The history folder with a previous firmware for the flash screen's device: its key, or the bootloader's address
+     *  next to it (app address + 1, or the other way round). */
+    private fun previousDir(): java.io.File? {
         val key = screenHistoryKey() ?: return null
-        return io.github.n3tk0.loraota.flash.DfuHistory.read(io.github.n3tk0.loraota.flash.DfuHistory.dirFor(ctx.filesDir, key)).previous
+        return io.github.n3tk0.loraota.flash.DfuHistory.lookupKeys(key)
+            .map { io.github.n3tk0.loraota.flash.DfuHistory.dirFor(ctx.filesDir, it) }
+            .firstOrNull { io.github.n3tk0.loraota.flash.DfuHistory.read(it).previous != null }
     }
 
     var restorePrevAsk by mutableStateOf(false)
@@ -3709,8 +3718,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** After the confirmation: the kept zip as the chosen image, then the usual flash check and its dialog. */
     fun restorePrevious() {
         restorePrevAsk = false
-        val key = screenHistoryKey() ?: return
-        val dir = io.github.n3tk0.loraota.flash.DfuHistory.dirFor(ctx.filesDir, key)
+        val dir = previousDir() ?: return
         val e = io.github.n3tk0.loraota.flash.DfuHistory.read(dir).previous ?: return
         val data = runCatching { io.github.n3tk0.loraota.flash.DfuHistory.previousZip(dir).readBytes() }.getOrNull() ?: return
         flashImage = FlashImage(e.name, data, e.env, e.version)

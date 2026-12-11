@@ -22,6 +22,21 @@ object DfuHistory {
 
     fun dirFor(root: File, key: String) = File(File(root, "dfu_history"), safeKey(key))
 
+    /**
+     * The keys to look a device up by: [key] itself, and for a BLE address also the address with its last byte one up
+     * and one down. An unbonded Adafruit bootloader advertises on the app's address + 1, so a device flashed from the
+     * DFU list is kept under the other address than when it was flashed while running.
+     */
+    fun lookupKeys(key: String): List<String> {
+        val m = Regex("^([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){4}):([0-9A-Fa-f]{2})$").matchEntire(key) ?: return listOf(key)
+        val head = m.groupValues[1]
+        val last = m.groupValues[2].toInt(16)
+        val out = mutableListOf(key)
+        if (last < 0xFF) out.add("%s:%02X".format(head, last + 1))
+        if (last > 0) out.add("%s:%02X".format(head, last - 1))
+        return out
+    }
+
     fun previousZip(dir: File) = File(dir, "previous.zip")
 
     fun read(dir: File): State = try {

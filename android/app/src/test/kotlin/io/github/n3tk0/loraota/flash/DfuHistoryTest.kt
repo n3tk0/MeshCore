@@ -77,4 +77,12 @@ class DfuHistoryTest {
         assertNull(OtaStatus.parse("Err - unknown command"))
         assertNull(OtaStatus.parse(""))
     }
+
+    @org.junit.Test
+    fun lookupKeysAddNeighbourAddresses() {
+        org.junit.Assert.assertEquals(listOf("AA:BB:CC:DD:EE:10", "AA:BB:CC:DD:EE:11", "AA:BB:CC:DD:EE:0F"),
+            DfuHistory.lookupKeys("AA:BB:CC:DD:EE:10"))
+        org.junit.Assert.assertEquals(listOf("AA:BB:CC:DD:EE:FF", "AA:BB:CC:DD:EE:FE"), DfuHistory.lookupKeys("AA:BB:CC:DD:EE:FF"))
+        org.junit.Assert.assertEquals(listOf("abcdef0123"), DfuHistory.lookupKeys("abcdef0123"))
+    }
 }
