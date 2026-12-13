@@ -202,7 +202,7 @@ object MapDirectory {
         }
     }
 
-    internal fun normalizeHexKey(raw: String?): String? {
+    fun normalizeHexKey(raw: String?): String? {
         if (raw == null) return null
         val s = raw.trim().lowercase(Locale.ROOT)
         if (s.length !in 8..64 || s.length % 2 != 0) return null
@@ -210,7 +210,7 @@ object MapDirectory {
         return s
     }
 
-    internal fun validCoords(lat: Double?, lon: Double?): Pair<Double, Double>? {
+    fun validCoords(lat: Double?, lon: Double?): Pair<Double, Double>? {
         if (lat == null || lon == null || !lat.isFinite() || !lon.isFinite()) return null
         if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
         if (lat == 0.0 && lon == 0.0) return null

@@ -57,7 +57,7 @@ internal fun SideChannelSuggestion(vm: AppViewModel) {
             action = stringResource(R.string.side_use), actionEnabled = !vm.busy) { vm.applySideRadio(best.profile.radio) }
     }
     // a faster setting would fit, but one end lacks the firmware or radio for it
-    val blocked = options.filter { !it.available && it.marginDb != null && it.marginDb >= SideProfiles.MARGIN_DB }
+    val blocked = options.filter { !it.available && (it.marginDb ?: Double.NEGATIVE_INFINITY) >= SideProfiles.MARGIN_DB }
         .maxByOrNull { it.bytesPerSec }
     if (blocked != null && blocked.bytesPerSec > best.bytesPerSec) {
         Text(stringResource(R.string.side_fast_needs_fw, blocked.profile.radio.label()), style = MaterialTheme.typography.bodySmall,
@@ -81,7 +81,7 @@ internal fun SideChannelChips(vm: AppViewModel) {
                 label = {
                     Text(r.label() + " · " + stringResource(R.string.side_rate, (o.bytesPerSec / 1024.0).let { "%.1f".format(it) }) + margin,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (o.marginDb != null && o.marginDb < SideProfiles.MARGIN_DB) MaterialTheme.colorScheme.error
+                        color = if ((o.marginDb ?: Double.POSITIVE_INFINITY) < SideProfiles.MARGIN_DB) MaterialTheme.colorScheme.error
                                 else MaterialTheme.colorScheme.onSurface)
                 },
             )

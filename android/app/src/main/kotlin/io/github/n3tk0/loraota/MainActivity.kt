@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        bindTxt()
         if (savedInstanceState == null) {
             val wanted = if (Build.VERSION.SDK_INT >= 33) {
                 // notifications: the update's progress while the app is not on screen

@@ -1,6 +1,6 @@
 package io.github.n3tk0.loraota.ota
 
-import android.content.SharedPreferences
+import io.github.n3tk0.loraota.KeyValue
 import kotlinx.coroutines.CancellationException
 
 /** How the companion goes to the side channel for an update and back. */
@@ -46,15 +46,15 @@ data class SavedRadio(val radio: SideRadio, val repeat: Int) {
  * Per companion (Bluetooth address): its normal settings while the app has it on the side channel. Kept on the phone,
  * so a connection lost half way is put right the next time the app connects to that companion.
  */
-class SavedRadios(private val prefs: SharedPreferences) {
-    fun get(address: String): SavedRadio? = if (address.isEmpty()) null else SavedRadio.parse(prefs.getString(address, null))
+class SavedRadios(private val prefs: KeyValue) {
+    fun get(address: String): SavedRadio? = if (address.isEmpty()) null else SavedRadio.parse(prefs.get(address))
 
     fun put(address: String, saved: SavedRadio) {
-        if (address.isNotEmpty()) prefs.edit().putString(address, saved.format()).commit()
+        if (address.isNotEmpty()) prefs.put(address, saved.format(), now = true)
     }
 
     fun clear(address: String) {
-        if (address.isNotEmpty() && prefs.contains(address)) prefs.edit().remove(address).commit()
+        if (address.isNotEmpty() && prefs.contains(address)) prefs.remove(address, now = true)
     }
 }
 

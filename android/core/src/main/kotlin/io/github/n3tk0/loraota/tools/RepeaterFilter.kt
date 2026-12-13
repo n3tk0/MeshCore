@@ -269,7 +269,7 @@ object RepeaterFilter {
     private val RULE_MODE = Regex("""^(.+?)\s+(block|throttle|dose)\b(.*)$""", RegexOption.IGNORE_CASE)
     private val CHANNEL_HASH = Regex("""\s*\([0-9a-fA-F]{2}\)\s*$""")
 
-    internal fun entry(list: FilterList, raw: String): FilterEntry = when (list) {
+    fun entry(list: FilterList, raw: String): FilterEntry = when (list) {
         // block: "A0A1A2A3A4A5A6A7+" = the first 8 bytes of a longer key; what `remove` takes is the hex without the '+'
         FilterList.BLOCK -> FilterEntry(raw, raw.substringBefore(' ').trim().trimEnd('+'))
         FilterList.PATH -> FilterEntry(raw, raw.substringBefore(' ').trim())

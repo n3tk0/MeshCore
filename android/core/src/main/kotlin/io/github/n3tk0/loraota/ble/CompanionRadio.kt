@@ -56,7 +56,7 @@ class TxOffError : CompanionError("transmit is off on the companion", 4)
 /** Commands that send something over the air (examples/companion_radio/MyMesh.cpp isTransmitCmd). */
 private val TRANSMIT_CMDS = setOf(2, 3, 7, 25, 26, 27, 36, 39, 50, 52, 55, 57, 62, 65)
 
-internal fun errorFor(cmd: Int, err: ByteArray): CompanionError {
+fun errorFor(cmd: Int, err: ByteArray): CompanionError {
     val code = if (err.size > 1) err[1].toInt() and 0xFF else 0
     return if (code == 4 && cmd in TRANSMIT_CMDS) TxOffError() else CompanionError("companion error $code", code)
 }
@@ -65,7 +65,7 @@ internal fun errorFor(cmd: Int, err: ByteArray): CompanionError {
 class NoAnswerError : CompanionError("no answer from the repeater")
 
 /** Companion radio commands the OTA needs (see examples/companion_radio/MyMesh.cpp). */
-class CompanionRadio(private val link: CompanionLink) {
+class CompanionRadio(private val link: FrameLink) {
     private companion object {
         const val CMD_APP_START = 1
         const val CMD_SET_DEVICE_TIME = 6
@@ -153,10 +153,10 @@ class CompanionRadio(private val link: CompanionLink) {
      * A repeater next to the phone, reached over Bluetooth (`start ble`): its requests and console commands go
      * there instead of over LoRa, with the same calls ([sendRequest] / [awaitResponse], [sendRemoteCli]).
      */
-    @Volatile var bleRoute: RepeaterBleLink? = null
+    @Volatile var bleRoute: RepeaterBleRoute? = null
 
     /** The Bluetooth link to [contact] when there is one that works. */
-    fun bleLink(contact: Contact): RepeaterBleLink? =
+    fun bleLink(contact: Contact): RepeaterBleRoute? =
         bleRoute?.takeIf { it.alive && it.publicKey.contentEquals(contact.publicKey) }
 
     // replies that came over Bluetooth, under the tag [sendRequest] made up for them (null: none came)
@@ -290,7 +290,7 @@ class CompanionRadio(private val link: CompanionLink) {
      * Looks up [publicKey] on the companion, returning `null` ONLY when it explicitly answers
      * `RESP_ERR` with [ERR_CODE_NOT_FOUND]. Timeouts, other errors, and cancellation throw.
      */
-    internal suspend fun lookupContact(publicKey: ByteArray): Contact? = lock.withLock {
+    suspend fun lookupContact(publicKey: ByteArray): Contact? = lock.withLock {
         link.send(byteArrayOf(CMD_GET_CONTACT_BY_KEY.toByte()) + publicKey)
         val f = await(5000) {
             (code(it) == RESP_CONTACT && it.size >= 148 && Contact(it).publicKey.contentEquals(publicKey)) ||

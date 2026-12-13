@@ -1,6 +1,7 @@
 package io.github.n3tk0.loraota.ota
 
-import io.github.n3tk0.loraota.R
+import io.github.n3tk0.loraota.Txt
+
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
@@ -43,21 +44,21 @@ object OtaProtocol {
 
     /** The repeater's status code as a message for the user. */
     fun statusRes(code: Int): Int = when (code) {
-        1 -> R.string.st_state
-        2 -> R.string.st_too_big
-        3 -> R.string.st_patch
-        4 -> R.string.st_hash
-        5 -> R.string.st_unsupported
-        6 -> R.string.st_flash
-        7 -> R.string.st_busy
-        8 -> R.string.st_not_direct
-        9 -> R.string.st_bad_arg
-        10 -> R.string.st_old_image
-        11 -> R.string.st_bad_image
-        12 -> R.string.st_disabled
-        13 -> R.string.st_no_ram
-        14 -> R.string.st_low_battery
-        else -> R.string.st_unknown
+        1 -> Txt.st_state
+        2 -> Txt.st_too_big
+        3 -> Txt.st_patch
+        4 -> Txt.st_hash
+        5 -> Txt.st_unsupported
+        6 -> Txt.st_flash
+        7 -> Txt.st_busy
+        8 -> Txt.st_not_direct
+        9 -> Txt.st_bad_arg
+        10 -> Txt.st_old_image
+        11 -> Txt.st_bad_image
+        12 -> Txt.st_disabled
+        13 -> Txt.st_no_ram
+        14 -> Txt.st_low_battery
+        else -> Txt.st_unknown
     }
 
     class Info(val platform: Int, val state: Int, val flags: Int, val imageSize: Int, val imageSha: ByteArray,

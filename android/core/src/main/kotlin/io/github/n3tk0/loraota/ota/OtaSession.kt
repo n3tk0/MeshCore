@@ -1,6 +1,7 @@
 package io.github.n3tk0.loraota.ota
 
-import io.github.n3tk0.loraota.R
+import io.github.n3tk0.loraota.Txt
+
 import io.github.n3tk0.loraota.ble.CompanionRadio
 import io.github.n3tk0.loraota.ble.Contact
 import kotlinx.coroutines.CancellationException
@@ -31,7 +32,7 @@ class OtaSession(
     private val phase: (Phase, waitUntil: Long) -> Unit,
     private val progress: (sent: Int, total: Int) -> Unit,
     /** The repeater over Bluetooth (`start ble`): the update goes there, no side channel, no time-on-air limit. */
-    private val ble: io.github.n3tk0.loraota.ble.RepeaterBleLink? = null,
+    private val ble: io.github.n3tk0.loraota.ble.RepeaterBleRoute? = null,
     /**
      * The LoRa side channel to go on with when [radio] is GFSK and that does not work: refused by the repeater
      * (older firmware), or lost half way (out of its shorter reach). Null: such an error stops the update.
@@ -89,7 +90,7 @@ class OtaSession(
         try {
             side.enter(radio, leaseMins())
         } catch (e: SideSwitchFailed) {
-            throw OtaFailed(R.string.err_side_channel, listOf(e.detail), resumable = onSide)
+            throw OtaFailed(Txt.err_side_channel, listOf(e.detail), resumable = onSide)
         }
     }
 
@@ -108,7 +109,7 @@ class OtaSession(
     private fun statusTimeoutMs(): Long = (radio.airtime(40) * 2 * 1000).toLong() + 4000
 
     suspend fun info(timeoutMs: Long = 20_000, tries: Int = 2): OtaProtocol.Info {
-        val r = request(OtaProtocol.info(), timeoutMs, tries) ?: throw OtaFailed(R.string.err_no_answer)
+        val r = request(OtaProtocol.info(), timeoutMs, tries) ?: throw OtaFailed(Txt.err_no_answer)
         if (r.status != 0) throw OtaFailed(OtaProtocol.statusRes(r.status))
         return OtaProtocol.parseInfo(r)
     }
@@ -152,8 +153,8 @@ class OtaSession(
         log("side channel ${radio.cliArgs()}")
         // GFSK too weak from the first STATUS on: the repeater pauses on its own, go on on LoRa as in the DATA loop
         val st = status() ?: if (radio.isFsk && fallback != null) return fskLost()
-                 else throw OtaFailed(if (r == null) R.string.err_no_answer else R.string.err_no_side, resumable = true)
-        if (st.state != OtaProtocol.STATE_RECEIVING) throw OtaFailed(R.string.err_not_started)
+                 else throw OtaFailed(if (r == null) Txt.err_no_answer else Txt.err_no_side, resumable = true)
+        if (st.state != OtaProtocol.STATE_RECEIVING) throw OtaFailed(Txt.err_not_started)
         return st
     }
 
@@ -199,7 +200,7 @@ class OtaSession(
                 var count = all.size
                 while (count > 1 && needFor(count) > budget.limitSecs) count--
                 val need = needFor(count)
-                if (need > budget.limitSecs) throw OtaFailed(R.string.err_air_too_small)
+                if (need > budget.limitSecs) throw OtaFailed(Txt.err_air_too_small)
                 val packets = all.take(count)
                 val wait = budget.waitMs(need)
                 if (wait > PAUSE_AFTER_MS) {
@@ -223,10 +224,10 @@ class OtaSession(
                     delay((packetDelaySecs(t) * 1000).toLong())
                 }
                 st = status() ?: (if (radio.isFsk && fallback != null) fskLost() else lost())
-                if (st.state != OtaProtocol.STATE_RECEIVING) throw OtaFailed(R.string.err_dropped)
+                if (st.state != OtaProtocol.STATE_RECEIVING) throw OtaFailed(Txt.err_dropped)
                 if (st.nextSeq <= next) {
                     stalledMs += System.currentTimeMillis() - windowStart
-                    if (stalledMs >= STALL_MS) throw OtaFailed(R.string.err_no_progress, resumable = true)
+                    if (stalledMs >= STALL_MS) throw OtaFailed(Txt.err_no_progress, resumable = true)
                 } else {
                     stalledMs = 0
                 }
@@ -251,7 +252,7 @@ class OtaSession(
             }
             // too little battery for the copy: the repeater paused it and keeps everything
             if (e != null && e.status == OtaProtocol.ERR_LOW_BATTERY)
-                throw OtaFailed(R.string.st_low_battery, resumable = true)
+                throw OtaFailed(Txt.st_low_battery, resumable = true)
             if (e != null && e.status != 0) {
                 stopped = true   // the repeater gave up on this one
                 throw OtaFailed(OtaProtocol.statusRes(e.status))
@@ -263,8 +264,8 @@ class OtaSession(
                 normalRadio()
                 delay(RESCUE_SETTLE_MS)
                 val i = runCatching { info(30_000) }.getOrNull() ?: runCatching { info(30_000) }.getOrNull()
-                    ?: throw OtaFailed(R.string.err_after_restart)
-                if (!i.rescueOk) throw OtaFailed(R.string.err_rescue_not_in_place)
+                    ?: throw OtaFailed(Txt.err_after_restart)
+                if (!i.rescueOk) throw OtaFailed(Txt.err_rescue_not_in_place)
                 log("the rescue firmware is in place")
                 return i
             }
@@ -274,13 +275,13 @@ class OtaSession(
             // the repeater restarts 10 s after END; ask which firmware it runs (this also confirms it on ESP32)
             delay(30_000)
             val i = runCatching { info(30_000) }.getOrNull() ?: runCatching { info(30_000) }.getOrNull()
-                ?: throw OtaFailed(R.string.err_after_restart)
+                ?: throw OtaFailed(Txt.err_after_restart)
             // the END never got there: the repeater paused the update and keeps it
-            if (i.state == OtaProtocol.STATE_PAUSED) throw OtaFailed(R.string.err_end_lost, resumable = true)
+            if (i.state == OtaProtocol.STATE_PAUSED) throw OtaFailed(Txt.err_end_lost, resumable = true)
             // a .uf2 image is padded to 256 B; the repeater hashes only the bytes it runs (imageSize)
             val padded = i.imageSize in 1 until new.size && new.size - i.imageSize < 256 &&
                 io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(new.copyOf(i.imageSize)).contentEquals(i.imageSha)
-            if (!i.imageSha.contentEquals(newSha) && !padded) throw OtaFailed(R.string.err_old_still_runs, listOf(i.ident))
+            if (!i.imageSha.contentEquals(newSha) && !padded) throw OtaFailed(Txt.err_old_still_runs, listOf(i.ident))
             log("the repeater runs the new firmware")
             after = i
         } catch (e: Throwable) {
@@ -299,21 +300,21 @@ class OtaSession(
                 stopped = true
             }
             throw if (e is OtaFailed || e is CancellationException || stopped) e
-                  else OtaFailed(R.string.err_paused, listOf(e.message ?: e.toString()), resumable = true)
+                  else OtaFailed(Txt.err_paused, listOf(e.message ?: e.toString()), resumable = true)
         } finally {
             if (onSide || sideTried) normalRadio()
         }
         return after!!
     }
 
-    private suspend fun runBle(b: io.github.n3tk0.loraota.ble.RepeaterBleLink, old: ByteArray, new: ByteArray,
+    private suspend fun runBle(b: io.github.n3tk0.loraota.ble.RepeaterBleRoute, old: ByteArray, new: ByteArray,
                                patch: ByteArray, inPlace: Boolean, rescue: Boolean): OtaProtocol.Info {
         try {
             val oldSha = if (rescue) OtaProtocol.NOTHING_SHA else io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(old)
             return runLinkUpdate(b, oldSha, new, patch, inPlace && !rescue, "repeater", log, phase, progress, { begun = it },
                 rescue) {
                 runCatching { info(30_000) }.getOrNull() ?: runCatching { info(30_000) }.getOrNull()
-                    ?: throw OtaFailed(R.string.err_after_restart)
+                    ?: throw OtaFailed(Txt.err_after_restart)
             }
         } catch (e: Throwable) {
             // stopped by the user: drop it on the repeater too, while the link is there
@@ -323,7 +324,7 @@ class OtaSession(
                 }
             }
             throw if (e is OtaFailed || e is CancellationException) e
-                  else OtaFailed(R.string.err_paused, listOf(e.message ?: e.toString()), resumable = true)
+                  else OtaFailed(Txt.err_paused, listOf(e.message ?: e.toString()), resumable = true)
         }
     }
 
@@ -348,7 +349,7 @@ class OtaSession(
             }
             delay(5_000)   // also after an answer: still on GFSK for a while (RECEIVING), do not ask in a tight loop
         }
-        throw OtaFailed(R.string.err_lost, resumable = true)
+        throw OtaFailed(Txt.err_lost, resumable = true)
     }
 
     /**
@@ -360,7 +361,7 @@ class OtaSession(
         val r = request(OtaProtocol.status(), 20_000, 1)
         if (r != null && OtaProtocol.parseStatus(r).state == OtaProtocol.STATE_FAILED)
             throw OtaFailed(OtaProtocol.statusRes(r.status))
-        throw OtaFailed(R.string.err_lost, resumable = true)
+        throw OtaFailed(Txt.err_lost, resumable = true)
     }
 
     private suspend fun status(): OtaProtocol.Status? {
@@ -399,15 +400,15 @@ suspend fun runLinkUpdate(
     log("BEGIN over Bluetooth to the $what, ${patch.size} B")
     // the repeater hashes its image first: seconds
     val r = req(OtaProtocol.begin(patch.size, new.size, newSha, oldSha, asked, null, 60, inPlace, rescue), 30_000)
-        ?: throw OtaFailed(R.string.err_no_answer)
+        ?: throw OtaFailed(Txt.err_no_answer)
     if (r.status != 0) throw OtaFailed(OtaProtocol.statusRes(r.status))
     // an update paused over LoRa goes on with its own (smaller) pieces: the repeater says which
     val chunk = OtaProtocol.beginChunk(r)?.takeIf { it in 16..asked } ?: asked
     val total = (patch.size + chunk - 1) / chunk
     if (chunk != asked) log("going on with $chunk B pieces")
     setBegun(true)
-    var st = status() ?: throw OtaFailed(R.string.err_lost, resumable = true)
-    if (st.state != OtaProtocol.STATE_RECEIVING) throw OtaFailed(R.string.err_not_started)
+    var st = status() ?: throw OtaFailed(Txt.err_lost, resumable = true)
+    if (st.state != OtaProtocol.STATE_RECEIVING) throw OtaFailed(Txt.err_not_started)
     var next = st.nextSeq
     var stuck = 0
     phase(Phase.SEND, 0)
@@ -419,12 +420,12 @@ suspend fun runLinkUpdate(
                 b.otaData(OtaProtocol.data(seq, patch.copyOfRange(seq * chunk, minOf(patch.size, (seq + 1) * chunk))))
             }
         } catch (e: OtaLinkLost) {
-            throw OtaFailed(R.string.err_lost, resumable = true)
+            throw OtaFailed(Txt.err_lost, resumable = true)
         }
-        st = status() ?: throw OtaFailed(R.string.err_lost, resumable = true)
-        if (st.state != OtaProtocol.STATE_RECEIVING) throw OtaFailed(R.string.err_dropped)
+        st = status() ?: throw OtaFailed(Txt.err_lost, resumable = true)
+        if (st.state != OtaProtocol.STATE_RECEIVING) throw OtaFailed(Txt.err_dropped)
         if (st.nextSeq <= next) {
-            if (++stuck >= 20) throw OtaFailed(R.string.err_no_progress, resumable = true)
+            if (++stuck >= 20) throw OtaFailed(Txt.err_no_progress, resumable = true)
         } else {
             stuck = 0
         }
@@ -442,7 +443,7 @@ suspend fun runLinkUpdate(
         val s = status() ?: break
         if (s.state != OtaProtocol.STATE_RECEIVING) break
     }
-    if (e != null && e.status == OtaProtocol.ERR_LOW_BATTERY) throw OtaFailed(R.string.st_low_battery, resumable = true)
+    if (e != null && e.status == OtaProtocol.ERR_LOW_BATTERY) throw OtaFailed(Txt.st_low_battery, resumable = true)
     if (e != null && e.status != 0) throw OtaFailed(OtaProtocol.statusRes(e.status))
     setBegun(false)   // the repeater has the new image: a Stop now must not drop it
     if (rescue) {
@@ -451,7 +452,7 @@ suspend fun runLinkUpdate(
         kotlinx.coroutines.delay(OtaSession.RESCUE_SETTLE_MS)
         val ri = (req(OtaProtocol.info(), 10_000) ?: req(OtaProtocol.info(), 10_000))
             ?.takeIf { it.status == 0 }?.let { OtaProtocol.parseInfo(it) } ?: infoAfter()
-        if (!ri.rescueOk) throw OtaFailed(R.string.err_rescue_not_in_place)
+        if (!ri.rescueOk) throw OtaFailed(Txt.err_rescue_not_in_place)
         log("the rescue firmware is in place")
         return ri
     }
@@ -462,10 +463,10 @@ suspend fun runLinkUpdate(
     val i = infoAfter()
     // the END never got there: paused, or still waiting for it (its 60 s timeout not over yet)
     if (i.state == OtaProtocol.STATE_PAUSED || i.state == OtaProtocol.STATE_RECEIVING)
-        throw OtaFailed(R.string.err_end_lost, resumable = true)
+        throw OtaFailed(Txt.err_end_lost, resumable = true)
     val padded = i.imageSize in 1 until new.size && new.size - i.imageSize < 256 &&
         io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(new.copyOf(i.imageSize)).contentEquals(i.imageSha)
-    if (!i.imageSha.contentEquals(newSha) && !padded) throw OtaFailed(R.string.err_old_still_runs, listOf(i.ident))
+    if (!i.imageSha.contentEquals(newSha) && !padded) throw OtaFailed(Txt.err_old_still_runs, listOf(i.ident))
     log("the $what runs the new firmware")
     return i
 }

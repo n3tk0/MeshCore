@@ -1,6 +1,6 @@
 package io.github.n3tk0.loraota.tools
 
-import android.content.SharedPreferences
+import io.github.n3tk0.loraota.KeyValue
 import org.json.JSONObject
 
 /**
@@ -153,7 +153,7 @@ object ManualRoutes {
      * into a map; a change updates the map and writes the whole text back (no re-parse of everything on every call).
      * One instance per preferences file: the map is the truth while the app runs.
      */
-    class Store(private val prefs: SharedPreferences) {
+    class Store(private val prefs: KeyValue) {
         private companion object { const val KEY = "routes" }
 
         private var cache: MutableMap<String, ManualRoute>? = null
@@ -162,7 +162,7 @@ object ManualRoutes {
         private fun routes(): MutableMap<String, ManualRoute> = cache ?: load().also { cache = it }
 
         private fun load(): MutableMap<String, ManualRoute> {
-            val all = runCatching { JSONObject(prefs.getString(KEY, null) ?: "{}") }.getOrDefault(JSONObject())
+            val all = runCatching { JSONObject(prefs.get(KEY) ?: "{}") }.getOrDefault(JSONObject())
             val out = LinkedHashMap<String, ManualRoute>()
             for (key in all.keys()) {
                 val o = all.optJSONObject(key) ?: continue
@@ -178,7 +178,7 @@ object ManualRoutes {
         private fun save(m: Map<String, ManualRoute>) {
             val o = JSONObject()
             for ((k, r) in m) o.put(k, JSONObject().put("h", r.hashSize).put("p", r.hopsHex()).put("l", r.locked))
-            prefs.edit().putString(KEY, o.toString()).apply()
+            prefs.put(KEY, o.toString())
         }
 
         @Synchronized

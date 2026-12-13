@@ -21,7 +21,7 @@ object NeighborsParser {
      * Resolves a hex prefix against [contactsByPrefix] without guessing on prefix collisions.
      * Returns `(resolvedName, matchedFull64KeyOrNull)`.
      */
-    internal fun resolveContactPrefix(
+    fun resolveContactPrefix(
         hexId: String,
         contactsByPrefix: Map<String, String>,
         fallbackLookup: ((String) -> String?)? = null,

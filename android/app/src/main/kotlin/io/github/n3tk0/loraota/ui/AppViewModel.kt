@@ -22,6 +22,8 @@ import androidx.lifecycle.viewModelScope
 import io.github.n3tk0.loraota.AppPrefs
 import io.github.n3tk0.loraota.BuildConfig
 import io.github.n3tk0.loraota.Lang
+import io.github.n3tk0.loraota.asKeyValue
+import io.github.n3tk0.loraota.bindTxt
 import io.github.n3tk0.loraota.OtaService
 import io.github.n3tk0.loraota.R
 import io.github.n3tk0.loraota.ota.AirtimeBudget
@@ -232,7 +234,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var companionStockSide by mutableStateOf(false)
     /** The companion can take part in a LoRa update (ours with `tempradio`, or stock with [companionStockSide]). */
     val companionCanOta get() = companionOta || companionStockSide
-    private val savedRadios by lazy { SavedRadios(ctx.getSharedPreferences("stock_side_radio", Context.MODE_PRIVATE)) }
+    private val savedRadios by lazy { SavedRadios(ctx.getSharedPreferences("stock_side_radio", Context.MODE_PRIVATE).asKeyValue()) }
     var radioRestored by mutableStateOf(false)   // a stock companion left on the side channel was put back at connect
 
     // repeater
@@ -735,6 +737,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        bindTxt()   // also when only the update service brought the process back
         loadRetry()
         // transcripts of repeaters unused for 90 days, and the unused global "repeater" history key
         viewModelScope.launch(Dispatchers.IO) { runCatching { toolsState.cleanupOldCli() } }
@@ -1251,7 +1254,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- routes set by hand (Route sheet): the companion keeps the path, the phone remembers which ones are ours ----
 
-    private val routeStore by lazy { ManualRoutes.Store(ctx.getSharedPreferences("manual_routes", Context.MODE_PRIVATE)) }
+    private val routeStore by lazy { ManualRoutes.Store(ctx.getSharedPreferences("manual_routes", Context.MODE_PRIVATE).asKeyValue()) }
 
     /** The saved routes by key (hex). */
     var savedRoutes by mutableStateOf(routeStore.keys().associateWith { routeStore.get(it)!! })

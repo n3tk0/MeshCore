@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "LoraOta"
-include(":delta", ":app")
+include(":delta", ":core", ":app")

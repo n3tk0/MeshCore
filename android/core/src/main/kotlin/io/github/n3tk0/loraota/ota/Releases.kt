@@ -91,7 +91,7 @@ object Releases {
     @Volatile var apiToken: String? = null
 
     /** The Authorization header for [url]: only api.github.com, never a file host (a download redirects away from it). */
-    internal fun authFor(url: String, token: String? = apiToken): String? =
+    fun authFor(url: String, token: String? = apiToken): String? =
         if (!token.isNullOrEmpty() && URL(url).let { it.protocol == "https" && it.host == "api.github.com" }) "Bearer $token" else null
 
     private fun get(url: String): ByteArray {
@@ -136,7 +136,7 @@ object Releases {
      * One page of GitHub's release list: how many releases it had and the firmware they list. [incomplete]:
      * a release that had to be checked could not be (its manifest did not download).
      */
-    internal class Page(val releases: Int, val files: List<FirmwareFile>, val incomplete: Boolean = false)
+    class Page(val releases: Int, val files: List<FirmwareFile>, val incomplete: Boolean = false)
 
     /** The outcome of the search for the running firmware in the older releases. */
     sealed class SearchResult {
@@ -160,7 +160,7 @@ object Releases {
                   val releaseCount: Int = -1)
 
     /** A short reason for a person: the exception's class and its HTTP code / message. */
-    internal fun describe(e: Throwable): String =
+    fun describe(e: Throwable): String =
         if (e is HttpError) "HTTP ${e.code}" else e.javaClass.simpleName + (e.message?.let { ": $it" } ?: "")
 
     /** Every firmware of the page: all manifests are read (for the UI list). */
@@ -188,7 +188,7 @@ object Releases {
      * Whether a release (its assets) may have the app image with [sha]: an asset's digest is it, or a .bin
      * has no digest (older releases) so nothing excludes it.
      */
-    internal fun mayHave(assets: JSONArray, sha: String): Boolean {
+    fun mayHave(assets: JSONArray, sha: String): Boolean {
         for (a in 0 until assets.length()) {
             val asset = assets.getJSONObject(a)
             val digest = asset.str("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase()
@@ -223,7 +223,7 @@ object Releases {
     }
 
     /** [l] with the entries of its failed releases taken from [previous] when that list has the release. */
-    internal fun withCachedFallbacks(l: Listing, previous: List<FirmwareFile>): Listing {
+    fun withCachedFallbacks(l: Listing, previous: List<FirmwareFile>): Listing {
         val known = l.failedTags.filter { t -> previous.any { it.release == t } }.toSet()
         if (known.isEmpty()) return l
         val out = ArrayList<FirmwareFile>()
@@ -252,7 +252,7 @@ object Releases {
     }
 
     /** The page search of [findOlder], with the page fetch given (so it needs no network to test). */
-    internal fun searchPages(sha: String, maxPages: Int = MAX_PAGES, fetchPage: (Int) -> Page): SearchResult {
+    fun searchPages(sha: String, maxPages: Int = MAX_PAGES, fetchPage: (Int) -> Page): SearchResult {
         var incomplete = false
         for (n in 2..maxPages) {
             val p = try {
@@ -288,7 +288,7 @@ object Releases {
     fun recommended(candidates: List<FirmwareFile>): FirmwareFile? = candidates.maxByOrNull { it.publishedMillis }
 
     /** The firmware of a page of releases; [fetch] gets a URL (the manifest). */
-    internal fun parseReleases(repo: String, releases: JSONArray, fetch: (String) -> ByteArray,
+    fun parseReleases(repo: String, releases: JSONArray, fetch: (String) -> ByteArray,
                                wanted: (JSONArray) -> Boolean = { true },
                                onFetchFailed: (Throwable, Boolean) -> Unit = { _, _ -> },
                                onFallback: (String) -> Unit = {}): List<FirmwareFile> {
@@ -354,7 +354,7 @@ object Releases {
      * The build env of an asset name without its extension, <env>[-lite]-<version>-<sha7>: the prefix that ends in
      * a role suffix (an env may hold '-': LilyGo_T-Echo_repeater), else the part before "-lite-" / the version.
      */
-    internal fun envOf(base: String): String =
+    fun envOf(base: String): String =
         ROLE_ENV.find(base)?.groupValues?.get(1)
             ?: base.substringBefore("-lite-").let { b -> Regex("""-v\d""").find(b)?.let { b.substring(0, it.range.first) } ?: b.substringBefore('-') }
 
@@ -365,7 +365,7 @@ object Releases {
      * -merged.bin (ESP32 Wi-Fi OTA). Other roles have no LoRa OTA: only their DFU .zip / ESP32 .bin is listed.
      * The second value: every file that matters had a digest (nothing left unknown).
      */
-    internal fun fromBinAssets(tag: String, assets: JSONArray, published: String = ""): Pair<List<FirmwareFile>, Boolean> {
+    fun fromBinAssets(tag: String, assets: JSONArray, published: String = ""): Pair<List<FirmwareFile>, Boolean> {
         val byName = HashMap<String, JSONObject>()
         for (a in 0 until assets.length()) assets.getJSONObject(a).let { byName[it.getString("name")] = it }
         fun digest(a: JSONObject?) = a?.str("digest")?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase()
@@ -411,7 +411,7 @@ object Releases {
      * A release with no manifest (upstream): its flashable files by name, <env>-<version>.zip (nRF52 DFU) or
      * <env>-<version>.bin next to a -merged.bin (ESP32 app image), checked by the SHA-256 GitHub keeps for each.
      */
-    internal fun fromAssetNames(tag: String, assets: JSONArray): List<FirmwareFile> {
+    fun fromAssetNames(tag: String, assets: JSONArray): List<FirmwareFile> {
         val byName = HashMap<String, JSONObject>()
         for (a in 0 until assets.length()) assets.getJSONObject(a).let { byName[it.getString("name")] = it }
         val out = ArrayList<FirmwareFile>()
@@ -610,7 +610,7 @@ object Releases {
         return data
     }
 
-    internal fun matches(size: Int, sha256: String, data: ByteArray) =
+    fun matches(size: Int, sha256: String, data: ByteArray) =
         data.size == size && hex(io.github.n3tk0.loraota.delta.DetoolsPatch.sha256(data)) == sha256
 
     private fun listFile(cache: File, repo: String) = File(cache, "releases-" + repo.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".json")
