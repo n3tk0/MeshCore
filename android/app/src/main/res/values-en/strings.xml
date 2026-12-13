@@ -1574,4 +1574,12 @@ Press \'Check again\' to see the effect.</string>
     <string name="ota_rolled_back_note">The device went back to the previous firmware (the new one did not hold).</string>
     <string name="err_battery_low">Battery below 3.7 V: charge before updating</string>
     <string name="dfu_saving_backup">The device is saving a backup…</string>
+    <string name="remove_menu">Remove from list</string>
+    <string name="remove_title">Remove %1$s?</string>
+    <string name="remove_text">The contact is removed from the companion and the app forgets the password, pin, path and last status. Backups and Health history stay in Offline. If the repeater adverts again and auto-add is on, it comes back.</string>
+    <string name="remove_text_offline">The app forgets the password, pin, path and last status. The contact is removed from the companion at the next connection. Backups and Health history stay in Offline.</string>
+    <string name="remove_btn">Remove</string>
+    <string name="remove_working">Removing…</string>
+    <string name="remove_done">%1$s removed.</string>
+    <string name="remove_done_later">%1$s removed from the app; it will be removed from the companion at the next connection.</string>
 </resources>

@@ -1,5 +1,10 @@
 package io.github.n3tk0.loraota.ui
 
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -140,6 +145,20 @@ private fun KnownRepeaterCard(vm: AppViewModel, row: KnownRepeaterRow) {
                 Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.known_connect_open),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        },        menu = {
+            var open by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { open = true }, enabled = !vm.busy) {
+                    Icon(Icons.Default.MoreVert, stringResource(R.string.menu))
+                }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.remove_menu), color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { open = false; vm.askRemove(row) },
+                    )
+                }
+            }
         },
     )
 }

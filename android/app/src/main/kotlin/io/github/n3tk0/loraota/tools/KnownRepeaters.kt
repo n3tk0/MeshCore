@@ -11,6 +11,15 @@ import io.github.n3tk0.loraota.ui.BatteryChem
 /** How a repeater did at its last check (the same three colors as the Health Sweep). */
 enum class KnownHealth { OK, WARN, DANGER, UNKNOWN }
 
+/** What the last login read (its status): when, and the battery as the Overview showed it (a sensor's, else the board's). */
+data class LastStatus(val timeMs: Long, val batteryV: Double?) {
+    fun toJson(): org.json.JSONObject = org.json.JSONObject().put("t", timeMs).apply { if (batteryV != null) put("v", batteryV) }
+
+    companion object {
+        fun fromJson(o: org.json.JSONObject) = LastStatus(o.optLong("t"), if (o.has("v")) o.optDouble("v") else null)
+    }
+}
+
 /** One line of the start screen's "My repeaters": everything known about it without a connection. */
 data class KnownRepeaterRow(
     val key: String,
@@ -20,12 +29,14 @@ data class KnownRepeaterRow(
     /** Only when the battery chemistry of this repeater is known: the percent from its volts. */
     val batteryPercent: Int?,
     val health: KnownHealth,
-    /** The firmware of its latest backup that says one; "" when unknown. */
+    /** What it runs: the newer of its last OTA answer and its latest backup that says one; "" when unknown. */
     val firmware: String,
-    /** When it was last checked (a self test, else a backup); null: never. */
+    /** When it was last checked (a self test, a login's status or a backup, the newest); null: never. */
     val lastCheckedMs: Long?,
     val hasBackup: Boolean,
     val hasPassword: Boolean,
+    /** When [batteryV] was read (a self test or a login's status); null: no reading. */
+    val batteryAtMs: Long? = null,
 )
 
 object KnownRepeaters {
@@ -55,6 +66,12 @@ object KnownRepeaters {
         names: Map<String, String>,
         chems: Map<String, BatteryChem>,
         passwordKeys: Collection<String>,
+        /** The status each login read, by key. */
+        statuses: Map<String, LastStatus> = emptyMap(),
+        /** What each one ran by its last LoRa OTA answer, by key. */
+        running: Map<String, RunningFirmware> = emptyMap(),
+        /** When each was removed from the list: left out until something newer is learned of it. */
+        removed: Map<String, Long> = emptyMap(),
     ): List<KnownRepeaterRow> {
         val repBackups = backups.filter { it.kind == DeviceKind.REPEATER && it.deviceKey.isNotEmpty() }
             .groupBy { it.deviceKey }
@@ -62,6 +79,7 @@ object KnownRepeaters {
         val tested = health.filter { (_, l) -> l.lastOrNull()?.let { SelfTest.parse(it.line) != null } == true }
         val keys = LinkedHashSet<String>().apply {
             addAll(tested.keys); addAll(repBackups.keys); addAll(pinned); addAll(passwordKeys); addAll(chems.keys)
+            addAll(statuses.keys)
         }.filter { it.isNotEmpty() }
         val pinnedSet = pinned.toSet()
         val pwSet = passwordKeys.toSet()
@@ -69,24 +87,44 @@ object KnownRepeaters {
             val latest = tested[key]?.lastOrNull()
             val parsed = latest?.let { SelfTest.parse(it.line) }
             val mine = repBackups[key].orEmpty().sortedByDescending { it.time }
-            val volts = parsed?.batteryMv?.let { it / 1000.0 }
+            val st = statuses[key]
+            // the newer reading wins: a login's status after the last self test shows today's battery
+            val fromStatus = st?.batteryV != null && (parsed?.batteryMv == null || latest == null || st.timeMs >= latest.time)
+            val volts = if (fromStatus) st?.batteryV else parsed?.batteryMv?.let { it / 1000.0 }
+            val voltsAt = if (fromStatus) st?.timeMs else latest?.time?.takeIf { volts != null }
             val chem = chems[key]
-            val checked = listOfNotNull(latest?.time, mine.firstOrNull()?.time).maxOrNull()
+            val checked = listOfNotNull(latest?.time, mine.firstOrNull()?.time, st?.timeMs).maxOrNull()
+            val backupFw = mine.firstOrNull { it.firmware.isNotBlank() }
+            val run = running[key]?.takeIf { it.ident.isNotBlank() }
+            val firmware = if (run != null && (backupFw == null || run.seenMs >= backupFw.time)) run.ident
+                else backupFw?.firmware.orEmpty()
             KnownRepeaterRow(
                 key = key,
                 name = names[key]?.takeIf { it.isNotBlank() } ?: mine.firstOrNull { it.deviceName.isNotBlank() }?.deviceName
                     ?: key.take(8),
                 pinned = key in pinnedSet,
                 batteryV = volts,
-                batteryPercent = if (volts != null && chem != null) percent(volts, chem) else null,
+                batteryPercent = when {
+                    volts == null -> null
+                    // as the Overview showed it (Li-ion until another is picked)
+                    fromStatus -> io.github.n3tk0.loraota.ui.StatusFormat.percent(volts, chem ?: BatteryChem.LI_ION)
+                    chem != null -> percent(volts, chem)
+                    else -> null
+                },
+                batteryAtMs = voltsAt,
                 health = latest?.let { healthOf(it.line) } ?: KnownHealth.UNKNOWN,
-                firmware = mine.firstOrNull { it.firmware.isNotBlank() }?.firmware.orEmpty(),
+                firmware = firmware,
                 lastCheckedMs = checked,
                 hasBackup = mine.isNotEmpty(),
                 hasPassword = key in pwSet,
             )
         }
-        return rows.sortedWith(
+        // a removed one comes back only with news after the removal (a login, a self test, a backup), a pin or a password
+        val shown = rows.filter { r ->
+            val at = removed[r.key] ?: return@filter true
+            r.pinned || r.hasPassword || (r.lastCheckedMs ?: 0L) > at
+        }
+        return shown.sortedWith(
             compareByDescending<KnownRepeaterRow> { it.pinned }
                 .thenByDescending { it.lastCheckedMs ?: Long.MIN_VALUE }
                 .thenBy { it.name.lowercase() },

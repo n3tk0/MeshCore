@@ -1104,7 +1104,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun loadRepeaters() {
-        val all = enforceLockedRoutes(companion.contacts())
+        var all = enforceLockedRoutes(companion.contacts())
+        if (removePendingPrefs.all.isNotEmpty() && removePendingFromCompanion(all)) all = enforceLockedRoutes(companion.contacts())
         allContactsByKey.clear()
         repeaterContactsByKey.clear()
         nonChatContactsByKey.clear()
@@ -2258,6 +2259,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // the battery from a sensor: a stock repeater reports its board's own reading (0.45 V on a Xiao without
         // its battery pins) also when an INA219 measures the battery
         if (status != null) sensorBattery = readSensorBattery(r)
+        status?.let { rememberStatus(r, it, sensorBattery) }
         measureLink(r)
         if (withOta) runOtaCheck(r)
     }
@@ -2677,11 +2679,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         confirmUpdate = false
         step = Step.REPEATER
         if (searching) releasesJob?.cancel()   // the search of the old repeater's firmware is of no use now
-        viewModelScope.launch {
+        leaveJob = viewModelScope.launch {
             job?.cancelAndJoin()
             restorePath(oldRepeater)
         }
     }
+
+    /** The path put back after leaving a repeater: a removal of that repeater waits for it (it re-adds the contact). */
+    private var leaveJob: Job? = null
 
     // ---- firmware ----
 
@@ -6747,6 +6752,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             mailboxSummaries = mail
             knownRepeaters = io.github.n3tk0.loraota.tools.KnownRepeaters.build(
                 health, backups, fleetState.pinnedKeys.toList(), names, chems, savedKeys.toList(),
+                statusAll(), runningAll(), removedAll(),
             )
             recomputeUpdates()
         }
@@ -6791,8 +6797,112 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val key = r?.let { hex(it.publicKey) } ?: return
         val run = io.github.n3tk0.loraota.tools.RepeaterUpdates.fromIdent(i.ident, hex(i.imageSha), System.currentTimeMillis()) ?: return
         runCatching { runningPrefs.edit().putString(key, run.toJson().toString()).apply() }
-        recomputeUpdates()
+        loadKnownRepeaters()   // the card in the list shows what it runs now (also recomputes the updates)
     }
+
+    private val statusPrefs get() = ctx.getSharedPreferences("repeater_last_status", Context.MODE_PRIVATE)
+
+    /** What a login (or the Overview's refresh) read: the card in the list shows this battery and time, not only Health's. */
+    private fun rememberStatus(r: Contact, s: RepeaterStatus, sb: io.github.n3tk0.loraota.ota.RepeaterTelemetry.Battery?) {
+        val volts = sb?.volts ?: s.battMv.takeIf { it > 0 }?.let { it / 1000.0 }
+        val st = io.github.n3tk0.loraota.tools.LastStatus(System.currentTimeMillis(), volts)
+        runCatching { statusPrefs.edit().putString(hex(r.publicKey), st.toJson().toString()).apply() }
+        loadKnownRepeaters()
+    }
+
+    // ---- removing a repeater from the lists ----
+
+    /** Asked before a repeater is removed (the dialog): its key, its name, and the contact when the companion is on. */
+    class RemoveAsk(val key: String, val name: String, val contact: Contact?)
+
+    var removeAsk by mutableStateOf<RemoveAsk?>(null)
+
+    /** When each repeater was removed: the start screen's list leaves it out until something newer is learned. */
+    private val removedPrefs get() = ctx.getSharedPreferences("repeater_removed", Context.MODE_PRIVATE)
+    /** Removed while no companion was connected: taken off the companion at its next contacts load. */
+    private val removePendingPrefs get() = ctx.getSharedPreferences("repeater_remove_pending", Context.MODE_PRIVATE)
+
+    fun askRemove(c: Contact) { removeAsk = RemoveAsk(hex(c.publicKey), c.name.ifBlank { hex(c.publicKey).take(8) }, c) }
+
+    fun askRemove(row: io.github.n3tk0.loraota.tools.KnownRepeaterRow) {
+        removeAsk = RemoveAsk(row.key, row.name, repeaters.firstOrNull { hex(it.publicKey) == row.key })
+    }
+
+    fun confirmRemove() {
+        val ask = removeAsk ?: return
+        removeAsk = null
+        // the open repeater is the one: back to the list first (its BLE, follow and patch work stop)
+        val leaving = step == Step.UPDATE && repeater?.let { hex(it.publicKey) } == ask.key
+        if (leaving) backToRepeaters()
+        val left = if (leaving) leaveJob else null
+        viewModelScope.launch {
+            left?.join()
+            var waited = 0
+            while ((busy || reconnecting) && waited++ < 100) delay(50)
+            removeNow(ask)
+        }
+    }
+
+    private fun removeNow(ask: RemoveAsk) {
+        work {
+            working = str(R.string.remove_working)
+            // a contact is in the list only while its companion is connected (the list is cleared without it)
+            val onCompanion = ask.contact != null
+            if (ask.contact != null) {
+                companion.removeContact(ask.contact.publicKey)
+            } else {
+                removePendingPrefs.edit().putBoolean(ask.key, true).apply()
+            }
+            forgetRepeater(ask.key)
+            repeaters.removeAll { hex(it.publicKey) == ask.key }
+            nearbyAdded.remove(ask.key)
+            message = str(if (onCompanion) R.string.remove_done else R.string.remove_done_later, ask.name)
+        }
+    }
+
+    /** What the app keeps of it that is not history: password, pin, route, battery type, last status, running fw. */
+    private fun forgetRepeater(key: String) {
+        passwordStore.remove(key)
+        savedKeys.remove(key)
+        if (key in fleetState.pinnedKeys) fleetState.togglePin(key)
+        routeStore.remove(key)
+        savedRoutes = savedRoutes - key
+        chemPrefs.edit().remove(key).apply()
+        runningPrefs.edit().remove(key).apply()
+        statusPrefs.edit().remove(key).apply()
+        pausedUpdates.clear(key)
+        pausedKeys = pausedKeys - key
+        removedPrefs.edit().putLong(key, System.currentTimeMillis()).apply()
+        loadKnownRepeaters()
+    }
+
+    /** Removals made with no companion connected: done now that its contacts are read (one try each). */
+    private suspend fun removePendingFromCompanion(all: List<Contact>): Boolean {
+        val pending = removePendingPrefs.all.keys
+        if (pending.isEmpty()) return false
+        var removed = false
+        val ed = removePendingPrefs.edit()
+        for (key in pending) {
+            val c = all.firstOrNull { hex(it.publicKey) == key }
+            if (c != null) {
+                try { removed = companion.removeContact(c.publicKey) || removed } catch (e: CancellationException) { throw e } catch (_: Exception) { continue }
+            }
+            ed.remove(key)
+        }
+        ed.apply()
+        return removed
+    }
+
+    private fun removedAll(): Map<String, Long> = runCatching {
+        removedPrefs.all.mapNotNull { (k, v) -> (v as? Long)?.let { k to it } }.toMap()
+    }.getOrDefault(emptyMap())
+
+    private fun statusAll(): Map<String, io.github.n3tk0.loraota.tools.LastStatus> = runCatching {
+        statusPrefs.all.mapNotNull { (k, v) ->
+            (v as? String)?.let { runCatching { io.github.n3tk0.loraota.tools.LastStatus.fromJson(org.json.JSONObject(it)) }.getOrNull() }
+                ?.let { k to it }
+        }.toMap()
+    }.getOrDefault(emptyMap())
 
     private fun runningAll(): Map<String, io.github.n3tk0.loraota.tools.RunningFirmware> = runCatching {
         runningPrefs.all.mapNotNull { (k, v) ->

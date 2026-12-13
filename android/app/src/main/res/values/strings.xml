@@ -1574,4 +1574,12 @@
     <string name="ota_rolled_back_note">Устройството се върна към предишния firmware (новият не се задържа).</string>
     <string name="err_battery_low">Батерията е под 3.7 V: зареди преди обновяване</string>
     <string name="dfu_saving_backup">Устройството запазва резервно копие…</string>
+    <string name="remove_menu">Изтрий от списъка</string>
+    <string name="remove_title">Изтриване на %1$s?</string>
+    <string name="remove_text">Контактът се маха от companion-а, а приложението забравя паролата, закачането, пътя и последния статус. Backup-ите и историята на Health остават в Офлайн. Ако repeater-ът пусне advert и автоматичното добавяне е включено, ще се появи пак.</string>
+    <string name="remove_text_offline">Приложението забравя паролата, закачането, пътя и последния статус. Контактът ще се махне от companion-а при следващото свързване. Backup-ите и историята на Health остават в Офлайн.</string>
+    <string name="remove_btn">Изтрий</string>
+    <string name="remove_working">Изтриване…</string>
+    <string name="remove_done">%1$s е изтрит.</string>
+    <string name="remove_done_later">%1$s е изтрит от приложението; от companion-а ще се махне при следващото свързване.</string>
 </resources>

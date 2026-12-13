@@ -75,6 +75,7 @@ class CompanionRadio(private val link: CompanionLink) {
         const val CMD_DEVICE_QUERY = 22
         const val CMD_ADD_UPDATE_CONTACT = 9
         const val CMD_RESET_PATH = 13
+        const val CMD_REMOVE_CONTACT = 15
         const val CMD_GET_CONTACT_BY_KEY = 30
         const val CMD_SEND_LOGIN = 26
         const val CMD_SEND_BINARY_REQ = 50
@@ -284,6 +285,18 @@ class CompanionRadio(private val link: CompanionLink) {
     /** Forgets the route to the contact: the next message (the login) floods, and the route is learned again. */
     suspend fun resetPath(contact: Contact) {
         command(byteArrayOf(CMD_RESET_PATH.toByte()) + contact.publicKey, 5000, RESP_OK)
+    }
+
+    /** Removes the contact from the companion; false: it did not have it (ERR_CODE_NOT_FOUND). */
+    suspend fun removeContact(publicKey: ByteArray): Boolean = lock.withLock {
+        link.send(byteArrayOf(CMD_REMOVE_CONTACT.toByte()) + publicKey)
+        val f = await(5000) { code(it) == RESP_OK || code(it) == RESP_ERR } ?: throw CompanionError("no reply from the companion")
+        if (code(f) == RESP_ERR) {
+            val err = errorFor(CMD_REMOVE_CONTACT, f)
+            if (err.errCode == ERR_CODE_NOT_FOUND) return@withLock false
+            throw err
+        }
+        true
     }
 
     /**
