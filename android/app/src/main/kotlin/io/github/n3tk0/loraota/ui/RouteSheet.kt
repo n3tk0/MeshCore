@@ -1,5 +1,7 @@
 package io.github.n3tk0.loraota.ui
 
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -78,6 +80,12 @@ internal fun RouteMenuItems(vm: AppViewModel, c: Contact, close: () -> Unit) {
         text = { Text(stringResource(R.string.route_menu_reset)) },
         onClick = { close(); vm.resetRoute(c) },
     )
+    HorizontalDivider()
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.remove_menu), color = MaterialTheme.colorScheme.error) },
+        leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+        onClick = { close(); vm.askRemove(c) },
+    )
 }
 
 /** The ⋮ in the corner of a repeater card. */
@@ -118,6 +126,19 @@ internal fun RouteHost(vm: AppViewModel) {
         ModalBottomSheet(onDismissRequest = { vm.closeRoute() }, sheetState = sheet) {
             RouteSheet(vm, openSheet)
         }
+    }
+    vm.removeAsk?.let { ask ->
+        AlertDialog(
+            onDismissRequest = { vm.removeAsk = null },
+            title = { Text(stringResource(R.string.remove_title, ask.name)) },
+            text = { Text(stringResource(if (ask.contact != null) R.string.remove_text else R.string.remove_text_offline)) },
+            confirmButton = {
+                TextButton(onClick = { vm.confirmRemove() }) {
+                    Text(stringResource(R.string.remove_btn), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { vm.removeAsk = null }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
     vm.routeFloodAsk?.let { ask ->
         AlertDialog(
