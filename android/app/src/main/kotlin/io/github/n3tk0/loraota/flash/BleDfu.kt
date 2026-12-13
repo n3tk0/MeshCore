@@ -2,6 +2,7 @@ package io.github.n3tk0.loraota.flash
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
@@ -142,23 +143,26 @@ object BleDfu {
      * [bonded]: a companion (PIN bond kept, also on the tries after); a repeater is never bonded.
      */
     suspend fun flash(ctx: Context, address: String, name: String, zip: File, bonded: Boolean, log: (String) -> Unit,
-              progress: (Int) -> Unit, savingBackup: (Boolean) -> Unit = {}) {
+              progress: (Int) -> Unit, savingBackup: (Boolean) -> Unit = {},
+              confirmRemoveBond: suspend () -> Boolean = { true }) {
         // up to 3 tries by themselves: as asked; the repeater way (no receipts, fresh services, the bootloader
         // also on the address + 1); then whatever bootloader waits near by (AdaDFU after a broken write)
         var lastAddress = address
         var last: FlashFailed? = null
+        var keepBond = bonded
+        var cacheCleared = false
         for (attempt in 1..3) {
             try {
                 when (attempt) {
-                    1 -> flashOnce(ctx, awaitAdvertising(ctx, address, 3_000, log), name, zip, bonded, log, progress,
+                    1 -> flashOnce(ctx, awaitAdvertising(ctx, address, 3_000, log), name, zip, keepBond, log, progress,
                         savingBackup = savingBackup)
                     // scan around the original address (the device itself or its bootloader on + 1), not around
                     // the last one: when that is already + 1 its own + 1 would be a different device
                     2 -> flashOnce(ctx, awaitAdvertising(ctx, address, 4_000, log, fallback = lastAddress), name, zip,
-                        bonded, log, progress, retry = true, savingBackup = savingBackup)
+                        keepBond, log, progress, retry = true, savingBackup = savingBackup)
                     else -> {
                         val boot = findBootloader(ctx, address, log) ?: throw last!!
-                        flashOnce(ctx, boot.address, boot.name, zip, bonded, log, progress, retry = true, savingBackup = savingBackup)
+                        flashOnce(ctx, boot.address, boot.name, zip, keepBond, log, progress, retry = true, savingBackup = savingBackup)
                     }
                 }
                 return
@@ -167,8 +171,23 @@ object BleDfu {
                 if (e.message == ABORTED || attempt == 3 || scanNeedsLocationPermission(ctx) || scanNeedsLocation(ctx)) throw e
                 last = e
                 if (e is GattFailed) lastAddress = e.address.ifEmpty { lastAddress }
+                // a bootloader that took the companion's bond comes up on the same address (Seeed X1 factory
+                // bootloader): Android then reads the application's cached handles, and gatt.refresh() does not
+                // clear them for a bonded device -> GATT INVALID HANDLE on every try. Drop Android's bond (the
+                // PIN pairing is made again on the next connect) and go on unbonded with a fresh discovery.
+                // First a harder cache clear that keeps the bond (own connection, refresh, close, pause); only when the
+                // handles are still stale, and the user agrees, the bond goes.
+                if (e is GattFailed && e.message?.contains("INVALID HANDLE", ignoreCase = true) == true) {
+                    val addrs = listOf(lastAddress, address).map { it.uppercase() }.distinct()
+                    if (!cacheCleared) {
+                        cacheCleared = true
+                        for (a in addrs) hardRefresh(ctx, a, log)
+                    } else if (keepBond && confirmRemoveBond()) {
+                        for (a in addrs) if (removeBond(ctx, a, log)) keepBond = false
+                    }
+                }
                 log("[app] ${e.message}: try ${attempt + 1} of 3" + when (attempt) {
-                    1 -> if (bonded) ", the repeater way (no receipts, bootloader also on + 1)" else ", with fresh services"
+                    1 -> if (keepBond) ", the repeater way (no receipts, bootloader also on + 1)" else ", with fresh services"
                     else -> ", looking for a bootloader waiting near by"
                 })
                 progress(0)
@@ -178,6 +197,56 @@ object BleDfu {
     }
 
     private const val ABORTED = "aborted"
+
+    /**
+     * Clears Android's GATT cache of [address] on a connection of our own: connect, hidden refresh(), disconnect,
+     * close, and a pause so the next connection starts from a fresh service discovery. The bond stays.
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun hardRefresh(ctx: Context, address: String, log: (String) -> Unit): Boolean {
+        val adapter = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter ?: return false
+        val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull() ?: return false
+        val state = CompletableDeferred<Boolean>()
+        val cb = object : android.bluetooth.BluetoothGattCallback() {
+            override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+                if (newState == android.bluetooth.BluetoothProfile.STATE_CONNECTED) state.complete(true)
+                else if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) state.complete(false)
+            }
+        }
+        val gatt = runCatching { device.connectGatt(ctx, false, cb, BluetoothDevice.TRANSPORT_LE) }.getOrNull() ?: return false
+        var refreshed = false
+        try {
+            val connected = kotlinx.coroutines.withTimeoutOrNull(8_000) { state.await() } == true
+            refreshed = runCatching { gatt.javaClass.getMethod("refresh").invoke(gatt) as Boolean }.getOrDefault(false)
+            log("[app] GATT cache of $address " + (if (refreshed) "cleared" else "could not be cleared") +
+                if (connected) "" else " (not connected)")
+            delay(600)
+        } finally {
+            runCatching { gatt.disconnect() }
+            delay(300)
+            runCatching { gatt.close() }
+            delay(2_000)
+        }
+        return refreshed
+    }
+
+    /** Removes Android's bond with [address] (hidden API, as the nRF Connect app does). True: it was bonded and is not now. */
+    private suspend fun removeBond(ctx: Context, address: String, log: (String) -> Unit): Boolean {
+        val adapter = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter ?: return false
+        val device = runCatching { adapter.getRemoteDevice(address.uppercase()) }.getOrNull() ?: return false
+        val state = runCatching { device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE)
+        if (state == BluetoothDevice.BOND_NONE) return false
+        val asked = runCatching { device.javaClass.getMethod("removeBond").invoke(device) as Boolean }.getOrDefault(false)
+        var gone = false
+        if (asked) {
+            for (i in 0 until 25) {   // up to 5 s
+                if (runCatching { device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE) == BluetoothDevice.BOND_NONE) { gone = true; break }
+                delay(200)
+            }
+        }
+        log("[app] Android bond with $address " + if (gone) "removed (pair with the PIN again after the update)" else "could not be removed")
+        return gone
+    }
 
     /**
      * A bootloader waiting after a broken write: on [address] or its + 1 (any name), else the only one near by

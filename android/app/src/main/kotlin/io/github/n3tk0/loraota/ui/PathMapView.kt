@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -227,7 +231,12 @@ internal fun PathMapHost(vm: AppViewModel, c: Contact) {
     val model = result?.takeIf { it.first == tag }?.second
     Surface(Modifier.fillMaxSize()) {
         if (model != null) {
-            PathMapScreen(model, onBack = { vm.pathMapFor = null })
+            PathMapScreen(
+                model, onBack = { vm.pathMapFor = null },
+                onEdit = if (vm.busy || vm.reconnecting) null else {
+                    { vm.pathMapFor = null; vm.openRoutePicker(c) }
+                },
+            )
         } else {
             BackHandler { vm.pathMapFor = null }
             PathMapFrame(c.name, onBack = { vm.pathMapFor = null }, actions = {}) {
@@ -247,6 +256,7 @@ private fun PathMapFrame(
     title: String,
     onBack: () -> Unit,
     actions: @Composable () -> Unit,
+    bottomBar: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Scaffold(
@@ -266,12 +276,13 @@ private fun PathMapFrame(
                 actions = { actions() },
             )
         },
+        bottomBar = { bottomBar?.invoke() },
     ) { inner -> Box(Modifier.padding(inner).fillMaxSize()) { content() } }
 }
 
 /** The read-only full-screen path map; Back closes it. */
 @Composable
-internal fun PathMapScreen(model: PathMapModel, onBack: () -> Unit) {
+internal fun PathMapScreen(model: PathMapModel, onBack: () -> Unit, onEdit: (() -> Unit)? = null) {
     BackHandler { onBack() }
     var fitTick by remember { mutableIntStateOf(0) }
     val online = rememberHasInternet()
@@ -279,6 +290,19 @@ internal fun PathMapScreen(model: PathMapModel, onBack: () -> Unit) {
     PathMapFrame(
         title = target, onBack = onBack,
         actions = { TextButton(onClick = { fitTick++ }) { Text(stringResource(R.string.map_fit_short), maxLines = 1) } },
+        bottomBar = if (onEdit == null) null else {
+            {
+                // this map only shows the path; picking hops happens in the picker map, which has Apply / Cancel
+                Surface(tonalElevation = 4.dp, shadowElevation = 8.dp, modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = onEdit,
+                        modifier = Modifier.fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) { Text(stringResource(R.string.path_map_edit)) }
+                }
+            }
+        },
     ) {
         Box(Modifier.fillMaxSize()) {
             PathMapBody(model, interactive = true, online = online, fitTick = fitTick, compact = false)

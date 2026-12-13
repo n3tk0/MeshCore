@@ -26,6 +26,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -148,6 +149,15 @@ internal fun RouteHost(vm: AppViewModel) {
             dismissButton = { TextButton(onClick = { vm.answerFlood(false) }) { Text(stringResource(R.string.route_flood_ask_no)) } },
         )
     }
+    if (vm.removeBondAsk != null) {
+        AlertDialog(
+            onDismissRequest = { vm.answerRemoveBond(false) },
+            title = { Text(stringResource(R.string.dfu_remove_bond_title)) },
+            text = { Text(stringResource(R.string.dfu_remove_bond_text)) },
+            confirmButton = { TextButton(onClick = { vm.answerRemoveBond(true) }) { Text(stringResource(R.string.dfu_remove_bond_yes)) } },
+            dismissButton = { TextButton(onClick = { vm.answerRemoveBond(false) }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     if (vm.txOffAsk) {
         AlertDialog(
             onDismissRequest = { vm.txOffAsk = false },
@@ -251,8 +261,13 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
         filtered.take(8)
     }
 
+    // two steps: now, remembered and suggested above; the editor (hops, search, hex) opens after "Change"
+    var editing by rememberSaveable(key) { mutableStateOf(false) }
+    val showEditor = editing || (text.isNotBlank() && text != defaultText)
+    // the action buttons stay at the bottom of the sheet: with a long editor they were scrolled out of sight
+    Column(Modifier.navigationBarsPadding()) {
     Column(
-        Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 24.dp),
+        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -334,9 +349,6 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
             }
         }
 
-        // two steps: now, remembered and suggested above; the editor (hops, search, hex) opens after "Change"
-        var editing by rememberSaveable(key) { mutableStateOf(false) }
-        val showEditor = editing || (text.isNotBlank() && text != defaultText)
         if (!showEditor) {
             OutlinedButton(onClick = { editing = true }, enabled = canAct, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.route_change_btn))
@@ -488,7 +500,13 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
             )
 
         }
-
+        RouteTraceResult(vm)
+    }
+    HorizontalDivider()
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (showEditor) {
                 Button(onClick = { vm.setRoute(c, parse.hops) }, enabled = canAct && parse.error == null && parse.hops.isNotEmpty()) {
@@ -523,9 +541,9 @@ internal fun RouteSheet(vm: AppViewModel, c: Contact) {
             }
         }
 
-        RouteTraceResult(vm)
         if (vm.busy) Busy(vm)
         Message(vm)
+    }
     }
 }
 
