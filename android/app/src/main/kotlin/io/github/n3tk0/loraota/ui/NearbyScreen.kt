@@ -276,7 +276,9 @@ private fun NearbyRepeaterCard(vm: AppViewModel, item: NodeDiscover.DiscoveredRe
 private fun FarRepeatersSection(vm: AppViewModel) {
     val stamp = vm.routeInputsStamp
     val nearbyCount = vm.nearbyRepeaters.size
-    val far by produceState(emptyList<FarRepeater>(), vm, stamp, nearbyCount) { value = vm.farRepeatersAsync() }
+    // a contact's path changing (hops) changes the list too, not only the number of contacts
+    val hopsSig = vm.repeaters.sumOf { (it.hops ?: -1) + 1 } * 31 + vm.repeaters.count { it.hops == null }
+    val far by produceState(emptyList<FarRepeater>(), vm, stamp, nearbyCount, hopsSig) { value = vm.farRepeatersAsync() }
     var showAll by rememberSaveable { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(top = 8.dp),

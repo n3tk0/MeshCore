@@ -15,6 +15,8 @@ data class FarRepeater(
     val viaKeyHex: String? = null,
     val viaName: String? = null,
     val snrDb: Float? = null,
+    /** The via repeater is in contacts with a known path: adding gives a path, not flood. */
+    val viaReachable: Boolean = false,
     val distanceKm: Double? = null,
     /** Its contact on the companion (null: not in contacts) and that contact's hops (null: flood). */
     val contactKeyHex: String? = null,
@@ -146,12 +148,15 @@ object FarRepeaters {
                 viaKeyHex = a.viaKey,
                 viaName = a.viaName,
                 snrDb = a.snr,
+                viaReachable = a.viaReachable,
                 distanceKm = dist,
                 contactKeyHex = a.contactKey,
                 contactHops = a.contactHops,
             )
         }
-        val withSnr = out.filter { it.snrDb != null }.sortedByDescending { it.snrDb }
+        // a neighbour of a repeater we can reach first (it gets a path), then the better SNR
+        val withSnr = out.filter { it.snrDb != null }
+            .sortedWith(compareByDescending<FarRepeater> { it.viaReachable }.thenByDescending { it.snrDb })
         val withDist = out.filter { it.snrDb == null && it.distanceKm != null }.sortedBy { it.distanceKm }
         val rest = out.filter { it.snrDb == null && it.distanceKm == null }.sortedBy { it.name.lowercase(Locale.ROOT) }
         return withSnr + withDist + rest

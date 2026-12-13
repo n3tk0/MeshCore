@@ -1593,4 +1593,8 @@
     <string name="far_scanning">Чета съседите на %1$s (%2$d/%3$d)…</string>
     <string name="far_scan_done">Прочетени съседи на %1$d рипитъра.</string>
     <string name="far_scan_budget">Лимитът за ефирно време свърши: прочетени съседи на %1$d рипитъра.</string>
+    <string name="neighbors_no_more">Няма нови съседи: списъкът е пълен.</string>
+    <string name="dfu_remove_bond_title">Да махна ли сдвояването?</string>
+    <string name="dfu_remove_bond_text">Bootloader-ът ползва стария Bluetooth кеш на телефона и изчистването му не помогна. Ако махна сдвояването, ъпдейтът продължава, а после ще въведеш PIN-а отново.</string>
+    <string name="dfu_remove_bond_yes">Махни го</string>
 </resources>

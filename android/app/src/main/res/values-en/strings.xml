@@ -1593,4 +1593,8 @@ Press \'Check again\' to see the effect.</string>
     <string name="far_scanning">Reading the neighbors of %1$s (%2$d/%3$d)…</string>
     <string name="far_scan_done">Read the neighbors of %1$d repeaters.</string>
     <string name="far_scan_budget">Airtime limit reached: read the neighbors of %1$d repeaters.</string>
+    <string name="neighbors_no_more">No new neighbors: the list is complete.</string>
+    <string name="dfu_remove_bond_title">Remove the pairing?</string>
+    <string name="dfu_remove_bond_text">The bootloader is read through the phone\'s old Bluetooth cache and clearing it did not help. If I remove the pairing the update goes on; you enter the PIN again afterwards.</string>
+    <string name="dfu_remove_bond_yes">Remove it</string>
 </resources>

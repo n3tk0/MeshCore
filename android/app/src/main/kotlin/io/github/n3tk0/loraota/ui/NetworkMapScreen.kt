@@ -215,6 +215,8 @@ class RouteMapPickerConfig(
     val onConfirmHopsText: ((String) -> Unit)? = null,
     /** Work running for the picker (e.g. reading the target's neighbours): shown on top of the map. */
     val busyText: String? = null,
+    /** False while the app is busy or reconnecting: setting the path would be ignored then. */
+    val canConfirm: Boolean = true,
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -608,7 +610,7 @@ internal fun NetworkMapContent(
                                     onBack()
                                 },
                                 // while the app is busy (reading neighbours) setting the path would be ignored
-                                enabled = routePicker.busyText == null,
+                                enabled = routePicker.canConfirm,
                                 modifier = Modifier.weight(1.35f),
                             ) {
                                 Text(

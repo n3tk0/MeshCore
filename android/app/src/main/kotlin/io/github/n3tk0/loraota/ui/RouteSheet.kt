@@ -128,6 +128,15 @@ internal fun RouteHost(vm: AppViewModel) {
             dismissButton = { TextButton(onClick = { vm.answerFlood(false) }) { Text(stringResource(R.string.route_flood_ask_no)) } },
         )
     }
+    if (vm.removeBondAsk != null) {
+        AlertDialog(
+            onDismissRequest = { vm.answerRemoveBond(false) },
+            title = { Text(stringResource(R.string.dfu_remove_bond_title)) },
+            text = { Text(stringResource(R.string.dfu_remove_bond_text)) },
+            confirmButton = { TextButton(onClick = { vm.answerRemoveBond(true) }) { Text(stringResource(R.string.dfu_remove_bond_yes)) } },
+            dismissButton = { TextButton(onClick = { vm.answerRemoveBond(false) }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     if (vm.txOffAsk) {
         AlertDialog(
             onDismissRequest = { vm.txOffAsk = false },

@@ -2188,6 +2188,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return now
     }
 
+    /** Bluetooth update: the bootloader keeps reading Android's old cache; may the pairing go? */
+    var removeBondAsk by mutableStateOf<CompletableDeferred<Boolean>?>(null)
+
+    private suspend fun askRemoveBond(): Boolean {
+        val d = CompletableDeferred<Boolean>()
+        removeBondAsk = d
+        try {
+            return d.await()
+        } finally {
+            removeBondAsk = null
+        }
+    }
+
+    fun answerRemoveBond(yes: Boolean) {
+        removeBondAsk?.complete(yes)
+    }
+
     private suspend fun askFlood(c: Contact): Boolean {
         val ask = FloodAsk(c, CompletableDeferred())
         routeFloodAsk = ask
@@ -3868,7 +3885,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         flashSavingBackup = false
         try {
-            BleDfu.flash(ctx, address, p.name, zip, isConnectedCompanion, log, { flashPercent = it }) { flashSavingBackup = it }
+            BleDfu.flash(
+                ctx, address, p.name, zip, isConnectedCompanion, log, { flashPercent = it },
+                savingBackup = { flashSavingBackup = it },
+                confirmRemoveBond = { askRemoveBond() },
+            )
         } finally {
             flashSavingBackup = false
         }
@@ -5654,6 +5675,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         onBudgetExhausted: (() -> Unit)? = null,
         startOffset: Int = 0,
         already: List<NeighborEntry> = emptyList(),
+        progressLabel: String? = null,
     ): List<NeighborEntry>? {
         val overLora = companion.bleLink(r) == null
         val rKey = hex(r.publicKey)
@@ -5745,7 +5767,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (page.entries.isEmpty()) break
             offset += page.entries.size
             if (offset >= minOf(page.totalCount, maxTotal)) break
-            working = str(R.string.working_neighbors_progress, out.size, page.totalCount)
+            working = (progressLabel?.let { "$it · " } ?: "") + str(R.string.working_neighbors_progress, out.size, page.totalCount)
         }
         return out.sortedBy { it.secsAgo }
     }
@@ -5767,12 +5789,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             messageIsError = true
             return@work
         }
-        if (more == null || more.size <= have.size) {
+        if (more == null) {
             message = str(if (budgetExhausted) R.string.link_state_budget else R.string.health_no_answer)
             messageIsError = true
             return@work
         }
+        // the repeater's count now (some may have expired since the first read); nothing new: the list is all there is
         if (binaryNeighborsTotal > 0) toolsState.neighborsTotal = binaryNeighborsTotal
+        if (more.size <= have.size) {
+            if (!budgetExhausted) toolsState.neighborsTotal = minOf(toolsState.neighborsTotal, have.size)
+            message = str(if (budgetExhausted) R.string.link_state_budget else R.string.neighbors_no_more)
+            messageIsError = budgetExhausted
+            return@work
+        }
         toolsState.neighbors.clear()
         toolsState.neighbors.addAll(more)
         fleetState.recordObservedNeighbors(hex(r.publicKey), more)
@@ -6809,30 +6838,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         var read = 0
         var budgetOut = false
         for ((i, c) in list.withIndex()) {
-            working = str(R.string.far_scanning, c.name.ifBlank { hex(c.publicKey).take(8).uppercase(java.util.Locale.ROOT) }, i + 1, list.size)
-            if (companion.bleLink(c) == null && !fitsLoRaBudget(requestAirtime(c) * 2)) { budgetOut = true; break }
-            val target = if (sameRepeater(c)) c else {
+            val label = str(R.string.far_scanning, c.name.ifBlank { hex(c.publicKey).take(8).uppercase(java.util.Locale.ROOT) }, i + 1, list.size)
+            working = label
+            val overLora = companion.bleLink(c) == null
+            if (overLora && !fitsLoRaBudget(requestAirtime(c) * 2)) { budgetOut = true; break }
+            if (!sameRepeater(c)) {
+                // along the path the companion already has: no path reset and no flood login (that would load the
+                // whole mesh); a repeater that does not answer this way is skipped
                 val pw = savedPassword(c) ?: continue
-                try {
-                    signIn(c, pw, interactive = false)
+                val loginSecs = if (overLora) requestAirtime(c) else 0.0
+                val ok = try {
+                    companion.login(c, pw)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
                     throw e
                 } catch (_: Exception) {
-                    null
-                } ?: continue
+                    false
+                } finally {
+                    if (overLora) chargeLoRaBudget(loginSecs)
+                }
+                if (!ok) continue
             }
-            val got = fetchBinaryNeighbors32(target, onBudgetExhausted = { budgetOut = true }) ?: continue
-            fleetState.recordObservedNeighbors(hex(c.publicKey), got)
-            if (sameRepeater(c)) {
-                toolsState.neighborsTotal = binaryNeighborsTotal
-                toolsState.neighbors.clear()
-                toolsState.neighbors.addAll(got)
-                toolsState.neighborsLoaded = true
-                toolsState.neighborsError = null
+            val got = fetchBinaryNeighbors32(c, onBudgetExhausted = { budgetOut = true }, progressLabel = label)
+            if (got != null) {
+                fleetState.recordObservedNeighbors(hex(c.publicKey), got)
+                if (sameRepeater(c)) {
+                    toolsState.neighborsTotal = binaryNeighborsTotal
+                    toolsState.neighbors.clear()
+                    toolsState.neighbors.addAll(got)
+                    toolsState.neighborsLoaded = true
+                    toolsState.neighborsError = null
+                }
+                read++
             }
-            read++
             if (budgetOut) break
         }
         message = if (budgetOut) str(R.string.far_scan_budget, read) else str(R.string.far_scan_done, read)
