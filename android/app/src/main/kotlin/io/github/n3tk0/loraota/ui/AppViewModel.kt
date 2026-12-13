@@ -2130,6 +2130,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             throw e
         }
         savePassword(contact, password)
+        // logged in again after a removal made offline: it is wanted, the next connect must not take it off the companion
+        removePendingPrefs.edit().remove(hex(contact.publicKey)).apply()
         // the route just learned is the one to keep afterwards, not the older (longer) one
         closeBle(sayStop = true)
         bleNote = null
@@ -6834,11 +6836,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // the open repeater is the one: back to the list first (its BLE, follow and patch work stop)
         val leaving = step == Step.UPDATE && repeater?.let { hex(it.publicKey) } == ask.key
         if (leaving) backToRepeaters()
-        val left = if (leaving) leaveJob else null
+        // always: a Back just before leaves a path restore running that would re-add the contact
+        val left = leaveJob
         viewModelScope.launch {
             left?.join()
             var waited = 0
-            while ((busy || reconnecting) && waited++ < 100) delay(50)
+            while ((busy || reconnecting || diagIo) && waited++ < 100) delay(50)
+            if (busy || reconnecting || diagIo) {
+                message = str(R.string.busy_try_again)
+                messageIsError = false
+                return@launch
+            }
             removeNow(ask)
         }
     }
@@ -6856,6 +6864,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             forgetRepeater(ask.key)
             repeaters.removeAll { hex(it.publicKey) == ask.key }
             nearbyAdded.remove(ask.key)
+            allContactsByKey.remove(ask.key)
+            repeaterContactsByKey.remove(ask.key)
+            nonChatContactsByKey.remove(ask.key)
             message = str(if (onCompanion) R.string.remove_done else R.string.remove_done_later, ask.name)
         }
     }

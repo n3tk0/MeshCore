@@ -16,7 +16,10 @@ data class LastStatus(val timeMs: Long, val batteryV: Double?) {
     fun toJson(): org.json.JSONObject = org.json.JSONObject().put("t", timeMs).apply { if (batteryV != null) put("v", batteryV) }
 
     companion object {
-        fun fromJson(o: org.json.JSONObject) = LastStatus(o.optLong("t"), if (o.has("v")) o.optDouble("v") else null)
+        fun fromJson(o: org.json.JSONObject) = LastStatus(
+            o.optLong("t"),
+            if (o.has("v") && !o.isNull("v")) o.optDouble("v").takeIf { it.isFinite() } else null,
+        )
     }
 }
 
@@ -79,7 +82,7 @@ object KnownRepeaters {
         val tested = health.filter { (_, l) -> l.lastOrNull()?.let { SelfTest.parse(it.line) != null } == true }
         val keys = LinkedHashSet<String>().apply {
             addAll(tested.keys); addAll(repBackups.keys); addAll(pinned); addAll(passwordKeys); addAll(chems.keys)
-            addAll(statuses.keys)
+            addAll(statuses.keys); addAll(running.keys)
         }.filter { it.isNotEmpty() }
         val pinnedSet = pinned.toSet()
         val pwSet = passwordKeys.toSet()
@@ -93,7 +96,7 @@ object KnownRepeaters {
             val volts = if (fromStatus) st?.batteryV else parsed?.batteryMv?.let { it / 1000.0 }
             val voltsAt = if (fromStatus) st?.timeMs else latest?.time?.takeIf { volts != null }
             val chem = chems[key]
-            val checked = listOfNotNull(latest?.time, mine.firstOrNull()?.time, st?.timeMs).maxOrNull()
+            val checked = listOfNotNull(latest?.time, mine.firstOrNull()?.time, st?.timeMs, running[key]?.seenMs).maxOrNull()
             val backupFw = mine.firstOrNull { it.firmware.isNotBlank() }
             val run = running[key]?.takeIf { it.ident.isNotBlank() }
             val firmware = if (run != null && (backupFw == null || run.seenMs >= backupFw.time)) run.ident

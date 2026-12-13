@@ -145,7 +145,8 @@ private fun KnownRepeaterCard(vm: AppViewModel, row: KnownRepeaterRow) {
                 Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.known_connect_open),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        },        menu = {
+        },
+        menu = {
             var open by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { open = true }, enabled = !vm.busy) {

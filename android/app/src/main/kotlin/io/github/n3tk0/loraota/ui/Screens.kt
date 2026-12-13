@@ -826,7 +826,7 @@ private fun liveRowInfo(vm: AppViewModel, c: Contact): RepeaterRowInfo {
     val parsed = remember(rec?.line) { rec?.let { SelfTest.parse(it.line) } }
     val known = vm.knownRepeaters.firstOrNull { it.key == key }
     // a login's status newer than the last self test: its battery (the known row already picked the newer one)
-    val knownNewer = known?.batteryV != null && (rec == null || (known.batteryAtMs ?: 0L) > rec.time)
+    val knownNewer = known?.batteryV != null && (rec == null || (known.batteryAtMs ?: 0L) >= rec.time)
     val percent = if (knownNewer) known?.batteryPercent else parsed?.batteryPercent ?: known?.batteryPercent
     val volts = if (knownNewer) known?.batteryV else parsed?.batteryMv?.let { it / 1000.0 } ?: known?.batteryV
     val battery = when {
