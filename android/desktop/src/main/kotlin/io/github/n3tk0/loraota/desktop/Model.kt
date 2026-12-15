@@ -1,0 +1,651 @@
+package io.github.n3tk0.loraota.desktop
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.n3tk0.loraota.backup.Backup
+import io.github.n3tk0.loraota.backup.BackupItem
+import io.github.n3tk0.loraota.backup.DeviceKind
+import io.github.n3tk0.loraota.backup.PasswordBox
+import io.github.n3tk0.loraota.backup.RepeaterBackup
+import io.github.n3tk0.loraota.ble.BleAdvert
+import io.github.n3tk0.loraota.ble.CompanionError
+import io.github.n3tk0.loraota.ble.CompanionRadio
+import io.github.n3tk0.loraota.ble.Contact
+import io.github.n3tk0.loraota.ble.GattFrameLink
+import io.github.n3tk0.loraota.delta.DeltaGenerator
+import io.github.n3tk0.loraota.delta.DetoolsPatch
+import io.github.n3tk0.loraota.flash.BoardCheck
+import io.github.n3tk0.loraota.flash.DfuPackage
+import io.github.n3tk0.loraota.flash.LegacyDfu
+import io.github.n3tk0.loraota.flash.PickedImage
+import io.github.n3tk0.loraota.flash.Role
+import io.github.n3tk0.loraota.flash.Uf2
+import io.github.n3tk0.loraota.ota.AirtimeBudget
+import io.github.n3tk0.loraota.ota.BootloaderInfo
+import io.github.n3tk0.loraota.ota.FirmwareFile
+import io.github.n3tk0.loraota.ota.OtaFailed
+import io.github.n3tk0.loraota.ota.OtaProtocol
+import io.github.n3tk0.loraota.ota.OtaSession
+import io.github.n3tk0.loraota.ota.Phase
+import io.github.n3tk0.loraota.ota.Releases
+import io.github.n3tk0.loraota.ota.RepeaterStatus
+import io.github.n3tk0.loraota.ota.SavedRadio
+import io.github.n3tk0.loraota.ota.SavedRadios
+import io.github.n3tk0.loraota.ota.SideProfiles
+import io.github.n3tk0.loraota.ota.SideRadio
+import io.github.n3tk0.loraota.ota.SideSwitch
+import io.github.n3tk0.loraota.ota.StockRadioSwitch
+import io.github.n3tk0.loraota.ota.TempRadioSwitch
+import io.github.n3tk0.loraota.ota.estimateMinutes
+import io.github.n3tk0.loraota.ota.hex
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+enum class Screen { COMPANION, REPEATERS, REPEATER, DFU, BACKUPS }
+
+/** A firmware image in memory: its name, bytes and board (env), when known. */
+class Img(val name: String, val data: ByteArray, val env: String? = null) {
+    val sha: String = hex(DetoolsPatch.sha256(data))
+}
+
+/** A .zip for Bluetooth DFU, picked from a release or a file. */
+class DfuImage(val name: String, val zip: ByteArray, val env: String?)
+
+/**
+ * The program's state and what it does: the companion over Bluetooth, its repeaters, LoRa OTA (the same session
+ * as the phone, :core), Bluetooth DFU (LegacyDfu over the helper), backups before every update.
+ */
+class DesktopModel(private val scope: CoroutineScope) {
+    val central = HelperCentral { addLog(it) }
+    private val settings = FileKeyValue(File(AppDirs.base, "settings.json"))
+    private val passwords = PasswordStore(settings)
+    private val savedRadios = SavedRadios(FileKeyValue(File(AppDirs.base, "stock_side_radio.json")))
+    val backupFiles = BackupFiles()
+    private val repo = Releases.DEFAULT_REPO
+
+    var lang by mutableStateOf(settings.get("lang") ?: "bg")
+        private set
+    var screen by mutableStateOf(Screen.COMPANION)
+    var working by mutableStateOf<String?>(null)
+    var error by mutableStateOf<String?>(null)
+    var message by mutableStateOf<String?>(null)
+    val log = mutableStateListOf<String>()
+    private var job: Job? = null
+    var busy by mutableStateOf(false)
+        private set
+
+    init {
+        Texts.bind()
+        Texts.lang = lang
+    }
+
+    fun setLanguage(l: String) {
+        lang = l
+        Texts.lang = l
+        settings.put("lang", l)
+    }
+
+    fun addLog(s: String) {
+        scope.launch {
+            log.add(s)
+            while (log.size > 500) log.removeAt(0)
+        }
+    }
+
+    /** One action at a time; an error shows in the bottom bar. */
+    private fun work(block: suspend () -> Unit) {
+        if (job != null) return
+        error = null
+        message = null
+        busy = true
+        job = scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                // Stop
+            } catch (e: OtaFailed) {
+                error = Texts.txt(e.res, e.args)
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            } finally {
+                working = null
+                job = null
+                busy = false
+            }
+        }
+    }
+
+    fun stop() { job?.cancel() }
+
+    // ---- companion ----
+
+    val companions = mutableStateListOf<BleAdvert>()
+    var pinFor by mutableStateOf<BleAdvert?>(null)
+    var helperOk by mutableStateOf<Boolean?>(null)
+    var fastSupported by mutableStateOf(false)
+    private var link: GattFrameLink? = null
+    var companion: CompanionRadio? = null
+        private set
+    var companionName by mutableStateOf("")
+    var companionAddress by mutableStateOf("")
+    var companionModel by mutableStateOf("")
+    var companionVersion by mutableStateOf("")
+    private var companionOta = false
+    private var companionFsk = false
+    private var leavingOnPurpose = false
+    val repeaters = mutableStateListOf<Contact>()
+    val lastCompanion: String? get() = settings.get("companion")
+
+    fun checkHelper() = work {
+        working = tr("Проверявам Bluetooth...", "Checking Bluetooth...")
+        val h = central.hello()
+        helperOk = h.optBoolean("adapter")
+        fastSupported = h.optBoolean("fast")
+        if (helperOk != true) error = tr("Няма Bluetooth LE адаптер или е изключен.", "No Bluetooth LE adapter, or it is off.")
+    }
+
+    fun scanCompanions() = work {
+        companions.clear()
+        working = tr("Търся companion-и (6 s)...", "Looking for companions (6 s)...")
+        val seen = LinkedHashMap<String, BleAdvert>()
+        central.scan(6_000) { a ->
+            val nus = GattFrameLink.SERVICE in a.services
+            if (nus || a.name.startsWith("MeshCore", ignoreCase = true)) synchronized(seen) {
+                val old = seen[a.address]
+                seen[a.address] = if (old != null && a.name.isEmpty()) a.copy(name = old.name) else a
+            }
+        }
+        companions.addAll(synchronized(seen) { seen.values.sortedByDescending { it.rssi } })
+        if (companions.isEmpty()) error = tr("Не намерих companion. Включен ли е и не е ли свързан с телефона?",
+            "No companion found. Is it on and not connected to the phone?")
+    }
+
+    /** Connects; a companion the computer has no pairing with first asks for its PIN. */
+    fun choose(a: BleAdvert) = work {
+        working = tr("Проверявам сдвояването...", "Checking the pairing...")
+        if (!central.isPaired(a.address)) {
+            pinFor = a
+            return@work
+        }
+        connectInner(a.address, a.name)
+    }
+
+    fun pairAndConnect(a: BleAdvert, pin: String) {
+        pinFor = null
+        work {
+            working = tr("Сдвояване...", "Pairing...")
+            central.pair(a.address, pin.trim())
+            connectInner(a.address, a.name)
+        }
+    }
+
+    fun connectLast() {
+        val addr = lastCompanion ?: return
+        work { connectInner(addr, settings.get("companion.name") ?: addr) }
+    }
+
+    private suspend fun connectInner(address: String, name: String) {
+        working = tr("Свързване с $name...", "Connecting to $name...")
+        val g = central.connect(address)
+        try {
+            val l = GattFrameLink.open(g)
+            val c = CompanionRadio(l)
+            c.start()
+            link = l
+            companion = c
+            companionAddress = address
+            g.onDisconnect = { scope.launch { lostCompanion() } }
+            companionOta = runCatching { c.cli("tempradio off").trim() == "OK" }.getOrDefault(false)
+            companionFsk = companionOta && runCatching { c.cli("tempradio caps").trim().let { it.startsWith("OK") && it.contains("fsk") } }.getOrDefault(false)
+            // a stock companion left on the side channel by an update cut short goes back to its own settings
+            if (!companionOta) runCatching {
+                StockRadioSwitch.restoreSaved(address, savedRadios) { r, rep -> c.setRadio(r.freqKhz, r.bwHz, r.sf, r.cr, rep) }
+            }
+            companionName = c.nodeName.ifEmpty { name }
+            runCatching { c.deviceInfo() }.onSuccess { (m, v) -> companionModel = m; companionVersion = v }
+            settings.put("companion", address)
+            settings.put("companion.name", companionName)
+            loadRepeaters()
+            screen = Screen.REPEATERS
+        } catch (e: Throwable) {
+            withContext(NonCancellable) { runCatching { g.close() } }
+            link = null
+            companion = null
+            throw e
+        }
+    }
+
+    private fun lostCompanion() {
+        if (companion == null) return
+        companion = null
+        link = null
+        if (leavingOnPurpose) return
+        if (screen != Screen.DFU && screen != Screen.BACKUPS) screen = Screen.COMPANION
+        error = tr("Връзката с companion-а прекъсна.", "The connection to the companion was lost.")
+        job?.cancel()
+    }
+
+    fun disconnect() {
+        leavingOnPurpose = true
+        runCatching { link?.close() }
+        companion = null
+        link = null
+        leavingOnPurpose = false
+        repeaters.clear()
+        repeater = null
+        screen = Screen.COMPANION
+    }
+
+    private suspend fun loadRepeaters() {
+        val c = companion ?: return
+        working = tr("Чета контактите...", "Reading the contacts...")
+        val list = c.contacts().filter { it.isRepeater }.sortedBy { it.name.lowercase() }
+        repeaters.clear()
+        repeaters.addAll(list)
+    }
+
+    fun refreshRepeaters() = work { loadRepeaters() }
+
+    fun savedPassword(c: Contact): String = passwords.get(hex(c.publicKey)).orEmpty()
+
+    // ---- repeater ----
+
+    var repeater by mutableStateOf<Contact?>(null)
+    var status by mutableStateOf<RepeaterStatus?>(null)
+    var info by mutableStateOf<OtaProtocol.Info?>(null)
+    var otaChecked by mutableStateOf(false)
+    var releases by mutableStateOf<List<FirmwareFile>>(emptyList())
+    var oldImage by mutableStateOf<Img?>(null)
+    var newImage by mutableStateOf<Img?>(null)
+    var runningUnknown by mutableStateOf(false)
+    var sideRadio by mutableStateOf(SideRadio(SideProfiles.EU_NARROW_KHZ, 125_000, 7, 5))
+    var sideOptions by mutableStateOf<List<SideProfiles.Option>>(emptyList())
+    var ignoreAirLimit by mutableStateOf(false)
+    var phase by mutableStateOf<Phase?>(null)
+    var waitUntil by mutableStateOf(0L)
+    var sent by mutableStateOf(0)
+    var total by mutableStateOf(0)
+    var confirm by mutableStateOf<UpdatePlan?>(null)
+    private val budget = AirtimeBudget(0.1)
+
+    class UpdatePlan(val patch: ByteArray, val minutes: Double, val inPlace: Boolean, val backupNote: String?)
+
+    fun login(c: Contact, password: String, remember: Boolean) = work {
+        val r = companion ?: return@work
+        working = tr("Вход в ${c.name}...", "Logging in to ${c.name}...")
+        r.resetPath(c)
+        if (!r.login(c, password)) throw Exception(Texts.app("msg_not_admin"))
+        delay(4_000)   // the companion sends its route back to the repeater
+        val now = r.contact(c.publicKey) ?: c
+        if (remember) passwords.put(hex(c.publicKey), password) else passwords.remove(hex(c.publicKey))
+        repeater = now
+        status = null
+        info = null
+        otaChecked = false
+        oldImage = null
+        newImage = null
+        runningUnknown = false
+        confirm = null
+        log.clear()
+        screen = Screen.REPEATER
+        working = tr("Чета състоянието...", "Reading the status...")
+        status = runCatching {
+            val tag = r.sendRequest(now, RepeaterStatus.request())
+            r.awaitResponse(tag, 12_000)?.let { RepeaterStatus.parse(it) }
+        }.getOrNull()
+        updateSideOptions()
+        checkOta(now)
+    }
+
+    fun checkOtaAgain() = work { repeater?.let { checkOta(it) } }
+
+    private suspend fun checkOta(r: Contact) {
+        working = Texts.app("working_ota")
+        val i = try {
+            session(r).info(15_000, 1)
+        } catch (e: OtaFailed) {
+            null
+        }
+        info = i
+        otaChecked = true
+        if (i == null) return
+        updateSideOptions()
+        if (i.rescue) {
+            val env = OtaProtocol.parseIdent(i.ident).board.substringBefore(' ').takeIf { it.isNotEmpty() }
+            oldImage = Img(Texts.app("rescue_running_name"), ByteArray(0), env)
+        }
+        loadReleasesAndRunning(i)
+    }
+
+    private suspend fun loadReleasesAndRunning(i: OtaProtocol.Info) {
+        working = tr("Чета изданията от GitHub...", "Reading the releases from GitHub...")
+        val list = runCatching { withContext(Dispatchers.IO) { Releases.listDetailed(repo, AppDirs.cache) } }
+        releases = list.getOrNull()?.files ?: withContext(Dispatchers.IO) { Releases.cached(repo, AppDirs.cache) }
+        if (oldImage != null) return
+        val sha = hex(i.imageSha)
+        var found = (releases + withContext(Dispatchers.IO) { Releases.olderCached(repo, AppDirs.cache) })
+            .firstOrNull { it.sha256 == sha }
+        if (found == null && list.isSuccess) {
+            working = tr("Търся работещия firmware в по-старите издания...", "Looking for the running firmware in older releases...")
+            val r = runCatching { withContext(Dispatchers.IO) { Releases.findOlder(repo, sha, AppDirs.cache) } }.getOrNull()
+            found = (r as? Releases.SearchResult.Found)?.file
+        }
+        if (found != null) {
+            working = tr("Свалям работещия firmware...", "Downloading the running firmware...")
+            val data = withContext(Dispatchers.IO) { Releases.download(found, AppDirs.cache) }
+            oldImage = Img(found.file, data, found.env)
+        } else {
+            runningUnknown = true
+        }
+    }
+
+    /** Releases for the board the repeater runs (same chip family when that is not known), newest first. */
+    fun candidates(): List<FirmwareFile> {
+        val old = oldImage
+        val env = old?.env
+        val nrf = info?.platform == OtaProtocol.PLATFORM_NRF52
+        return releases.filter {
+            it.hasLoraOta && (if (env != null) it.env == env else it.env.contains("nrf52", true) == nrf) && it.sha256 != old?.sha
+        }.sortedByDescending { it.publishedMillis }
+    }
+
+    fun recommended(): FirmwareFile? = Releases.recommended(candidates())
+
+    fun pickRelease(f: FirmwareFile) = work {
+        working = tr("Свалям ${f.file}...", "Downloading ${f.file}...")
+        newImage = Img(f.file, withContext(Dispatchers.IO) { Releases.download(f, AppDirs.cache) }, f.env)
+    }
+
+    fun pickFile(f: File, isOld: Boolean) = work {
+        val data = withContext(Dispatchers.IO) { f.readBytes() }
+        val app = PickedImage.app(data)
+        val i = info
+        if (isOld) {
+            val running = if (i != null) PickedImage.runningOf(app, i.imageSize, hex(i.imageSha)) else app
+            oldImage = Img(f.name, running ?: throw Exception(Texts.app("msg_not_running_firmware")))
+            runningUnknown = false
+        } else {
+            newImage = Img(f.name, app)
+        }
+    }
+
+    private fun updateSideOptions() {
+        val c = companion ?: return
+        val main = c.mainRadio()
+        val canFast = info?.fsk == true && companionOta && companionFsk
+        val dbm = SideProfiles.linkDbm(status?.lastRssi?.takeIf { it < 0 }, null, null, main?.bwHz)
+        val opts = SideProfiles.options(SideProfiles.profiles(main?.freqKhz, sideRadio.freqKhz), dbm, canFast)
+        sideOptions = opts
+        // the fastest that fits the measured link with its margin; with nothing measured the safe narrow one
+        sideRadio = opts.firstOrNull { it.fits }?.profile?.radio ?: SideProfiles.fallback(opts) ?: sideRadio
+    }
+
+    private fun sideSwitch(): SideSwitch {
+        val c = companion!!
+        if (companionOta) return TempRadioSwitch { c.cli(it) }
+        return StockRadioSwitch(companionAddress, {
+            c.start()
+            val main = c.mainRadio() ?: throw Exception(Texts.app("q_stock_companion"))
+            runCatching { c.deviceInfo() }
+            val raw = c.deviceInfoRaw
+            val repeat = if (raw.size > 80 && (raw[1].toInt() and 0xff) >= 9) raw[80].toInt() and 1 else 0
+            SavedRadio(main, repeat)
+        }, savedRadios) { r, rep -> c.setRadio(r.freqKhz, r.bwHz, r.sf, r.cr, rep) }
+    }
+
+    private fun session(r: Contact): OtaSession {
+        val c = companion ?: throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
+        val picked = sideRadio
+        val radio = if (picked.isFsk && !(companionOta && companionFsk)) SideProfiles.fallback(sideOptions) ?: picked else picked
+        budget.duty = if (ignoreAirLimit) 1.0 else 0.1
+        return OtaSession(c, r, radio, sideSwitch(), budget, { addLog(it) },
+            { p, until -> phase = p; waitUntil = until }, { s, t -> sent = s; total = t },
+            fallback = if (radio.isFsk) SideProfiles.fallback(sideOptions) else null)
+    }
+
+    /** Delta, backup, then the confirmation with the estimate. */
+    fun prepareUpdate() = work {
+        val r = repeater ?: return@work
+        val old = oldImage ?: return@work
+        val new = newImage ?: return@work
+        val i = info ?: throw Exception(tr("Repeater-ът не отговори на OTA проверката.", "The repeater did not answer the OTA check."))
+        if (!i.fits(new.data.size)) throw Exception(Texts.app("msg_too_big"))
+        working = tr("Изчислявам делтата...", "Computing the delta...")
+        val patch = withContext(Dispatchers.Default) { DeltaGenerator.create(old.data, new.data) }
+        val note = backupRepeater(r)
+        val radio = sideRadio
+        confirm = UpdatePlan(patch, estimateMinutes(radio, budget.also { it.duty = if (ignoreAirLimit) 1.0 else 0.1 }, patch.size),
+            i.inPlace(new.data.size), note)
+    }
+
+    fun send() {
+        val plan = confirm ?: return
+        confirm = null
+        work {
+            val r = repeater ?: return@work
+            val old = oldImage ?: return@work
+            val new = newImage ?: return@work
+            log.clear()
+            val after = try {
+                PowerKeeper.awake { session(r).run(old.data, new.data, plan.patch, plan.inPlace) }
+            } finally {
+                phase = null
+            }
+            info = after
+            val n = after.imageSize
+            oldImage = if (n in 1 until new.data.size && new.data.size - n < 256) Img(new.name, new.data.copyOf(n), new.env) else new
+            newImage = null
+            message = Texts.app("msg_verified", after.ident.replace('|', ' '))
+        }
+    }
+
+    /** A backup of the repeater's settings before a change; the warning text when it could not be made. */
+    private suspend fun backupRepeater(r: Contact): String? {
+        val c = companion ?: return null
+        return try {
+            if (!RepeaterBackup.supported(c)) throw Exception(Texts.app("backup_no_capture"))
+            val items = RepeaterBackup.read(c, r, withOta = true, withFilter = true) { i, n ->
+                working = Texts.app("working_backup_repeater", i, n)
+            }.toMutableList()
+            passwords.get(hex(r.publicKey))?.let {
+                items.add(BackupItem(BackupItem.GROUP_SETTING, RepeaterBackup.PASSWORD, RepeaterBackup.PASSWORD, it))
+            }
+            val fw = info?.ident?.replace('|', ' ').orEmpty()
+            withContext(Dispatchers.IO) {
+                backupFiles.save(Backup(DeviceKind.REPEATER, hex(r.publicKey), r.name, System.currentTimeMillis(), true, fw, items))
+            }
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: CompanionError) {
+            throw e
+        } catch (e: Exception) {
+            Texts.app("warn_no_backup", e.message ?: "")
+        }
+    }
+
+    // ---- Bluetooth DFU ----
+
+    val dfuDevices = mutableStateListOf<BleAdvert>()
+    var dfuTarget by mutableStateOf<BleAdvert?>(null)
+    var dfuImage by mutableStateOf<DfuImage?>(null)
+    var dfuSent by mutableStateOf(0)
+    var dfuTotal by mutableStateOf(0)
+    var dfuPrn by mutableStateOf(settings.get("dfu.prn")?.toIntOrNull() ?: LegacyDfu.PRN)
+    /** The companion itself is the target (it disconnects; its pairing is removed for the bootloader). */
+    var dfuCompanion by mutableStateOf(false)
+
+    fun openDfu() {
+        dfuTarget = null
+        dfuImage = null
+        dfuCompanion = false
+        dfuSent = 0
+        dfuTotal = 0
+        screen = Screen.DFU
+        if (releases.isEmpty()) loadReleases()
+    }
+
+    private fun loadReleases() = scope.launch {
+        releases = runCatching { withContext(Dispatchers.IO) { Releases.list(repo, AppDirs.cache) } }.getOrNull()
+            ?: withContext(Dispatchers.IO) { Releases.cached(repo, AppDirs.cache) }
+    }
+
+    fun setPrn(n: Int) {
+        dfuPrn = n.coerceIn(1, 100)
+        settings.put("dfu.prn", dfuPrn.toString())
+    }
+
+    fun scanDfu() = work {
+        dfuDevices.clear()
+        working = tr("Търся устройства в DFU режим (8 s)...", "Looking for devices in DFU mode (8 s)...")
+        val seen = LinkedHashMap<String, BleAdvert>()
+        central.scan(8_000) { a -> if (LegacyDfu.isDfuAdvert(a)) synchronized(seen) { seen[a.address] = a } }
+        dfuDevices.addAll(synchronized(seen) { seen.values.sortedByDescending { it.rssi } })
+        if (dfuDevices.isEmpty()) error = tr("Няма устройство в DFU режим наблизо.", "No device in DFU mode near by.")
+    }
+
+    /** The logged-in repeater over LoRa: `start ota`, then it shows up over Bluetooth as <BOARD>_OTA. */
+    fun startOtaOnRepeater() = work {
+        val c = companion ?: return@work
+        val r = repeater ?: return@work
+        working = Texts.app("working_bootloader")
+        val bl = try {
+            RepeaterBackup.ask(c, r, BootloaderInfo.COMMAND)?.let { BootloaderInfo.parse(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } finally {
+            withContext(NonCancellable) { runCatching { c.captureCli(0) } }
+        }
+        if (bl?.gdfu == true) throw Exception(Texts.app("err_flash_gdfu_repeater"))
+        backupRepeater(r)?.let { addLog(it) }
+        dfuDevices.clear()
+        screen = Screen.DFU
+        dfuCompanion = false
+        for (attempt in 1..2) {
+            working = Texts.app("working_start_ota")
+            c.sendRemoteCli(r, "start ota")
+            working = tr("Търся го по Bluetooth...", "Looking for it over Bluetooth...")
+            val seen = LinkedHashMap<String, BleAdvert>()
+            central.scan(if (attempt == 1) 12_000 else 15_000) { a -> if (LegacyDfu.isDfuAdvert(a)) synchronized(seen) { seen[a.address] = a } }
+            dfuDevices.addAll(synchronized(seen) { seen.values.sortedByDescending { it.rssi } })
+            if (dfuDevices.isNotEmpty()) break
+        }
+        val env = oldImage?.env
+        dfuTarget = dfuDevices.firstOrNull { env != null && BoardCheck.fitsDfuName(env, it.name) == true } ?: dfuDevices.singleOrNull()
+        if (dfuDevices.isEmpty()) error = tr("Repeater-ът не се показа по Bluetooth. Близо ли е до компютъра?",
+            "The repeater did not show up over Bluetooth. Is it near the computer?")
+    }
+
+    fun chooseCompanionForDfu() {
+        val addr = companionAddress.ifEmpty { lastCompanion ?: return }
+        dfuCompanion = true
+        dfuTarget = BleAdvert(addr, companionName.ifEmpty { addr }, 0)
+        screen = Screen.DFU
+        if (releases.isEmpty()) loadReleases()
+    }
+
+    /** Releases with a DFU .zip for [target] (by its DFU name or, for the companion, its model). */
+    fun dfuCandidates(): List<FirmwareFile> {
+        val t = dfuTarget ?: return emptyList()
+        val list = releases.filter { it.hasDfu && it.dfuIsZip }
+        val fit = if (dfuCompanion) list.filter { BoardCheck.fitsCompanion(it.env) && BoardCheck.matches(it.env, companionModel) != false }
+        else list.filter { BoardCheck.role(it.env) != Role.COMPANION || BoardCheck.isBootloaderName(t.name) }
+            .filter { BoardCheck.fitsDfuName(it.env, t.name) != false }
+        return fit.sortedByDescending { it.publishedMillis }
+    }
+
+    fun pickDfuRelease(f: FirmwareFile) = work {
+        working = tr("Свалям ${f.dfu}...", "Downloading ${f.dfu}...")
+        dfuImage = DfuImage(f.dfu, withContext(Dispatchers.IO) { Releases.downloadDfu(f, AppDirs.cache) }, f.env)
+    }
+
+    fun pickDfuFile(f: File) = work {
+        val data = withContext(Dispatchers.IO) { f.readBytes() }
+        val zip = when {
+            PickedImage.isZip(data) -> data
+            PickedImage.isUf2(data) -> Uf2.toDfuZip(data)
+            else -> throw Exception(tr("Нужен е DFU .zip или .uf2.", "A DFU .zip or a .uf2 is needed."))
+        }
+        DfuPackage.read(zip)   // says now when the .zip has no application
+        dfuImage = DfuImage(f.name, zip, null)
+    }
+
+    fun flashDfu() = work {
+        val t = dfuTarget ?: return@work
+        val img = dfuImage ?: return@work
+        val pkg = DfuPackage.read(img.zip)
+        log.clear()
+        dfuSent = 0
+        dfuTotal = pkg.bin.size
+        val paired = dfuCompanion && runCatching { central.isPaired(t.address) }.getOrDefault(false)
+        if (dfuCompanion && companion != null) {
+            if (companionAddress.equals(t.address, true)) {
+                leavingOnPurpose = true
+                runCatching { link?.close() }
+                companion = null
+                link = null
+                repeaters.clear()
+                leavingOnPurpose = false
+            }
+        }
+        working = tr("Bluetooth DFU на ${t.name}...", "Bluetooth DFU of ${t.name}...")
+        PowerKeeper.awake {
+            LegacyDfu(central, { addLog(it) }, { s, n -> dfuSent = s; dfuTotal = n }, dfuPrn).flash(t.address, pkg, paired)
+        }
+        message = tr("Готово: ${t.name} стартира новия firmware.", "Done: ${t.name} starts the new firmware.") +
+            if (dfuCompanion) tr(" Сдвоете companion-а отново при следващото свързване.", " Pair the companion again at the next connection.") else ""
+    }
+
+    // ---- backups ----
+
+    val backups = mutableStateListOf<Backup>()
+
+    fun openBackups() {
+        screen = Screen.BACKUPS
+        reloadBackups()
+    }
+
+    fun reloadBackups() {
+        backups.clear()
+        backups.addAll(backupFiles.list())
+    }
+
+    fun backupNow() = work {
+        val r = repeater ?: return@work
+        backupRepeater(r)?.let { throw Exception(it) }
+        message = tr("Backup-ът е запазен.", "Backup saved.")
+    }
+
+    fun exportBackup(b: Backup, to: File, password: String) = work {
+        withContext(Dispatchers.IO) { writeAtomic(to, PasswordBox.export(b, password).toByteArray()) }
+        message = tr("Записан: ${to.name}", "Saved: ${to.name}")
+    }
+
+    fun importBackup(from: File, password: String) = work {
+        val b = withContext(Dispatchers.IO) { PasswordBox.import(from.readText(), password) }
+        withContext(Dispatchers.IO) { backupFiles.save(b.with(b.privateKey, "")) }
+        reloadBackups()
+        message = tr("Внесен: ${b.deviceName}", "Imported: ${b.deviceName}")
+    }
+
+    fun deleteBackup(b: Backup) {
+        backupFiles.delete(b)
+        reloadBackups()
+    }
+
+    fun shutdown() {
+        runCatching { link?.close() }
+        central.stop()
+    }
+}

@@ -1,0 +1,102 @@
+# The Windows program "MeshCore Сервиз" (android/desktop): repeater updates over the companion's Bluetooth.
+# - pull request / push to main touching it: tests + an installer as an artifact
+# - tag "windows-app-v1.2.3": also a GitHub release with the .msi and a portable .zip
+# - by hand (workflow_dispatch): the same as a pull request (artifact only)
+# The installer is not code-signed: Windows SmartScreen asks once ("More info" > "Run anyway").
+name: Build Windows App
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'android/desktop/**'
+      - 'android/core/**'
+      - 'android/delta/**'
+      - '.github/workflows/build-windows-app.yml'
+  push:
+    branches: [main]
+    tags:
+      - 'windows-app-v*'
+    paths:
+      - 'android/desktop/**'
+      - 'android/core/**'
+      - 'android/delta/**'
+      - '.github/workflows/build-windows-app.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: android
+        shell: bash
+    steps:
+      - name: Clone Repo
+        uses: actions/checkout@v6
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/windows-app-v* ]]; then
+            v="${GITHUB_REF#refs/tags/windows-app-v}"
+          else
+            v="1.0.${GITHUB_RUN_NUMBER}"
+          fi
+          # MSI: MAJOR.MINOR.BUILD, numbers only
+          v="$(echo "$v" | sed -E 's/[^0-9.].*$//')"
+          echo "WINAPP_VERSION=$v" >> "$GITHUB_ENV"
+          echo "version $v"
+
+      - name: Bluetooth helper (C#, WinRT)
+        run: dotnet publish desktop/ble-helper -c Release -o desktop/build/helper
+
+      - name: Tests
+        run: ./gradlew --no-daemon :delta:test :core:test :desktop:test
+
+      - name: Installer and portable folder
+        run: ./gradlew --no-daemon :desktop:packageMsi :desktop:createDistributable
+
+      - name: Collect
+        run: |
+          mkdir -p out
+          cp desktop/build/compose/binaries/main/msi/*.msi "out/MeshCoreService-${WINAPP_VERSION}.msi"
+          find desktop/build/compose/binaries/main/app -name MeshCoreBle.exe | grep -q . \
+            || { echo "the Bluetooth helper is not in the app"; exit 1; }
+          (cd desktop/build/compose/binaries/main/app && 7z a -tzip "$GITHUB_WORKSPACE/android/out/MeshCoreService-${WINAPP_VERSION}-portable.zip" MeshCoreService > /dev/null)
+          ls -la out
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: MeshCoreService-${{ env.WINAPP_VERSION }}
+          path: android/out/*
+
+      - name: Release
+        if: ${{ startsWith(github.ref, 'refs/tags/windows-app-v') }}
+        uses: softprops/action-gh-release@v3
+        with:
+          files: android/out/*
+          prerelease: ${{ contains(github.ref, '-rc') }}
+          body: |
+            MeshCore Сервиз за Windows 10/11: ъпдейт на repeater-и по LoRa през companion по Bluetooth и Bluetooth DFU.
+            - `.msi`: инсталатор за текущия потребител (без администратор).
+            - `-portable.zip`: разархивирайте и пуснете `MeshCoreService.exe`.
+            Без подпис: SmartScreen пита веднъж ("Още информация" > "Изпълни въпреки това").
+
+            MeshCore Service for Windows 10/11: repeater updates over LoRa through a companion over Bluetooth, and Bluetooth DFU.
