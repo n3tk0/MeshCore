@@ -25,14 +25,16 @@ data class RunningFirmware(
     val head: String,
     /** When the phone learned it (ms). */
     val seenMs: Long,
+    /** The whole ident, '|' made a space, as the repeater card shows it; "" when not kept (older entries). */
+    val ident: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().put("env", env).put("commit", commit).put("sha", sha)
-        .put("built", builtMs).put("head", head).put("seen", seenMs)
+        .put("built", builtMs).put("head", head).put("seen", seenMs).put("ident", ident)
 
     companion object {
         fun fromJson(o: JSONObject) = RunningFirmware(
             o.optString("env"), o.optString("commit"), o.optString("sha"),
-            o.optLong("built"), o.optString("head"), o.optLong("seen"),
+            o.optLong("built"), o.optString("head"), o.optLong("seen"), o.optString("ident"),
         )
     }
 }
@@ -82,7 +84,7 @@ object RepeaterUpdates {
         val env = id.board.substringBefore(' ').trim()
         if (env.isEmpty()) return null
         return RunningFirmware(env, id.commit?.takeIf { it != "local" }.orEmpty(), sha.lowercase(),
-            buildDateMs(id.head), id.head.substringBefore(' '), now)
+            buildDateMs(id.head), id.head.substringBefore(' '), now, ident.replace('|', ' ').trim())
     }
 
     /**

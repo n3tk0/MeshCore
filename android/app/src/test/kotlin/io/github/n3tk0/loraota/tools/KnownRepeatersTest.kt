@@ -101,4 +101,51 @@ class KnownRepeatersTest {
         val rows = build(backups = listOf(backup("abcdef0123", "From backup", 1, "")), pinned = listOf("zz99zz99zz"))
         assertEquals(setOf("From backup", "zz99zz99"), rows.map { it.name }.toSet())
     }
+
+    @Test
+    fun loginStatusNewerThanSelfTestShowsItsBatteryAndTime() {
+        val rows = KnownRepeaters.build(
+            mapOf("a1" to listOf(rec(10, ok))), emptyList(), emptyList(), mapOf("a1" to "Alpha"), emptyMap(), emptyList(),
+            statuses = mapOf("a1" to LastStatus(20, 4.14)),
+        )
+        val r = rows.single()
+        assertEquals(4.14, r.batteryV!!, 0.0001)
+        assertEquals(20L, r.batteryAtMs)
+        assertEquals(20L, r.lastCheckedMs)
+        // Li-ion until another is picked, as the Overview shows it
+        assertEquals(96, r.batteryPercent)
+    }
+
+    @Test
+    fun olderLoginStatusDoesNotHideANewerSelfTest() {
+        val r = KnownRepeaters.build(
+            mapOf("a1" to listOf(rec(30, ok))), emptyList(), emptyList(), emptyMap(), emptyMap(), emptyList(),
+            statuses = mapOf("a1" to LastStatus(20, 4.14)),
+        ).single()
+        assertEquals(3.9, r.batteryV!!, 0.0001)
+        assertEquals(30L, r.batteryAtMs)
+    }
+
+    @Test
+    fun firmwareFromTheNewerOfOtaAnswerAndBackup() {
+        val run = RunningFirmware("Xiao_nrf52_repeater", "c445ba4", "", 0, "v1.19.0-r10", 50,
+            "v1.19.0-r10 11-Dec-2026 c445ba4 Xiao_nrf52_repeater")
+        val b = backup("a1", "Alpha", 40, "v1.19.0-r6 05-Dec-2026 8b7c3c5 Xiao_nrf52_repeater")
+        assertEquals(run.ident, KnownRepeaters.build(emptyMap(), listOf(b), emptyList(), emptyMap(), emptyMap(), emptyList(),
+            running = mapOf("a1" to run)).single().firmware)
+        val newerBackup = backup("a1", "Alpha", 60, "v1.19.0-r11 12-Dec-2026 aaaaaaa Xiao_nrf52_repeater")
+        assertEquals(newerBackup.firmware, KnownRepeaters.build(emptyMap(), listOf(newerBackup), emptyList(), emptyMap(), emptyMap(),
+            emptyList(), running = mapOf("a1" to run)).single().firmware)
+    }
+
+    @Test
+    fun removedStaysOutUntilSomethingNewer() {
+        val h = mapOf("a1" to listOf(rec(10, ok)))
+        assertTrue(KnownRepeaters.build(h, emptyList(), emptyList(), emptyMap(), emptyMap(), emptyList(),
+            removed = mapOf("a1" to 15L)).isEmpty())
+        assertEquals(1, KnownRepeaters.build(h, emptyList(), emptyList(), emptyMap(), emptyMap(), emptyList(),
+            statuses = mapOf("a1" to LastStatus(20, 4.0)), removed = mapOf("a1" to 15L)).size)
+        assertEquals(1, KnownRepeaters.build(h, emptyList(), emptyList(), emptyMap(), emptyMap(), listOf("a1"),
+            removed = mapOf("a1" to 15L)).size)
+    }
 }

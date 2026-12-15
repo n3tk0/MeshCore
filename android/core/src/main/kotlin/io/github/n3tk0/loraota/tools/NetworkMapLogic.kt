@@ -22,7 +22,27 @@ data class MapNode(
     val lon: Double,
     /** Short health text (battery) or empty. */
     val snippet: String = "",
+    /** No known position: placed on a small ring around the repeater that heard it, only so it can be picked. */
+    val approx: Boolean = false,
 )
+
+object ApproxPlacement {
+    /**
+     * Places [items] (key to name) evenly on a ring of [radiusKm] around [center]; the first one north, then clockwise.
+     * Only for picking hops: these points say nothing about where the nodes really are.
+     */
+    fun ring(center: Pair<Double, Double>, items: List<Pair<String, String>>, radiusKm: Double): List<MapNode> {
+        if (items.isEmpty()) return emptyList()
+        val (lat0, lon0) = center
+        val cosLat = kotlin.math.cos(Math.toRadians(lat0)).coerceAtLeast(0.05)
+        return items.mapIndexed { i, (key, name) ->
+            val a = 2 * Math.PI * i / items.size
+            val lat = (lat0 + radiusKm / 111.0 * kotlin.math.cos(a)).coerceIn(-89.9, 89.9)
+            val lon = lon0 + radiusKm / (111.0 * cosLat) * kotlin.math.sin(a)
+            MapNode(key, name, lat, ((lon + 540.0) % 360.0) - 180.0, approx = true)
+        }
+    }
+}
 
 data class MapLink(
     val a: MapNode,

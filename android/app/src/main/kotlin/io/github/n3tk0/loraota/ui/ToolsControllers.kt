@@ -326,6 +326,8 @@ class RepeaterToolsState(ctx: Context) {
     val neighbors = mutableStateListOf<NeighborEntry>()
     var neighborsLoaded by mutableStateOf(false)
     var neighborsError by mutableStateOf<String?>(null)
+    /** How many neighbours the repeater says it has (binary reply); 0 when unknown. */
+    var neighborsTotal by mutableStateOf(0)
     var lastClockReply by mutableStateOf<String?>(null)
     /** Set after a remote reboot command so Overview/Tools offers 1-tap re-login with the saved password. */
     var needsRelogin by mutableStateOf(false)
@@ -453,6 +455,7 @@ class RepeaterToolsState(ctx: Context) {
         neighbors.clear()
         neighborsLoaded = false
         neighborsError = null
+        neighborsTotal = 0
         lastClockReply = null
         needsRelogin = false
         pingSamples.clear()

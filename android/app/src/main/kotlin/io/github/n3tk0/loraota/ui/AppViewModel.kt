@@ -597,6 +597,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val neighbors get() = toolsState.neighbors
     val neighborsLoaded get() = toolsState.neighborsLoaded
     val neighborsError get() = toolsState.neighborsError
+    val neighborsTotal get() = toolsState.neighborsTotal
     val lastClockReply get() = toolsState.lastClockReply
     var needsRelogin: Boolean
         get() = toolsState.needsRelogin
@@ -1107,7 +1108,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun loadRepeaters() {
-        val all = enforceLockedRoutes(companion.contacts())
+        var all = enforceLockedRoutes(companion.contacts())
+        if (removePendingPrefs.all.isNotEmpty() && removePendingFromCompanion(all)) all = enforceLockedRoutes(companion.contacts())
         allContactsByKey.clear()
         repeaterContactsByKey.clear()
         nonChatContactsByKey.clear()
@@ -1806,13 +1808,95 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 extraNodes.add(io.github.n3tk0.loraota.tools.MapNode(e.pubKeyHex, e.name, lat, lon, ""))
             }
         }
-        return io.github.n3tk0.loraota.tools.NetworkMapLogic.build(
+        val built = io.github.n3tk0.loraota.tools.NetworkMapLogic.build(
             backups = offlineBackups.toList(),
             observed = fleetState.observedNeighbors,
             knownNames = fleetState.knownDeviceNames.toMap() + repeaterNamePool(),
             snippetByKeyOrName = snippets,
             extraNodes = extraNodes,
         ).copy(needsPosition = ref == null && fleetState.mapDirectory.size > 0)
+        if (focusTarget == null) return built
+        val approx = approxPathNodes(focusTarget, built.nodes)
+        return if (approx.isEmpty()) built else built.copy(nodes = built.nodes + approx)
+    }
+
+    /**
+     * The path picker's repeaters without a position: the target's own neighbours (a ring round the target) and the
+     * companion's direct repeaters (a ring round the companion, else a wider one round the target). Without them a
+     * target whose neighbours send no GPS showed nothing to pick.
+     */
+    private fun approxPathNodes(
+        target: Contact,
+        placed: List<io.github.n3tk0.loraota.tools.MapNode>,
+    ): List<io.github.n3tk0.loraota.tools.MapNode> {
+        val tKey = hex(target.publicKey).lowercase(java.util.Locale.ROOT)
+        val center = placed.firstOrNull { it.key == tKey || (it.key.length >= 8 && tKey.startsWith(it.key)) }
+            ?.let { it.lat to it.lon } ?: referenceCoords(target) ?: return emptyList()
+        val minLen = routeHashSize * 2
+        val names = fleetState.knownDeviceNames.toMap() + repeaterNamePool()
+        val taken = placed.map { it.key }.toMutableSet()
+        taken.add(tKey)
+        fun known(k: String) = taken.any { e ->
+            e == k || (minOf(e.length, k.length) >= 8 && (e.startsWith(k) || k.startsWith(e)))
+        }
+        fun nameOf(k: String, given: String?) = given?.takeIf { it.isNotBlank() }
+            ?: names[k] ?: names.entries.firstOrNull { k.length >= 8 && it.key.startsWith(k) }?.value
+            ?: k.take(8).uppercase(java.util.Locale.ROOT)
+        val nbrs = ArrayList<Pair<String, String>>()
+        val nbrList = fleetState.observedNeighbors[tKey]
+            ?: fleetState.observedNeighbors.entries.firstOrNull { it.key.equals(tKey, ignoreCase = true) }?.value
+            ?: emptyList()
+        for (n in nbrList.sortedByDescending { it.snrDb }) {
+            val k = (n.pubKeyHex ?: n.prefixHex).lowercase(java.util.Locale.ROOT)
+            if (k.length < minLen || known(k)) continue
+            taken.add(k)
+            nbrs.add(k to nameOf(k, n.resolvedName))
+        }
+        val direct = ArrayList<Pair<String, String>>()
+        for (k in companionDirectRepeaterKeys()) {
+            if (k.length < minLen || known(k)) continue
+            taken.add(k)
+            direct.add(k to nameOf(k, null))
+        }
+        val me = companion.selfCoords()
+        val out = ArrayList<io.github.n3tk0.loraota.tools.MapNode>()
+        out += io.github.n3tk0.loraota.tools.ApproxPlacement.ring(center, nbrs, 1.2)
+        out += if (me != null) io.github.n3tk0.loraota.tools.ApproxPlacement.ring(me, direct, 0.8)
+        else io.github.n3tk0.loraota.tools.ApproxPlacement.ring(center, direct, 2.2)
+        // the middle of a longer path: the unplaced neighbours of every other repeater whose list we read and whose
+        // place we have (real or on a ring), on a small ring round it
+        val all = placed + out
+        var extra = 0
+        for ((obsRaw, list) in fleetState.observedNeighbors.toMap()) {
+            if (extra >= APPROX_EXTRA_MAX) break
+            val obs = obsRaw.lowercase(java.util.Locale.ROOT)
+            if (obs == tKey) continue
+            val at = all.firstOrNull { it.key == obs || (minOf(it.key.length, obs.length) >= 8 && (it.key.startsWith(obs) || obs.startsWith(it.key))) }
+                ?: continue
+            val items = ArrayList<Pair<String, String>>()
+            for (n in list.sortedByDescending { it.snrDb }) {
+                if (extra + items.size >= APPROX_EXTRA_MAX) break
+                val k = (n.pubKeyHex ?: n.prefixHex).lowercase(java.util.Locale.ROOT)
+                if (k.length < minLen || known(k)) continue
+                taken.add(k)
+                items.add(k to nameOf(k, n.resolvedName))
+            }
+            extra += items.size
+            out += io.github.n3tk0.loraota.tools.ApproxPlacement.ring(at.lat to at.lon, items, 0.6)
+        }
+        return out
+    }
+
+    /** True when [c] is the repeater that is open (logged in) now: only it can be asked for its neighbours. */
+    fun isOpenRepeater(c: Contact): Boolean = sameRepeater(c)
+
+    private var mapDirAutoTried = false
+
+    /** The path picker opened online with no repeater directory: fetch it once, so repeaters get real positions. */
+    fun autoSyncMapDirectoryOnce() {
+        if (mapDirAutoTried || fleetState.mapDirectory.size > 0 || fleetState.mapDirectorySyncing) return
+        mapDirAutoTried = true
+        syncMapDirectory()
     }
 
     fun openRoute(c: Contact) {
@@ -2108,6 +2192,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return now
     }
 
+    /** Bluetooth update: the bootloader keeps reading Android's old cache; may the pairing go? */
+    var removeBondAsk by mutableStateOf<CompletableDeferred<Boolean>?>(null)
+
+    private suspend fun askRemoveBond(): Boolean {
+        val d = CompletableDeferred<Boolean>()
+        removeBondAsk = d
+        try {
+            return d.await()
+        } finally {
+            removeBondAsk = null
+        }
+    }
+
+    fun answerRemoveBond(yes: Boolean) {
+        removeBondAsk?.complete(yes)
+    }
+
     private suspend fun askFlood(c: Contact): Boolean {
         val ask = FloodAsk(c, CompletableDeferred())
         routeFloodAsk = ask
@@ -2132,6 +2233,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             throw e
         }
         savePassword(contact, password)
+        // logged in again after a removal made offline: it is wanted, the next connect must not take it off the companion
+        removePendingPrefs.edit().remove(hex(contact.publicKey)).apply()
         // the route just learned is the one to keep afterwards, not the older (longer) one
         closeBle(sayStop = true)
         bleNote = null
@@ -2261,6 +2364,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // the battery from a sensor: a stock repeater reports its board's own reading (0.45 V on a Xiao without
         // its battery pins) also when an INA219 measures the battery
         if (status != null) sensorBattery = readSensorBattery(r)
+        status?.let { rememberStatus(r, it, sensorBattery) }
         measureLink(r)
         if (withOta) runOtaCheck(r)
     }
@@ -2680,11 +2784,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         confirmUpdate = false
         step = Step.REPEATER
         if (searching) releasesJob?.cancel()   // the search of the old repeater's firmware is of no use now
-        viewModelScope.launch {
+        leaveJob = viewModelScope.launch {
             job?.cancelAndJoin()
             restorePath(oldRepeater)
         }
     }
+
+    /** The path put back after leaving a repeater: a removal of that repeater waits for it (it re-adds the contact). */
+    private var leaveJob: Job? = null
 
     // ---- firmware ----
 
@@ -3788,7 +3895,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         flashSavingBackup = false
         try {
-            BleDfu.flash(ctx, address, p.name, zip, isConnectedCompanion, log, { flashPercent = it }) { flashSavingBackup = it }
+            BleDfu.flash(
+                ctx, address, p.name, zip, isConnectedCompanion, log, { flashPercent = it },
+                savingBackup = { flashSavingBackup = it },
+                confirmRemoveBond = { askRemoveBond() },
+            )
         } finally {
             flashSavingBackup = false
         }
@@ -5570,17 +5681,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun fetchBinaryNeighbors32(
         r: Contact,
-        maxTotal: Int = 15,
+        maxTotal: Int = NEIGHBORS_MAX,
         onBudgetExhausted: (() -> Unit)? = null,
+        startOffset: Int = 0,
+        already: List<NeighborEntry> = emptyList(),
+        progressLabel: String? = null,
     ): List<NeighborEntry>? {
         val overLora = companion.bleLink(r) == null
         val rKey = hex(r.publicKey)
         var useV1 = neighborMethods[rKey] != NeighborMethod.V0
         val repPool = repeaterNamePool()
         val devPool = nonChatDevicePool()
-        val out = ArrayList<NeighborEntry>()
+        val out = ArrayList<NeighborEntry>(already)
         val seenKeys = HashSet<String>()
-        var offset = 0
+        for (e in already) (e.pubKeyHex ?: e.prefixHex).lowercase(java.util.Locale.ROOT).let { seenKeys.add(it) }
+        var offset = startOffset
+        var retried = false
+        binaryNeighborsTotal = 0
         while (offset < maxTotal) {
             val secs = if (overLora) requestAirtime(r) else 0.0
             if (overLora && !fitsLoRaBudget(secs)) {
@@ -5633,13 +5750,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (page == null) {
-                if (useV1 && offset == 0) {
+                if (useV1 && offset == 0 && neighborMethods[rKey] == null) {
                     useV1 = false   // no answer or unsupported: try v0
+                    continue
+                }
+                // a lost packet on a busy channel: ask for the same page once more before giving up
+                if (raw == null && !retried) {
+                    retried = true
                     continue
                 }
                 return if (offset == 0) null else out.sortedBy { it.secsAgo }
             }
+            retried = false
             neighborMethods[rKey] = if (useV1) NeighborMethod.V1 else NeighborMethod.V0
+            binaryNeighborsTotal = page.totalCount
             if (offset == 0 && page.totalCount == 0) return emptyList()
             for (e in page.entries) {
                 val keyHex = e.pubKeyHex.lowercase(java.util.Locale.ROOT)
@@ -5653,8 +5777,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (page.entries.isEmpty()) break
             offset += page.entries.size
             if (offset >= minOf(page.totalCount, maxTotal)) break
+            working = (progressLabel?.let { "$it · " } ?: "") + str(R.string.working_neighbors_progress, out.size, page.totalCount)
         }
         return out.sortedBy { it.secsAgo }
+    }
+
+    /** The repeater's own neighbour count from the last binary page (0: unknown, e.g. CLI). */
+    private var binaryNeighborsTotal = 0
+
+    /** 'Load the rest': asks for the pages after the ones the list already has (a page was lost or the budget ran out). */
+    fun loadMoreNeighbors() = work {
+        val r = repeater ?: return@work
+        val have = toolsState.neighbors.toList()
+        working = str(R.string.working_neighbors_progress, have.size, toolsState.neighborsTotal)
+        var budgetExhausted = false
+        val more = try {
+            fetchBinaryNeighbors32(r, onBudgetExhausted = { budgetExhausted = true }, startOffset = have.size, already = have)
+        } catch (_: io.github.n3tk0.loraota.ble.TxOffError) {
+            txOffAsk = true
+            message = str(R.string.err_tx_off)
+            messageIsError = true
+            return@work
+        }
+        if (more == null) {
+            message = str(if (budgetExhausted) R.string.link_state_budget else R.string.health_no_answer)
+            messageIsError = true
+            return@work
+        }
+        // the repeater's count now (some may have expired since the first read); nothing new: the list is all there is
+        if (binaryNeighborsTotal > 0) toolsState.neighborsTotal = binaryNeighborsTotal
+        if (more.size <= have.size) {
+            if (!budgetExhausted) toolsState.neighborsTotal = minOf(toolsState.neighborsTotal, have.size)
+            message = str(if (budgetExhausted) R.string.link_state_budget else R.string.neighbors_no_more)
+            messageIsError = budgetExhausted
+            return@work
+        }
+        toolsState.neighbors.clear()
+        toolsState.neighbors.addAll(more)
+        fleetState.recordObservedNeighbors(hex(r.publicKey), more)
+        if (budgetExhausted) {
+            message = str(R.string.link_state_budget)
+            messageIsError = true
+        }
     }
 
     /**
@@ -5760,6 +5924,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             toolsState.neighborsError = null
+            toolsState.neighborsTotal = binaryNeighborsTotal
             toolsState.neighbors.clear()
             toolsState.neighbors.addAll(enriched)
             toolsState.neighborsLoaded = true
@@ -5795,6 +5960,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             neighborMethods[rKey] = NeighborMethod.CLI_NAMES
             toolsState.neighborsError = null
             toolsState.neighbors.clear()
+            toolsState.neighborsTotal = 0
             toolsState.neighbors.addAll(namedCli)
             toolsState.neighborsLoaded = true
             fleetState.recordObservedNeighbors(hex(r.publicKey), namedCli)
@@ -5834,6 +6000,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         toolsState.neighborsError = null
         val parsedNeighbors = NeighborsParser.parse(reply, lookupPool) { fallbackNameLookup(it, r) }
         toolsState.neighbors.clear()
+        toolsState.neighborsTotal = 0
         toolsState.neighbors.addAll(parsedNeighbors)
         toolsState.neighborsLoaded = true
         fleetState.recordObservedNeighbors(hex(r.publicKey), parsedNeighbors)
@@ -5854,6 +6021,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@work
             }
             if (upgraded != null) {
+                toolsState.neighborsTotal = binaryNeighborsTotal
                 toolsState.neighbors.clear()
                 toolsState.neighbors.addAll(upgraded)
                 fleetState.recordObservedNeighbors(hex(r.publicKey), upgraded)
@@ -5947,7 +6115,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         working = cmd
         if (canReadRepeater != true) {
             companion.sendRemoteCli(r, cmd)
-            toolsState.neighbors.removeAll { it.prefixHex == prefixHex }
+            if (toolsState.neighbors.removeAll { it.prefixHex == prefixHex } && toolsState.neighborsTotal > 0) toolsState.neighborsTotal--
             fleetState.recordObservedNeighbors(hex(r.publicKey), toolsState.neighbors)
             message = str(R.string.neighbors_removed)
             return@work
@@ -5959,7 +6127,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (reply == null) throw Exception(str(R.string.health_no_answer))
         if (!reply.startsWith("OK", ignoreCase = true)) throw Exception(reply)
-        toolsState.neighbors.removeAll { it.prefixHex == prefixHex }
+        if (toolsState.neighbors.removeAll { it.prefixHex == prefixHex } && toolsState.neighborsTotal > 0) toolsState.neighborsTotal--
         fleetState.recordObservedNeighbors(hex(r.publicKey), toolsState.neighbors)
         message = str(R.string.neighbors_removed)
     }
@@ -6603,6 +6771,123 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- far repeaters: out of direct range, from what the app already knows ----
+
+    suspend fun farRepeatersAsync(): List<io.github.n3tk0.loraota.tools.FarRepeater> =
+        withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { farRepeaters() }.getOrDefault(emptyList()) }
+
+    private fun farRepeaters(): List<io.github.n3tk0.loraota.tools.FarRepeater> {
+        val contacts = repeaters.toList().filter { it.isRepeater }.map {
+            io.github.n3tk0.loraota.tools.FarRepeaters.KnownContact(hex(it.publicKey), it.name, it.hops, it.coords)
+        }
+        return io.github.n3tk0.loraota.tools.FarRepeaters.build(
+            contacts = contacts,
+            observed = fleetState.observedNeighbors.toMap(),
+            directory = fleetState.mapDirectory.entriesList,
+            names = fleetState.knownDeviceNames.toMap() + repeaterNamePool(),
+            exclude = nearbyRepeaters.toList().map { it.pubKeyHex },
+            self = companion.selfCoords(),
+            reference = referenceCoords(),
+        )
+    }
+
+    /** A far repeater in contacts: log in (saved password) or ask for the password, as the nearby ones. */
+    fun openFarRepeater(item: io.github.n3tk0.loraota.tools.FarRepeater) {
+        if (busy || nearbyListening) return
+        val contact = item.contactKeyHex?.let { k -> repeaters.firstOrNull { hex(it.publicKey).equals(k, ignoreCase = true) } } ?: return
+        message = ""
+        val saved = savedPassword(contact)
+        if (!saved.isNullOrEmpty()) login(contact, saved) else loginSheet = contact
+    }
+
+    /**
+     * Adds a far repeater to the companion's contacts. A neighbour of a repeater we can reach gets the path to that
+     * repeater plus one hop; anything else stays on flood until the companion learns a path.
+     */
+    fun addFarRepeater(item: io.github.n3tk0.loraota.tools.FarRepeater) = work {
+        if (!item.hasFullKey) throw Exception(str(R.string.nearby_err_prefix_only))
+        nearbyAddingKey = item.keyHex
+        working = str(R.string.nearby_adding)
+        try {
+            val pubKey = ManualRoutes.unhex(item.keyHex) ?: throw Exception(str(R.string.nearby_err_prefix_only))
+            val frame = NodeDiscover.newRepeaterContactFrame(pubKey, item.name.ifBlank { "Repeater ${item.shortId}" })
+            companion.addContact(frame)
+            loadRepeaters()
+            val added = repeaters.firstOrNull { NodeDiscover.sameNode(hex(it.publicKey), item.keyHex) }
+                ?: throw Exception(str(R.string.route_no_contact))
+            val via = item.viaKeyHex?.let { v -> repeaters.firstOrNull { NodeDiscover.sameNode(hex(it.publicKey), v) } }
+            val viaRoute = via?.let { ManualRoutes.routeOf(it.frame) }
+            var viaName: String? = null
+            if (via != null && viaRoute != null) {
+                val hashSize = if (viaRoute.hops.isNotEmpty()) viaRoute.hashSize else routeHashSize
+                val hops = io.github.n3tk0.loraota.tools.FarRepeaters.pathVia(
+                    viaRoute.hops, via.publicKey, hashSize, ManualRoutes.maxHops(hashSize),
+                )
+                if (hops != null) {
+                    applyRouteNow(added, ManualRoute(hashSize, hops))
+                    viaName = via.name.ifBlank { hex(via.publicKey).take(8).uppercase(java.util.Locale.ROOT) }
+                }
+            }
+            message = if (viaName != null) str(R.string.far_added_via, added.name.ifBlank { item.name }, viaName)
+            else str(R.string.far_added_flood, added.name.ifBlank { item.name })
+        } finally {
+            nearbyAddingKey = null
+        }
+    }
+
+    /**
+     * 'Search further': the open repeater and the other repeaters with a saved password and a known path (at most
+     * [FAR_SCAN_MAX]) are asked for their neighbours, within the LoRa airtime budget; every list widens 'Far'.
+     */
+    fun searchFarther() = work {
+        val open = repeater ?: throw Exception(str(R.string.far_need_login))
+        val others = repeaters.toList().filter {
+            it.isRepeater && !sameRepeater(it) && it.hops != null && hasSavedPassword(it)
+        }.sortedBy { it.hops ?: 99 }
+        val list = (listOf(open) + others).take(FAR_SCAN_MAX)
+        var read = 0
+        var budgetOut = false
+        for ((i, c) in list.withIndex()) {
+            val label = str(R.string.far_scanning, c.name.ifBlank { hex(c.publicKey).take(8).uppercase(java.util.Locale.ROOT) }, i + 1, list.size)
+            working = label
+            val overLora = companion.bleLink(c) == null
+            if (overLora && !fitsLoRaBudget(requestAirtime(c) * 2)) { budgetOut = true; break }
+            if (!sameRepeater(c)) {
+                // along the path the companion already has: no path reset and no flood login (that would load the
+                // whole mesh); a repeater that does not answer this way is skipped
+                val pw = savedPassword(c) ?: continue
+                val loginSecs = if (overLora) requestAirtime(c) else 0.0
+                val ok = try {
+                    companion.login(c, pw)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                } finally {
+                    if (overLora) chargeLoRaBudget(loginSecs)
+                }
+                if (!ok) continue
+            }
+            val got = fetchBinaryNeighbors32(c, onBudgetExhausted = { budgetOut = true }, progressLabel = label)
+            if (got != null) {
+                fleetState.recordObservedNeighbors(hex(c.publicKey), got)
+                if (sameRepeater(c)) {
+                    toolsState.neighborsTotal = binaryNeighborsTotal
+                    toolsState.neighbors.clear()
+                    toolsState.neighbors.addAll(got)
+                    toolsState.neighborsLoaded = true
+                    toolsState.neighborsError = null
+                }
+                read++
+            }
+            if (budgetOut) break
+        }
+        message = if (budgetOut) str(R.string.far_scan_budget, read) else str(R.string.far_scan_done, read)
+        messageIsError = budgetOut
+    }
+
     fun startSweep() = work {
         if (canReadRepeater == null) {
             canReadRepeater = probeCanReadRepeater()
@@ -6750,6 +7035,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             mailboxSummaries = mail
             knownRepeaters = io.github.n3tk0.loraota.tools.KnownRepeaters.build(
                 health, backups, fleetState.pinnedKeys.toList(), names, chems, savedKeys.toList(),
+                statusAll(), runningAll(), removedAll(),
             )
             recomputeUpdates()
         }
@@ -6794,8 +7080,121 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val key = r?.let { hex(it.publicKey) } ?: return
         val run = io.github.n3tk0.loraota.tools.RepeaterUpdates.fromIdent(i.ident, hex(i.imageSha), System.currentTimeMillis()) ?: return
         runCatching { runningPrefs.edit().putString(key, run.toJson().toString()).apply() }
-        recomputeUpdates()
+        loadKnownRepeaters()   // the card in the list shows what it runs now (also recomputes the updates)
     }
+
+    private val statusPrefs get() = ctx.getSharedPreferences("repeater_last_status", Context.MODE_PRIVATE)
+
+    /** What a login (or the Overview's refresh) read: the card in the list shows this battery and time, not only Health's. */
+    private fun rememberStatus(r: Contact, s: RepeaterStatus, sb: io.github.n3tk0.loraota.ota.RepeaterTelemetry.Battery?) {
+        val volts = sb?.volts ?: s.battMv.takeIf { it > 0 }?.let { it / 1000.0 }
+        val st = io.github.n3tk0.loraota.tools.LastStatus(System.currentTimeMillis(), volts)
+        runCatching { statusPrefs.edit().putString(hex(r.publicKey), st.toJson().toString()).apply() }
+        loadKnownRepeaters()
+    }
+
+    // ---- removing a repeater from the lists ----
+
+    /** Asked before a repeater is removed (the dialog): its key, its name, and the contact when the companion is on. */
+    class RemoveAsk(val key: String, val name: String, val contact: Contact?)
+
+    var removeAsk by mutableStateOf<RemoveAsk?>(null)
+
+    /** When each repeater was removed: the start screen's list leaves it out until something newer is learned. */
+    private val removedPrefs get() = ctx.getSharedPreferences("repeater_removed", Context.MODE_PRIVATE)
+    /** Removed while no companion was connected: taken off the companion at its next contacts load. */
+    private val removePendingPrefs get() = ctx.getSharedPreferences("repeater_remove_pending", Context.MODE_PRIVATE)
+
+    fun askRemove(c: Contact) { removeAsk = RemoveAsk(hex(c.publicKey), c.name.ifBlank { hex(c.publicKey).take(8) }, c) }
+
+    fun askRemove(row: io.github.n3tk0.loraota.tools.KnownRepeaterRow) {
+        removeAsk = RemoveAsk(row.key, row.name, repeaters.firstOrNull { hex(it.publicKey) == row.key })
+    }
+
+    fun confirmRemove() {
+        val ask = removeAsk ?: return
+        removeAsk = null
+        // the open repeater is the one: back to the list first (its BLE, follow and patch work stop)
+        val leaving = step == Step.UPDATE && repeater?.let { hex(it.publicKey) } == ask.key
+        if (leaving) backToRepeaters()
+        // always: a Back just before leaves a path restore running that would re-add the contact
+        val left = leaveJob
+        viewModelScope.launch {
+            left?.join()
+            var waited = 0
+            while ((busy || reconnecting || diagIo) && waited++ < 100) delay(50)
+            if (busy || reconnecting || diagIo) {
+                message = str(R.string.busy_try_again)
+                messageIsError = false
+                return@launch
+            }
+            removeNow(ask)
+        }
+    }
+
+    private fun removeNow(ask: RemoveAsk) {
+        work {
+            working = str(R.string.remove_working)
+            // a contact is in the list only while its companion is connected (the list is cleared without it)
+            val onCompanion = ask.contact != null
+            if (ask.contact != null) {
+                companion.removeContact(ask.contact.publicKey)
+            } else {
+                removePendingPrefs.edit().putBoolean(ask.key, true).apply()
+            }
+            forgetRepeater(ask.key)
+            repeaters.removeAll { hex(it.publicKey) == ask.key }
+            nearbyAdded.remove(ask.key)
+            allContactsByKey.remove(ask.key)
+            repeaterContactsByKey.remove(ask.key)
+            nonChatContactsByKey.remove(ask.key)
+            message = str(if (onCompanion) R.string.remove_done else R.string.remove_done_later, ask.name)
+        }
+    }
+
+    /** What the app keeps of it that is not history: password, pin, route, battery type, last status, running fw. */
+    private fun forgetRepeater(key: String) {
+        passwordStore.remove(key)
+        savedKeys.remove(key)
+        if (key in fleetState.pinnedKeys) fleetState.togglePin(key)
+        routeStore.remove(key)
+        savedRoutes = savedRoutes - key
+        chemPrefs.edit().remove(key).apply()
+        runningPrefs.edit().remove(key).apply()
+        statusPrefs.edit().remove(key).apply()
+        pausedUpdates.clear(key)
+        pausedKeys = pausedKeys - key
+        removedPrefs.edit().putLong(key, System.currentTimeMillis()).apply()
+        loadKnownRepeaters()
+    }
+
+    /** Removals made with no companion connected: done now that its contacts are read (one try each). */
+    private suspend fun removePendingFromCompanion(all: List<Contact>): Boolean {
+        val pending = removePendingPrefs.all.keys
+        if (pending.isEmpty()) return false
+        var removed = false
+        val ed = removePendingPrefs.edit()
+        for (key in pending) {
+            val c = all.firstOrNull { hex(it.publicKey) == key }
+            if (c != null) {
+                try { removed = companion.removeContact(c.publicKey) || removed } catch (e: CancellationException) { throw e } catch (_: Exception) { continue }
+            }
+            ed.remove(key)
+        }
+        ed.apply()
+        return removed
+    }
+
+    private fun removedAll(): Map<String, Long> = runCatching {
+        removedPrefs.all.mapNotNull { (k, v) -> (v as? Long)?.let { k to it } }.toMap()
+    }.getOrDefault(emptyMap())
+
+    private fun statusAll(): Map<String, io.github.n3tk0.loraota.tools.LastStatus> = runCatching {
+        statusPrefs.all.mapNotNull { (k, v) ->
+            (v as? String)?.let { runCatching { io.github.n3tk0.loraota.tools.LastStatus.fromJson(org.json.JSONObject(it)) }.getOrNull() }
+                ?.let { k to it }
+        }.toMap()
+    }.getOrDefault(emptyMap())
 
     private fun runningAll(): Map<String, io.github.n3tk0.loraota.tools.RunningFirmware> = runCatching {
         runningPrefs.all.mapNotNull { (k, v) ->
@@ -7694,6 +8093,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val READ_BACK_MAX = 5
         /** `neighbors.names` pages are fetched until the firmware sends no more marker, but at most this many rows. */
         const val CLI_NAMES_MAX = 100
+        /** Binary neighbour pages are read up to this many entries (firmware keeps 8..50). */
+        const val NEIGHBORS_MAX = 64
+        /** 'Search further' asks at most this many repeaters for their neighbours. */
+        const val FAR_SCAN_MAX = 8
+        /** The path picker places at most this many neighbours of other repeaters on rings. */
+        const val APPROX_EXTRA_MAX = 60
     }
 
     // ---- the repeater's battery chemistry, for the status card's bar (kept per repeater) ----

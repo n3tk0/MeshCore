@@ -221,8 +221,12 @@ fun NeighborsCard(vm: AppViewModel) {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (vm.neighborsLoaded) "${stringResource(R.string.neighbors_title)} (${vm.neighbors.size})"
-                        else stringResource(R.string.neighbors_title),
+                        when {
+                            !vm.neighborsLoaded -> stringResource(R.string.neighbors_title)
+                            vm.neighborsTotal > vm.neighbors.size ->
+                                stringResource(R.string.neighbors_title_partial, vm.neighbors.size, vm.neighborsTotal)
+                            else -> "${stringResource(R.string.neighbors_title)} (${vm.neighbors.size})"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
@@ -274,6 +278,16 @@ fun NeighborsCard(vm: AppViewModel) {
                             )
                         }
                         else -> {
+                            val missing = vm.neighborsTotal - vm.neighbors.size
+                            if (missing > 0) {
+                                OutlinedButton(
+                                    onClick = { vm.loadMoreNeighbors() },
+                                    enabled = !vm.busy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(stringResource(R.string.neighbors_load_rest, missing))
+                                }
+                            }
                             val hasUnknown = vm.neighbors.any { it.resolvedName == null }
                             if (hasUnknown) {
                                 OutlinedButton(

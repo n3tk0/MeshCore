@@ -369,6 +369,18 @@ fun AppScreen(
                 initialValue = io.github.n3tk0.loraota.tools.NetworkMapData(emptyList(), emptyList()),
                 vm, key, mapStamp,
             ) { value = vm.buildNetworkMapDataAsync(latestContact) }
+            val online = rememberHasInternet()
+            LaunchedEffect(online) { if (online) vm.autoSyncMapDirectoryOnce() }
+            // the neighbours of the open repeater fill the ring of hops without a position, as the neighbours card does
+            val canAskNeighbors = vm.isOpenRepeater(c)
+            // once per opening: a stopped or failed read is not started again by itself
+            var askedNeighbors by remember(key) { mutableStateOf(false) }
+            LaunchedEffect(key, canAskNeighbors, vm.neighborsLoaded, vm.busy, vm.neighborsError) {
+                if (!askedNeighbors && canAskNeighbors && !vm.neighborsLoaded && vm.neighborsError == null && !vm.busy) {
+                    askedNeighbors = true
+                    vm.loadNeighbors()
+                }
+            }
             Surface(Modifier.fillMaxSize()) {
                 NetworkMapContent(
                     data = mapData,
@@ -383,6 +395,12 @@ fun AppScreen(
                         directKeys = vm.directRepeaterKeys(),
                         onApplyHopsText = { vm.routePickerApplied(key, nowHex, it) },
                         onShowList = { vm.routeMapOpen = false },
+                        busyText = if (vm.busy) vm.working.ifBlank { null } else null,
+                        canConfirm = !vm.busy && !vm.reconnecting,
+                        onConfirmHopsText = { picked ->
+                            val parsed = ManualRoutes.parse(picked, hashSize)
+                            if (parsed.error == null) vm.setRoute(c, parsed.hops)
+                        },
                     ),
                 )
             }
@@ -825,8 +843,10 @@ private fun liveRowInfo(vm: AppViewModel, c: Contact): RepeaterRowInfo {
     val rec = vm.fleetHealth[key]
     val parsed = remember(rec?.line) { rec?.let { SelfTest.parse(it.line) } }
     val known = vm.knownRepeaters.firstOrNull { it.key == key }
-    val percent = parsed?.batteryPercent ?: known?.batteryPercent
-    val volts = parsed?.batteryMv?.let { it / 1000.0 } ?: known?.batteryV
+    // a login's status newer than the last self test: its battery (the known row already picked the newer one)
+    val knownNewer = known?.batteryV != null && (rec == null || (known.batteryAtMs ?: 0L) >= rec.time)
+    val percent = if (knownNewer) known?.batteryPercent else parsed?.batteryPercent ?: known?.batteryPercent
+    val volts = if (knownNewer) known?.batteryV else parsed?.batteryMv?.let { it / 1000.0 } ?: known?.batteryV
     val battery = when {
         volts != null -> String.format(Locale.ROOT, "%.2f V", volts) + (percent?.let { " · $it%" } ?: "")
         percent != null -> "$percent%"
@@ -860,8 +880,9 @@ private fun RepeaterRow(vm: AppViewModel, c: Contact, onClick: () -> Unit, onEdi
         },
         menu = { RepeaterRouteMenu(vm, c) },
         extra = {
-            if (rec != null) {
-                Text(checkedText(rec.time), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val checked = listOfNotNull(rec?.time, vm.knownRepeaters.firstOrNull { it.key == hex(c.publicKey) }?.lastCheckedMs).maxOrNull()
+            if (checked != null) {
+                Text(checkedText(checked), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else if (hasPw) {
                 Text(stringResource(R.string.tap_to_login), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
