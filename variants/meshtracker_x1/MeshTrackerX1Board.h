@@ -58,6 +58,15 @@ public:
     #ifdef PIN_3V3_EN
         digitalWrite(PIN_3V3_EN, LOW);
     #endif
+
+    #ifdef PIN_FLASH_EN
+        digitalWrite(PIN_FLASH_EN, LOW);   // the QSPI flash's own supply (variant.cpp turns it on at start)
+    #endif
+
+    // wake on the button last, after the base class's delays: a press in them would wake it at once
+    #ifdef BUTTON_PIN
+    nrf_gpio_cfg_sense_input(BUTTON_PIN, NRF_GPIO_PIN_PULLDOWN, NRF_GPIO_PIN_SENSE_HIGH);
+    #endif
   }
 
   void powerOff() override {
@@ -71,10 +80,6 @@ public:
     #endif
     #ifdef LED_PIN
     digitalWrite(LED_PIN, LOW);
-    #endif
-
-    #ifdef BUTTON_PIN
-    nrf_gpio_cfg_sense_input(BUTTON_PIN, NRF_GPIO_PIN_PULLDOWN, NRF_GPIO_PIN_SENSE_HIGH);
     #endif
 
     NRF52Board::powerOff();   // shutdownPeripherals() above, then SYSTEMOFF

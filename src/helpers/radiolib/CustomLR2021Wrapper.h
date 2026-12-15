@@ -157,6 +157,8 @@ public:
   bool radioIsInRx() override { return ((CustomLR2021 *)_radio)->isInRx(); }
 
   uint8_t getSpreadingFactor() const override { return ((CustomLR2021 *)_radio)->getSpreadingFactor(); }
+  // power off: sleep without retention (cold, the lowest current); the next start resets the chip anyway
+  void powerOff() override { ((CustomLR2021 *)_radio)->sleep(false, 0); }
   
   bool supportsRxBoostedGain() const override { return true; }
   bool setRxBoostedGainMode(bool en) override {

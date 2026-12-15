@@ -170,8 +170,9 @@ class CustomLR2021 : public LR2021 {
 
     // GFSK for the LoRa OTA side channel (SX126xFsk.h has the settings; both ends must match). RadioLib's own
     // way to GFSK (setModem/beginGFSK) resets the chip, so only the packet type is changed here (LR2021 command
-    // SetPacketType, as RadioLib's private setPacketType). The regulator stays as begin() left it (LDO): RadioLib's
-    // DC-DC switcher workaround is not needed then. False: some setting failed (the caller goes back to LoRa).
+    // SetPacketType, as RadioLib's private setPacketType, without its resetDCDCworkaround()). RadioLib's GFSK and
+    // LoRa modulation setters apply its DC-DC switcher workaround themselves; the regulator stays as begin() left
+    // it. False: some setting failed (the caller goes back to LoRa).
     bool enterFsk(float freq, float kbps, float rxBwKhz, float devKhz, const uint8_t* sync, size_t syncLen,
                   uint16_t preambleBits) {
       // every GFSK setter below sends all modulation params from RadioLib's cache, which is still all zero
@@ -190,6 +191,9 @@ class CustomLR2021 : public LR2021 {
       if (st == RADIOLIB_ERR_NONE) st = setBitRate(kbps);
       if (st == RADIOLIB_ERR_NONE) st = setSyncWord(const_cast<uint8_t*>(sync), syncLen);   // MSB first, as SX126x
       if (st == RADIOLIB_ERR_NONE) st = setPreambleLength(preambleBits);
+      // RadioLib makes the preamble detector as long as the whole preamble (32 bits): one bit lost while the
+      // receiver settles and the packet is missed. 16 bits, sent with the packet params by the setters below.
+      preambleDetLength = 16;
       if (st == RADIOLIB_ERR_NONE) st = variablePacketLengthMode(255);
       if (st == RADIOLIB_ERR_NONE) st = setCRC(2, 0x1D0F, 0x1021, true);
       if (st == RADIOLIB_ERR_NONE) st = setWhitening(true, 0x01FF);   // SX126x/LR11xx whitening
