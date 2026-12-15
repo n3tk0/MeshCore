@@ -165,6 +165,10 @@ An INA226 at 0x44 is plain telemetry on every board. With `-D INA226_BATTERY=1` 
 
 `Xiao_nrf52_solar_repeater` is one XIAO nRF52840 + Wio-SX1262 repeater for every XIAO solar board, found at boot (`solar` command: BQ25798 lite v0.5, CN3791 lite v0.6, MSPM0 xiao-solar / smart-mppt; `Xiao_nrf52_solar_lite_repeater` is the same build under the old name). On the CN3791 (former ultralite) board: a CN3791 buck MPPT charger, the battery INA226 on 0x44 and the solar input INA226 on 0x45 (SCL D6 / SDA D7); the XIAO's own battery pad is not connected. D0 drives the charger's panel voltage set-point through a PWM (`-D SOLAR_MPPT_PWM_PIN=D0`); `charger` takes the same words as on a BQ25798 (`vin mppt|off|<mV>`, `ichg` 100..600 mA as a software limit through the set-point, `scan`, `cutoff` = the battsave off step; `mppt` is short for `charger vin`), see the [docs](./docs/cli_commands.md#solar-panel-set-point---mppt-repeater-xiao-solar-lite-v06). Not hardware-tested yet.
 
+### XIAO nRF52840 + Wio-LR2021
+
+The Seeed Wio-LR2021 module (Semtech LR2021, no RF switch, TCXO on VTCXO 3.0 V, IRQ on DIO5 / D1) is a drop-in for the Wio-SX1262 on the XIAO nRF52840: `Xiao_nrf52_lr2021_repeater`, `Xiao_nrf52_lr2021_companion_radio_ble`, `Xiao_nrf52_lr2021_companion_radio_usb`, `Xiao_nrf52_lr2021_room_server`, and `Xiao_nrf52_lr2021_solar_repeater` / `Xiao_nrf52_lr2021_solar_lite_repeater` for the XIAO solar boards (`-D LR2021_TCXO_REQUIRED`: a failed TCXO start is an error, never a silent retry without the TCXO). Not hardware-tested yet.
+
 ### xiao-solar-lite charger (BQ25798)
 
 All solar boards (commands and capabilities per board and version): [docs/solar-boards.bg.md](./docs/solar-boards.bg.md).

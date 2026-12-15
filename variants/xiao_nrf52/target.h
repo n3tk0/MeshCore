@@ -4,7 +4,11 @@
 #include <RadioLib.h>
 #include <helpers/radiolib/RadioLibWrappers.h>
 #include <XiaoNrf52Board.h>
-#include <helpers/radiolib/CustomSX1262Wrapper.h>
+#ifdef USE_LR2021
+  #include <helpers/radiolib/CustomLR2021Wrapper.h>
+#else
+  #include <helpers/radiolib/CustomSX1262Wrapper.h>
+#endif
 #include <helpers/AutoDiscoverRTCClock.h>
 #include <helpers/ArduinoHelpers.h>
 #include <helpers/sensors/EnvironmentSensorManager.h>
