@@ -40,6 +40,11 @@ import io.github.n3tk0.loraota.ota.StockRadioSwitch
 import io.github.n3tk0.loraota.ota.TempRadioSwitch
 import io.github.n3tk0.loraota.ota.estimateMinutes
 import io.github.n3tk0.loraota.ota.hex
+import io.github.n3tk0.loraota.ota.OtaQueueState
+import io.github.n3tk0.loraota.ota.QueueEntry
+import io.github.n3tk0.loraota.ota.QueueResult
+import io.github.n3tk0.loraota.ui.QueueUi
+import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +55,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-enum class Screen { COMPANION, REPEATERS, REPEATER, DFU, BACKUPS }
+enum class Screen { COMPANION, REPEATERS, REPEATER, QUEUE, DFU, BACKUPS }
 
 /** A firmware image in memory: its name, bytes and board (env), when known. */
 class Img(val name: String, val data: ByteArray, val env: String? = null) {
@@ -67,7 +72,7 @@ class DfuImage(val name: String, val zip: ByteArray, val env: String?) {
  * The program's state and what it does: the companion over Bluetooth, its repeaters, LoRa OTA (the same session
  * as the phone, :core), Bluetooth DFU (LegacyDfu over the helper), backups before every update.
  */
-class DesktopModel(private val scope: CoroutineScope) {
+class DesktopModel(private val scope: CoroutineScope) : QueueUi {
     val central = HelperCentral { addLog(it) }
     private val settings = FileKeyValue(File(AppDirs.base, "settings.json"))
     private val passwords = PasswordStore(settings)
@@ -83,7 +88,7 @@ class DesktopModel(private val scope: CoroutineScope) {
     var message by mutableStateOf<String?>(null)
     val log = mutableStateListOf<String>()
     private var job: Job? = null
-    var busy by mutableStateOf(false)
+    override var busy by mutableStateOf(false)
         private set
 
     init {
@@ -476,6 +481,162 @@ class DesktopModel(private val scope: CoroutineScope) {
         }
     }
 
+    // ---- a queue: several repeaters updated one after another (the shared screen, as on the phone) ----
+
+    private val queueStore = FileKeyValue(File(AppDirs.base, "queue.json"))
+    override var queue by mutableStateOf(OtaQueueState.fromJson(queueStore.get("state")))
+    override val queuePicked = mutableStateMapOf<String, Boolean>()
+    override var queueRelease by mutableStateOf<String?>(null)
+    override var queueCurrent by mutableStateOf<QueueEntry?>(null)
+    override var queueAsk by mutableStateOf(false)
+    override val companionStockSide: Boolean get() = companion != null && !companionOta
+
+    private fun saveQueue() {
+        val q = queue
+        if (q == null) queueStore.remove("state", now = true) else queueStore.put("state", q.toJson(), now = true)
+    }
+
+    fun openQueue() {
+        screen = Screen.QUEUE
+        if (releases.isEmpty()) loadReleases()
+    }
+
+    override fun queueReleases() = OtaQueueState.releases(releases)
+    override fun queueCandidates(): List<Contact> =
+        OtaQueueState.order(repeaters.filter { savedPassword(it).isNotEmpty() }, { it.hops }, { it.name })
+    override fun queueNoPassword(): List<Contact> = repeaters.filter { savedPassword(it).isEmpty() }.sortedBy { it.name.lowercase() }
+
+    override fun startQueue() {
+        queueAsk = false
+        val rel = queueRelease ?: return
+        val label = queueReleases().firstOrNull { it.first == rel }?.second ?: rel
+        val picked = queueCandidates().filter { queuePicked[hex(it.publicKey)] == true }
+        if (picked.isEmpty()) return
+        queue = OtaQueueState(rel, label, picked.map { QueueEntry(hex(it.publicKey), it.name) })
+        saveQueue()
+        runQueue()
+    }
+
+    override fun retryQueue() {
+        val q = queue ?: return
+        q.retryFailed()
+        queue = OtaQueueState(q.release, q.label, q.entries)
+        saveQueue()
+        runQueue()
+    }
+
+    override fun clearQueue() {
+        queue = null
+        saveQueue()
+    }
+
+    override fun runQueue() = work {
+        val q = queue ?: return@work
+        if (companion == null) throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
+        if (!companionOta) throw Exception(Texts.app("q_stock_companion"))
+        if (releases.isEmpty()) loadReleases().join()
+        PowerKeeper.awake {
+            try {
+                while (true) {
+                    val e = q.next ?: break
+                    queueCurrent = e
+                    val (result, note) = queueOne(q, e)
+                    e.result = result
+                    e.note = note
+                    queue = OtaQueueState(q.release, q.label, q.entries)   // a new object: the screen redraws
+                    saveQueue()
+                }
+            } finally {
+                queueCurrent = null
+                phase = null
+            }
+        }
+        message = Texts.app("q_report", q.count(QueueResult.DONE), q.count(QueueResult.CURRENT),
+            q.count(QueueResult.SKIPPED), q.count(QueueResult.FAILED))
+    }
+
+    /** One repeater: log in, check, back up, update (as the phone, without the rescue firmware). */
+    private suspend fun queueOne(q: OtaQueueState, e: QueueEntry): Pair<QueueResult, String> {
+        val c = companion ?: throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
+        val r0 = repeaters.firstOrNull { hex(it.publicKey) == e.key } ?: return QueueResult.SKIPPED to Texts.app("q_not_found")
+        val pw = savedPassword(r0).ifEmpty { return QueueResult.SKIPPED to Texts.app("q_no_password") }
+        repeater = r0
+        info = null
+        sent = 0
+        total = 0
+        log.clear()
+        val r = try {
+            working = Texts.app("working_login")
+            c.resetPath(r0)
+            if (!c.login(r0, pw)) throw Exception(Texts.app("msg_not_admin"))
+            delay(4_000)   // the companion sends its route back to the repeater
+            c.contact(r0.publicKey) ?: r0
+        } catch (x: CancellationException) {
+            throw x
+        } catch (x: CompanionError) {
+            throw x
+        } catch (x: Exception) {
+            return QueueResult.FAILED to (x.message ?: x.toString())
+        }
+        repeater = r
+        try {
+            if (r.hops != 0) return QueueResult.SKIPPED to Texts.app("q_not_direct")
+            status = runCatching {
+                val tag = c.sendRequest(r, RepeaterStatus.request())
+                c.awaitResponse(tag, 12_000)?.let { RepeaterStatus.parse(it) }
+            }.getOrNull()
+            updateSideOptions()
+            working = Texts.app("working_ota")
+            val i = try {
+                session(r).info(15_000, 2)
+            } catch (x: OtaFailed) {
+                return QueueResult.SKIPPED to Texts.app("q_no_ota")
+            }
+            info = i
+            updateSideOptions()
+            if (!i.enabled) return QueueResult.SKIPPED to Texts.app("q_ota_off")
+            val sha = hex(i.imageSha)
+            val running = (releases + withContext(Dispatchers.IO) { Releases.olderCached(repo, AppDirs.cache) })
+                .firstOrNull { it.sha256 == sha }
+                ?: (runCatching { withContext(Dispatchers.IO) { Releases.findOlder(repo, sha, AppDirs.cache) } }
+                    .getOrNull() as? Releases.SearchResult.Found)?.file
+                ?: return QueueResult.SKIPPED to Texts.app("q_unknown_firmware")
+            val target = OtaQueueState.target(releases, q.release, running)
+                ?: return QueueResult.SKIPPED to Texts.app("q_no_file", running.env)
+            if (target.sha256 == running.sha256) return QueueResult.CURRENT to running.label
+            working = tr("Свалям ${target.file}...", "Downloading ${target.file}...")
+            val old = withContext(Dispatchers.IO) { Releases.download(running, AppDirs.cache) }
+            val new = withContext(Dispatchers.IO) { Releases.download(target, AppDirs.cache) }
+            if (!i.fits(new.size)) return QueueResult.SKIPPED to Texts.app("msg_too_big")
+            // a power cut while it copies in place needs a visit: only one at a time, by hand
+            if (i.inPlace(new.size)) return QueueResult.SKIPPED to Texts.app("q_in_place")
+            oldImage = Img(running.file, old, running.env)
+            newImage = Img(target.file, new, target.env)
+            working = tr("Изчислявам делтата...", "Computing the delta...")
+            val p = withContext(Dispatchers.Default) { DeltaGenerator.create(old, new) }
+            val noBackup = backupRepeater(r)
+            val after = try {
+                session(r).run(old, new, p, false)
+            } catch (x: OtaFailed) {
+                val why = Texts.txt(x.res, x.args)
+                return QueueResult.FAILED to if (x.resumable) Texts.app("q_failed_resumable", why) else why
+            } finally {
+                phase = null
+            }
+            val ident = after.ident.replace('|', ' ').ifEmpty { target.label }
+            return QueueResult.DONE to (if (noBackup != null) "$ident · $noBackup" else ident)
+        } catch (x: CancellationException) {
+            throw x
+        } catch (x: CompanionError) {
+            throw x   // the companion is gone: the queue stops here and goes on later
+        } catch (x: Exception) {
+            return QueueResult.FAILED to (x.message ?: x.toString())
+        } finally {
+            oldImage = null
+            newImage = null
+        }
+    }
+
     // ---- Bluetooth DFU ----
 
     val dfuDevices = mutableStateListOf<BleAdvert>()
@@ -497,7 +658,7 @@ class DesktopModel(private val scope: CoroutineScope) {
         if (releases.isEmpty()) loadReleases()
     }
 
-    private fun loadReleases() = scope.launch {
+    override fun loadReleases() = scope.launch {
         releases = runCatching { withContext(Dispatchers.IO) { Releases.list(repo, AppDirs.cache) } }.getOrNull()
             ?: withContext(Dispatchers.IO) { Releases.cached(repo, AppDirs.cache) }
     }

@@ -232,7 +232,7 @@ class ScreenshotsTest {
     private fun shot(dark: Boolean = false, scheme: ColorScheme? = null, content: @Composable () -> Unit) {
         paparazzi.snapshot {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
-                MaterialTheme(colorScheme = scheme ?: if (dark) DarkColors else LightColors, typography = AppTypography) { content() }
+                MaterialTheme(colorScheme = scheme ?: if (dark) DarkColors else LightColors, typography = AppTypography) { io.github.n3tk0.loraota.ui.ProvideUiText { content() }}
             }
         }
     }

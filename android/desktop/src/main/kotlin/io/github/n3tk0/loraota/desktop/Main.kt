@@ -1,5 +1,7 @@
 package io.github.n3tk0.loraota.desktop
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +41,10 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import io.github.n3tk0.loraota.ui.LocalUiText
+import io.github.n3tk0.loraota.ui.QueueScreen
+import io.github.n3tk0.loraota.ui.str
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -86,7 +92,9 @@ private val Green = Color(0xFF2E7D32)
 private fun AppTheme(content: @Composable () -> Unit) {
     val scheme = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFF81C784), secondary = Color(0xFFA5D6A7))
     else lightColorScheme(primary = Green, secondary = Color(0xFF558B2F))
-    MaterialTheme(colorScheme = scheme) { Surface(Modifier.fillMaxSize()) { content() } }
+    MaterialTheme(colorScheme = scheme) {
+        CompositionLocalProvider(LocalUiText provides Texts.ui) { Surface(Modifier.fillMaxSize()) { content() } }
+    }
 }
 
 @Composable
@@ -97,6 +105,8 @@ private fun App(m: DesktopModel) {
                 NavigationRailItem(m.screen == Screen.COMPANION || m.screen == Screen.REPEATERS || m.screen == Screen.REPEATER,
                     { m.screen = if (m.companion != null) (if (m.repeater != null && m.screen == Screen.REPEATERS) Screen.REPEATER else Screen.REPEATERS) else Screen.COMPANION },
                     icon = { Icon(AppIcons.Router, null) }, label = { Text(tr("Repeater-и", "Repeaters")) })
+                NavigationRailItem(m.screen == Screen.QUEUE, { m.openQueue() },
+                    icon = { Icon(AppIcons.Queue, null) }, label = { Text(str("q_title")) })
                 NavigationRailItem(m.screen == Screen.DFU, { m.openDfu() },
                     icon = { Icon(AppIcons.Bluetooth, null) }, label = { Text("Bluetooth DFU") })
                 NavigationRailItem(m.screen == Screen.BACKUPS, { m.openBackups() },
@@ -109,6 +119,16 @@ private fun App(m: DesktopModel) {
                     Screen.COMPANION -> CompanionScreen(m)
                     Screen.REPEATERS -> RepeatersScreen(m)
                     Screen.REPEATER -> RepeaterScreen(m)
+                    Screen.QUEUE -> Row {
+                        Column(Modifier.weight(1.4f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Title(str("q_title"))
+                            if (m.companion == null) Text(tr("Свържи companion, за да започнеш опашка.", "Connect a companion to start a queue."))
+                            else QueueScreen(m, running = { RunningPanel(m) }, releasesError = {})
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        LogPanel(m, Modifier.weight(1f))
+                    }
                     Screen.DFU -> DfuScreen(m)
                     Screen.BACKUPS -> BackupsScreen(m)
                 }
@@ -578,6 +598,18 @@ private fun BackupsScreen(m: DesktopModel) {
             m.importBackup(f, pw)
         }
     }
+}
+
+/** An update running (the queue's current repeater): its phase, progress and wait. */
+@Composable
+private fun RunningPanel(m: DesktopModel) {
+    val p = m.phase
+    m.repeater?.let { Text(it.name, style = MaterialTheme.typography.titleSmall) }
+    if (p != null) Text(phaseText(p) + if (m.total > 0) "  ${m.sent} / ${m.total} B" else "")
+    else m.working?.let { Text(it) }
+    if (m.total > 0) LinearProgressIndicator({ m.sent.toFloat() / m.total }, Modifier.fillMaxWidth())
+    else LinearProgressIndicator(Modifier.fillMaxWidth())
+    WaitCountdown(m.waitUntil)
 }
 
 /** While the session waits (airtime limit, pause, the repeater's restart): how long still, counted down each second. */

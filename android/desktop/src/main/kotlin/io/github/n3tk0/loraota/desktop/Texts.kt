@@ -38,6 +38,16 @@ object Texts {
                 val e = list.item(i) as org.w3c.dom.Element
                 out[e.getAttribute("name")] = unescape(e.textContent)
             }
+            // plurals as "name#one" / "name#other" (Bulgarian and English have only these two)
+            val plurals = doc.getElementsByTagName("plurals")
+            for (i in 0 until plurals.length) {
+                val p = plurals.item(i) as org.w3c.dom.Element
+                val items = p.getElementsByTagName("item")
+                for (j in 0 until items.length) {
+                    val e = items.item(j) as org.w3c.dom.Element
+                    out[p.getAttribute("name") + "#" + e.getAttribute("quantity")] = unescape(e.textContent)
+                }
+            }
             out
         }
     }
@@ -65,6 +75,22 @@ object Texts {
     fun app(name: String, vararg args: Any): String {
         val s = table(lang)[name] ?: table("en")[name] ?: table("bg")[name] ?: name
         return if (args.isEmpty()) s else runCatching { String.format(s, *args) }.getOrDefault(s)
+    }
+
+    /** An app plural by name: "one" for 1, else "other". */
+    fun plural(name: String, count: Int, vararg args: Any?): String {
+        val key = name + "#" + if (count == 1) "one" else "other"
+        val s = table(lang)[key] ?: table(lang)["$name#other"] ?: table("en")[key] ?: name
+        return if (args.isEmpty()) s else runCatching { String.format(s, *args) }.getOrDefault(s)
+    }
+
+    /** The shared screens' texts (:ui): the same app strings. Reads [lang], so a language switch redraws them. */
+    val ui = object : io.github.n3tk0.loraota.ui.UiText {
+        override fun get(name: String, args: Array<out Any?>): String {
+            val s = table(lang)[name] ?: table("en")[name] ?: table("bg")[name] ?: name
+            return if (args.isEmpty()) s else runCatching { String.format(s, *args) }.getOrDefault(s)
+        }
+        override fun plural(name: String, count: Int, args: Array<out Any?>) = Texts.plural(name, count, *args)
     }
 
     /** A [Txt] id from :core as text. */

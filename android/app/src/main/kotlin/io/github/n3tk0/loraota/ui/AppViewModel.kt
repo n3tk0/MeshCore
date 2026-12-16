@@ -203,14 +203,14 @@ private const val OTA_CHECK_MS = 15_000L
 const val GROUP_HIDDEN = "release"
 
 @SuppressLint("MissingPermission")
-class AppViewModel(app: Application) : AndroidViewModel(app) {
+class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi {
     private val ctx: Context get() = getApplication()
     private fun str(res: Int, vararg args: Any): String = Lang.wrap(ctx).getString(res, *args)
     private val link = CompanionLink(app)
     private val companion = CompanionRadio(link)
 
     var step by mutableStateOf(Step.COMPANION)
-    var busy by mutableStateOf(false)
+    override var busy by mutableStateOf(false)
     var message by mutableStateOf("")
     var messageIsError by mutableStateOf(false)
     var working by mutableStateOf("")   // what a long step does now, under the progress bar
@@ -231,7 +231,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var companionOta by mutableStateOf(true)   // our companion firmware: it can go to the side channel
     var companionFsk by mutableStateOf(false)  // and its radio can run it in GFSK / SF5-6 (`tempradio caps`)
     // stock companion firmware: the app moves it to the side channel with the standard radio command (no auto return)
-    var companionStockSide by mutableStateOf(false)
+    override var companionStockSide by mutableStateOf(false)
     /** The companion can take part in a LoRa update (ours with `tempradio`, or stock with [companionStockSide]). */
     val companionCanOta get() = companionOta || companionStockSide
     private val savedRadios by lazy { SavedRadios(ctx.getSharedPreferences("stock_side_radio", Context.MODE_PRIVATE).asKeyValue()) }
@@ -2821,7 +2821,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var upstreamJob: Job? = null
 
     /** Loads our releases; a load that is already running (double Refresh, tab switch) is not started twice: its Job is returned. */
-    fun loadReleases(): Job {
+    override fun loadReleases(): Job {
         releasesJob?.takeIf { it.isActive }?.let { return it }
         return doLoadReleases().also { releasesJob = it }
     }
@@ -4017,10 +4017,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val queuePrefs get() = ctx.getSharedPreferences("ota_queue", Context.MODE_PRIVATE)
     /** The queue being run or cut short (kept on the phone), or the last one finished (its report). */
-    var queue by mutableStateOf(OtaQueueState.fromJson(queuePrefs.getString("state", null)))
-    val queuePicked = mutableStateMapOf<String, Boolean>()   // repeaters ticked for a new queue, by key
-    var queueRelease by mutableStateOf<String?>(null)
-    var queueCurrent by mutableStateOf<QueueEntry?>(null)
+    override var queue by mutableStateOf(OtaQueueState.fromJson(queuePrefs.getString("state", null)))
+    override val queuePicked = mutableStateMapOf<String, Boolean>()   // repeaters ticked for a new queue, by key
+    override var queueRelease by mutableStateOf<String?>(null)
+    override var queueCurrent by mutableStateOf<QueueEntry?>(null)
     private var queueReturn = Step.REPEATER
 
     private fun saveQueue() {
@@ -4042,18 +4042,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The queue's choices: releases with LoRa OTA files, (release, label). */
-    fun queueReleases() = OtaQueueState.releases(allFirmware)
+    override fun queueReleases() = OtaQueueState.releases(allFirmware)
 
     /** Repeaters the queue can take: those with a password kept from an earlier login, nearest first. */
-    fun queueCandidates(): List<Contact> = OtaQueueState.order(repeaters.filter { hasSavedPassword(it) }, { it.hops }, { it.name })
+    override fun queueCandidates(): List<Contact> = OtaQueueState.order(repeaters.filter { hasSavedPassword(it) }, { it.hops }, { it.name })
 
     /** Repeaters it cannot take yet (no kept password): shown greyed, with how to fix it. */
-    fun queueNoPassword(): List<Contact> = repeaters.filter { !hasSavedPassword(it) }.sortedBy { it.name.lowercase() }
+    override fun queueNoPassword(): List<Contact> = repeaters.filter { !hasSavedPassword(it) }.sortedBy { it.name.lowercase() }
 
     /** The confirmation before a new queue starts (the list, the release, that it takes hours). */
-    var queueAsk by mutableStateOf(false)
+    override var queueAsk by mutableStateOf(false)
 
-    fun startQueue() {
+    override fun startQueue() {
         queueAsk = false
         val rel = queueRelease ?: return
         val label = queueReleases().firstOrNull { it.first == rel }?.second ?: rel
@@ -4064,7 +4064,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runQueue()
     }
 
-    fun retryQueue() {
+    override fun retryQueue() {
         val q = queue ?: return
         q.retryFailed()
         queue = OtaQueueState(q.release, q.label, q.entries)
@@ -4073,12 +4073,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A finished (or unwanted) queue: gone, the screen is back to picking. */
-    fun clearQueue() {
+    override fun clearQueue() {
         queue = null
         saveQueue()
     }
 
-    fun runQueue() = work {
+    override fun runQueue() = work {
         val q = queue ?: return@work
         if (!companionCanOta) throw Exception(str(R.string.q_stock_companion))
         if (releases.isEmpty()) loadReleases().join()

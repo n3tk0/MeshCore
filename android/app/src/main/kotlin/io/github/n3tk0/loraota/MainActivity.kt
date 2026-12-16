@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
                 else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 onDispose { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             }
-            MaterialTheme(colorScheme = colorScheme, typography = AppTypography) {
+            MaterialTheme(colorScheme = colorScheme, typography = AppTypography) { io.github.n3tk0.loraota.ui.ProvideUiText {
                 AppScreen(
                     vm = vm,
                     themeMode = themeMode,
@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
                         recreate()
                     },
                 )
-            }
+            }}
         }
     }
 }
@@ -147,10 +147,6 @@ val AppTypography = Typography().let { t ->
     t.copy(labelSmall = t.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp))
 }
 
-class AmberColors(val container: Color, val onContainer: Color, val accent: Color)
-
-val LightAmber = AmberColors(container = Color(0xFFFFE9B8), onContainer = Color(0xFF3D2A00), accent = Color(0xFF9A5B00))
-val DarkAmber = AmberColors(container = Color(0xFF4A3500), onContainer = Color(0xFFFFE0A3), accent = Color(0xFFFFB74D))
 
 /**
  * The colour scheme for an accent [seed]: the hand-made green schemes for the default seed (so nothing changes until the
@@ -162,8 +158,3 @@ fun appColorScheme(seed: Int, dark: Boolean, black: Boolean): ColorScheme = when
     else -> AccentTheme.dark(seed, black)
 }
 
-/** The "all good" green: fixed, whatever the accent (like the amber of [AmberColors]); generic accents follow the scheme. */
-typealias SuccessColors = AmberColors
-
-val LightSuccess = AmberColors(container = Color(0xFFB8F0B9), onContainer = Color(0xFF002106), accent = Color(0xFF2E7D32))
-val DarkSuccess = AmberColors(container = Color(0xFF1B5E20), onContainer = Color(0xFFA6F2A7), accent = Color(0xFF8BD68D))
