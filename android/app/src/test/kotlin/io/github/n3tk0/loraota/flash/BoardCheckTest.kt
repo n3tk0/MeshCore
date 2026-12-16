@@ -29,6 +29,9 @@ class BoardCheckTest {
         assertEquals(false, BoardCheck.fitsDfuName("Heltec_t114_repeater", "T1_DFU"))
         assertEquals(true, BoardCheck.fitsDfuName("WioTrackerL1-1W_repeater", "WTL1_DFU"))
         assertEquals(false, BoardCheck.fitsDfuName("ThinkNode_M6_repeater", "TNM1_DFU"))
+        assertEquals(true, BoardCheck.fitsDfuName("MeshTracker_X1_companion_radio_ble", "MTX1_DFU"))
+        assertEquals(false, BoardCheck.fitsDfuName("t1000e_companion_radio_ble", "MTX1_DFU"))
+        assertEquals(true, BoardCheck.matches("MeshTracker_X1_companion_radio_ble", "Seeed SenseCAP MeshTracker X1"))
         assertNull(BoardCheck.fitsDfuName("Xiao_nrf52_repeater", "AdaDFU"))
         assertNull(BoardCheck.fitsDfuName("Xiao_nrf52_repeater", "ABCD_DFU"))
         // the app's own DFU name: as before

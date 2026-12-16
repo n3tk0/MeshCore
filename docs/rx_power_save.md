@@ -1,8 +1,8 @@
-# Receive power save for repeaters: `radio.rxps`
+# Receive power save: `radio.rxps`
 
 Ported from Dutch-MeshCore (dmc-dev a12967fe, MIT). Their `cpu.freq` knob was not taken.
 
-An optional setting that cuts the radio's idle current on repeaters and room servers. It is **off by
+An optional setting that cuts the radio's idle current on repeaters, room servers and companions. It is **off by
 default**: a node that never sets it behaves exactly as before. On a solar Xiao nRF52840 + Wio SX1262
 repeater the radio listening all the time (~5-6 mA) is the largest constant load once the CPU sleeps.
 
@@ -13,8 +13,9 @@ get radio.rxps
 set radio.rxps off|1|2|3
 ```
 
-Supported radios: **SX1262, SX1268, LLCC68** (the chip's own RX duty-cycle
-mode). Other radios (SX127x, LR1110/LR1121, LR2021, STM32WL, ESP-NOW) reply
+Supported radios: **SX1262, SX1268, LLCC68 and LR2021** (the chip's own RX
+duty-cycle mode; the LR2021, e.g. the SenseCAP MeshTracker X1, is not tried on
+hardware yet). Other radios (SX127x, LR1110/LR1121, STM32WL, ESP-NOW) reply
 `unsupported`. The setting takes effect immediately, is stored in
 `/prefs.json` (`radio.rxps`), and is applied again at boot.
 

@@ -330,7 +330,10 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
       }
     }
     #if defined(USE_LR2021)
-    state = STATE_RX;     // LR2021 stays in Rx after readData, calling startReceive while still in Rx throws -706 errors
+    // LR2021 stays in continuous Rx after readData, calling startReceive when not in standby throws -706 errors.
+    // A duty-cycled receive ends with the packet (the chip falls back to standby): re-arm it below.
+    state = _rx_duty ? STATE_IDLE : STATE_RX;
+    _radio->clearIrqFlags(RADIOLIB_LR2021_IRQ_RX_DONE);   // upstream PR #3512: never get stuck on a stale RX_DONE
     #else
     state = STATE_IDLE;   // need another startReceive()
     #endif
