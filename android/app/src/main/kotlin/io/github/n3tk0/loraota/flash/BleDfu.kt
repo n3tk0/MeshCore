@@ -301,6 +301,10 @@ object BleDfu {
                 // app's peer data. Scan for both, then the same address as before
                 .setForceScanningForNewAddressInLegacyDfu(true)
                 .setScanTimeout(30_000)   // the bootloader starts its SoftDevice first, and may copy the app to QSPI (~15 s)
+                // no MTU request: the library waits for onMtuChanged without a timeout, and some phones (Android 14+,
+                // seen on a Xiaomi with a Wio Tracker L1 Pro bootloader) never call it when the link already has its
+                // MTU -> stuck at 'gatt.requestMtu(517)' 0 % for good, Stop included. 20-byte packets: slower, never stuck
+                .disableMtuRequest()
             if (bonded) starter.setKeepBond(true)   // the companion's PIN bond stays, also on the retry
             if (bonded && !retry) {
                 starter.setPacketsReceiptNotificationsEnabled(true)
