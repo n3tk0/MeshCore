@@ -39,7 +39,7 @@ backup преди всеки ъпдейт, GFSK/LoRa странични проф
 ```
 cd android
 dotnet publish desktop/ble-helper -c Release -o desktop/build/helper
-./gradlew :desktop:packageMsi :desktop:createDistributable
+./gradlew :desktop:packageReleaseMsi :desktop:createReleaseDistributable
 ```
 
 За разработка на друга система: `MESHCORE_BLE_HELPER=<път до помощник> ./gradlew :desktop:run`.

@@ -176,7 +176,7 @@ static class Program
             if (name.Length > 0) names[a.BluetoothAddress] = name;
             else names.TryGetValue(a.BluetoothAddress, out name!);
             var services = new JsonArray();
-            foreach (var u in a.Advertisement.ServiceUuids) services.Add(u.ToString("D").ToLowerInvariant());
+            foreach (var u in a.Advertisement.ServiceUuids) services.Add((JsonNode)JsonValue.Create(u.ToString("D").ToLowerInvariant()));
             Emit(new JsonObject
             {
                 ["ev"] = "adv", ["scan"] = id, ["address"] = AddrText(a.BluetoothAddress),

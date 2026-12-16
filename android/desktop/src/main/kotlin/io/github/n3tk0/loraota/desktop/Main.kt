@@ -17,11 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.Router
-import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -101,11 +96,11 @@ private fun App(m: DesktopModel) {
             NavigationRail {
                 NavigationRailItem(m.screen == Screen.COMPANION || m.screen == Screen.REPEATERS || m.screen == Screen.REPEATER,
                     { m.screen = if (m.companion != null) (if (m.repeater != null && m.screen == Screen.REPEATERS) Screen.REPEATER else Screen.REPEATERS) else Screen.COMPANION },
-                    icon = { Icon(Icons.Default.Router, null) }, label = { Text(tr("Repeater-и", "Repeaters")) })
+                    icon = { Icon(AppIcons.Router, null) }, label = { Text(tr("Repeater-и", "Repeaters")) })
                 NavigationRailItem(m.screen == Screen.DFU, { m.openDfu() },
-                    icon = { Icon(Icons.Default.Bluetooth, null) }, label = { Text("Bluetooth DFU") })
+                    icon = { Icon(AppIcons.Bluetooth, null) }, label = { Text("Bluetooth DFU") })
                 NavigationRailItem(m.screen == Screen.BACKUPS, { m.openBackups() },
-                    icon = { Icon(Icons.Default.Inventory2, null) }, label = { Text("Backup") })
+                    icon = { Icon(AppIcons.Inventory, null) }, label = { Text("Backup") })
                 Spacer(Modifier.weight(1f))
                 TextButton({ m.setLanguage(if (m.lang == "bg") "en" else "bg") }) { Text(if (m.lang == "bg") "EN" else "БГ") }
             }
@@ -507,7 +502,7 @@ private fun DfuScreen(m: DesktopModel) {
                                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         Button({ if (m.dfuImage?.isBootloader == true) askBootloader = true else m.flashDfu() },
                             enabled = !m.busy && m.dfuTarget != null && m.dfuImage != null) {
-                            Icon(Icons.Default.SystemUpdateAlt, null)
+                            Icon(AppIcons.SystemUpdate, null)
                             Spacer(Modifier.width(6.dp))
                             Text(tr("Запиши", "Flash"))
                         }

@@ -76,15 +76,15 @@ jobs:
         run: ./gradlew --no-daemon :delta:test :core:test :desktop:test
 
       - name: Installer and portable folder
-        run: ./gradlew --no-daemon :desktop:packageMsi :desktop:createDistributable
+        run: ./gradlew --no-daemon :desktop:packageReleaseMsi :desktop:createReleaseDistributable
 
       - name: Collect
         run: |
           mkdir -p out
-          cp desktop/build/compose/binaries/main/msi/*.msi "out/MeshCoreService-${WINAPP_VERSION}.msi"
-          find desktop/build/compose/binaries/main/app -name MeshCoreBle.exe | grep -q . \
+          cp desktop/build/compose/binaries/main-release/msi/*.msi "out/MeshCoreService-${WINAPP_VERSION}.msi"
+          find desktop/build/compose/binaries/main-release/app -name MeshCoreBle.exe | grep -q . \
             || { echo "the Bluetooth helper is not in the app"; exit 1; }
-          (cd desktop/build/compose/binaries/main/app && 7z a -tzip "$GITHUB_WORKSPACE/android/out/MeshCoreService-${WINAPP_VERSION}-portable.zip" MeshCoreService > /dev/null)
+          (cd desktop/build/compose/binaries/main-release/app && 7z a -tzip "$GITHUB_WORKSPACE/android/out/MeshCoreService-${WINAPP_VERSION}-portable.zip" MeshCoreService > /dev/null)
           ls -la out
 
       - name: Upload
