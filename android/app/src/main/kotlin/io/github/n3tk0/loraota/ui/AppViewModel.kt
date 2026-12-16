@@ -154,9 +154,6 @@ class RouteTraceView(val state: LinkState, val names: List<String>, val route: L
 /** A known repeater that can be a hop: its name and full public key (hex). */
 class HopChoice(val name: String, val keyHex: String)
 
-/** One line in the interactive CLI console transcript (durationMs set on replies to show link RTT). */
-enum class CliLineKind { COMMAND, REPLY, INFO, ERROR, SESSION }
-data class CliLine(val timeMs: Long, val text: String, val kind: CliLineKind, val durationMs: Long? = null)
 
 /** Status of one repeater inside a batch Health Sweep. */
 enum class SweepStatus { PENDING, RUNNING, OK, WARN, DANGER, FAILED }
@@ -203,7 +200,7 @@ private const val OTA_CHECK_MS = 15_000L
 const val GROUP_HIDDEN = "release"
 
 @SuppressLint("MissingPermission")
-class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi {
+class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi {
     private val ctx: Context get() = getApplication()
     private fun str(res: Int, vararg args: Any): String = Lang.wrap(ctx).getString(res, *args)
     private val link = CompanionLink(app)
@@ -545,7 +542,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi {
     var settingsCachedMin by mutableStateOf<Int?>(null)
     var backupKind by mutableStateOf(DeviceKind.COMPANION)   // whose backups the backup screen shows
     var backups by mutableStateOf<List<Backup>>(emptyList())
-    var canReadRepeater by mutableStateOf<Boolean?>(null)   // false: a stock companion cannot read its console
+    override var canReadRepeater by mutableStateOf<Boolean?>(null)   // false: a stock companion cannot read its console
     var restoreFrom by mutableStateOf<Backup?>(null)        // the backup whose differences are shown
     var restoreRows by mutableStateOf<List<DiffRow>>(emptyList())
     val restoreChecked = mutableStateMapOf<String, Boolean>()
@@ -591,6 +588,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi {
     val fleetState = FleetToolsState(app)
 
     val repeaterCliLog get() = toolsState.repeaterCliLog
+    override val cli: CliState get() = toolsState
+    override val repeaterKey: String? get() = repeater?.publicKey?.let { hex(it) }
     val companionCliLog get() = toolsState.companionCliLog
     fun cliHistory(isCompanion: Boolean) = toolsState.cliHistory(isCompanion)
     val customCliSnippets get() = toolsState.customCliSnippets
@@ -5483,12 +5482,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi {
     fun clearCliLog(isCompanion: Boolean) = toolsState.clearCliLog(isCompanion)
 
     /** Shows the logged-in repeater's saved console transcript and commands (none when no one is logged in). */
-    suspend fun bindRepeaterCli() = toolsState.bindRepeaterCli(repeater?.let { hex(it.publicKey) } ?: "")
+    override suspend fun bindRepeaterCli() = toolsState.bindRepeaterCli(repeater?.let { hex(it.publicKey) } ?: "")
 
     suspend fun loadCompanionCli() = toolsState.loadCompanionCli()
 
     /** The repeater console's lines, only while they are the logged-in repeater's own. */
-    val shownRepeaterCliLog: List<CliLine>
+    override val shownRepeaterCliLog: List<CliLine>
         get() = if (toolsState.repeaterCliShows(repeater?.let { hex(it.publicKey) } ?: "")) repeaterCliLog else emptyList()
 
     fun addCliSnippet(cmd: String) = toolsState.addSnippet(cmd)
@@ -5504,7 +5503,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi {
         if (!CliHelper.keepsSettings(cmd)) settingsCache.invalidate(hex(r.publicKey))
     }
 
-    fun sendCliCommand(rawCommand: String, isCompanion: Boolean) = work {
+    override fun sendCliCommand(rawCommand: String, isCompanion: Boolean) = work {
         val cmd = rawCommand.trim()
         if (cmd.isEmpty()) return@work
         // the repeater the command goes to: its replies are saved for it even if another one is open by then

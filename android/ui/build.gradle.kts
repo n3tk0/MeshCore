@@ -23,6 +23,8 @@ kotlin {
             implementation(compose.foundation)
             implementation(compose.material3)
             implementation(compose.ui)
+            // Android has org.json built in; the Windows program adds the jar itself
+            compileOnly("org.json:json:20240303")
         }
         commonTest.dependencies { implementation(kotlin("test")) }
     }

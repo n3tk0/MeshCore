@@ -44,6 +44,14 @@ import io.github.n3tk0.loraota.ota.OtaQueueState
 import io.github.n3tk0.loraota.ota.QueueEntry
 import io.github.n3tk0.loraota.ota.QueueResult
 import io.github.n3tk0.loraota.ui.QueueUi
+import io.github.n3tk0.loraota.ui.CliUi
+import io.github.n3tk0.loraota.ui.CliState
+import io.github.n3tk0.loraota.ui.CliLogStore
+import io.github.n3tk0.loraota.ui.CliHistoryStore
+import io.github.n3tk0.loraota.ui.CliSnippetStore
+import io.github.n3tk0.loraota.ui.CliLine
+import io.github.n3tk0.loraota.ui.CliLineKind
+import io.github.n3tk0.loraota.tools.CliHelper
 import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -55,7 +63,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-enum class Screen { COMPANION, REPEATERS, REPEATER, QUEUE, DFU, BACKUPS }
+enum class Screen { COMPANION, REPEATERS, REPEATER, QUEUE, CLI, DFU, BACKUPS }
 
 /** A firmware image in memory: its name, bytes and board (env), when known. */
 class Img(val name: String, val data: ByteArray, val env: String? = null) {
@@ -72,7 +80,7 @@ class DfuImage(val name: String, val zip: ByteArray, val env: String?) {
  * The program's state and what it does: the companion over Bluetooth, its repeaters, LoRa OTA (the same session
  * as the phone, :core), Bluetooth DFU (LegacyDfu over the helper), backups before every update.
  */
-class DesktopModel(private val scope: CoroutineScope) : QueueUi {
+class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi {
     val central = HelperCentral { addLog(it) }
     private val settings = FileKeyValue(File(AppDirs.base, "settings.json"))
     private val passwords = PasswordStore(settings)
@@ -478,6 +486,90 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi {
             throw e
         } catch (e: Exception) {
             Texts.app("warn_no_backup", e.message ?: "")
+        }
+    }
+
+    // ---- CLI consoles (the shared screen, as on the phone) ----
+
+    override val cli = CliState(
+        CliLogStore(File(AppDirs.base, "cli_logs")),
+        CliHistoryStore(FileKeyValue(File(AppDirs.base, "cli_history.json"))),
+        CliSnippetStore(FileKeyValue(File(AppDirs.base, "cli_snippets.json"))),
+    )
+    override var canReadRepeater by mutableStateOf<Boolean?>(null)
+    var cliCompanion by mutableStateOf(true)
+    override val repeaterKey: String? get() = repeater?.publicKey?.let { hex(it) }
+    override val shownRepeaterCliLog: List<CliLine>
+        get() = if (cli.repeaterCliShows(repeaterKey ?: "")) cli.repeaterCliLog else emptyList()
+
+    override suspend fun bindRepeaterCli() = cli.bindRepeaterCli(repeaterKey ?: "")
+
+    fun openCli() {
+        if (repeater == null) cliCompanion = true
+        screen = Screen.CLI
+    }
+
+    override fun sendCliCommand(rawCommand: String, isCompanion: Boolean) = work {
+        val c = companion ?: throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
+        val cmd = rawCommand.trim()
+        if (cmd.isEmpty()) return@work
+        // the repeater the command goes to: its replies are saved for it even if another one is open by then
+        val target = if (isCompanion) null else repeaterKey ?: return@work
+        if (target != null) cli.bindRepeaterCli(target) else cli.loadCompanionCli()
+        cli.addCliHistory(isCompanion, cmd)
+        cli.appendCli(isCompanion, cmd, CliLineKind.COMMAND)
+        working = cmd
+        val t0 = System.currentTimeMillis()
+        if (isCompanion) {
+            if (CliHelper.expectsNoReply(cmd)) {
+                try {
+                    c.cli(cmd)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // no-reply commands (reboot/poweroff) disconnect before answering
+                }
+                cli.appendCli(true, Texts.app("cli_sent_no_reply"), CliLineKind.INFO)
+                return@work
+            }
+            try {
+                val reply = c.cli(cmd).trim()
+                cli.appendCli(true, reply.ifEmpty { "OK" }, CliLineKind.REPLY, durationMs = (System.currentTimeMillis() - t0).coerceAtLeast(1L))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                cli.appendCli(true, e.message ?: e.toString(), CliLineKind.ERROR)
+            }
+            return@work
+        }
+        val r = repeater ?: return@work
+        if (canReadRepeater == null) canReadRepeater = runCatching { RepeaterBackup.supported(c) }.getOrDefault(false)
+        if (CliHelper.expectsNoReply(cmd)) {
+            c.sendRemoteCli(r, cmd)
+            cli.appendCli(false, Texts.app("cli_sent_no_reply"), CliLineKind.INFO, device = target)
+            return@work
+        }
+        if (canReadRepeater != true) {
+            c.sendRemoteCli(r, cmd)
+            cli.appendCli(false, Texts.app("cli_sent_stock_companion"), CliLineKind.INFO, device = target)
+            return@work
+        }
+        val reply = try {
+            RepeaterBackup.ask(c, r, cmd)
+        } finally {
+            withContext(NonCancellable) { runCatching { c.captureCli(0) } }
+        }
+        val rtt = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+        if (reply == null) {
+            cli.appendCli(false, Texts.app("cli_timeout"), CliLineKind.ERROR, durationMs = rtt, device = target)
+        } else {
+            cli.appendCli(false, reply.trim(), CliLineKind.REPLY, durationMs = rtt, device = target)
+            // the repeater took the new admin password: keep the saved one in step with it
+            val newPw = CliHelper.newPasswordOf(cmd)
+            if (newPw != null && reply.trim().removePrefix("> ").startsWith("password now", ignoreCase = true) &&
+                passwords.get(hex(r.publicKey)) != null) {
+                passwords.put(hex(r.publicKey), newPw)
+            }
         }
     }
 

@@ -44,6 +44,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import io.github.n3tk0.loraota.ui.LocalUiText
 import io.github.n3tk0.loraota.ui.QueueScreen
+import io.github.n3tk0.loraota.ui.CliConsole
+import androidx.compose.material3.FilterChip
 import io.github.n3tk0.loraota.ui.str
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -107,6 +109,8 @@ private fun App(m: DesktopModel) {
                     icon = { Icon(AppIcons.Router, null) }, label = { Text(tr("Repeater-и", "Repeaters")) })
                 NavigationRailItem(m.screen == Screen.QUEUE, { m.openQueue() },
                     icon = { Icon(AppIcons.Queue, null) }, label = { Text(str("q_title")) })
+                NavigationRailItem(m.screen == Screen.CLI, { m.openCli() },
+                    icon = { Icon(AppIcons.Terminal, null) }, label = { Text("CLI") })
                 NavigationRailItem(m.screen == Screen.DFU, { m.openDfu() },
                     icon = { Icon(AppIcons.Bluetooth, null) }, label = { Text("Bluetooth DFU") })
                 NavigationRailItem(m.screen == Screen.BACKUPS, { m.openBackups() },
@@ -128,6 +132,17 @@ private fun App(m: DesktopModel) {
                         }
                         Spacer(Modifier.width(12.dp))
                         LogPanel(m, Modifier.weight(1f))
+                    }
+                    Screen.CLI -> Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Title("CLI")
+                            FilterChip(m.cliCompanion, { m.cliCompanion = true }, label = { Text("Companion") })
+                            FilterChip(!m.cliCompanion, { m.cliCompanion = false }, enabled = m.repeater != null,
+                                label = { Text(m.repeater?.name ?: "Repeater") })
+                        }
+                        if (m.companion == null) Text(tr("Свържи companion, за да ползваш конзолата.", "Connect a companion to use the console."))
+                        else CliConsole(m, isCompanion = m.cliCompanion || m.repeater == null)
                     }
                     Screen.DFU -> DfuScreen(m)
                     Screen.BACKUPS -> BackupsScreen(m)

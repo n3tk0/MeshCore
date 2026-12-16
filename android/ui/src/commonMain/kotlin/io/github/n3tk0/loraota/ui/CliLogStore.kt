@@ -1,6 +1,5 @@
 package io.github.n3tk0.loraota.ui
 
-import android.content.Context
 import io.github.n3tk0.loraota.tools.CliHelper
 import org.json.JSONArray
 import org.json.JSONObject
@@ -117,8 +116,6 @@ class LoadGeneration {
  * [load] blocks its caller until the queued writes are done: call it off the main thread.
  */
 class CliLogStore(private val dir: File) {
-    constructor(ctx: Context) : this(File(ctx.filesDir, "cli_logs"))
-
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "cli-log").apply { isDaemon = true } }
 
     fun load(device: String): List<CliLine> {
