@@ -34,6 +34,9 @@ jobs:
       matrix:
         target:
           - Xiao_C3_repeater
+          - Xiao_nrf52_lr2021_repeater
+          - Xiao_nrf52_lr2021_solar_lite_repeater
+          - Xiao_nrf52_lr2021_solar_repeater
           - Xiao_nrf52_repeater
           - Xiao_nrf52_solar_lite_repeater
           - Xiao_nrf52_solar_repeater
@@ -100,6 +103,7 @@ jobs:
             Repeater firmware for Xiao ESP32-C3 + Wio SX1262 and Xiao nRF52840 + Wio SX1262.
             `Xiao_nrf52_solar_repeater` is for every XIAO solar board, found at boot (`solar` CLI): xiao-solar-lite v0.5 (BQ25798), v0.6 (CN3791 + dual INA226), xiao-solar / solar-smart-mppt (MSPM0).
             `Xiao_nrf52_solar_lite_repeater` is the same firmware under the old name (LoRa OTA of boards already in the field).
+            `Xiao_nrf52_lr2021_*` are the same for the Xiao nRF52840 + Wio-LR2021 (Semtech LR2021, switchless, TCXO 3.0 V) module.
             - First install: nRF52 `.uf2` on the bootloader drive (double-tap RST); ESP32-C3 `-merged.bin` at 0x0.
             - Update over LoRa: the LoRa OTA Android app makes a delta from the `.bin` the repeater runs
               to the new `.bin` (`ota-manifest.json` lists them) and sends it through the companion.
