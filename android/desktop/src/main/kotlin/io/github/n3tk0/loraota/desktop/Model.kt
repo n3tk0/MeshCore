@@ -58,7 +58,10 @@ class Img(val name: String, val data: ByteArray, val env: String? = null) {
 }
 
 /** A .zip for Bluetooth DFU, picked from a release or a file. */
-class DfuImage(val name: String, val zip: ByteArray, val env: String?)
+class DfuImage(val name: String, val zip: ByteArray, val env: String?) {
+    /** A bootloader-only package: flashing it asks for a second confirmation (a bad one bricks the board). */
+    val isBootloader: Boolean = runCatching { DfuPackage.read(zip).isBootloader }.getOrDefault(false)
+}
 
 /**
  * The program's state and what it does: the companion over Bluetooth, its repeaters, LoRa OTA (the same session
@@ -577,7 +580,7 @@ class DesktopModel(private val scope: CoroutineScope) {
             PickedImage.isUf2(data) -> Uf2.toDfuZip(data)
             else -> throw Exception(tr("Нужен е DFU .zip или .uf2.", "A DFU .zip or a .uf2 is needed."))
         }
-        DfuPackage.read(zip)   // says now when the .zip has no application
+        DfuPackage.read(zip)   // says now when the .zip has neither an application nor a bootloader
         dfuImage = DfuImage(f.name, zip, null)
     }
 
@@ -606,7 +609,9 @@ class DesktopModel(private val scope: CoroutineScope) {
         PowerKeeper.awake {
             LegacyDfu(central, { addLog(it) }, { s, n -> dfuSent = s; dfuTotal = n }, dfuPrn).flash(t.address, pkg, paired)
         }
-        message = tr("Готово: ${t.name} стартира новия firmware.", "Done: ${t.name} starts the new firmware.") +
+        message = if (pkg.isBootloader) tr("Готово: ${t.name} копира новия bootloader и се рестартира (до 10 s). Не спирай захранването дотогава.",
+            "Done: ${t.name} copies the new bootloader and restarts (up to 10 s). Keep it powered until then.") else
+            tr("Готово: ${t.name} стартира новия firmware.", "Done: ${t.name} starts the new firmware.") +
             if (dfuCompanion) tr(" Сдвоете companion-а отново при следващото свързване.", " Pair the companion again at the next connection.") else ""
     }
 

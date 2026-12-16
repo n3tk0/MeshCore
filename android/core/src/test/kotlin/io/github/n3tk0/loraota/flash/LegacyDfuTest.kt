@@ -19,6 +19,7 @@ import kotlin.test.assertTrue
 private class FakeBoard(val appAddress: String, var inBootloader: Boolean, val bootOnPlusOne: Boolean,
                         val failCrc: Boolean = false, var silentReceipts: Int = 0) : BleCentral {
     var starts = 0
+    var startType = -1
     val received = ByteArrayOutputStream()
     var dat = ByteArray(0)
     var expectSize = -1
@@ -66,7 +67,7 @@ private class FakeBoard(val appAddress: String, var inBootloader: Boolean, val b
                     return
                 }
                 when (op) {
-                    LegacyDfu.OP_START -> { state = "sizes"; starts++; received.reset(); dat = ByteArray(0); packets = 0 }
+                    LegacyDfu.OP_START -> { state = "sizes"; startType = data[1].toInt(); starts++; received.reset(); dat = ByteArray(0); packets = 0 }
                     LegacyDfu.OP_INIT -> if (data[1].toInt() == 0) state = "init" else reply(LegacyDfu.OP_INIT)
                     LegacyDfu.OP_PRN -> prn = (data[1].toInt() and 0xff) or ((data[2].toInt() and 0xff) shl 8)
                     LegacyDfu.OP_RECEIVE -> state = "image"
@@ -75,8 +76,9 @@ private class FakeBoard(val appAddress: String, var inBootloader: Boolean, val b
                 }
             } else when (state) {
                 "sizes" -> {
-                    expectSize = (data[8].toInt() and 0xff) or ((data[9].toInt() and 0xff) shl 8) or
-                        ((data[10].toInt() and 0xff) shl 16) or ((data[11].toInt() and 0xff) shl 24)
+                    val at = if (startType == LegacyDfu.TYPE_BOOTLOADER) 4 else 8
+                    expectSize = (data[at].toInt() and 0xff) or ((data[at + 1].toInt() and 0xff) shl 8) or
+                        ((data[at + 2].toInt() and 0xff) shl 16) or ((data[at + 3].toInt() and 0xff) shl 24)
                     reply(LegacyDfu.OP_START)
                 }
                 "init" -> { assertTrue(data.size <= 20); dat += data }
@@ -163,6 +165,26 @@ class LegacyDfuTest {
         val p = DfuPackage.read(bytes)
         assertContentEquals(image, p.bin)
         assertContentEquals(byteArrayOf(1, 2), p.dat)
+    }
+
+    @Test
+    fun flashesABootloaderPackage() = runBlocking {
+        val bytes = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { z ->
+                z.putNextEntry(ZipEntry("manifest.json"))
+                z.write("""{"manifest":{"bootloader":{"bin_file":"bl.bin","dat_file":"bl.dat"},"dfu_version":0.5}}""".toByteArray())
+                z.putNextEntry(ZipEntry("bl.bin")); z.write(image)
+                z.putNextEntry(ZipEntry("bl.dat")); z.write(byteArrayOf(1, 2))
+            }
+        }.toByteArray()
+        val p = DfuPackage.read(bytes)
+        assertTrue(p.isBootloader)
+        val b = FakeBoard("AA:BB:CC:DD:EE:01", inBootloader = false, bootOnPlusOne = true)
+        LegacyDfu(b, {}, { _, _ -> }).flash(b.appAddress, p, paired = false)
+        assertEquals(LegacyDfu.TYPE_BOOTLOADER, b.startType)
+        assertContentEquals(image, b.received.toByteArray())
+        assertTrue(b.activated)
+        assertContentEquals(byteArrayOf(0, 0, 0, 0, 0x8b.toByte(), 0x13, 0, 0, 0, 0, 0, 0), LegacyDfu.sizes(5003, LegacyDfu.TYPE_BOOTLOADER))
     }
 
     @Test

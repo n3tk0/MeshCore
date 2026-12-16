@@ -14,10 +14,15 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
 
-/** The application of a Nordic DFU .zip: its init packet (.dat) and image (.bin). */
-class DfuPackage(val dat: ByteArray, val bin: ByteArray) {
+/**
+ * The image of a Nordic DFU .zip: its init packet (.dat), image (.bin) and [type]: the application, or the
+ * bootloader alone ([isBootloader]; the bootloader copies itself over via the MBR and restarts).
+ */
+class DfuPackage(val dat: ByteArray, val bin: ByteArray, val type: Int = LegacyDfu.TYPE_APPLICATION) {
+    val isBootloader get() = type == LegacyDfu.TYPE_BOOTLOADER
+
     companion object {
-        /** Reads manifest.json and the application's two files; a .zip with no application is refused. */
+        /** Reads manifest.json and the application's (else the bootloader's) two files; anything else is refused. */
         fun read(zip: ByteArray): DfuPackage {
             val files = HashMap<String, ByteArray>()
             ZipInputStream(ByteArrayInputStream(zip)).use { z ->
@@ -27,11 +32,13 @@ class DfuPackage(val dat: ByteArray, val bin: ByteArray) {
                 }
             }
             val manifest = files["manifest.json"] ?: throw IllegalArgumentException("no manifest.json in the .zip")
-            val app = JSONObject(String(manifest)).getJSONObject("manifest").optJSONObject("application")
-                ?: throw IllegalArgumentException("the .zip has no application (bootloader/SoftDevice packages are not supported)")
+            val m = JSONObject(String(manifest)).getJSONObject("manifest")
+            val (app, type) = m.optJSONObject("application")?.let { it to LegacyDfu.TYPE_APPLICATION }
+                ?: m.optJSONObject("bootloader")?.let { it to LegacyDfu.TYPE_BOOTLOADER }
+                ?: throw IllegalArgumentException("the .zip has neither an application nor a bootloader (SoftDevice packages are not supported)")
             val dat = files[app.getString("dat_file")] ?: throw IllegalArgumentException("no ${app.getString("dat_file")} in the .zip")
             val bin = files[app.getString("bin_file")] ?: throw IllegalArgumentException("no ${app.getString("bin_file")} in the .zip")
-            return DfuPackage(dat, bin)
+            return DfuPackage(dat, bin, type)
         }
     }
 }
@@ -63,6 +70,7 @@ class LegacyDfu(
         const val OP_PRN = 8
         const val OP_RESPONSE = 0x10
         const val OP_PRN_NOTIF = 0x11
+        const val TYPE_BOOTLOADER = 2
         const val TYPE_APPLICATION = 4
         const val PRN = 10
         const val CHUNK = 20          // the bootloader takes 20 bytes a packet, whatever the MTU
@@ -77,9 +85,10 @@ class LegacyDfu(
             return a.substring(0, 15) + "%02X".format(java.util.Locale.US, (a.substring(15).toInt(16) + 1) and 0xFF)
         }
 
-        /** The 12-byte size packet of START: SoftDevice, bootloader, application. */
-        fun sizes(app: Int): ByteArray = ByteArray(12).also {
-            for (i in 0 until 4) it[8 + i] = (app ushr (8 * i)).toByte()
+        /** The 12-byte size packet of START: SoftDevice, bootloader, application ([size] in its slot by [type]). */
+        fun sizes(size: Int, type: Int = TYPE_APPLICATION): ByteArray = ByteArray(12).also {
+            val at = if (type == TYPE_BOOTLOADER) 4 else 8
+            for (i in 0 until 4) it[at + i] = (size ushr (8 * i)).toByte()
         }
 
         fun isDfuAdvert(a: BleAdvert) = a.name.endsWith("_OTA", ignoreCase = true) || BoardCheck.isBootloaderName(a.name) ||
@@ -197,9 +206,10 @@ class LegacyDfu(
             } ?: throw DfuFailed("no answer to step $op")
 
             val img = pkg.bin
-            log("[dfu] start: the bootloader erases the old firmware")
-            cp(OP_START, TYPE_APPLICATION)
-            packet(sizes(img.size))
+            if (pkg.isBootloader) log("[dfu] start: new bootloader (${img.size} bytes)")
+            else log("[dfu] start: the bootloader erases the old firmware")
+            cp(OP_START, pkg.type)
+            packet(sizes(img.size, pkg.type))
             response(OP_START, 60_000)
             cp(OP_INIT, 0)
             // 20-byte packets: the legacy DFU PACKET characteristic takes no more without a bigger MTU

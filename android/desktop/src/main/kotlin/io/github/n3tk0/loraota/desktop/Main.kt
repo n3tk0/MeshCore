@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -500,11 +501,27 @@ private fun DfuScreen(m: DesktopModel) {
                             LinearProgressIndicator({ m.dfuSent.toFloat() / m.dfuTotal }, Modifier.fillMaxWidth())
                             Text("${m.dfuSent} / ${m.dfuTotal} B")
                         }
-                        Button({ m.flashDfu() }, enabled = !m.busy && m.dfuTarget != null && m.dfuImage != null) {
+                        var askBootloader by remember { mutableStateOf(false) }
+                        if (m.dfuImage?.isBootloader == true)
+                            Text(tr("Това е bootloader, не firmware.", "This is a bootloader, not firmware."),
+                                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        Button({ if (m.dfuImage?.isBootloader == true) askBootloader = true else m.flashDfu() },
+                            enabled = !m.busy && m.dfuTarget != null && m.dfuImage != null) {
                             Icon(Icons.Default.SystemUpdateAlt, null)
                             Spacer(Modifier.width(6.dp))
                             Text(tr("Запиши", "Flash"))
                         }
+                        if (askBootloader) AlertDialog(onDismissRequest = { askBootloader = false },
+                            title = { Text(tr("Запис на bootloader", "Flash a bootloader")) },
+                            text = {
+                                Text(tr("Ново зареждащо: ако е за друга платка или токът спре, докато се копира, платката може да остане без зареждащо. " +
+                                    "Тогава спасява само USB (UF2) или SWD програматор. Сигурен ли си, че е за ${m.dfuTarget?.name ?: "тази платка"}?",
+                                    "A new bootloader: if it is for another board, or power fails while it copies itself, the board can be left without one. " +
+                                    "Then only USB (UF2) or an SWD programmer can save it. Sure it is for ${m.dfuTarget?.name ?: "this board"}?"))
+                            },
+                            confirmButton = { Button({ askBootloader = false; m.flashDfu() },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text(tr("Запиши bootloader", "Flash bootloader")) } },
+                            dismissButton = { TextButton({ askBootloader = false }) { Text(tr("Отказ", "Cancel")) } })
                     }
                 }
             }
