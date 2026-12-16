@@ -47,6 +47,7 @@ public:
   // no receive duty cycle on ESP-NOW
   bool supportsRxPowerSave() const { return false; }
   bool setRxPowerSave(uint8_t level) { return level == RXPS_LEVEL_OFF; }
+  void suspendRxDuty(bool) { }
   uint8_t getRxPowerSave() const { return RXPS_LEVEL_OFF; }
   RxDutyResult getRxPowerSaveTiming(RxDutyTiming* t) { return RXPS_ERR_PARAMS; }
 

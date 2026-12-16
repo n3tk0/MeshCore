@@ -55,6 +55,10 @@ inline bool sx126xEnterFsk(SX126x* r, float freq, float kbps) {
   uint8_t sync[SIDE_FSK_SYNC_LEN] = { 'M', 'C', 'O', 'T' };
   if (st == RADIOLIB_ERR_NONE) st = r->setSyncWord(sync, SIDE_FSK_SYNC_LEN);
   if (st == RADIOLIB_ERR_NONE) st = r->setPreambleLength(SIDE_FSK_PREAMBLE_BITS);
+  // RadioLib makes the preamble detector min(sync word, preamble) = 32 bits, the whole preamble: one bit lost
+  // while the receiver settles and the packet is missed. 16 bits (as GDFU), sent with the packet params by the
+  // setters below (RADIOLIB_GODMODE)
+  r->preambleDetLength = RADIOLIB_SX126X_GFSK_PREAMBLE_DETECT_16;
   if (st == RADIOLIB_ERR_NONE) st = r->variablePacketLengthMode(RADIOLIB_SX126X_MAX_PACKET_LENGTH);
   if (st == RADIOLIB_ERR_NONE) st = r->setCRC(2, 0x1D0F, 0x1021, true);
   if (st == RADIOLIB_ERR_NONE) st = r->setWhitening(true, 0x01FF);

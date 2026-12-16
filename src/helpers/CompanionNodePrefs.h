@@ -81,6 +81,7 @@ public:
   uint8_t ui_ps2 = 3;            // power save step 2 (deep sleep) after 0=6 h, 1=12, 2=24, 3=off (default) unused
   float tz_offset = 0;
   float adc_multiplier = 0;      // battery ADC multiplier, 0 = board default
+  uint8_t rx_powersave = 0;      // radio receive duty cycle (`set radio.rxps`): 0 = off (default), 1-3
 #ifdef ENABLE_WIFI_INTERFACE
   #ifndef WIFI_SSID
     #define WIFI_SSID ""
@@ -147,6 +148,7 @@ private:
       def("agc_int", _parent->agc_reset_interval);
       def("hash_mode", _parent->path_hash_mode);
       def("multi_ack", _parent->multi_acks);
+      def("rxps", _parent->rx_powersave);
     }
   public:
     RadioPrefs(NodePrefs* parent) : _parent(parent) { }
@@ -186,6 +188,10 @@ private:
     void setFEMRxGain(uint8_t g) override { _parent->radio_fem_rxgain = g; markDirty(); }
     uint8_t getFEMTxGain() const override { return _parent->radio_fem_txgain; }
     void setFEMTxGain(uint8_t g) override { _parent->radio_fem_txgain = g; markDirty(); }
+    // rx power save: off by default; companions with a radio that can do it (SX126x, LR2021) take `set radio.rxps`
+    bool hasRxPowerSave() const override { return true; }
+    uint8_t getRxPowerSave() const override { return _parent->rx_powersave; }
+    void setRxPowerSave(uint8_t level) override { _parent->rx_powersave = level; markDirty(); }
   };
   RadioPrefs radio;
 

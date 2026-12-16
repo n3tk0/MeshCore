@@ -76,6 +76,7 @@ object BoardCheck {
         "PROM" to listOf("promicro_", "faketec_"),
         "SCAP" to listOf("sensecap_solar"),
         "T1KE" to listOf("t1000e_"),
+        "MTX1" to listOf("meshtracker_x1"),   // SenseCAP MeshTracker X1 (Meshtastic nRF52 bootloader, OTAFIX 2.5+)
         "TNM1" to listOf("thinknode_m1_"),
         "TNM3" to listOf("thinknode_m3_"),
         "TNM6" to listOf("thinknode_m6_"),

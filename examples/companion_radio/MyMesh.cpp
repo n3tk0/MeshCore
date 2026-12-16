@@ -1405,6 +1405,10 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
 #else
   _prefs.rx_boosted_gain = 1; // enabled by default
 #endif
+#elif defined(RX_BOOSTED_GAIN)
+  _prefs.rx_boosted_gain = RX_BOOSTED_GAIN ? 1 : 0; // other radios: keep the variant default (upstream PR #3864)
+#elif defined(LR2021_RX_BOOSTED_GAIN)
+  _prefs.rx_boosted_gain = LR2021_RX_BOOSTED_GAIN ? 1 : 0;
 #endif
 }
 
@@ -1499,6 +1503,9 @@ void MyMesh::begin() {
   radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
   radio_driver.setTxPower(_prefs.tx_power_dbm);
   radio_driver.setRxBoostedGainMode(_prefs.rx_boosted_gain);
+  if (_prefs.rx_powersave > RXPS_LEVEL_MAX || !radio_driver.setRxPowerSave(_prefs.rx_powersave)) {
+    _prefs.rx_powersave = 0;   // a level this radio cannot do (e.g. prefs carried over to another board): off
+  }
 
   board.attachDynamicPrefs(_prefs.getCustom());
 
@@ -2765,6 +2772,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   if (strcmp(command, "tempradio off") == 0) {
     temp_radio_until = 0;
     radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+    radio_driver.suspendRxDuty(false);
     strcpy(reply, "OK");
     return true;
   }
@@ -2784,6 +2792,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     } else if (freq >= 150.0f && freq <= 2500.0f
         && ((sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f) || (sf == 0 && bw >= 4.8f && bw <= 250.0f))
         && mins > 0 && mins <= 60 && radio_driver.paramsSupported(freq, bw, sf, cr)) {
+      radio_driver.suspendRxDuty(true);   // no rx duty cycle while on the side channel (as on repeaters)
       radio_driver.setParams(freq, bw, sf, cr);
       temp_radio_until = futureMillis(mins * 60000UL);
       sprintf(reply, "OK - temp params for %d mins", mins);
@@ -3320,6 +3329,7 @@ void MyMesh::loop() {
   if (temp_radio_until && (millisHasNowPassed(temp_radio_until) || !_serial->isConnected())) {   // ran out, or app gone
     temp_radio_until = 0;
     radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+    radio_driver.suspendRxDuty(false);
   }
 #if defined(NRF52_PLATFORM)
   static bool trial_done = false;
