@@ -61,6 +61,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import io.github.n3tk0.loraota.backup.Backup
+import io.github.n3tk0.loraota.backup.PasswordBox
 import io.github.n3tk0.loraota.ble.BleAdvert
 import io.github.n3tk0.loraota.ble.Contact
 import io.github.n3tk0.loraota.ota.FirmwareFile
@@ -379,6 +380,7 @@ private fun FirmwareCard(m: DesktopModel) {
                 Text(phaseText(p) + if (m.total > 0) "  ${m.sent} / ${m.total} B" else "")
                 if (m.total > 0) LinearProgressIndicator({ m.sent.toFloat() / m.total }, Modifier.fillMaxWidth())
                 else LinearProgressIndicator(Modifier.fillMaxWidth())
+                WaitCountdown(m.waitUntil)
             }
             Button({ m.prepareUpdate() }, enabled = !m.busy && old != null && m.newImage != null) { Text(tr("Обнови по LoRa", "Update over LoRa")) }
         }
@@ -524,7 +526,11 @@ private fun BackupsScreen(m: DesktopModel) {
             Title("Backup")
             Spacer(Modifier.weight(1f))
             OutlinedButton({ pickFile(tr("Backup файл от телефона или компютъра", "Backup file from the phone or a computer"), ".json", ".mcbackup")
-                ?.let { importFile = it } }, enabled = !m.busy) { Text(tr("Внеси...", "Import...")) }
+                ?.let { f ->
+                    // a file without a password (the phone's plain export) needs no question
+                    if (runCatching { PasswordBox.needsPassword(f.readText()) }.getOrDefault(true)) importFile = f
+                    else m.importBackup(f, "")
+                } }, enabled = !m.busy) { Text(tr("Внеси...", "Import...")) }
         }
         Text(tr("Прави се автоматично преди всеки ъпдейт. Пази се шифрован за този потребител на Windows. \"Изнеси\" дава файл с парола, който телефонът също чете.",
             "Made by itself before every update. Kept encrypted for this Windows user. \"Export\" gives a file with a password that the phone reads too."),
@@ -549,7 +555,7 @@ private fun BackupsScreen(m: DesktopModel) {
     exportOf?.let { b ->
         PasswordAsk(tr("Парола за файла", "Password for the file"), { exportOf = null }) { pw ->
             exportOf = null
-            saveFile(tr("Изнеси backup", "Export backup"), "${b.deviceName.ifEmpty { "backup" }}.json")?.let { m.exportBackup(b, it, pw) }
+            saveFile(tr("Изнеси backup", "Export backup"), safeFileName(b.deviceName.ifEmpty { "backup" }) + ".json")?.let { m.exportBackup(b, it, pw) }
         }
     }
     importFile?.let { f ->
@@ -559,6 +565,27 @@ private fun BackupsScreen(m: DesktopModel) {
         }
     }
 }
+
+/** While the session waits (airtime limit, pause, the repeater's restart): how long still, counted down each second. */
+@Composable
+private fun WaitCountdown(until: Long) {
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(until) {
+        while (true) {
+            now = System.currentTimeMillis()
+            if (now >= until) break
+            kotlinx.coroutines.delay(1_000)
+        }
+    }
+    val left = (until - now) / 1000
+    if (until > 0 && left > 0)
+        Text(tr("Изчакване още %d:%02d".format(left / 60, left % 60), "Waiting %d:%02d more".format(left / 60, left % 60)),
+            style = MaterialTheme.typography.bodySmall)
+}
+
+/** [name] without the characters Windows refuses in a file name (and no trailing dots or spaces). */
+internal fun safeFileName(name: String): String =
+    name.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trimEnd('.', ' ').ifEmpty { "backup" }
 
 @Composable
 private fun PasswordAsk(title: String, close: () -> Unit, ok: (String) -> Unit) {

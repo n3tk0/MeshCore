@@ -46,6 +46,8 @@ interface GattLink {
     /** Asks for a short connection interval (faster transfers; Windows 11). False when it cannot. */
     suspend fun requestFast(): Boolean = false
     fun close()
+    /** Like [close], but returns only once the link is really down (before connecting to the same address again). */
+    suspend fun closeAndWait() = close()
 }
 
 /** The companion over Nordic UART on a [GattLink]: one write = one frame, one notification = one frame. */
@@ -74,4 +76,5 @@ class GattFrameLink(private val gatt: GattLink) : FrameLink {
     }
 
     fun close() = gatt.close()
+    suspend fun closeAndWait() = gatt.closeAndWait()
 }

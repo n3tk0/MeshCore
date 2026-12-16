@@ -12,6 +12,7 @@ on:
       - 'android/desktop/**'
       - 'android/core/**'
       - 'android/delta/**'
+      - 'android/app/src/main/res/values*/strings.xml'
       - '.github/workflows/build-windows-app.yml'
   push:
     branches: [main]
@@ -21,14 +22,17 @@ on:
       - 'android/desktop/**'
       - 'android/core/**'
       - 'android/delta/**'
+      - 'android/app/src/main/res/values*/strings.xml'
       - '.github/workflows/build-windows-app.yml'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     defaults:
       run:
         working-directory: android
@@ -52,6 +56,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Version
+        id: version
         run: |
           if [[ "$GITHUB_REF" == refs/tags/windows-app-v* ]]; then
             v="${GITHUB_REF#refs/tags/windows-app-v}"
@@ -61,6 +66,7 @@ jobs:
           # MSI: MAJOR.MINOR.BUILD, numbers only
           v="$(echo "$v" | sed -E 's/[^0-9.].*$//')"
           echo "WINAPP_VERSION=$v" >> "$GITHUB_ENV"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "version $v"
 
       - name: Bluetooth helper (C#, WinRT)
@@ -87,11 +93,24 @@ jobs:
           name: MeshCoreService-${{ env.WINAPP_VERSION }}
           path: android/out/*
 
+  # a separate job: only it may write to the repository (the release), and only for a tag
+  release:
+    needs: build
+    if: ${{ startsWith(github.ref, 'refs/tags/windows-app-v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download
+        uses: actions/download-artifact@v8
+        with:
+          name: MeshCoreService-${{ needs.build.outputs.version }}
+          path: out
+
       - name: Release
-        if: ${{ startsWith(github.ref, 'refs/tags/windows-app-v') }}
         uses: softprops/action-gh-release@v3
         with:
-          files: android/out/*
+          files: out/*
           prerelease: ${{ contains(github.ref, '-rc') }}
           body: |
             MeshCore Сервиз за Windows 10/11: ъпдейт на repeater-и по LoRa през companion по Bluetooth и Bluetooth DFU.

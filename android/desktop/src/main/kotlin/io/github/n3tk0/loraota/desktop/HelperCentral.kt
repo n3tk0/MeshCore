@@ -40,7 +40,10 @@ class HelperCentral(private val log: (String) -> Unit = {}) : BleCentral {
         out?.let { if (proc?.isAlive == true) return it }
         val exe = helperPath()
         if (!exe.exists()) throw BleFailed(tr("Липсва Bluetooth помощникът ($exe)", "The Bluetooth helper is missing ($exe)"))
-        val p = ProcessBuilder(exe.absolutePath).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        // the helper's errors and crashes go to helper.log (kept small: started anew past 1 MB)
+        val errLog = File(AppDirs.base, "helper.log")
+        if (errLog.length() > 1_000_000) errLog.delete()
+        val p = ProcessBuilder(exe.absolutePath).redirectError(ProcessBuilder.Redirect.appendTo(errLog)).start()
         proc = p
         val w = p.outputStream.bufferedWriter(Charsets.UTF_8)
         out = w
@@ -52,11 +55,19 @@ class HelperCentral(private val log: (String) -> Unit = {}) : BleCentral {
         try {
             p.inputStream.bufferedReader(Charsets.UTF_8).forEachLine { line -> runCatching { dispatch(JSONObject(line)) } }
         } finally {
-            // the helper is gone: every request fails, every link is down
-            pending.values.forEach { it.completeExceptionally(BleFailed("Bluetooth helper stopped")) }
-            pending.clear()
-            links.values.toList().forEach { it.dropped() }
+            p.waitFor()
+            log("[ble] Bluetooth helper stopped (exit ${p.exitValue()}; details in helper.log)")
+            // the helper is gone: every request fails, every link is down (unless a new helper already runs)
+            clearAfterStop(p)
         }
+    }
+
+    @Synchronized
+    private fun clearAfterStop(p: Process) {
+        if (proc !== p) return
+        pending.values.forEach { it.completeExceptionally(BleFailed("Bluetooth helper stopped")) }
+        pending.clear()
+        links.values.toList().forEach { it.dropped() }
     }
 
     private fun dispatch(o: JSONObject) {
@@ -164,6 +175,13 @@ class HelperCentral(private val log: (String) -> Unit = {}) : BleCentral {
         }
 
         override suspend fun requestFast(): Boolean = runCatching { call("fast") { put("address", address) }.optBoolean("fast") }.getOrDefault(false)
+
+        /** The helper runs disconnects of one address in order, so this also waits for an earlier [close]. */
+        override suspend fun closeAndWait() {
+            isConnected = false
+            cleanup()
+            if (proc?.isAlive == true) runCatching { call("disconnect", 10_000) { put("address", address) } }
+        }
 
         override fun close() {
             if (!isConnected) return

@@ -25,7 +25,12 @@ object AppDirs {
 fun writeAtomic(f: File, data: ByteArray) {
     val tmp = File(f.parentFile, f.name + ".tmp")
     tmp.writeBytes(data)
-    Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    try {
+        Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+        // some network or FAT drives: an ordinary replace is the best they can do
+        Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
 }
 
 /** [KeyValue] in a JSON file: the program's settings, the companion's saved radio, saved routes. */
@@ -68,16 +73,26 @@ class PasswordStore(private val kv: KeyValue) {
 class BackupFiles(private val dir: File = AppDirs.backups) {
     fun save(b: Backup): Backup {
         val name = "${b.kind.name.lowercase()}-${b.deviceKey.take(12)}-${b.time}.mcb"
-        writeAtomic(File(dir, name), Dpapi.protect(b.toJson().toString().toByteArray()))
+        // the companion's identity key is not in toJson(): kept next to it under "key", inside the DPAPI file
+        val o = b.toJson()
+        b.privateKey?.let { o.put(KEY, b64Encode(it)) }
+        writeAtomic(File(dir, name), Dpapi.protect(o.toString().toByteArray()))
         prune(b.deviceKey)
         return b.with(b.privateKey, name)
     }
 
     fun list(): List<Backup> = (dir.listFiles { f -> f.name.endsWith(".mcb") } ?: emptyArray()).mapNotNull { f ->
-        runCatching { Backup.fromJson(JSONObject(String(Dpapi.unprotect(f.readBytes()))), f.name) }.getOrNull()
+        runCatching {
+            val o = JSONObject(String(Dpapi.unprotect(f.readBytes()), Charsets.UTF_8))
+            val b = Backup.fromJson(o, f.name)
+            if (o.has(KEY)) b.with(b64Decode(o.getString(KEY)), f.name) else b
+        }.getOrNull()
     }.sortedByDescending { it.time }
 
-    fun delete(b: Backup) { File(dir, b.file).delete() }
+    fun delete(b: Backup) {
+        if (b.file.isEmpty() || b.file.contains('/') || b.file.contains('\\')) return
+        File(dir, b.file).delete()
+    }
 
     /** At most [KEEP] per device; the oldest automatic one goes first. */
     private fun prune(deviceKey: String) {
@@ -87,5 +102,8 @@ class BackupFiles(private val dir: File = AppDirs.backups) {
         drop.forEach { delete(it) }
     }
 
-    companion object { const val KEEP = 10 }
+    companion object {
+        const val KEEP = 10
+        private const val KEY = "key"
+    }
 }

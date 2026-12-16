@@ -22,6 +22,7 @@ dependencies {
     compileOnly("org.json:json:20240303")
     testImplementation(kotlin("test"))
     testImplementation("org.json:json:20240303")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }
 
 tasks.test {

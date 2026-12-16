@@ -1,5 +1,8 @@
 package io.github.n3tk0.loraota.desktop
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import io.github.n3tk0.loraota.Txt
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -8,7 +11,8 @@ import javax.xml.parsers.DocumentBuilderFactory
  * errors and states), read from the app's strings.xml files that the build copies in.
  */
 object Texts {
-    @Volatile var lang: String = "bg"
+    /** Compose state: every text read with [tr] / [txt] on screen is drawn again when it changes. */
+    var lang: String by mutableStateOf("bg")
 
     private val names = ArrayList<String>()
     private val tables = HashMap<String, Map<String, String>>()

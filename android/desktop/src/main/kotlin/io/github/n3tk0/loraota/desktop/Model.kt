@@ -592,11 +592,14 @@ class DesktopModel(private val scope: CoroutineScope) {
         if (dfuCompanion && companion != null) {
             if (companionAddress.equals(t.address, true)) {
                 leavingOnPurpose = true
-                runCatching { link?.close() }
+                val l = link
                 companion = null
                 link = null
                 repeaters.clear()
+                // wait until Windows really dropped the link, then give the companion a moment before connecting again
+                runCatching { l?.closeAndWait() }
                 leavingOnPurpose = false
+                delay(1_500)
             }
         }
         working = tr("Bluetooth DFU на ${t.name}...", "Bluetooth DFU of ${t.name}...")

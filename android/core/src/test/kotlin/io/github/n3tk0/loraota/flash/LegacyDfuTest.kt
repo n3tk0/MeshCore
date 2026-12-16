@@ -5,6 +5,7 @@ import io.github.n3tk0.loraota.ble.BleCentral
 import io.github.n3tk0.loraota.ble.BleFailed
 import io.github.n3tk0.loraota.ble.GattLink
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -16,7 +17,8 @@ import kotlin.test.assertTrue
 
 /** A board as the bootloader sees DFU: the app on [appAddress] (or none) and the bootloader that follows it. */
 private class FakeBoard(val appAddress: String, var inBootloader: Boolean, val bootOnPlusOne: Boolean,
-                        val failCrc: Boolean = false) : BleCentral {
+                        val failCrc: Boolean = false, var silentReceipts: Int = 0) : BleCentral {
+    var starts = 0
     val received = ByteArrayOutputStream()
     var dat = ByteArray(0)
     var expectSize = -1
@@ -64,7 +66,7 @@ private class FakeBoard(val appAddress: String, var inBootloader: Boolean, val b
                     return
                 }
                 when (op) {
-                    LegacyDfu.OP_START -> state = "sizes"
+                    LegacyDfu.OP_START -> { state = "sizes"; starts++; received.reset(); dat = ByteArray(0); packets = 0 }
                     LegacyDfu.OP_INIT -> if (data[1].toInt() == 0) state = "init" else reply(LegacyDfu.OP_INIT)
                     LegacyDfu.OP_PRN -> prn = (data[1].toInt() and 0xff) or ((data[2].toInt() and 0xff) shl 8)
                     LegacyDfu.OP_RECEIVE -> state = "image"
@@ -77,13 +79,15 @@ private class FakeBoard(val appAddress: String, var inBootloader: Boolean, val b
                         ((data[10].toInt() and 0xff) shl 16) or ((data[11].toInt() and 0xff) shl 24)
                     reply(LegacyDfu.OP_START)
                 }
-                "init" -> dat += data
+                "init" -> { assertTrue(data.size <= 20); dat += data }
                 "image" -> {
                     assertTrue(data.size <= 20)
                     received.write(data)
                     packets++
                     if (received.size() == expectSize) reply(LegacyDfu.OP_RECEIVE)
-                    else if (prn > 0 && packets % prn == 0) notify?.invoke(byteArrayOf(0x11, 0, 0, 0, 0))
+                    else if (prn > 0 && packets % prn == 0) {
+                        if (silentReceipts > 0) silentReceipts-- else notify?.invoke(byteArrayOf(0x11, 0, 0, 0, 0))
+                    }
                 }
             }
         }
@@ -120,6 +124,24 @@ class LegacyDfuTest {
         LegacyDfu(b, {}, { _, _ -> }).flash(b.appAddress, pkg, paired = true)
         assertEquals(listOf("AA:BB:CC:DD:EE:10"), b.unpaired)
         assertContentEquals(image, b.received.toByteArray())
+    }
+
+    @Test
+    fun longInitPacketGoesIn20ByteWrites() = runBlocking {
+        val b = FakeBoard("AA:BB:CC:DD:EE:01", inBootloader = true, bootOnPlusOne = false)
+        val dat = ByteArray(45) { it.toByte() }
+        LegacyDfu(b, {}, { _, _ -> }).flash(b.appAddress, DfuPackage(dat, image), paired = false)
+        assertContentEquals(dat, b.dat)
+    }
+
+    @Test
+    fun missingReceiptIsATryThatFailedNotAStop() = runTest {
+        // a lost receipt: the 30 s wait ends as a failed try (retried), not as a cancellation
+        val b = FakeBoard("AA:BB:CC:DD:EE:01", inBootloader = true, bootOnPlusOne = false, silentReceipts = 1)
+        LegacyDfu(b, {}, { _, _ -> }).flash(b.appAddress, pkg, paired = false)
+        assertEquals(2, b.starts)
+        assertContentEquals(image, b.received.toByteArray())
+        assertTrue(b.activated)
     }
 
     @Test

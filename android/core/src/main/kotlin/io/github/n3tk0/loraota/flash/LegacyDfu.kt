@@ -5,9 +5,10 @@ import io.github.n3tk0.loraota.ble.BleCentral
 import io.github.n3tk0.loraota.ble.BleFailed
 import io.github.n3tk0.loraota.ble.GattLink
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -130,7 +131,8 @@ class LegacyDfu(
         } catch (_: Exception) {
             // the app restarts at once: the write's answer may never come
         } finally {
-            g.close()
+            // wait until the link is really down: the bootloader may come up on the same address
+            withContext(NonCancellable) { runCatching { g.closeAndWait() } }
         }
         delay(1_500)
         return findBootloader(address, paired) ?: throw DfuFailed("the bootloader did not show up")
@@ -200,7 +202,8 @@ class LegacyDfu(
             packet(sizes(img.size))
             response(OP_START, 60_000)
             cp(OP_INIT, 0)
-            packet(pkg.dat)
+            // 20-byte packets: the legacy DFU PACKET characteristic takes no more without a bigger MTU
+            for (i in pkg.dat.indices step CHUNK) packet(pkg.dat.copyOfRange(i, minOf(i + CHUNK, pkg.dat.size)))
             cp(OP_INIT, 1)
             response(OP_INIT, 30_000)
             cp(OP_PRN, prn and 0xff, (prn ushr 8) and 0xff)
@@ -215,14 +218,16 @@ class LegacyDfu(
                 sent += len
                 n++
                 if (n % prn == 0 && sent < img.size) {
-                    withTimeout(30_000) {
+                    // withTimeoutOrNull: a plain timeout would be a CancellationException and look like Stop (no retry)
+                    withTimeoutOrNull(30_000) {
                         while (true) {
                             val d = q.receive()
+                            if (d.isEmpty()) continue
                             if ((d[0].toInt() and 0xff) == OP_PRN_NOTIF) break
                             if ((d[0].toInt() and 0xff) == OP_RESPONSE && d.size >= 3 && d[2].toInt() != 1)
                                 throw DfuFailed("transfer refused: ${STATUS[d[2].toInt() and 0xff] ?: d[2]}")
                         }
-                    }
+                    } ?: throw DfuFailed("no receipt from the bootloader after $sent bytes")
                     progress(sent, img.size)
                 }
             }

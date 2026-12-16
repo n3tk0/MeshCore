@@ -27,9 +27,14 @@ static class Program
     static readonly object OutLock = new();
     static readonly ConcurrentDictionary<ulong, Link> Links = new();
     static TextWriter Out = Console.Out;
+    // connect, disconnect, pair and unpair of one address run one after another (a disconnect still running
+    // must not tear down the next connect, e.g. companion -> its bootloader on the same address)
+    static readonly ConcurrentDictionary<ulong, SemaphoreSlim> Gates = new();
+    static readonly HashSet<string> Serialized = new() { "connect", "disconnect", "pair", "unpair" };
 
     static async Task Main()
     {
+        LogCrashes();
         var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
         Out = stdout;
         var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
@@ -47,6 +52,12 @@ static class Program
         foreach (var l in Links.Values) l.Dispose();
     }
 
+    static void LogCrashes()
+    {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Console.Error.WriteLine($"{DateTime.Now:HH:mm:ss} crash: {e.ExceptionObject}");
+        TaskScheduler.UnobservedTaskException += (_, e) => Console.Error.WriteLine($"{DateTime.Now:HH:mm:ss} task: {e.Exception}");
+    }
+
     static void Emit(JsonObject o)
     {
         var s = o.ToJsonString();
@@ -57,8 +68,14 @@ static class Program
     {
         var id = req["id"]?.GetValue<long>() ?? 0;
         var op = req["op"]?.GetValue<string>() ?? "";
+        SemaphoreSlim? gate = null;
         try
         {
+            if (Serialized.Contains(op))
+            {
+                gate = Gates.GetOrAdd(Addr(Str(req, "address")), _ => new SemaphoreSlim(1, 1));
+                await gate.WaitAsync();
+            }
             var reply = await Run(op, req, id) ?? new JsonObject();
             reply["id"] = id;
             reply["ok"] = true;
@@ -66,7 +83,12 @@ static class Program
         }
         catch (Exception e)
         {
+            Console.Error.WriteLine($"{DateTime.Now:HH:mm:ss} {op} failed: {e}");
             Emit(new JsonObject { ["id"] = id, ["ok"] = false, ["error"] = e.Message });
+        }
+        finally
+        {
+            gate?.Release();
         }
     }
 
@@ -192,7 +214,9 @@ static class Program
         };
         var res = await custom.PairAsync(
             DevicePairingKinds.ProvidePin | DevicePairingKinds.ConfirmOnly | DevicePairingKinds.ConfirmPinMatch | DevicePairingKinds.DisplayPin,
-            DevicePairingProtectionLevel.EncryptionAndAuthentication);
+            // Default: the device decides (the companion asks for its PIN); forcing authentication fails on
+            // boards that only offer Just Works
+            DevicePairingProtectionLevel.Default);
         return res.Status == DevicePairingResultStatus.Paired || res.Status == DevicePairingResultStatus.AlreadyPaired
             ? true
             : throw new Exception("pairing failed: " + res.Status);
