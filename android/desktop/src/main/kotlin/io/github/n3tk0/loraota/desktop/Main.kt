@@ -45,6 +45,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import io.github.n3tk0.loraota.ui.LocalUiText
 import io.github.n3tk0.loraota.ui.QueueScreen
 import io.github.n3tk0.loraota.ui.CliConsole
+import io.github.n3tk0.loraota.ui.HealthScreen
+import io.github.n3tk0.loraota.backup.DeviceKind
 import androidx.compose.material3.FilterChip
 import io.github.n3tk0.loraota.ui.str
 import androidx.compose.runtime.LaunchedEffect
@@ -108,9 +110,11 @@ private fun App(m: DesktopModel) {
                     { m.screen = if (m.companion != null) (if (m.repeater != null && m.screen == Screen.REPEATERS) Screen.REPEATER else Screen.REPEATERS) else Screen.COMPANION },
                     icon = { Icon(AppIcons.Router, null) }, label = { Text(tr("Repeater-и", "Repeaters")) })
                 NavigationRailItem(m.screen == Screen.QUEUE, { m.openQueue() },
-                    icon = { Icon(AppIcons.Queue, null) }, label = { Text(str("q_title")) })
+                    icon = { Icon(AppIcons.Queue, null) }, label = { Text(tr("Опашка", "Queue")) })
                 NavigationRailItem(m.screen == Screen.CLI, { m.openCli() },
                     icon = { Icon(AppIcons.Terminal, null) }, label = { Text("CLI") })
+                NavigationRailItem(m.screen == Screen.HEALTH, { m.openHealth(if (m.repeater != null) DeviceKind.REPEATER else DeviceKind.COMPANION) },
+                    icon = { Icon(AppIcons.Health, null) }, label = { Text("Health") })
                 NavigationRailItem(m.screen == Screen.DFU, { m.openDfu() },
                     icon = { Icon(AppIcons.Bluetooth, null) }, label = { Text("Bluetooth DFU") })
                 NavigationRailItem(m.screen == Screen.BACKUPS, { m.openBackups() },
@@ -143,6 +147,20 @@ private fun App(m: DesktopModel) {
                         }
                         if (m.companion == null) Text(tr("Свържи companion, за да ползваш конзолата.", "Connect a companion to use the console."))
                         else CliConsole(m, isCompanion = m.cliCompanion || m.repeater == null)
+                    }
+                    Screen.HEALTH -> Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Title(str("health_title"))
+                            FilterChip(m.healthKind == DeviceKind.COMPANION, { m.openHealth(DeviceKind.COMPANION) }, enabled = !m.busy,
+                                label = { Text("Companion") })
+                            FilterChip(m.healthKind == DeviceKind.REPEATER, { m.openHealth(DeviceKind.REPEATER) },
+                                enabled = !m.busy && m.repeater != null, label = { Text(m.repeater?.name ?: "Repeater") })
+                        }
+                        if (m.companion == null) Text(tr("Свържи companion.", "Connect a companion."))
+                        else HealthScreen(m, exportCsv = { s, label, unit, name ->
+                            saveFile(tr("Запази CSV", "Save CSV"), name)?.let { m.exportCsv(s, label, unit, it) }
+                        })
                     }
                     Screen.DFU -> DfuScreen(m)
                     Screen.BACKUPS -> BackupsScreen(m)

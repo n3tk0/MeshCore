@@ -82,50 +82,6 @@ import io.github.n3tk0.loraota.ui.LightAmber
 import io.github.n3tk0.loraota.R
 import io.github.n3tk0.loraota.tools.KnownHealth
 
-// ---- battery ----
-
-internal enum class BatteryLevel { UNKNOWN, GOOD, LOW, CRITICAL }
-
-/** One set of thresholds for every battery colour: above 40 % good, 20 to 40 % low, below 20 % critical. */
-internal fun batteryLevel(percent: Int?): BatteryLevel = when {
-    percent == null -> BatteryLevel.UNKNOWN
-    percent > 40 -> BatteryLevel.GOOD
-    percent >= 20 -> BatteryLevel.LOW
-    else -> BatteryLevel.CRITICAL
-}
-
-/** The text / bar colour of a battery level (the chip uses the container pairs of the same levels). */
-@Composable
-internal fun batteryAccent(percent: Int?): Color = when (batteryLevel(percent)) {
-    BatteryLevel.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
-    BatteryLevel.GOOD -> successColors().accent
-    BatteryLevel.LOW -> amberColors().accent
-    BatteryLevel.CRITICAL -> MaterialTheme.colorScheme.error
-}
-
-/** Battery colour by level: green above 40 %, amber from 20 to 40 %, red below 20 %; neutral when the percent is not known. */
-@Composable
-internal fun BatteryChip(text: String, percent: Int?, modifier: Modifier = Modifier) {
-    val c = MaterialTheme.colorScheme
-    val amber = amberColors()
-    val succ = successColors()
-    val (bg, fg) = when (batteryLevel(percent)) {
-        BatteryLevel.UNKNOWN -> c.surfaceVariant to c.onSurfaceVariant
-        BatteryLevel.GOOD -> succ.container to succ.onContainer
-        BatteryLevel.LOW -> amber.container to amber.onContainer
-        BatteryLevel.CRITICAL -> c.errorContainer to c.onErrorContainer
-    }
-    Surface(color = bg, shape = MaterialTheme.shapes.small, modifier = modifier) {
-        Text(
-            text,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = fg,
-            maxLines = 1,
-        )
-    }
-}
-
 // ---- a pinned star that can be seen ----
 
 /** Pinned: the primary colour; not pinned: an outline in the muted text colour (both with enough contrast). */

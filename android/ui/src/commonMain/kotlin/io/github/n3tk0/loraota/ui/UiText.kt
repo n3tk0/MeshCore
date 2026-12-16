@@ -10,6 +10,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 interface UiText {
     fun get(name: String, args: Array<out Any?>): String
     fun plural(name: String, count: Int, args: Array<out Any?>): String
+    /** The language of the texts (dates in charts and lists). */
+    val locale: java.util.Locale get() = java.util.Locale.getDefault()
 }
 
 val LocalUiText = staticCompositionLocalOf<UiText> {

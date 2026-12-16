@@ -91,6 +91,7 @@ object Texts {
             return if (args.isEmpty()) s else runCatching { String.format(s, *args) }.getOrDefault(s)
         }
         override fun plural(name: String, count: Int, args: Array<out Any?>) = Texts.plural(name, count, *args)
+        override val locale: java.util.Locale get() = java.util.Locale.forLanguageTag(lang)
     }
 
     /** A [Txt] id from :core as text. */

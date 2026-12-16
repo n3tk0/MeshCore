@@ -20,6 +20,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -183,4 +184,66 @@ fun NoPasswordRow(name: String) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+// ---- battery ----
+
+enum class BatteryLevel { UNKNOWN, GOOD, LOW, CRITICAL }
+
+/** One set of thresholds for every battery colour: above 40 % good, 20 to 40 % low, below 20 % critical. */
+fun batteryLevel(percent: Int?): BatteryLevel = when {
+    percent == null -> BatteryLevel.UNKNOWN
+    percent > 40 -> BatteryLevel.GOOD
+    percent >= 20 -> BatteryLevel.LOW
+    else -> BatteryLevel.CRITICAL
+}
+
+/** The text / bar colour of a battery level (the chip uses the container pairs of the same levels). */
+@Composable
+fun batteryAccent(percent: Int?): Color = when (batteryLevel(percent)) {
+    BatteryLevel.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
+    BatteryLevel.GOOD -> successColors().accent
+    BatteryLevel.LOW -> amberColors().accent
+    BatteryLevel.CRITICAL -> MaterialTheme.colorScheme.error
+}
+
+/** Battery colour by level: green above 40 %, amber from 20 to 40 %, red below 20 %; neutral when the percent is not known. */
+@Composable
+fun BatteryChip(text: String, percent: Int?, modifier: Modifier = Modifier) {
+    val c = MaterialTheme.colorScheme
+    val amber = amberColors()
+    val succ = successColors()
+    val (bg, fg) = when (batteryLevel(percent)) {
+        BatteryLevel.UNKNOWN -> c.surfaceVariant to c.onSurfaceVariant
+        BatteryLevel.GOOD -> succ.container to succ.onContainer
+        BatteryLevel.LOW -> amber.container to amber.onContainer
+        BatteryLevel.CRITICAL -> c.errorContainer to c.onErrorContainer
+    }
+    Surface(color = bg, shape = MaterialTheme.shapes.small, modifier = modifier) {
+        Text(
+            text,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = fg,
+            maxLines = 1,
+        )
+    }
+}
+
+
+/** "Checked 5 min ago" / "Never checked". */
+@Composable
+fun checkedText(ms: Long?): String {
+    if (ms == null) return str("known_never_checked")
+    val age = (System.currentTimeMillis() - ms).coerceAtLeast(0L)
+    val mins = (age / 60_000L).toInt()
+    val hours = (age / 3_600_000L).toInt()
+    val days = (age / 86_400_000L).toInt()
+    val ago = when {
+        mins < 1 -> str("ago_just_now")
+        mins < 60 -> str("ago_mins", mins)
+        hours < 24 -> str("ago_hours", hours)
+        else -> str("ago_days", days)
+    }
+    return str("known_checked", ago)
 }

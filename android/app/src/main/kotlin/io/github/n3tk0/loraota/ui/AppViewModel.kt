@@ -200,7 +200,7 @@ private const val OTA_CHECK_MS = 15_000L
 const val GROUP_HIDDEN = "release"
 
 @SuppressLint("MissingPermission")
-class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi {
+class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, HealthUi {
     private val ctx: Context get() = getApplication()
     private fun str(res: Int, vararg args: Any): String = Lang.wrap(ctx).getString(res, *args)
     private val link = CompanionLink(app)
@@ -655,7 +655,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi {
     }
 
     /** Survives configuration changes while the system CSV file picker is open. */
-    var pendingCsvExport: Pair<HistorySeries, String>? = null
+    var pendingCsvExport: Triple<HistorySeries, String, String>? = null
 
     /** Guards against concurrent onDisconnect coroutines during job.join() / cancelAndJoin(). */
     private var handlingDisconnect = false
@@ -4212,32 +4212,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi {
     // ---- health: the repeater's self test, and the telemetry history of either device ----
 
     private val healthStore by lazy { HealthStore(ctx.filesDir) }
-    var healthKind by mutableStateOf(DeviceKind.REPEATER)
-    var selfTest by mutableStateOf<SelfTest?>(null)
-    var selfTestMissing by mutableStateOf(false)   // the repeater's firmware has no `selftest`
-    var bootloaderInfo by mutableStateOf<BootloaderInfo?>(null)   // `bootloader`: null when the firmware has no such command
-    var healthWarnings by mutableStateOf<List<HealthWarning>>(emptyList())
-    var healthRecords by mutableStateOf<List<HealthStore.Record>>(emptyList())
+    override var healthKind by mutableStateOf(DeviceKind.REPEATER)
+    override var selfTest by mutableStateOf<SelfTest?>(null)
+    override var selfTestMissing by mutableStateOf(false)   // the repeater's firmware has no `selftest`
+    override var bootloaderInfo by mutableStateOf<BootloaderInfo?>(null)   // `bootloader`: null when the firmware has no such command
+    override var healthWarnings by mutableStateOf<List<HealthWarning>>(emptyList())
+    override var healthRecords by mutableStateOf<List<HealthStore.Record>>(emptyList())
     var historyField by mutableStateOf(HistorySeries.F_BATT_PCT)
-    var historyRing by mutableStateOf(HistorySeries.RING_DAY)
+    override var historyRing by mutableStateOf(HistorySeries.RING_DAY)
     /** Series read since the page opened, by (ring, field); a field the node does not measure has only nulls. */
-    val historyCache = mutableStateMapOf<Pair<Int, Int>, HistorySeries>()
+    override val historyCache = mutableStateMapOf<Pair<Int, Int>, HistorySeries>()
     /** Currently loading (ring, field) pair, null when idle. */
-    var loadingHistoryKey by mutableStateOf<Pair<Int, Int>?>(null)
+    override var loadingHistoryKey by mutableStateOf<Pair<Int, Int>?>(null)
     /** Pending (ring, field) pairs queued while another chart is loading. */
-    val queuedHistoryKeys = mutableStateListOf<Pair<Int, Int>>()
+    override val queuedHistoryKeys = mutableStateListOf<Pair<Int, Int>>()
     /** Series the device did not answer: not asked again until an explicit refresh. */
     private val failedHistoryKeys = HashSet<Pair<Int, Int>>()
     /** Incremented on openHealth/refreshHealth so UI resets expanded chart cards. */
-    var healthGeneration by mutableStateOf(0)
-    var historyMissing by mutableStateOf(false)    // the node keeps no history (stock or older firmware)
-    var battSave by mutableStateOf<BattSave?>(null)        // the repeater's `battsave` (null: not read / older firmware)
-    var battCapacity by mutableStateOf<BattCapacity?>(null)
-    var battGauge by mutableStateOf(false)                  // an INA219 counts the charge: capacity matters, voltage is exact
-    var battChecked by mutableStateOf(false)                // the person says the voltage reading was checked
+    override var healthGeneration by mutableStateOf(0)
+    override var historyMissing by mutableStateOf(false)    // the node keeps no history (stock or older firmware)
+    override var battSave by mutableStateOf<BattSave?>(null)        // the repeater's `battsave` (null: not read / older firmware)
+    override var battCapacity by mutableStateOf<BattCapacity?>(null)
+    override var battGauge by mutableStateOf(false)                  // an INA219 counts the charge: capacity matters, voltage is exact
+    override var battChecked by mutableStateOf(false)                // the person says the voltage reading was checked
     private var healthReturn = Step.UPDATE
 
-    val healthDeviceName get() = if (healthKind == DeviceKind.COMPANION) companionName else repeater?.name ?: ""
+    override val healthDeviceName get() = if (healthKind == DeviceKind.COMPANION) companionName else repeater?.name ?: ""
 
     private fun resetHealthState(kind: DeviceKind) {
         healthKind = kind
@@ -4268,7 +4268,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi {
         refreshHealth()
     }
 
-    fun closeHealth() {
+    override fun closeHealth() {
         job?.cancel()
         diagLeave()
         queuedHistoryKeys.clear()
@@ -4281,7 +4281,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi {
     }
 
     /** The self test and battery config (for a repeater); telemetry charts are fetched on demand when opened. */
-    fun refreshHealth() = work {
+    override fun refreshHealth() = work {
         val kind = healthKind
         val dev = deviceKey(kind)
         healthRecords = withContext(Dispatchers.IO) { healthStore.records(dev) }
@@ -4388,12 +4388,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi {
         message = str(R.string.batt_saved)
     }
 
-    fun applyBattSave() {
+    override fun applyBattSave() {
         val set = BattSave.command(BattSave.recommended(battChecked))
         if (battSave?.enabled == true) battCommands(set) else battCommands(set, "${BattSave.COMMAND} on")
     }
-    fun setBattSave(on: Boolean) = battCommands("${BattSave.COMMAND} ${if (on) "on" else "off"}")
-    fun setBattCapacity(mah: Int) = battCommands("${BattCapacity.COMMAND} $mah", capacity = mah)
+    override fun setBattSave(on: Boolean) = battCommands("${BattSave.COMMAND} ${if (on) "on" else "off"}")
+    override fun setBattCapacity(mah: Int) = battCommands("${BattCapacity.COMMAND} $mah", capacity = mah)
 
     fun showHistory(ring: Int, field: Int) {
         historyRing = ring
@@ -4403,7 +4403,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi {
     }
 
     /** Enqueues a chart series to be fetched from the device; runs sequentially if another chart is already loading. */
-    fun loadHistoryField(ring: Int, field: Int) {
+    override fun loadHistoryField(ring: Int, field: Int) {
         val key = ring to field
         if (historyMissing || historyCache.containsKey(key) || loadingHistoryKey == key || key in failedHistoryKeys) return
         if (busy && loadingHistoryKey == null) return
@@ -4422,7 +4422,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi {
     }
 
     /** Switches 24h / week ring and fetches any currently expanded charts that are not yet cached. */
-    fun setHistoryRing(ring: Int, openFields: Collection<Int>) {
+    override fun setHistoryRing(ring: Int, openFields: Collection<Int>) {
         historyRing = ring
         if (historyMissing) return
         queuedHistoryKeys.removeAll { it.first != ring }
@@ -8102,7 +8102,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi {
 
     // ---- the repeater's battery chemistry, for the status card's bar (kept per repeater) ----
     private val chemPrefs get() = ctx.getSharedPreferences("battery_chem", Context.MODE_PRIVATE)
-    var batteryChem by mutableStateOf(BatteryChem.LI_ION)
+    override var batteryChem by mutableStateOf(BatteryChem.LI_ION)
         private set
 
     fun loadBatteryChem(r: Contact?) {

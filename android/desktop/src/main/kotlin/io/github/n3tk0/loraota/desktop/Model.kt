@@ -44,6 +44,15 @@ import io.github.n3tk0.loraota.ota.OtaQueueState
 import io.github.n3tk0.loraota.ota.QueueEntry
 import io.github.n3tk0.loraota.ota.QueueResult
 import io.github.n3tk0.loraota.ui.QueueUi
+import io.github.n3tk0.loraota.ui.HealthUi
+import io.github.n3tk0.loraota.ui.BatteryChem
+import io.github.n3tk0.loraota.ota.HealthStore
+import io.github.n3tk0.loraota.ota.SelfTest
+import io.github.n3tk0.loraota.ota.HealthWarning
+import io.github.n3tk0.loraota.ota.HealthCheck
+import io.github.n3tk0.loraota.ota.HistorySeries
+import io.github.n3tk0.loraota.ota.BattSave
+import io.github.n3tk0.loraota.ota.BattCapacity
 import io.github.n3tk0.loraota.ui.CliUi
 import io.github.n3tk0.loraota.ui.CliState
 import io.github.n3tk0.loraota.ui.CliLogStore
@@ -63,7 +72,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-enum class Screen { COMPANION, REPEATERS, REPEATER, QUEUE, CLI, DFU, BACKUPS }
+enum class Screen { COMPANION, REPEATERS, REPEATER, QUEUE, CLI, HEALTH, DFU, BACKUPS }
 
 /** A firmware image in memory: its name, bytes and board (env), when known. */
 class Img(val name: String, val data: ByteArray, val env: String? = null) {
@@ -80,7 +89,7 @@ class DfuImage(val name: String, val zip: ByteArray, val env: String?) {
  * The program's state and what it does: the companion over Bluetooth, its repeaters, LoRa OTA (the same session
  * as the phone, :core), Bluetooth DFU (LegacyDfu over the helper), backups before every update.
  */
-class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi {
+class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi {
     val central = HelperCentral { addLog(it) }
     private val settings = FileKeyValue(File(AppDirs.base, "settings.json"))
     private val passwords = PasswordStore(settings)
@@ -571,6 +580,238 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi {
                 passwords.put(hex(r.publicKey), newPw)
             }
         }
+    }
+
+    // ---- Health: the self test, battery settings and the telemetry history (the shared screen, as on the phone) ----
+
+    private val healthStore = HealthStore(AppDirs.base)
+    override var healthKind by mutableStateOf(DeviceKind.REPEATER)
+    override var selfTest by mutableStateOf<SelfTest?>(null)
+    override var selfTestMissing by mutableStateOf(false)
+    override var bootloaderInfo by mutableStateOf<BootloaderInfo?>(null)
+    override var healthWarnings by mutableStateOf<List<HealthWarning>>(emptyList())
+    override var healthRecords by mutableStateOf<List<HealthStore.Record>>(emptyList())
+    override var batteryChem by mutableStateOf(BatteryChem.LI_ION)
+    override var battSave by mutableStateOf<BattSave?>(null)
+    override var battCapacity by mutableStateOf<BattCapacity?>(null)
+    override var battGauge by mutableStateOf(false)
+    override var battChecked by mutableStateOf(false)
+    override var healthGeneration by mutableStateOf(0)
+    override var historyMissing by mutableStateOf(false)
+    override var historyRing by mutableStateOf(HistorySeries.RING_DAY)
+    override val historyCache = mutableStateMapOf<Pair<Int, Int>, HistorySeries>()
+    override var loadingHistoryKey by mutableStateOf<Pair<Int, Int>?>(null)
+    override val queuedHistoryKeys = mutableStateListOf<Pair<Int, Int>>()
+    private val failedHistoryKeys = HashSet<Pair<Int, Int>>()
+    override val healthDeviceName get() = if (healthKind == DeviceKind.COMPANION) companionName else repeater?.name ?: ""
+
+    private fun healthKey(kind: DeviceKind): String = when (kind) {
+        DeviceKind.COMPANION -> companion?.selfInfo?.takeIf { it.size >= 36 }?.let { hex(it.copyOfRange(4, 36)) } ?: ""
+        DeviceKind.REPEATER -> repeaterKey ?: ""
+    }
+
+    fun openHealth(kind: DeviceKind) {
+        healthKind = kind
+        selfTest = null
+        selfTestMissing = false
+        bootloaderInfo = null
+        healthWarnings = emptyList()
+        historyCache.clear()
+        failedHistoryKeys.clear()
+        queuedHistoryKeys.clear()
+        loadingHistoryKey = null
+        healthGeneration++
+        historyMissing = false
+        historyRing = HistorySeries.RING_DAY
+        battSave = null
+        battCapacity = null
+        battGauge = false
+        battChecked = false
+        healthRecords = emptyList()
+        screen = Screen.HEALTH
+        if (companion != null) refreshHealth()
+    }
+
+    override fun closeHealth() {
+        screen = if (repeater != null) Screen.REPEATER else Screen.REPEATERS
+    }
+
+    override fun refreshHealth() = work {
+        val c = companion ?: throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
+        val kind = healthKind
+        val dev = healthKey(kind)
+        healthRecords = withContext(Dispatchers.IO) { healthStore.records(dev) }
+        val warnings = ArrayList<HealthWarning>()
+        var companionNoHistory = false
+        if (kind == DeviceKind.REPEATER) {
+            val r = repeater ?: return@work
+            if (!RepeaterBackup.supported(c)) {
+                canReadRepeater = false
+            } else {
+                canReadRepeater = true
+                working = Texts.app("working_selftest")
+                val line = try {
+                    val l = RepeaterBackup.ask(c, r, SelfTest.COMMAND)?.removePrefix("> ")?.trim()
+                    SelfTest.parse(l ?: "")?.let {
+                        readBattery(r, hasGauge = "day" in it.values)
+                        working = Texts.app("working_bootloader")
+                        bootloaderInfo = try {
+                            RepeaterBackup.ask(c, r, BootloaderInfo.COMMAND)?.let { b -> BootloaderInfo.parse(b) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    l
+                } finally {
+                    withContext(NonCancellable) { runCatching { c.captureCli(0) } }
+                }
+                val t = line?.let { SelfTest.parse(it) }
+                if (line == null) throw Exception(Texts.app("health_no_answer"))
+                if (t == null) {
+                    selfTestMissing = true
+                } else {
+                    val before = healthRecords.lastOrNull()?.let { SelfTest.parse(it.line) }
+                    healthRecords = withContext(Dispatchers.IO) {
+                        healthStore.add(dev, line)
+                        healthStore.records(dev)
+                    }
+                    selfTest = t
+                    warnings.addAll(HealthCheck.warnings(t, before))
+                }
+            }
+        } else {
+            bootloaderInfo = try {
+                BootloaderInfo.parse(c.cli(BootloaderInfo.COMMAND))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            companionNoHistory = c.hasHistory() == false
+        }
+        healthWarnings = warnings.toList()
+        historyCache.clear()
+        failedHistoryKeys.clear()
+        queuedHistoryKeys.clear()
+        loadingHistoryKey = null
+        healthGeneration++
+        historyMissing = selfTestMissing || companionNoHistory
+    }
+
+    /** `battsave` and `battery capacity`, with the console capture already on. */
+    private suspend fun readBattery(r: Contact, hasGauge: Boolean) {
+        val c = companion ?: return
+        working = Texts.app("working_battery")
+        val b = RepeaterBackup.ask(c, r, BattSave.COMMAND)?.let { BattSave.parse(it) }
+        battSave = b
+        battCapacity = if (hasGauge) RepeaterBackup.ask(c, r, BattCapacity.COMMAND)?.let { BattCapacity.parse(it) } else null
+        battGauge = battCapacity != null
+        if (battGauge || (b?.off ?: 0) > 0) battChecked = true
+    }
+
+    private fun battCommands(vararg commands: String, capacity: Int? = null) = work {
+        val c = companion ?: return@work
+        val r = repeater ?: return@work
+        try {
+            for (cmd in commands) {
+                working = cmd
+                val reply = RepeaterBackup.ask(c, r, cmd)?.removePrefix("> ")?.trim()
+                    ?: throw Exception(Texts.app("health_no_answer"))
+                if (!reply.startsWith("OK")) throw Exception(reply)
+            }
+            if (capacity != null) {
+                battCapacity = BattCapacity(capacity, learnt = false)
+            } else {
+                working = Texts.app("working_battery")
+                RepeaterBackup.ask(c, r, BattSave.COMMAND)?.let { BattSave.parse(it) }?.let { battSave = it }
+            }
+        } finally {
+            withContext(NonCancellable) { runCatching { c.captureCli(0) } }
+        }
+        message = Texts.app("batt_saved")
+    }
+
+    override fun applyBattSave() {
+        val set = BattSave.command(BattSave.recommended(battChecked))
+        if (battSave?.enabled == true) battCommands(set) else battCommands(set, "${BattSave.COMMAND} on")
+    }
+    override fun setBattSave(on: Boolean) = battCommands("${BattSave.COMMAND} ${if (on) "on" else "off"}")
+    override fun setBattCapacity(mah: Int) = battCommands("${BattCapacity.COMMAND} $mah", capacity = mah)
+
+    override fun loadHistoryField(ring: Int, field: Int) {
+        val key = ring to field
+        if (historyMissing || historyCache.containsKey(key) || loadingHistoryKey == key || key in failedHistoryKeys) return
+        if (busy && loadingHistoryKey == null) return
+        if (key !in queuedHistoryKeys) queuedHistoryKeys.add(key)
+        if (!busy) drainHistoryQueue()
+    }
+
+    override fun setHistoryRing(ring: Int, openFields: Collection<Int>) {
+        historyRing = ring
+        if (historyMissing) return
+        queuedHistoryKeys.removeAll { it.first != ring }
+        for (f in openFields) {
+            val key = ring to f
+            if (!historyCache.containsKey(key) && loadingHistoryKey != key && key !in queuedHistoryKeys && key !in failedHistoryKeys) {
+                queuedHistoryKeys.add(key)
+            }
+        }
+        if (queuedHistoryKeys.isNotEmpty() && !busy) drainHistoryQueue()
+    }
+
+    private fun drainHistoryQueue() = work {
+        working = Texts.app("working_history")
+        try {
+            while (queuedHistoryKeys.isNotEmpty() && !historyMissing) {
+                val key = queuedHistoryKeys.removeAt(0)
+                if (historyCache.containsKey(key)) continue
+                loadingHistoryKey = key
+                val s = loadSeries(key.first, key.second)
+                if (s != null) checkFasterDrain() else failedHistoryKeys.add(key)
+            }
+        } finally {
+            loadingHistoryKey = null
+            queuedHistoryKeys.clear()
+        }
+    }
+
+    private fun checkFasterDrain() {
+        if (HealthWarning.FAST_DRAIN in healthWarnings) return
+        val day = historyCache[HistorySeries.RING_DAY to HistorySeries.F_BATT_PCT] ?: return
+        val week = historyCache[HistorySeries.RING_WEEK to HistorySeries.F_BATT_PCT] ?: return
+        if (HealthCheck.fasterDrain(day.values, week.values)) healthWarnings = healthWarnings + HealthWarning.FAST_DRAIN
+    }
+
+    private suspend fun loadSeries(ring: Int, field: Int): HistorySeries? {
+        historyCache[ring to field]?.let { return it }
+        val c = companion ?: return null
+        val kind = healthKind
+        val s = HistorySeries.load(ring, field) { start, max ->
+            when (kind) {
+                DeviceKind.COMPANION -> c.history(HistorySeries.args(ring, field, start, max))
+                DeviceKind.REPEATER -> {
+                    val r = repeater ?: return@load null
+                    var reply: ByteArray? = null
+                    for (attempt in 1..2) {   // a piece lost on the air is asked for once more
+                        val tag = c.sendRequest(r, HistorySeries.request(ring, field, start, max))
+                        reply = c.awaitResponse(tag, 12_000)
+                        if (reply != null) break
+                    }
+                    reply
+                }
+            }
+        } ?: return null
+        historyCache[ring to field] = s
+        return s
+    }
+
+    /** A chart as CSV, where the user picked. */
+    fun exportCsv(series: HistorySeries, label: String, unit: String, to: File) = work {
+        val csv = io.github.n3tk0.loraota.tools.TelemetryCsv.export(healthDeviceName, label, unit, series)
+        withContext(Dispatchers.IO) { writeAtomic(to, csv.toByteArray(Charsets.UTF_8)) }
+        message = Texts.app("health_csv_saved")
     }
 
     // ---- a queue: several repeaters updated one after another (the shared screen, as on the phone) ----

@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalContext
 /** The shared screens' texts ([UiText]) from this app's resources, in the language of the current configuration. */
 private class AndroidUiText(private val res: Resources, private val pkg: String) : UiText {
     private val ids = HashMap<String, Int>()
+    override val locale: java.util.Locale get() = res.configuration.locales[0]
 
     @SuppressLint("DiscouragedApi")   // names come from the shared screens (literals, so the resource shrinker keeps them)
     private fun id(name: String, type: String) = ids.getOrPut("$type/$name") { res.getIdentifier(name, type, pkg) }
