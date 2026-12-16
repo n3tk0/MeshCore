@@ -514,10 +514,12 @@ private fun DfuScreen(m: DesktopModel) {
                         if (askBootloader) AlertDialog(onDismissRequest = { askBootloader = false },
                             title = { Text(tr("Запис на bootloader", "Flash a bootloader")) },
                             text = {
-                                Text(tr("Ново зареждащо: ако е за друга платка или токът спре, докато се копира, платката може да остане без зареждащо. " +
-                                    "Тогава спасява само USB (UF2) или SWD програматор. Сигурен ли си, че е за ${m.dfuTarget?.name ?: "тази платка"}?",
-                                    "A new bootloader: if it is for another board, or power fails while it copies itself, the board can be left without one. " +
-                                    "Then only USB (UF2) or an SWD programmer can save it. Sure it is for ${m.dfuTarget?.name ?: "this board"}?"))
+                                Text(tr("Новият bootloader се записва върху firmware-а: след него платката чака в DFU и трябва веднага да запишеш firmware наново (пази .zip-а подръка). " +
+                                    "Ако bootloader-ът е за друга платка или токът спре, докато се копира, платката може да остане без зареждащо и я спасява само USB (UF2) или SWD програматор. " +
+                                    "Сигурен ли си, че е за ${m.dfuTarget?.name ?: "тази платка"}?",
+                                    "The new bootloader is written over the firmware: afterwards the board waits in DFU and you must flash firmware again right away (keep the .zip at hand). " +
+                                    "If the bootloader is for another board, or power fails while it copies itself, the board can be left without one, and only USB (UF2) or an SWD programmer can save it. " +
+                                    "Sure it is for ${m.dfuTarget?.name ?: "this board"}?"))
                             },
                             confirmButton = { Button({ askBootloader = false; m.flashDfu() },
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text(tr("Запиши bootloader", "Flash bootloader")) } },

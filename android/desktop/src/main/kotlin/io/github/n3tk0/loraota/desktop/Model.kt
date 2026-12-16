@@ -609,8 +609,14 @@ class DesktopModel(private val scope: CoroutineScope) {
         PowerKeeper.awake {
             LegacyDfu(central, { addLog(it) }, { s, n -> dfuSent = s; dfuTotal = n }, dfuPrn).flash(t.address, pkg, paired)
         }
-        message = if (pkg.isBootloader) tr("Готово: ${t.name} копира новия bootloader и се рестартира (до 10 s). Не спирай захранването дотогава.",
-            "Done: ${t.name} copies the new bootloader and restarts (up to 10 s). Keep it powered until then.") else
+        if (pkg.isBootloader) {
+            // single-bank bootloaders write the new bootloader over the app: the board then waits in DFU for firmware
+            dfuImage = null
+            dfuSent = 0
+            dfuTotal = 0
+        }
+        message = if (pkg.isBootloader) tr("Готово: ${t.name} копира новия bootloader и се рестартира. Firmware-ът е изтрит: платката чака в DFU. Избери firmware сега и натисни Запиши.",
+            "Done: ${t.name} copies the new bootloader and restarts. The firmware was erased: the board waits in DFU. Pick firmware now and press Flash.") else
             tr("Готово: ${t.name} стартира новия firmware.", "Done: ${t.name} starts the new firmware.") +
             if (dfuCompanion) tr(" Сдвоете companion-а отново при следващото свързване.", " Pair the companion again at the next connection.") else ""
     }
