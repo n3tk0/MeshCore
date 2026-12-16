@@ -18,7 +18,7 @@ interface BleCentral {
     suspend fun scan(ms: Long, onAdvert: (BleAdvert) -> Unit)
 
     /** Connects and discovers the services afresh (no cache). Throws [BleFailed]. */
-    suspend fun connect(address: String, timeoutMs: Long = 20_000): GattLink
+    suspend fun connect(address: String, timeoutMs: Long = 40_000): GattLink
 
     /** Pairs with a PIN (a companion's 6 digits). True when paired (also when it already was). */
     suspend fun pair(address: String, pin: String): Boolean

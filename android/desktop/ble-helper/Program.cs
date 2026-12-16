@@ -290,7 +290,14 @@ sealed class Link : IDisposable
             session.MaintainConnection = true;
             var link = new Link(addr, dev, session);
             using var cts = new CancellationTokenSource(timeoutMs);
-            await link.Discover(cts.Token);
+            try
+            {
+                await link.Discover(cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new Exception($"the device did not answer in {timeoutMs / 1000} s (if Windows has it paired, remove the pairing and pair again)");
+            }
             dev.ConnectionStatusChanged += (d, _) =>
             {
                 if (d.ConnectionStatus == BluetoothConnectionStatus.Disconnected) Program.Disconnected(addr, link);
@@ -320,11 +327,40 @@ sealed class Link : IDisposable
         foreach (var s in res.Services)
         {
             services.Add(s);
-            var cr = await s.GetCharacteristicsAsync(BluetoothCacheMode.Uncached).AsTask(ct);
-            if (cr.Status != GattCommunicationStatus.Success) continue;
-            foreach (var c in cr.Characteristics) chars[Key(s.Uuid, c.Uuid)] = c;
+            // Generic Access / Generic Attribute: never used here, and Windows is known to stall on them
+            if (s.Uuid == GenericAccess || s.Uuid == GenericAttribute) continue;
+            // one service at a time with its own time limit: Windows sometimes never answers the characteristics
+            // of one service (seen on a companion); that service is skipped, the others still count
+            var cs = await Characteristics(s, BluetoothCacheMode.Uncached, ct)
+                ?? await Characteristics(s, BluetoothCacheMode.Cached, ct);
+            if (cs == null)
+            {
+                Console.Error.WriteLine($"{DateTime.Now:HH:mm:ss} {Program.AddrText(addr)}: no characteristics of service {s.Uuid}");
+                continue;
+            }
+            foreach (var c in cs) chars[Key(s.Uuid, c.Uuid)] = c;
+        }
+        if (chars.Count == 0) throw new Exception("the device gave no characteristics (remove its pairing in Windows and pair again)");
+    }
+
+    static async Task<IReadOnlyList<GattCharacteristic>?> Characteristics(GattDeviceService s, BluetoothCacheMode mode, CancellationToken ct)
+    {
+        using var one = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        one.CancelAfter(ServiceTimeoutMs);
+        try
+        {
+            var cr = await s.GetCharacteristicsAsync(mode).AsTask(one.Token);
+            return cr.Status == GattCommunicationStatus.Success ? cr.Characteristics : null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
         }
     }
+
+    const int ServiceTimeoutMs = 4000;
+    static readonly Guid GenericAccess = new("00001800-0000-1000-8000-00805f9b34fb");
+    static readonly Guid GenericAttribute = new("00001801-0000-1000-8000-00805f9b34fb");
 
     static string Key(Guid s, Guid c) => s.ToString("D").ToLowerInvariant() + "/" + c.ToString("D").ToLowerInvariant();
 
