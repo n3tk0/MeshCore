@@ -598,13 +598,15 @@ void ota_stage_run(void) {
   } else if ((r->flags & OTA_STAGE_BACKUP) && r->rb_request == OTA_STAGE_SET) {
     roll_back(r);   // `ota rollback`
   } else if (ota_stage_on_trial(r)) {
-    if (!app_crc(r->size, r->crc)) {
+    if ((r->flags & OTA_STAGE_FROM_DFU) && !crash_reset()) {
+      // after a DFU only crashes count: a companion may be switched off and on before its app connects.
+      // No CRC of the app here either: ~0.2 s on every start until the app confirms, and it moved the
+      // double reset window (check_dfu_mode) so late that a quick double press on RST only restarted the app
+    } else if (!app_crc(r->size, r->crc)) {
       mark(&r->failed);   // the app was changed some other way (e.g. by SWD): no more trial
     } else {
       uint32_t used = ota_stage_boots_used(r);
-      if ((r->flags & OTA_STAGE_FROM_DFU) && !crash_reset()) {
-        // after a DFU only crashes count: a companion may be switched off and on before its app connects
-      } else if (used >= OTA_STAGE_TRIAL_BOOTS) {
+      if (used >= OTA_STAGE_TRIAL_BOOTS) {
         roll_back(r);
       } else {
         mark_boot(r, used);
