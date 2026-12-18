@@ -3,7 +3,7 @@
 // #include line in UITask.cpp, and has no include guard.
 // ---------------------------------------------------------------- menus
 
-static ListScreen* network_menu;   // Network: nearby, airtime, range test (defined with the tools)
+static ListScreen* network_menu;   // Network: nearby, spectrum, airtime, range test (defined with the tools)
 
 // The main menu. With the Menu font set to small or mini it is a strip of five icons (tabs) instead of a list:
 // the title row names the one under the cursor, turning (or left / right, up / down) moves along the strip and

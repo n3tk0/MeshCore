@@ -144,6 +144,7 @@ class UITask : public AbstractUITask {
   bool isMention(const char* text) const;
 
 public:
+  bool displayOn() const { return _display != NULL && _display->isOn(); }   // Spectrum samples only while seen
   UITask(mesh::MainBoard* board, DisplayDriver* display = NULL) : AbstractUITask(board), _display(display), _sensors(NULL) {
     next_batt_chck = _next_refresh = 0;
     _auto_off = _off_at = 0;

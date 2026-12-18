@@ -634,17 +634,18 @@ public:
 
 static AirtimeScreen* airtime_screen;
 
-// ---- spectrum: the channel's signal over the last ~30 s, one bar per 0.5 s. A bar is the idle channel
-// (RSSI between packets) or, when a packet came in during that half second, the packet's own RSSI. The dotted
-// line is the noise floor the radio keeps; on top NF / now / peak, at the bottom the channel.
+// ---- spectrum: the channel's signal over the last ~30 s, one bar per 0.5 s. A bar is the strongest idle
+// reading (RSSI between packets, read every 50 ms, so a short carrier or interference shows) or, when a packet
+// came in during that half second, the packet's own RSSI. The dotted line is the noise floor the radio keeps;
+// on top NF / now / peak, at the bottom the channel. Nothing is read while the screen is off.
 class SpectrumScreen : public UIScreen {
   UITask* _task;
-  enum { N = 64, STEP_MILLIS = 500, FLOOR = -125, CEIL = -70 };
+  enum { N = 64, STEP_MILLIS = 500, SAMPLE_MILLIS = 50, FLOOR = -125, CEIL = -70 };
   int8_t _hist[N];      // dBm, newest at _head; 0 = no sample yet
   uint8_t _head = 0, _count = 0;
-  unsigned long _next = 0;
+  unsigned long _next = 0, _next_sample = 0;
   uint32_t _rx_seen = 0;
-  float _idle_min = 0;  // the lowest idle reading of this half second (0 = none yet)
+  float _idle_max = 0;  // the strongest idle reading of this half second (0 = none yet)
   bool _any_idle = false;   // at least one idle reading since open (none: receive power save, packets only)
 
   static int yOf(int dbm, int top, int h) {
@@ -659,25 +660,30 @@ public:
     _head = _count = 0;
     _next = millis() + STEP_MILLIS;
     _rx_seen = radio_driver.getPacketsRecv();
-    _idle_min = 0;
+    _next_sample = 0;
+    _idle_max = 0;
     _any_idle = false;
   }
   void poll() override {
-    float rssi;
-    if (radio_driver.sampleIdleRSSI(rssi) && rssi < 0) {   // between packets only; the lowest one is the channel
-      if (_idle_min == 0 || rssi < _idle_min) _idle_min = rssi;
-      _any_idle = true;
+    if (!_task->displayOn()) return;   // left open with the screen off: no SPI reads, no history
+    if (timeReached(_next_sample)) {   // a few reads per bar, not one per loop (each is an SPI exchange)
+      _next_sample = millis() + SAMPLE_MILLIS;
+      float rssi;
+      if (radio_driver.sampleIdleRSSI(rssi) && rssi < 0) {   // between packets only
+        if (_idle_max == 0 || rssi > _idle_max) _idle_max = rssi;
+        _any_idle = true;
+      }
     }
     if (!timeReached(_next)) return;
     _next = millis() + STEP_MILLIS;
     int v = 0;
     uint32_t rx = radio_driver.getPacketsRecv();
     if (rx != _rx_seen) { _rx_seen = rx; v = (int)radio_driver.getLastRSSI(); }   // a packet: its level
-    else if (_idle_min != 0) v = (int)_idle_min;
+    else if (_idle_max != 0) v = (int)_idle_max;
     else if (_count > 0 && _hist[_head] != 0 && _any_idle) v = _hist[_head];   // no reading (busy): as before
     if (v < -127) v = -127;
     if (v > -1 && v != 0) v = -1;
-    _idle_min = 0;
+    _idle_max = 0;
     _head = (_head + 1) % N;
     _hist[_head] = (int8_t)v;
     if (_count < N) _count++;
@@ -693,7 +699,7 @@ public:
       if (v != 0 && (pk == 0 || v > pk)) pk = v;
     }
     char buf[40], a[6], b[6], c[6];
-    snprintf(a, sizeof(a), "%d", nf);
+    if (nf < 0) snprintf(a, sizeof(a), "%d", nf); else snprintf(a, sizeof(a), "--");   // not calibrated yet
     if (now != 0) snprintf(b, sizeof(b), "%d", now); else snprintf(b, sizeof(b), "--");
     if (pk != 0) snprintf(c, sizeof(c), "%d", pk); else snprintf(c, sizeof(c), "--");
     snprintf(buf, sizeof(buf), T(S_SPEC_TOP_FMT), a, b, c);

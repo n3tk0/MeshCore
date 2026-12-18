@@ -589,9 +589,9 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "RX gain помага", "RX gain helps" },
   { "Часът не е сверен", "Clock not set" },
   { "Внимание: %s", "Warning: %s" },
-  // Network > Spectrum (the top line is the 6x8 font: 21 characters)
+  // Network > Spectrum (the top line is the 6x8 font: 21 characters, even with three 4-character values)
   { "Спектър", "Spectrum" },
-  { "Ш%s СЕГА%s ПИК%s", "NF%s now%s PK%s" },
+  { "Ш%s СЕГ%s ПИК%s", "NF%s now%s PK%s" },
   { "Пестене на RX: само пакети", "RX power save: packets only" },
   { "Build %s", "Build %s" },
 };
