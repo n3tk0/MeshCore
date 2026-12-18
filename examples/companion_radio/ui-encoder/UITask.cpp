@@ -478,6 +478,7 @@ bool UITask::onUnhandledResponse(const ContactInfo &from, uint32_t tag, const ui
   if (ui_admin_login_pending && memcmp(from.id.pub_key, ui_admin_key, 6) == 0) {
     ui_admin_login_pending = false;
     bool ok = (len >= 2 && memcmp(data, "OK", 2) == 0) || (len >= 9 && data[0] == 0x00);
+    adminLoginDone(ok);
     haptic(UI_HAPTIC_ACK_MS);
     showAlert(T(ok ? S_LOGIN_OK : S_LOGIN_FAIL), 1800);
     return true;
@@ -1106,6 +1107,7 @@ void UITask::drawPowerOffCountdown(unsigned long held) {
 }
 
 void UITask::loop() {
+  uiRequestsTick(this);   // repeater admin / telemetry requests that got no answer
 #if defined(UI_HAS_ROTARY_INPUT) && defined(PIN_ENCODER_BTN) && defined(PIN_USER_BTN)
   // Back + push held together: power off after UI_COMBO_OFF_MILLIS; from UI_COMBO_SHOW_MILLIS the
   // screen shows the countdown, letting go before the end cancels

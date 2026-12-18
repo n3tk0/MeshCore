@@ -61,6 +61,7 @@ enum SettingId : uint8_t {
   ST_HOME_SZ,              // text size of the standby cards
   ST_NOW, ST_CLOCK, ST_SYNC,   // Time: the time and date (live), set by hand, from the phone again
   ST_FLIP_SCR, ST_PATH_HASH, ST_TELEM,
+  ST_LOC,                  // location in telemetry, apart from the rest (Petko 2026-12-19)
 };
 
 // the EU/UK radio presets of the MeshCore app (api.meshcore.nz/api/v1/config, 2026-10-12):
@@ -102,6 +103,7 @@ static StrId settingName(uint8_t id) {
     S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_SET_HOME_SZ,
     S_EMPTY, S_SET_CLOCK, S_SYNC,   // ST_NOW shows the time itself (SettingsGroupScreen::label)
     S_SET_FLIP_SCR, S_SET_PATH_HASH, S_SET_TELEM,
+    S_SET_LOC,
   };
   return N[id];
 }
@@ -111,7 +113,7 @@ static int optCount(uint8_t id) {
   switch (id) {
     case ST_OFF: return 4;
     case ST_BRIGHT: return BRIGHT_LEVELS;
-    case ST_DOTS: case ST_NOTIFY: case ST_ANT: case ST_WAKE: case ST_PATH_HASH: case ST_TELEM: return 3;
+    case ST_DOTS: case ST_NOTIFY: case ST_ANT: case ST_WAKE: case ST_PATH_HASH: case ST_TELEM: case ST_LOC: return 3;
     case ST_PRESET: return NUM_PRESETS + 1;
     case ST_BATT: return BATT_CAL_STEPS;
     case ST_MENU_SZ: case ST_TEXT_SZ: case ST_HOME_SZ: case ST_SIG: case ST_PS1: case ST_PS2: return 4;
@@ -163,6 +165,7 @@ static int getOpt(UITask* task, uint8_t id) {
     case ST_FLIP_SCR: return p->ui_flip ? 1 : 0;
     case ST_PATH_HASH: return p->path_hash_mode % 3;
     case ST_TELEM: return p->telemetry_mode_base % 3;
+    case ST_LOC: return p->telemetry_mode_loc % 3;
     default: return 0;
   }
 }
@@ -204,7 +207,7 @@ static void optText(uint8_t id, int v, char* buf, size_t n) {
       break;
     }
     case ST_PATH_HASH: snprintf(buf, n, "%dB", v + 1); break;
-    case ST_TELEM: snprintf(buf, n, "%s", T((StrId)(S_TELEM_OFF + v))); break;
+    case ST_TELEM: case ST_LOC: snprintf(buf, n, "%s", T((StrId)(S_TELEM_OFF + v))); break;
     default: snprintf(buf, n, "%s", T(v ? S_ON : S_OFF)); break;
   }
 }
@@ -258,7 +261,8 @@ static void setOpt(UITask* task, uint8_t id, int v) {
     case ST_PS2: p->ui_ps2 = v; break;
     case ST_FLIP_SCR: p->ui_flip = v ? 1 : 0; task->applyFlip(); break;
     case ST_PATH_HASH: p->path_hash_mode = v; break;
-    case ST_TELEM: p->telemetry_mode_base = p->telemetry_mode_loc = p->telemetry_mode_env = v; break;
+    case ST_TELEM: p->telemetry_mode_base = p->telemetry_mode_env = v; break;   // battery and sensors
+    case ST_LOC: p->telemetry_mode_loc = v; break;   // apart: "Anyone" here gives the position to anyone
   }
 }
 
@@ -734,7 +738,7 @@ static const uint8_t GROUP_MSGS[]    = { ST_NOTIFY, ST_WAKE, ST_QUIET, ST_DELCON
   , ST_BLOCKED
 #endif
 };
-static const uint8_t GROUP_RADIO[]   = { ST_TX, ST_TXPOW, ST_ANT, ST_SIG, ST_PRESET, ST_PATH_HASH, ST_TELEM, ST_REPEAT };
+static const uint8_t GROUP_RADIO[]   = { ST_TX, ST_TXPOW, ST_ANT, ST_SIG, ST_PRESET, ST_PATH_HASH, ST_TELEM, ST_LOC, ST_REPEAT };
 static const uint8_t GROUP_TIME[]    = { ST_NOW, ST_CLOCK, ST_SYNC, ST_TZ, ST_DST };
 static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG,
 #if defined(FAKETEC_V5) || defined(UI_SIM)
@@ -752,7 +756,7 @@ protected:
   int count() override { return 6; }
   bool hasIcons() override { return true; }
   const uint8_t* icon(int i) override {
-    static const uint8_t* const ICONS[6] = { icon_star, icon_knob, icon_mail, icon_radio, icon_moon, icon_gear };
+    static const uint8_t* const ICONS[6] = { icon_screen, icon_knob, icon_mail, icon_radio, icon_pending, icon_gear };
     return ICONS[i];
   }
   void label(int i, char* buf, size_t n) override { snprintf(buf, n, "%s", T((StrId)(S_GRP_DISPLAY + i))); }

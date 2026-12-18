@@ -177,6 +177,8 @@ public:
     channels[idx] = ch;
     return true;
   }
+  bool side_channel = false;   // a scene can pretend tempradio / LoRa OTA is on
+  bool radioOnSideChannel() { return side_channel; }
   void setContactTelemTrusted(ContactInfo& c, bool trusted) {
     const uint8_t MASK = (TELEM_PERM_BASE | TELEM_PERM_LOCATION | TELEM_PERM_ENVIRONMENT) << 1;
     c.flags = (c.flags & ~MASK) | (trusted ? MASK : 0);

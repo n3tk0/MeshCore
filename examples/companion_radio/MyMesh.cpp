@@ -539,15 +539,31 @@ void MyMesh::resetContactPath(ContactInfo& contact) {
   dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
 }
 
+// a contact changed on the device (favourite, trusted): the connected app gets the whole contact again,
+// as for a new advert, so its copy of the flags is not stale until the next sync
+void MyMesh::pushContactToApp(const ContactInfo& contact) {
+  if (_serial && _serial->isConnected()) writeContactRespFrame(PUSH_CODE_NEW_ADVERT, contact);
+}
+
 void MyMesh::setContactFav(ContactInfo& contact, bool fav) {
   contact.flags = (contact.flags & ~0x01) | (fav ? 0x01 : 0);
   dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
+  pushContactToApp(contact);
 }
 
+// trusted = all three telemetry bits; whether location goes out at all is the Location setting (default off)
 void MyMesh::setContactTelemTrusted(ContactInfo& contact, bool trusted) {
   const uint8_t MASK = (TELEM_PERM_BASE | TELEM_PERM_LOCATION | TELEM_PERM_ENVIRONMENT) << 1;
   contact.flags = (contact.flags & ~MASK) | (trusted ? MASK : 0);
   dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
+  pushContactToApp(contact);
+}
+
+bool MyMesh::radioOnSideChannel() {
+#ifdef WITH_COMPANION_OTA
+  if (lora_ota.isActive() || ota_commit_at) return true;
+#endif
+  return temp_radio_until != 0 || _deep_sleep;
 }
 
 int MyMesh::uiSendLogin(const ContactInfo& contact, const char* password, uint32_t& est_timeout) {

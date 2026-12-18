@@ -236,11 +236,11 @@ class StandbyScreen : public UIScreen {
     char buf[40];
     snprintf(buf, sizeof(buf), "%.3f", _prefs->freq);
     d.setCursor(0, rowY(0) + TEXT_DY); d.print(buf);
-    uint32_t toa = ui::loraAirtimeMs(_prefs->sf, _prefs->bw, _prefs->cr, 32);
+    // time on air of a 32-byte packet, with the preamble MeshCore really sends (32 symbols at SF<=8, else 16)
+    uint32_t toa = ui::loraAirtimeMs(_prefs->sf, _prefs->bw, _prefs->cr, 32, _prefs->sf <= 8 ? 32 : 16);
     char bw[10];
     ui::formatBw(bw, sizeof(bw), _prefs->bw);
-    if (cols(d) >= 15 && toa > 0) snprintf(buf, sizeof(buf), "SF%d BW%s %lums", _prefs->sf, bw, (unsigned long)toa);
-    else snprintf(buf, sizeof(buf), "SF%d BW%s", _prefs->sf, bw);
+    snprintf(buf, sizeof(buf), "SF%d BW%s", _prefs->sf, bw);
     d.setCursor(0, rowY(1) + TEXT_DY); d.print(buf);
     int8_t out4, in4;
     if (the_mesh.signalReading(out4, in4)) {   // the trace to a repeater next to us, as in the app
@@ -253,18 +253,13 @@ class StandbyScreen : public UIScreen {
       drawArrow(d, x, ya, false);
       fmtSnr(buf, sizeof(buf), in4);
       d.setCursor(x + 5, y + TEXT_DY); d.print(buf);
-      if (contentRows() >= 4 && toa > 0) {
-        snprintf(buf, sizeof(buf), "ToA %lums", (unsigned long)toa);
-        d.setCursor(0, rowY(3) + TEXT_DY); d.print(buf);
-      }
-      return;
+    } else {
+      if (rx_any) snprintf(buf, sizeof(buf), "SNR %.1f", rx_snr);
+      else snprintf(buf, sizeof(buf), "TX %ddBm", _prefs->tx_power_dbm);
+      d.setCursor(0, rowY(2) + TEXT_DY); d.print(buf);
     }
-    if (rx_any) snprintf(buf, sizeof(buf), "SNR %.1f", rx_snr);
-    else if (toa > 0) snprintf(buf, sizeof(buf), "%ddB %lums", _prefs->tx_power_dbm, (unsigned long)toa);
-    else snprintf(buf, sizeof(buf), "TX %ddBm", _prefs->tx_power_dbm);
-    d.setCursor(0, rowY(2) + TEXT_DY); d.print(buf);
-    if (contentRows() >= 4 && toa > 0) {
-      snprintf(buf, sizeof(buf), "ToA %lums", (unsigned long)toa);
+    if (contentRows() >= 4 && toa > 0) {   // one labelled row, only where there is room (Petko 2026-12-19)
+      snprintf(buf, sizeof(buf), "ToA 32B %lums", (unsigned long)toa);
       d.setCursor(0, rowY(3) + TEXT_DY); d.print(buf);
     }
   }
@@ -446,10 +441,11 @@ bool StandbyScreen::handleInput(char c) {
   if (c == KEY_PREV) { _card = (_card + CARDS - 1) % CARDS; _since = millis(); return true; }
   if (c == KEY_ENTER) {
 #ifdef TELEMETRY_HISTORY
-    if (_card == BATTERY && _task->unreadCount() == 0) { _batt_page ^= 1; return true; }
+    // Battery / GPS cards: Enter always turns the page (Petko 2026-12-19); the menu opens from the other cards
+    if (_card == BATTERY) { _batt_page ^= 1; return true; }
 #endif
 #if ENV_INCLUDE_GPS == 1
-    if (_card == GPS && _task->unreadCount() == 0) { _gps_page ^= 1; return true; }
+    if (_card == GPS) { _gps_page ^= 1; return true; }
 #endif
     main_menu->reset();
     _task->push(main_menu);

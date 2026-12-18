@@ -175,7 +175,7 @@ static ProfileScreen* profile_screen;
 static uint8_t currentProfile() { profLoad(); return prof_cur; }
 
 class QuickMenuScreen : public ListScreen {
-  enum { ADVERT, ADVERT_ALL, TRANSMIT, PROFILE, BLUETOOTH,
+  enum { ADVERT, ADVERT_ALL, TRANSMIT, PROFILE, BLUETOOTH, SYNC,   // Sync stays here (Petko 2026-12-04, again 2026-12-19)
 #if ENV_INCLUDE_GPS == 1
     GPS,
 #endif
@@ -200,6 +200,7 @@ protected:
           snprintf(buf, n, "BT: %s", _task->isBluetoothEnabled() ? T(S_ON) : T(S_OFF));
         }
         break;
+      case SYNC: snprintf(buf, n, "%s", T(S_SYNC)); break;
 #if ENV_INCLUDE_GPS == 1
       case GPS: snprintf(buf, n, "GPS: %s", _task->getGPSState() ? T(S_ON) : T(S_OFF)); break;
 #endif
@@ -236,6 +237,9 @@ protected:
         if (_task->isBluetoothEnabled()) _task->disableBluetooth();
         else _task->enableBluetooth();
         _task->notify(UIEventType::ack);
+        break;
+      case SYNC:
+        doClockSync(_task);
         break;
 #if ENV_INCLUDE_GPS == 1
       case GPS:

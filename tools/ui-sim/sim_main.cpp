@@ -503,16 +503,16 @@ static void scenario(uint8_t lang) {
   turn(1);
   hold();
   shot("contact_actions", bg ? "Задържане на контакт" : "Hold on a contact");
-  turn(4);
+  turn(5);   // a person: Write, Info, Trace, Favourite, Reset path, Block
   shot("contact_actions_block", bg ? "Последен ред: Блокирай" : "Last row: Block");
   press();
   shot("confirm_block", bg ? "Блокиране иска потвърждение" : "Blocking asks first");
   back();
   hold();
-  turn(2); press();
+  turn(1); press();
   shot("contact_info", bg ? "Информация за контакт" : "Contact details");
   back();
-  hold(); turn(1); press();
+  hold(); turn(2); press();
   shot("trace_wait", bg ? "Трасиране: чака отговор" : "Trace: waiting for the answer");
   {
     mesh::Packet pkt;
@@ -692,8 +692,8 @@ static void scenario(uint8_t lang) {
   for (int g = 0; g < 6; g++) {
     press();
     char name[24]; snprintf(name, sizeof(name), "settings_%d", g);
-    static const char* GB[] = { "Настройки: екран", "Настройки: хардуер", "Настройки: съобщения", "Настройки: радио", "Настройки: време", "Настройки: система" };
-    static const char* GE[] = { "Settings: display", "Settings: hardware", "Settings: messages", "Settings: radio", "Settings: time", "Settings: system" };
+    static const char* GB[] = { "Настройки: екран", "Настройки: управление", "Настройки: съобщения", "Настройки: радио", "Настройки: време", "Настройки: система" };
+    static const char* GE[] = { "Settings: display", "Settings: controls", "Settings: messages", "Settings: radio", "Settings: time", "Settings: system" };
     shot(name, bg ? GB[g] : GE[g]);
     if (g == 0) {
       press(); turn(2); shot("edit_menu_size", bg ? "Размер на менютата (стойността е в този размер)" : "Menu size (the value is shown in that size)"); back();
@@ -724,6 +724,9 @@ static void scenario(uint8_t lang) {
     if (g == 3) {
       turn(2); press(); turn(-1); press(); shot("antenna_never", bg ? "Антена: никога иска потвърждение" : "Antenna: never asks first"); back(); back();
       turn(2); press(); turn(1); shot("edit_preset", bg ? "Радио пресет" : "Radio preset"); back();   // past Signal
+      turn(1); press(); shot("edit_path_hash", bg ? "Хеш път: 1, 2 или 3 байта" : "Path hash: 1, 2 or 3 bytes"); back();
+      turn(1); press(); shot("edit_telem", bg ? "Телеметрия: батерия и сензори" : "Telemetry: battery and sensors"); back();
+      turn(1); press(); shot("edit_loc", bg ? "Локация: отделно от телеметрията (по подразбиране изкл.)" : "Location: apart from telemetry (off by default)"); back();
       turn(1); press(); turn(1); press();
       shot("repeat_q", bg ? "Репийтър: само при авария" : "Repeat: emergencies only"); back(); back();
     }

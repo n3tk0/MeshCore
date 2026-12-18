@@ -322,9 +322,12 @@ inline bool parseLppTelemetry(const uint8_t* data, size_t len, uint16_t& batt_mv
         hum_pct = data[i] / 2;
         has_hum = true;
       }
-    } else if (type == 0 || type == 1 || type == 102) sz = 1;
-    else if (type == 2 || type == 3 || type == 101 || type == 115 || type == 117 || type == 128) sz = 2;
-    else if (type == 113 || type == 134) sz = 6;
+    } else if (type == 0 || type == 1 || type == 102 || type == 142) sz = 1;   // digital in/out, presence, switch
+    else if (type == 2 || type == 3 || type == 101 || type == 115 || type == 117 || type == 121 ||
+             type == 125 || type == 128 || type == 132) sz = 2;   // analog, lux, pressure, current, altitude, ppm, power, direction
+    else if (type == 135) sz = 3;   // colour
+    else if (type == 100 || type == 118 || type == 130 || type == 131 || type == 133) sz = 4;   // generic, Hz, distance, energy, time
+    else if (type == 113 || type == 134) sz = 6;   // accelerometer, gyrometer
     else if (type == 136) sz = 9;   // LPP_GPS
     else break;   // unknown LPP type: stop safely
     if (i + sz > len) break;

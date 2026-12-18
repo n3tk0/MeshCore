@@ -740,15 +740,18 @@ public:
 static SpectrumScreen* spectrum_screen;
 
 // ---- band scan: sweeps 32 frequencies (0.1 MHz step, 3.2 MHz span centered on the current channel),
-// one bin per 40 ms, restoring the radio immediately after each sample. Turn moves the cursor;
-// short press pauses, long press clears peak hold.
+// one bin per 40 ms, restoring the radio immediately after each sample. Each sample retunes the radio twice,
+// so reception has gaps while it runs: "RX пауза" says so and it stops by itself after 2 minutes (Petko
+// 2026-12-19). Never while a temporary radio (tempradio / LoRa OTA) is on: the sample would return to the
+// normal channel. Turn moves the cursor; short press pauses / resumes, long press clears peak hold.
 class BandScanScreen : public UIScreen {
   UITask* _task;
   enum { N = 32, STEP_MILLIS = 40, FLOOR = -125, CEIL = -60 };
+  static const unsigned long RUN_MILLIS = 120000UL;
   int8_t _cur[N], _peak[N];
   uint8_t _idx = 0, _cursor = N / 2;
-  unsigned long _next = 0;
-  bool _any_ok = false, _tried = false, _paused = false;
+  unsigned long _next = 0, _run_from = 0;
+  bool _any_ok = false, _tried = false, _paused = false, _side = false;
 
   float freqOf(int i) const { return _task->prefs()->freq + (i - N / 2) * 0.1f; }
   static int yOf(int dbm, int top, int h) {
@@ -756,6 +759,7 @@ class BandScanScreen : public UIScreen {
     if (dbm > CEIL) dbm = CEIL;
     return top + h - 1 - (dbm - FLOOR) * (h - 1) / (CEIL - FLOOR);
   }
+  void resume() { _paused = false; _run_from = millis(); }
 public:
   BandScanScreen(UITask* task) : _task(task) { }
   bool wantsAccel() override { return true; }
@@ -765,12 +769,20 @@ public:
     _idx = 0;
     _cursor = N / 2;
     _next = 0;
-    _any_ok = _tried = _paused = false;
+    _any_ok = _tried = _side = false;
+    resume();
   }
   void poll() override {
     if (_paused || !_task->displayOn()) return;
+    if (millis() - _run_from >= RUN_MILLIS) {   // stops by itself: the radio misses packets while it runs
+      _paused = true;
+      _task->showAlert(T(S_BAND_STOPPED), 1500);
+      return;
+    }
     if (!timeReached(_next)) return;
     _next = millis() + STEP_MILLIS;
+    _side = the_mesh.radioOnSideChannel();
+    if (_side) return;
     NodePrefs* p = _task->prefs();
     float rssi = 0;
     _tried = true;
@@ -796,7 +808,8 @@ public:
     if (_paused) { d.fillRect(0, 11, 2, 6); d.fillRect(4, 11, 2, 6); }
     const int TOP = 10, H = 43, W = N * 4;
     int x0 = (d.width() - W) / 2;
-    if (_tried && !_any_ok) drawLines(d, TOP, 3, T(S_BAND_NO_IDLE), 2);
+    if (_side) drawLines(d, TOP, 3, T(S_BAND_SIDE), 2);
+    else if (_tried && !_any_ok) drawLines(d, TOP, 3, T(S_BAND_NO_IDLE), 2);
     for (int i = 0; i < N; i++) {
       int x = x0 + i * 4;
       if (_cur[i] != 0) {
@@ -811,15 +824,22 @@ public:
     }
     for (int x = x0; x < x0 + W; x += 2) d.fillRect(x, TOP + H, 1, 1);
     d.fillRect(x0 + (N / 2) * 4 + 1, TOP + H + 1, 1, 2);   // current channel marker
-    snprintf(buf, sizeof(buf), "%.1f  %.1f  %.1f", freqOf(0), freqOf(N / 2), freqOf(N - 1));
+    // bottom row: the span, and in the middle "RX пауза" while it scans (the channel itself when stopped)
+    char lo[8], hi[8];
+    snprintf(lo, sizeof(lo), "%.1f", freqOf(0));
+    snprintf(hi, sizeof(hi), "%.1f", freqOf(N - 1));
+    d.setCursor(0, 56); d.print(lo);
+    d.drawTextRightAlign(d.width(), 56, hi);
+    if (!_paused && !_side) snprintf(buf, sizeof(buf), "%s", T(S_RX_PAUSE));
+    else snprintf(buf, sizeof(buf), "%.1f", freqOf(N / 2));
     d.drawTextCentered(d.width() / 2, 56, buf);
     return 120;
   }
   bool handleInput(char c) override {
     if (c == KEY_NEXT || c == KEY_RIGHT) { _cursor = (_cursor + 1) % N; return true; }
     if (c == KEY_PREV || c == KEY_LEFT)  { _cursor = (_cursor + N - 1) % N; return true; }
-    if (c == KEY_ENTER) { _paused = !_paused; return true; }
-    if (c == KEY_CONTEXT_MENU) { memset(_peak, 0, sizeof(_peak)); _paused = false; return true; }
+    if (c == KEY_ENTER) { if (_paused) resume(); else _paused = true; return true; }
+    if (c == KEY_CONTEXT_MENU) { memset(_peak, 0, sizeof(_peak)); resume(); return true; }
     return false;
   }
 };
@@ -836,8 +856,8 @@ protected:
   void label(int i, char* buf, size_t n) override {
     const UITask::TrafficEntry* e = _task->trafficAt(i);
     if (!e) { buf[0] = 0; return; }
-    if (e->tx) snprintf(buf, n, "TX %s h%u", ui::packetTypeName(e->type), e->hops);
-    else snprintf(buf, n, "RX %s h%u %d", ui::packetTypeName(e->type), e->hops, (int)e->rssi);
+    // short so the age fits on the right; RSSI / SNR / size are in the details (press)
+    snprintf(buf, n, "%s %s h%u", e->tx ? "TX" : "RX", ui::packetTypeName(e->type), e->hops);
   }
   void rightText(int i, char* buf, size_t n) override {
     const UITask::TrafficEntry* e = _task->trafficAt(i);
@@ -869,7 +889,7 @@ protected:
   int count() override { return 6; }
   bool hasIcons() override { return true; }
   const uint8_t* icon(int i) override {
-    static const uint8_t* const ICONS[6] = { icon_tower, icon_radio, icon_range, icon_mail, icon_bolt, icon_pin };
+    static const uint8_t* const ICONS[6] = { icon_tower, icon_radio, icon_range, icon_traffic, icon_bolt, icon_bars };
     return ICONS[i];
   }
   void label(int i, char* buf, size_t n) override {

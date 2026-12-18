@@ -299,6 +299,22 @@ TEST(UIHelpers, ParseLppTelemetryDecodesBattTempHum) {
   EXPECT_TRUE(hh); EXPECT_EQ(48u, hum);
 }
 
+TEST(UIHelpers, ParseLppTelemetrySkipsOtherSensorTypes) {
+  // generic sensor (100, 4 B), altitude (121, 2 B), colour (135, 3 B), then the temperature still counts
+  const uint8_t pkt[] = { 2, 100, 0, 0, 0, 7,  2, 121, 0x01, 0x2C,  2, 135, 1, 2, 3,  3, 103, 0xFF, 0x9C };
+  uint16_t mv = 0; int16_t t10 = 0; uint8_t hum = 0;
+  bool hb = false, ht = false, hh = false;
+  EXPECT_TRUE(ui::parseLppTelemetry(pkt, sizeof(pkt), mv, t10, hum, hb, ht, hh));
+  EXPECT_FALSE(hb);
+  EXPECT_TRUE(ht); EXPECT_EQ(-100, t10);
+}
+
+TEST(UIHelpers, LoraAirtimeCountsTheLongerPreamble) {
+  // MeshCore sends 32 preamble symbols at SF<=8: 16 more symbols of 4.096 ms at SF8 / 62.5 kHz
+  uint32_t p16 = ui::loraAirtimeMs(8, 62.5f, 8, 32, 16), p32 = ui::loraAirtimeMs(8, 62.5f, 8, 32, 32);
+  EXPECT_NEAR(65.5, (double)(p32 - p16), 1.0);
+}
+
 TEST(UIHelpers, JoyRepeatStepAcceleratesOnLongHold) {
   EXPECT_EQ(1, ui::joyRepeatStep(0));
   EXPECT_EQ(1, ui::joyRepeatStep(11));

@@ -144,6 +144,9 @@ static const uint8_t icon_moon[]    = { 0x38, 0x60, 0xC0, 0xC0, 0xC0, 0x66, 0x3E
 static const uint8_t icon_at[]      = { 0x7C, 0xC6, 0xBA, 0xA2, 0xAA, 0xA2, 0xBE, 0xC6 };   // a mention: a badge with the @ (the font's 5x7) cut out
 static const uint8_t icon_star[]    = { 0x18, 0x18, 0xFF, 0x7E, 0x3C, 0x3C, 0x66, 0x42 };   // favourite contact
 static const uint8_t icon_gear[]    = { 0x5A, 0x7E, 0xE7, 0xC3, 0xC3, 0xE7, 0x7E, 0x5A };   // settings (the menu tab strip)
+static const uint8_t icon_screen[]  = { 0xFF, 0x81, 0x81, 0x81, 0xFF, 0x18, 0x3C, 0x00 };   // Settings > Display
+static const uint8_t icon_traffic[] = { 0x42, 0xE2, 0x42, 0x42, 0x42, 0x47, 0x42, 0x00 };   // Network > Traffic: up / down
+static const uint8_t icon_bars[]    = { 0x02, 0x02, 0x0A, 0x0A, 0x2A, 0x2A, 0xAA, 0xAA };   // Network > Range
 #include "ui_icons16.h"
 
 static const unsigned long AUTO_OFF_TABLE[] = { 15000, 30000, 60000, 300000 };
@@ -264,6 +267,8 @@ enum StrId {
   S_ADMIN, S_LOGIN, S_LOGIN_PWD, S_LOGIN_OK, S_LOGIN_FAIL, S_STATUS, S_CLI_CMD, S_REBOOT, S_REBOOT_Q, S_QUEUE_FMT, S_REPLY_TITLE,
   // Storage full
   S_STORAGE_FULL,
+  // review of PR #116 (Petko 2026-12-19)
+  S_BAND_STOPPED, S_BAND_SIDE, S_RX_PAUSE, S_SET_LOC, S_TRUSTED_NEEDS,
   S_COUNT
 };
 
@@ -375,7 +380,7 @@ static const char* const STRINGS[S_COUNT][2] = {
   // settings
   { "Настройки", "Settings" },
   { "Екран", "Display" },
-  { "Хардуер", "Hardware" },
+  { "Управление", "Controls" },   // the input settings (Petko 2026-12-19); the tests and readings are System > Hardware
   { "Съобщения", "Messages" },
   { "Радио", "Radio" },
   { "Време", "Time" },
@@ -496,7 +501,7 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Заглушен", "Muted" },
   { "Със звук", "Sound on" },
   { "Изтрий %s?", "Delete %s?" },
-  { "Показания", "Readings" },
+  { "Хардуер", "Hardware" },   // System > Hardware: diagnose, tests, readings
   { "Енкодер", "Encoder" },
   { "Стъпки %+d", "Steps %+d" },
   { "Натиск %d", "Presses %d" },
@@ -640,6 +645,12 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Отговор", "Reply" },
   // Storage full
   { "Не е записано: пълно", "Not saved: storage full" },
+  // review of PR #116 (Petko 2026-12-19)
+  { "Скан спрян (2 мин)", "Scan stopped (2 min)" },
+  { "Страничен канал: няма скан", "Side channel: no scan" },
+  { "RX пауза", "RX paused" },
+  { "Локация", "Location" },
+  { "иска Телеметрия: Доверени", "needs Telemetry: Trusted" },
 };
 
 // built-in quick replies, used until the user edits one in Settings

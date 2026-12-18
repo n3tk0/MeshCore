@@ -291,6 +291,13 @@ File DataStore::openRead(const char* filename) {
 }
 
 File DataStore::openRead(FILESYSTEM* fs, const char* filename) {
+  // saveFileSafely() writes "<name>.tmp" and renames it; where the rename cannot replace a file (SPIFFS)
+  // the old one is removed first, so a power cut right there leaves only the .tmp: take it back
+  if (!fs->exists(filename)) {
+    char tmp_name[48];
+    snprintf(tmp_name, sizeof(tmp_name), "%s.tmp", filename);
+    if (fs->exists(tmp_name)) fs->rename(tmp_name, filename);
+  }
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
   return fs->open(filename, FILE_O_READ);
 #elif defined(RP2040_PLATFORM)
