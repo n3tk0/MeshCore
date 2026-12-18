@@ -23,6 +23,7 @@ git submodule update --quiet --init --depth 1 lib/nrfx lib/tinyusb lib/uf2
 
 git apply --whitespace=nowarn "$here/otafix.patch"
 cp "$here/ota_stage.c" src/ota_stage.c
+cp "$here/oled.c" src/oled.c   # a few words on an I2C OLED (boards with OTA_OLED_SDA)
 cp "$here/../src/helpers/nrf52/OtaStage.h" src/ota_stage.h   # one copy, shared with the app
 
 BOARDS="$*"

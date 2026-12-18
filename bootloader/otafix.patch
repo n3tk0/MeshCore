@@ -1,12 +1,13 @@
 diff --git a/Makefile b/Makefile
-index f345826..d4d0cbe 100644
+index f345826..b8f9db7 100644
 --- a/Makefile
 +++ b/Makefile
-@@ -133,6 +133,7 @@ C_SRC += \
+@@ -133,6 +133,8 @@ C_SRC += \
    src/dfu_init.c \
    src/flash_nrf5x.c \
    src/main.c \
 +  src/ota_stage.c \
++  src/oled.c \
    src/screen.c \
    src/images.c \
  
@@ -59,6 +60,22 @@ index 0e03a5c..657f029 100644
 +#define OTA_STAGE_QSPI_PWR_1 _PINNUM(0, 12)   // PIN_PWR_EN: the 3.3 V peripheral supply
 +
  #endif // _LILYGO_TECHO_H
+diff --git a/src/boards/promicro_nrf52840/board.h b/src/boards/promicro_nrf52840/board.h
+index 2a85aae..bd0f848 100644
+--- a/src/boards/promicro_nrf52840/board.h
++++ b/src/boards/promicro_nrf52840/board.h
+@@ -62,4 +62,11 @@
+ #define UF2_BOARD_ID      "nRF52840-promicro"
+ #define UF2_INDEX_URL     "https://www.nologo.tech/product/otherboard/NRF52840.html"
+ 
++/*------------------------------------------------------------------*/
++/* OLED (SSD1306, I2C, Faketec v5 pins): what the bootloader waits for (src/oled.c). Looked for at 0x3C/0x3D;
++ * a board with something else on these pins only sees a short probe
++ *------------------------------------------------------------------*/
++#define OTA_OLED_SDA         _PINNUM(1, 4)
++#define OTA_OLED_SCL         _PINNUM(0, 11)
++
+ #endif // _PROMICRO_NRF52840_H
 diff --git a/src/boards/sensecap_solar_p1/board.h b/src/boards/sensecap_solar_p1/board.h
 index 3c3e0e8..1c9c749 100644
 --- a/src/boards/sensecap_solar_p1/board.h
@@ -183,7 +200,7 @@ index e512c1b..20cb7b1 100644
  /* BUTTON
   *------------------------------------------------------------------*/
 diff --git a/src/main.c b/src/main.c
-index bd99713..a465c40 100644
+index bd99713..5702548 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -48,6 +48,7 @@
@@ -206,17 +223,46 @@ index bd99713..a465c40 100644
  
  #define DFU_DBL_RESET_MAGIC             0x5A1AD5      // SALADS
  #define DFU_DBL_RESET_APP               0x4ee5677e
-@@ -142,6 +148,17 @@ bool _ota_dfu = false;
+@@ -142,6 +148,46 @@ bool _ota_dfu = false;
  bool _ota_connected = false;
  bool _sd_inited = false;
  
 +APP_TIMER_DEF(_ble_window_timer);
 +static bool _ble_window = false;   // the timed BLE OTA window runs (DFU_MAGIC_OTA_TIMED)
 +
-+// the timed BLE OTA window: stopped while a DFU controller is connected, a new one after it leaves
++#ifdef OTA_OLED_SDA
++void oled_show(const char* title, const char* sub);   // src/oled.c (MeshCore): boards with an I2C OLED
++void oled_end(void);
++#define BLE_TICK_MS 1000   // the time left on the OLED, each second
++static uint16_t _ble_left;   // seconds left in the timed BLE OTA window
++
++static void ble_left_show(void) {
++  char t[] = "0:00 LEFT";
++  t[0] = (char)('0' + _ble_left / 60);
++  t[2] = (char)('0' + _ble_left % 60 / 10);
++  t[3] = (char)('0' + _ble_left % 10);
++  oled_show(0, t);
++}
++#else
++#define oled_show(title, sub) do { } while (0)
++#define oled_end() do { } while (0)
++#define BLE_TICK_MS DFU_DBL_BLE_WINDOW_MS   // no OLED: one tick, the whole window
++#define ble_left_show() do { } while (0)
++static uint16_t _ble_left;
++#endif
++
++// the timed BLE OTA window, ticking each second (the time left on an OLED): stopped while a DFU controller is
++// connected, a whole new one after it leaves
 +static void ble_window_timer_handler(void* p_context) {
 +  (void) p_context;
 +  if (_ota_connected) return;
++#ifdef OTA_OLED_SDA
++  if (_ble_left > 1) {
++    _ble_left--;
++    ble_left_show();
++    return;
++  }
++#endif
 +  dfu_update_status_t update_status = {.status_code = DFU_TIMEOUT};
 +  bootloader_dfu_update_process(update_status);
 +}
@@ -224,7 +270,7 @@ index bd99713..a465c40 100644
  bool is_ota(void) {
    return _ota_dfu;
  }
-@@ -160,6 +177,22 @@ static void mbr_init_sd(void) {
+@@ -160,6 +206,22 @@ static void mbr_init_sd(void) {
  //--------------------------------------------------------------------+
  //
  //--------------------------------------------------------------------+
@@ -247,7 +293,7 @@ index bd99713..a465c40 100644
  int main(void) {
    // Populate Boot Address and MBR Param into MBR if not already
    // MBR_BOOTLOADER_ADDR/MBR_PARAM_PAGE_ADDR are used if available, else UICR registers are used
-@@ -185,6 +218,33 @@ int main(void) {
+@@ -185,9 +247,37 @@ int main(void) {
      led_state(STATE_WRITING_FINISHED);
    }
  
@@ -281,7 +327,11 @@ index bd99713..a465c40 100644
    // Check all inputs and enter DFU if needed
    // Return when DFU process is complete (or not entered at all)
    check_dfu_mode();
-@@ -199,7 +259,7 @@ int main(void) {
++  oled_end();   // MeshCore
+ 
+   // Reset peripherals
+   board_teardown();
+@@ -199,7 +289,7 @@ int main(void) {
     * - sd_softdevice_vector_table_base_set(APP_ADDR)
     * - jump to App reset
     */
@@ -290,7 +340,7 @@ index bd99713..a465c40 100644
      PRINTF("App is valid\r\n");
      if (is_sd_existed()) {
        // MBR forward IRQ to SD (if not already)
-@@ -213,6 +273,7 @@ int main(void) {
+@@ -213,6 +303,7 @@ int main(void) {
      (*dbl_reset_mem) = 0;
  
      // start application
@@ -298,7 +348,7 @@ index bd99713..a465c40 100644
      bootloader_app_start();
    }
  
-@@ -227,7 +288,8 @@ static void check_dfu_mode(void) {
+@@ -227,7 +318,8 @@ static void check_dfu_mode(void) {
    _sd_inited = (gpregret == DFU_MAGIC_OTA_APPJUM);
  
    // Start Bootloader in BLE OTA mode
@@ -308,7 +358,7 @@ index bd99713..a465c40 100644
  
    // Serial only mode
    bool const serial_only_dfu = (gpregret == DFU_MAGIC_SERIAL_ONLY_RESET);
-@@ -235,11 +297,11 @@ static void check_dfu_mode(void) {
+@@ -235,11 +327,11 @@ static void check_dfu_mode(void) {
    bool const dfu_skip        = (gpregret == DFU_MAGIC_SKIP);
  
    bool const reason_reset_pin = (NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk) ? true : false;
@@ -323,7 +373,7 @@ index bd99713..a465c40 100644
  
    // Clear GPREGRET if it is our values
    if (dfu_start || dfu_skip) NRF_POWER->GPREGRET = 0;
-@@ -254,7 +316,7 @@ static void check_dfu_mode(void) {
+@@ -254,7 +346,7 @@ static void check_dfu_mode(void) {
    // DFU + FRESET are pressed --> OTA
    _ota_dfu = _ota_dfu || (button_pressed(BUTTON_DFU) && button_pressed(BUTTON_FRESET));
  
@@ -332,10 +382,11 @@ index bd99713..a465c40 100644
    bool const just_start_app = valid_app && !dfu_start && (*dbl_reset_mem) == DFU_DBL_RESET_APP;
  
    if (!just_start_app && APP_ASKS_FOR_SINGLE_TAP_RESET()) dfu_start = 1;
-@@ -292,6 +354,12 @@ static void check_dfu_mode(void) {
+@@ -292,11 +384,19 @@ static void check_dfu_mode(void) {
  
    // Enter DFU mode accordingly to input
    if (dfu_start || !valid_app) {
++    oled_show(0, "ENTERING DFU...");   // MeshCore
 +    // MeshCore: the running app to the QSPI flash first, for a rollback after the DFU (QSPI boards)
 +    led_state(STATE_WRITING_STARTED);   // fast blink: a few seconds of copying, not a hang
 +    ota_stage_dfu_backup();
@@ -345,7 +396,13 @@ index bd99713..a465c40 100644
      if (_ota_dfu) {
        #ifdef DISPLAY_PIN_SCK
          board_display_init();
-@@ -307,9 +375,28 @@ static void check_dfu_mode(void) {
+         screen_draw_ble();
+       #endif
++      oled_show("BLE-DFU", ota_timed ? 0 : "");   // MeshCore (timed: the time left, below)
+       led_state(STATE_BLE_DISCONNECTED);
+       if (!_sd_inited) mbr_init_sd();
+       _sd_inited = true;
+@@ -307,9 +407,30 @@ static void check_dfu_mode(void) {
      }
  
      // Initiate an update of the firmware.
@@ -365,8 +422,10 @@ index bd99713..a465c40 100644
 +        NVIC_SystemReset();
 +      }
 +    } else if (ota_timed) {
-+      app_timer_create(&_ble_window_timer, APP_TIMER_MODE_SINGLE_SHOT, ble_window_timer_handler);
-+      app_timer_start(_ble_window_timer, APP_TIMER_TICKS(DFU_DBL_BLE_WINDOW_MS), NULL);
++      app_timer_create(&_ble_window_timer, APP_TIMER_MODE_REPEATED, ble_window_timer_handler);
++      _ble_left = DFU_DBL_BLE_WINDOW_MS / 1000;
++      ble_left_show();
++      app_timer_start(_ble_window_timer, APP_TIMER_TICKS(BLE_TICK_MS), NULL);
 +      _ble_window = true;
 +      bootloader_dfu_start(_ota_dfu, 0, false);
 +      _ble_window = false;
@@ -374,11 +433,12 @@ index bd99713..a465c40 100644
      } else {
        // No timeout if bootloader requires user action (double-reset).
        bootloader_dfu_start(_ota_dfu, 0, false);
-@@ -420,11 +507,16 @@ uint32_t proc_ble(void) {
+@@ -420,11 +541,22 @@ uint32_t proc_ble(void) {
      switch (evt->header.evt_id) {
        case BLE_GAP_EVT_CONNECTED:
          _ota_connected = true;
 +        if (_ble_window) app_timer_stop(_ble_window_timer);
++        oled_show(0, "CONNECTED");   // MeshCore
          led_state(STATE_BLE_CONNECTED);
          break;
  
@@ -386,8 +446,28 @@ index bd99713..a465c40 100644
          _ota_connected = false;
 +        if (_ble_window) {   // a cut link: a whole new window to come back
 +          app_timer_stop(_ble_window_timer);
-+          app_timer_start(_ble_window_timer, APP_TIMER_TICKS(DFU_DBL_BLE_WINDOW_MS), NULL);
++          _ble_left = DFU_DBL_BLE_WINDOW_MS / 1000;
++          ble_left_show();
++          app_timer_start(_ble_window_timer, APP_TIMER_TICKS(BLE_TICK_MS), NULL);
 +        }
++#ifdef OTA_OLED_SDA
++        else oled_show(0, "");
++#endif
          led_state(STATE_BLE_DISCONNECTED);
          break;
  
+diff --git a/src/usb/usb.c b/src/usb/usb.c
+index 30d91c0..561de6b 100644
+--- a/src/usb/usb.c
++++ b/src/usb/usb.c
+@@ -101,6 +101,10 @@ void usb_init(bool cdc_only) {
+   board_display_init();
+   screen_draw_drag();
+   #endif
++  #ifdef OTA_OLED_SDA   // MeshCore: boards with an I2C OLED (src/oled.c)
++  extern void oled_show(const char* title, const char* sub);
++  oled_show("USB-DFU", "COPY UF2 FILE");
++  #endif
+ }
+ 
+ void usb_teardown(void) {

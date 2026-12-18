@@ -127,6 +127,15 @@ start used up, no rollback started). Before a long flash copy (install, rollback
 magic: a reset during it is no double reset, so DFU never starts over a half-copied app. While the running app is
 copied to QSPI before a DFU, the LED blinks fast (`STATE_WRITING_STARTED`).
 
+### Words on an OLED (mcota5, Pro Micro / Faketec)
+
+`src/oled.c` (copied from `bootloader/oled.c`) draws on an I2C SSD1306/SH1106 at 0x3C or 0x3D, bit-banged, on boards that
+set `OTA_OLED_SDA`/`OTA_OLED_SCL` in board.h: "ENTERING DFU..." (also while the app is copied to QSPI), "USB-DFU / COPY
+UF2 FILE", "BLE-DFU" with the minutes:seconds left in the timed Bluetooth window after a double reset ("CONNECTED" while a
+DFU app is connected). Only `promicro_nrf52840`, on the Faketec v5 pins (SDA P1.04, SCL P0.11): nothing answers there on
+other Pro Micro boards, and the pins are released after a short probe. The screen goes off before the app starts. The Wio
+Tracker L1 bootloader has no room for it (about 0.5 KB free, the driver needs about 1.3 KB).
+
 Firmware with an old bootloader still updates the old way (and now also stores the image's CRC16, which
 the stock bootloader checks at every start).
 
