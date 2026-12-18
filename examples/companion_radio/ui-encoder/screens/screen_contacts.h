@@ -102,7 +102,8 @@ protected:
     ContactInfo* c = the_mesh.lookupContactByPubKey(_prefix, sizeof(_prefix));
     bool tr = c && ((c->flags >> 1) & TELEM_PERM_BASE);
     // the flag only counts with Settings > Radio > Telemetry = Trusted: say so where it does nothing
-    if (_task->prefs()->telemetry_mode_base != TELEM_MODE_ALLOW_FLAGS)
+    // (battery/sensors or location: either one set to Trusted makes the flag count)
+    if (_task->prefs()->telemetry_mode_base != TELEM_MODE_ALLOW_FLAGS && _task->prefs()->telemetry_mode_loc != TELEM_MODE_ALLOW_FLAGS)
       snprintf(buf, n, "%s (%s)", T(tr ? S_TRUSTED_YES : S_TRUSTED_NO), T(S_TRUSTED_NEEDS));
     else
       snprintf(buf, n, "%s", T(tr ? S_TRUSTED_YES : S_TRUSTED_NO));
@@ -327,6 +328,14 @@ protected:
     } else {
       askConfirm(_task, T(S_REBOOT_Q), doAdminReboot);
     }
+    return true;
+  }
+  // hold on Login: type a password, also when one is remembered (e.g. guest -> admin)
+  bool onContext(int i) override {
+    if (i != 0) return false;
+    if (!the_mesh.lookupContactByPubKey(ui_admin_key, PUB_KEY_SIZE)) { _task->showAlert(T(S_NO_TARGET), 1200); return true; }
+    compose_screen->openPrompt(S_LOGIN_PWD, onAdminPassword, 16);
+    _task->push(compose_screen);
     return true;
   }
 public:
