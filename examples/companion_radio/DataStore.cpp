@@ -90,6 +90,7 @@ static bool saveFileSafely(FILESYSTEM* fs, const char* filename, Writer writer) 
     bool ok = writer(tmp);
     tmp.close();
     if (ok) {
+      if (fs->rename(tmp_name, filename)) return true;
       fs->remove(filename);
       if (fs->rename(tmp_name, filename)) return true;
     }

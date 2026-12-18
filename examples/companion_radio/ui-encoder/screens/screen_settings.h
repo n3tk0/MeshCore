@@ -696,12 +696,6 @@ protected:
 #endif
     } else if (id == ST_HW) {
       openHardware(_task);
-    } else if (id == ST_TEST_INPUT) {
-      openInputTest(_task);
-    } else if (id == ST_TEST_VIBE) {
-      _task->testVibration();
-    } else if (id == ST_TEST_SCREEN) {
-      openScreenTest(_task);
     } else if (id == ST_RESCUE) {
       askConfirm(_task, T(S_RESCUE_Q), doRescue);
     } else if (id == ST_DFU_USB) {

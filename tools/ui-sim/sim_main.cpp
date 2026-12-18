@@ -429,11 +429,11 @@ static void scenario(uint8_t lang) {
   board.external = true; ui->refresh(); run(100);
   shot("card_battery_usb", bg ? "Карта: батерия при USB (мълния в лентата)" : "Card: battery on USB (bolt in the bar)");
   board.external = false; ui->refresh();
-  turn(1); shot("card_batt_graph", bg ? "Карта: батерията за 24 ч (празно = изключен)" : "Card: the battery over 24 h (gap = switched off)");
+  press(); shot("card_batt_graph", bg ? "Карта: батерията за 24 ч (празно = изключен)" : "Card: the battery over 24 h (gap = switched off)");
   ui->onMailboxDelivered(3); run(100);
   shotFrame("mailbox_delivered", bg ? "Пощата на ретранслатора предаде 3 писма след нашия advert" : "The repeater's mailbox handed over 3 messages after our advert");
   run(3000);
-  turn(-1);
+  press();
   turn(1);
 
   // messages arrive
@@ -699,28 +699,14 @@ static void scenario(uint8_t lang) {
       press(); turn(2); shot("edit_menu_size", bg ? "Размер на менютата (стойността е в този размер)" : "Menu size (the value is shown in that size)"); back();
       turn(3); press(); turn(1); shot("edit_brightness", bg ? "Редакция на стойност (яркостта се вижда веднага)" : "Value editor (brightness previews live)"); back();
     }
-    if (g == 1) {   // Hardware: Direction, Steps, Vibration, Skip, Lock, the tests, Readings
+    if (g == 1) {   // Input: Direction, Steps, Vibration, Skip, Lock
       turn(4); press(); shot("edit_lock", bg ? "Заключване: ръчно или при изгасване" : "Key lock: by hand or when the screen goes off"); back();
-      turn(1); press(); turn(3); press(); hold(); turn(-1);
-      shot("encoder_test", bg ? "Тест вход: завъртания, натискания, задържания" : "Input test: turns, presses, holds");
-      back(); turn(2); press();
-      shot("display_test", bg ? "Тест екран: подсказка на първия образ" : "Screen test: a hint on the first pattern");
-      back(); turn(1); press();
-      shot("hardware", bg ? "Показания: батерия, ADC, USB, рестарт, шум" : "Readings: battery, ADC, USB, reset, noise");
-      back();
       sim_rotary.setMode(RotaryInputMode::FiveWay);   // the 5-way on the encoder pins instead
       ui->refresh(); run(50);
-      turn(-9);
-      shot("hardware_5way", bg ? "Хардуер с 5 посоки: без „Стъпки“, с настройки за осите" : "Hardware with the 5-way: no steps row, axis settings first");
+      turn(-5);
+      shot("hardware_5way", bg ? "Вход с 5 посоки: без „Стъпки“, с настройки за осите" : "Input with the 5-way: no steps row, axis settings first");
       press();
       shot("edit_flip_ud", bg ? "Обърни ↕: включено или изключено" : "Flip ↕: on or off");
-      back();
-      turn(5); press();
-      sim_rotary.dirs = DIR_UP | DIR_RIGHT; run(300);
-      shot("input_test_5way", bg ? "Тест вход с 5 посоки: държани посоки" : "Input test with the 5-way: directions held");
-      sim_rotary.dirs = 0;
-      back(); turn(1); press();
-      shot("display_test_5way", bg ? "Тест на екрана с 5 посоки: Натисни" : "Screen test with the 5-way: Press");
       back();
       sim_rotary.setMode(RotaryInputMode::Encoder);
     }
@@ -748,7 +734,14 @@ static void scenario(uint8_t lang) {
     }
     if (g == 5) {
       turn(2); press(); turn(3); shot("edit_battery", bg ? "Калибрация: въведи волтажа от мултиметъра" : "Calibration: enter the multimeter reading"); back();
-      turn(3); press(); shot("about", bg ? "За устройството" : "About"); back();   // past the power save steps
+      turn(3); press();
+      shot("hardware", bg ? "Хардуер: диагностика, тестове и показания" : "Hardware: diagnose, tests, and readings");
+      turn(1); press(); turn(3); press(); hold(); turn(-1);
+      shot("encoder_test", bg ? "Тест вход: завъртания, натискания, задържания" : "Input test: turns, presses, holds");
+      back(); turn(1); press();
+      shot("display_test", bg ? "Тест екран: подсказка на първия образ" : "Screen test: a hint on the first pattern");
+      back(); back();
+      turn(1); press(); shot("about", bg ? "За устройството" : "About"); back();
       turn(2); shot("settings_update", bg ? "Ъпдейт на фърмуера от менюто" : "Firmware update from the menu");
       press(); shot("update_usb_q", bg ? "Рестарт в bootloader-а (USB диск за UF2)" : "Restart into the bootloader (USB drive for a UF2)"); back();
     }

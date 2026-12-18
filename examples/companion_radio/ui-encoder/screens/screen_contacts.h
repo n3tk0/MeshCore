@@ -540,6 +540,11 @@ protected:
       _task->push(repeater_admin);
       return true;
     }
+    if (c->type == ADV_TYPE_SENSOR) {
+      contact_info->open(c->id.pub_key);
+      _task->push(contact_info);
+      return true;
+    }
     ComposeTarget t;
     targetForContact(*c, t);
     openReplyPick(_task, t);

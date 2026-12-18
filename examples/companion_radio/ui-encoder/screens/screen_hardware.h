@@ -263,16 +263,6 @@ static void openHardware(UITask* task) {
   task->push(hardware_screen);
 }
 
-static void openInputTest(UITask* task) {
-  encoder_test->open();
-  task->push(encoder_test);
-}
-
-static void openScreenTest(UITask* task) {
-  display_test->open();
-  task->push(display_test);
-}
-
 void UITask::testVibration() {
 #ifdef PIN_VIBRATION
   vibration.playPattern(HAPTIC_DIRECT, sizeof(HAPTIC_DIRECT) / sizeof(HAPTIC_DIRECT[0]));

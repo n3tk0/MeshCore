@@ -491,8 +491,8 @@ bool UITask::onUnhandledResponse(const ContactInfo &from, uint32_t tag, const ui
     _next_refresh = 0;
     return true;
   }
-  // Contact telemetry response (or push telemetry)
-  if ((ui_telem_tag != 0 && tag == ui_telem_tag) || len >= 4) {
+  // Contact telemetry response (explicit UI request or push from a sensor)
+  if ((ui_telem_tag != 0 && tag == ui_telem_tag) || from.type == ADV_TYPE_SENSOR) {
     uint16_t mv = 0; int16_t t10 = 0; uint8_t hum = 0;
     bool hb = false, ht = false, hh = false;
     if (ui::parseLppTelemetry(data, len, mv, t10, hum, hb, ht, hh)) {
