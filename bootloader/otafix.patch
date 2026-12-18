@@ -183,7 +183,7 @@ index e512c1b..20cb7b1 100644
  /* BUTTON
   *------------------------------------------------------------------*/
 diff --git a/src/main.c b/src/main.c
-index bd99713..28d68dc 100644
+index bd99713..2cc996e 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -48,6 +48,7 @@
@@ -224,7 +224,7 @@ index bd99713..28d68dc 100644
  bool is_ota(void) {
    return _ota_dfu;
  }
-@@ -160,6 +177,13 @@ static void mbr_init_sd(void) {
+@@ -160,6 +177,22 @@ static void mbr_init_sd(void) {
  //--------------------------------------------------------------------+
  //
  //--------------------------------------------------------------------+
@@ -234,11 +234,20 @@ index bd99713..28d68dc 100644
 +void ota_stage_dfu_entry(void);
 +void ota_stage_dfu_backup(void);
 +static bool _rescue_boot = false;   // MeshCore: start the rescue firmware instead of the app
++// MeshCore: the double reset window opens at the start of main(), before the staged work (ota_stage_run(),
++// the rescue check), as in the stock bootloader: a quick second press on RST lands inside it. Set when this
++// start wrote the magic itself (a first press), so check_dfu_mode() does not take it for the second one.
++static bool _dbl_armed = false;
++
++// ota_stage.c, before a long flash copy (install, rollback, heal): a reset during it is no double reset
++void ota_stage_busy(void) {
++  if (_dbl_armed) (*dbl_reset_mem) = 0;
++}
 +
  int main(void) {
    // Populate Boot Address and MBR Param into MBR if not already
    // MBR_BOOTLOADER_ADDR/MBR_PARAM_PAGE_ADDR are used if available, else UICR registers are used
-@@ -185,6 +209,21 @@ int main(void) {
+@@ -185,6 +218,29 @@ int main(void) {
      led_state(STATE_WRITING_FINISHED);
    }
  
@@ -249,6 +258,14 @@ index bd99713..28d68dc 100644
 +  if (gpregret != DFU_MAGIC_OTA_APPJUM && gpregret != DFU_MAGIC_OTA_RESET &&
 +      gpregret != DFU_MAGIC_SERIAL_ONLY_RESET && gpregret != DFU_MAGIC_UF2_RESET &&
 +      gpregret != DFU_MAGIC_OTA_TIMED) {
++    // MeshCore: a first press on RST: the double reset magic now (check_dfu_mode() still waits its 500 ms after
++    // the staged work), not only after it. Not with the skip magic or in the app's single tap mode.
++    uint32_t const m = *dbl_reset_mem;
++    if ((NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk) && m != DFU_DBL_RESET_MAGIC && m != DFU_DBL_RESET_APP &&
++        gpregret != DFU_MAGIC_SKIP) {
++      (*dbl_reset_mem) = DFU_DBL_RESET_MAGIC;
++      _dbl_armed = true;
++    }
 +    ota_stage_run();
 +    // a broken app, or the app crashed again and again: the rescue firmware, when there is one
 +    _rescue_boot = ota_stage_boot_rescue(bootloader_app_is_valid());
@@ -260,7 +277,7 @@ index bd99713..28d68dc 100644
    // Check all inputs and enter DFU if needed
    // Return when DFU process is complete (or not entered at all)
    check_dfu_mode();
-@@ -199,7 +238,7 @@ int main(void) {
+@@ -199,7 +255,7 @@ int main(void) {
     * - sd_softdevice_vector_table_base_set(APP_ADDR)
     * - jump to App reset
     */
@@ -269,7 +286,7 @@ index bd99713..28d68dc 100644
      PRINTF("App is valid\r\n");
      if (is_sd_existed()) {
        // MBR forward IRQ to SD (if not already)
-@@ -213,6 +252,7 @@ int main(void) {
+@@ -213,6 +269,7 @@ int main(void) {
      (*dbl_reset_mem) = 0;
  
      // start application
@@ -277,7 +294,7 @@ index bd99713..28d68dc 100644
      bootloader_app_start();
    }
  
-@@ -227,7 +267,8 @@ static void check_dfu_mode(void) {
+@@ -227,7 +284,8 @@ static void check_dfu_mode(void) {
    _sd_inited = (gpregret == DFU_MAGIC_OTA_APPJUM);
  
    // Start Bootloader in BLE OTA mode
@@ -287,7 +304,22 @@ index bd99713..28d68dc 100644
  
    // Serial only mode
    bool const serial_only_dfu = (gpregret == DFU_MAGIC_SERIAL_ONLY_RESET);
-@@ -254,7 +295,7 @@ static void check_dfu_mode(void) {
+@@ -235,11 +293,11 @@ static void check_dfu_mode(void) {
+   bool const dfu_skip        = (gpregret == DFU_MAGIC_SKIP);
+ 
+   bool const reason_reset_pin = (NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk) ? true : false;
+-  bool const double_reset = ((*dbl_reset_mem) == DFU_DBL_RESET_MAGIC) && reason_reset_pin;
++  // MeshCore: not the magic this start wrote itself (main())
++  bool const double_reset = ((*dbl_reset_mem) == DFU_DBL_RESET_MAGIC) && reason_reset_pin && !_dbl_armed;
+ 
+   // start either serial, uf2 or ble
+-  bool dfu_start = _ota_dfu || serial_only_dfu || uf2_dfu ||
+-                   (((*dbl_reset_mem) == DFU_DBL_RESET_MAGIC) && reason_reset_pin);
++  bool dfu_start = _ota_dfu || serial_only_dfu || uf2_dfu || double_reset;
+ 
+   // Clear GPREGRET if it is our values
+   if (dfu_start || dfu_skip) NRF_POWER->GPREGRET = 0;
+@@ -254,7 +312,7 @@ static void check_dfu_mode(void) {
    // DFU + FRESET are pressed --> OTA
    _ota_dfu = _ota_dfu || (button_pressed(BUTTON_DFU) && button_pressed(BUTTON_FRESET));
  
@@ -296,7 +328,7 @@ index bd99713..28d68dc 100644
    bool const just_start_app = valid_app && !dfu_start && (*dbl_reset_mem) == DFU_DBL_RESET_APP;
  
    if (!just_start_app && APP_ASKS_FOR_SINGLE_TAP_RESET()) dfu_start = 1;
-@@ -292,6 +333,10 @@ static void check_dfu_mode(void) {
+@@ -292,6 +350,10 @@ static void check_dfu_mode(void) {
  
    // Enter DFU mode accordingly to input
    if (dfu_start || !valid_app) {
@@ -307,7 +339,7 @@ index bd99713..28d68dc 100644
      if (_ota_dfu) {
        #ifdef DISPLAY_PIN_SCK
          board_display_init();
-@@ -307,9 +352,28 @@ static void check_dfu_mode(void) {
+@@ -307,9 +369,28 @@ static void check_dfu_mode(void) {
      }
  
      // Initiate an update of the firmware.
@@ -336,7 +368,7 @@ index bd99713..28d68dc 100644
      } else {
        // No timeout if bootloader requires user action (double-reset).
        bootloader_dfu_start(_ota_dfu, 0, false);
-@@ -420,11 +484,16 @@ uint32_t proc_ble(void) {
+@@ -420,11 +501,16 @@ uint32_t proc_ble(void) {
      switch (evt->header.evt_id) {
        case BLE_GAP_EVT_CONNECTED:
          _ota_connected = true;

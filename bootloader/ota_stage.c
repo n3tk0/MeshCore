@@ -359,8 +359,13 @@ static bool restore(uint32_t flags, uint32_t src, uint32_t size, uint32_t crc) {
 }
 #endif
 
+// main.c: a long flash copy starts, a reset during it is no double reset (the window opens before this work).
+// Weak: the host test has no main.c
+__attribute__((weak)) void ota_stage_busy(void) { }
+
 // the old image back from the QSPI flash (only with OTA_STAGE_BACKUP)
 static void roll_back(const ota_stage_t* r) {
+  ota_stage_busy();
   if (!fits(r->backup_size) || !src_crc(r->flags, r->backup, r->backup_size, r->backup_crc)) {
     // the backup is gone: fine if the new image is in place, not when either copy stopped half way
     if (r->rb_started == OTA_STAGE_SET || r->installed != OTA_STAGE_SET) no_valid_app();
@@ -385,6 +390,7 @@ static void mark_boot(const ota_stage_t* r, uint32_t used) {
 }
 
 static void install(const ota_stage_t* r) {
+  ota_stage_busy();
   bool backup = (r->flags & OTA_STAGE_BACKUP) != 0;
   bool ok = fits(r->size) && src_clear(r->flags, r->src, r->size);
   if (!ok || !src_crc(r->flags, r->src, r->size, r->crc)) {
@@ -428,6 +434,7 @@ static bool heal(void) {
   const ota_stage_t* r = ota_stage_find();
   if (r == 0 || r->failed == OTA_STAGE_SET || r->dst != DFU_BANK_0_REGION_START || r->installed != OTA_STAGE_SET
       || !(r->flags & OTA_STAGE_BACKUP)) return false;
+  ota_stage_busy();
   bool changed = false;
   bool confirmed = r->confirmed == OTA_STAGE_SET;
   if (r->rb_done == OTA_STAGE_SET) {   // already the older one: only a damaged copy of it is put back
