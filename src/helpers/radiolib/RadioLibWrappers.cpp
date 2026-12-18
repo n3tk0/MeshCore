@@ -132,6 +132,20 @@ bool RadioLibWrapper::sampleIdleRSSI(float& rssi) {
   return true;
 }
 
+bool RadioLibWrapper::sampleFreqRSSI(float freq, float orig_freq, float bw, uint8_t sf, uint8_t cr, float& rssi) {
+  if (_rx_duty) return false;
+  if (state != STATE_RX || isReceivingPacket()) return false;
+  _radio->standby();
+  setParams(freq, bw, sf, cr);
+  startRecv();
+  delay(2);
+  rssi = getCurrentRSSI();
+  _radio->standby();
+  setParams(orig_freq, bw, sf, cr);
+  startRecv();
+  return true;
+}
+
 void RadioLibWrapper::loop() {
   if (_rxps_rearm && state == STATE_RX && !isReceivingPacket()) {
     _rxps_rearm = false;

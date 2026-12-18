@@ -151,7 +151,12 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   node_screen = new NodeScreen(this);
   airtime_screen = new AirtimeScreen(this);
   spectrum_screen = new SpectrumScreen(this);
+  band_scan_screen = new BandScanScreen(this);
+  traffic_screen = new TrafficScreen(this);
+  repeater_status = new RepeaterStatusScreen(this);
+  repeater_admin = new RepeaterAdminScreen(this);
   trace_screen = new TraceScreen(this);
+  applyFlip();
   range_screen = new RangeScreen(this);
   range_graph = new RangeGraphScreen(this);
   target_pick = new TargetPickScreen(this);
@@ -419,6 +424,96 @@ void UITask::onTransmitRefused() {
 #endif
 }
 
+void UITask::onStorageFull() {
+  showAlert(T(S_STORAGE_FULL), 2500);
+}
+
+void UITask::onPacketLogged(const mesh::Packet* pkt, bool tx, int8_t rssi, int8_t snr4) {
+  if (!pkt) return;
+  _trf_head = (_trf_head + 1) % TRAFFIC_MAX;
+  TrafficEntry& e = _trf[_trf_head];
+  e.at_ms = millis();
+  e.type = pkt->getPayloadType();
+  e.hops = pkt->getPathHashCount();
+  e.tx = tx ? 1 : 0;
+  e.rssi = rssi;
+  e.snr4 = snr4;
+  e.len = pkt->payload_len;
+  if (_trf_count < TRAFFIC_MAX) _trf_count++;
+  if (current() == traffic_screen) _next_refresh = 0;
+}
+
+const UITask::TelemEntry* UITask::telemFor(const uint8_t* pub_prefix) const {
+  for (int i = 0; i < _telem_count; i++) {
+    if (memcmp(_telem[i].pub_prefix, pub_prefix, 6) == 0) return &_telem[i];
+  }
+  return NULL;
+}
+
+void UITask::storeTelem(const uint8_t* pub_prefix, uint16_t batt_mv, int16_t temp_c10, uint8_t hum_pct, uint8_t flags) {
+  int slot = -1;
+  for (int i = 0; i < _telem_count; i++) {
+    if (memcmp(_telem[i].pub_prefix, pub_prefix, 6) == 0) { slot = i; break; }
+  }
+  if (slot < 0) {
+    if (_telem_count < TELEM_MAX) slot = _telem_count++;
+    else {
+      slot = 0;
+      for (int i = 1; i < TELEM_MAX; i++) {
+        if ((int32_t)(_telem[i].at_ms - _telem[slot].at_ms) < 0) slot = i;
+      }
+    }
+  }
+  TelemEntry& t = _telem[slot];
+  memcpy(t.pub_prefix, pub_prefix, 6);
+  t.at_ms = millis();
+  t.batt_mv = batt_mv;
+  t.temp_c10 = temp_c10;
+  t.hum_pct = hum_pct;
+  t.flags = flags;
+}
+
+bool UITask::onUnhandledResponse(const ContactInfo &from, uint32_t tag, const uint8_t* data, uint8_t len) {
+  // Repeater / room server login response
+  if (ui_admin_login_pending && memcmp(from.id.pub_key, ui_admin_key, 6) == 0) {
+    ui_admin_login_pending = false;
+    bool ok = (len >= 2 && memcmp(data, "OK", 2) == 0) || (len >= 9 && data[0] == 0x00);
+    haptic(UI_HAPTIC_ACK_MS);
+    showAlert(T(ok ? S_LOGIN_OK : S_LOGIN_FAIL), 1800);
+    return true;
+  }
+  // Repeater status response
+  if (ui_admin_status_tag != 0 && tag == ui_admin_status_tag) {
+    ui_admin_status_tag = 0;
+    repeater_status->openStatus(from.name, data, len);
+    if (current() != repeater_status) push(repeater_status);
+    haptic(UI_HAPTIC_ACK_MS);
+    _next_refresh = 0;
+    return true;
+  }
+  // Contact telemetry response (or push telemetry)
+  if ((ui_telem_tag != 0 && tag == ui_telem_tag) || len >= 4) {
+    uint16_t mv = 0; int16_t t10 = 0; uint8_t hum = 0;
+    bool hb = false, ht = false, hh = false;
+    if (ui::parseLppTelemetry(data, len, mv, t10, hum, hb, ht, hh)) {
+      uint8_t fl = (hb ? 1 : 0) | (ht ? 2 : 0) | (hh ? 4 : 0);
+      storeTelem(from.id.pub_key, mv, t10, hum, fl);
+      bool matched = (ui_telem_tag != 0 && tag == ui_telem_tag);
+      if (matched) ui_telem_tag = 0;
+      if (current() == contact_info && memcmp(contact_info->prefix(), from.id.pub_key, 6) == 0) {
+        contact_info->open(from.id.pub_key);
+        _next_refresh = 0;
+      } else if (matched) {
+        contact_info->open(from.id.pub_key);
+        push(contact_info);
+      }
+      if (matched) haptic(UI_HAPTIC_ACK_MS);
+      return matched;
+    }
+  }
+  return false;
+}
+
 void UITask::showAlert(const char* text, int duration_millis) {
   StrHelper::strncpy(_alert, text, sizeof(_alert));
   _alert_expiry = millis() + duration_millis;
@@ -559,6 +654,14 @@ void UITask::markAllRead() {
 }
 
 void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t txt_type, uint32_t sender_timestamp, const char* text) {
+  if (txt_type == TXT_TYPE_CLI_DATA && ui_admin_cli_pending && memcmp(from.id.pub_key, ui_admin_key, 6) == 0) {
+    ui_admin_cli_pending = false;
+    repeater_status->openText(T(S_REPLY_TITLE), text);
+    if (current() != repeater_status) push(repeater_status);
+    haptic(UI_HAPTIC_ACK_MS);
+    _next_refresh = 0;
+    return;
+  }
   if (txt_type != TXT_TYPE_PLAIN && txt_type != TXT_TYPE_SIGNED_PLAIN) return;   // not CLI data
   msgSource(false, 0, from.id.pub_key);
   _next_snr4 = pkt->_snr;

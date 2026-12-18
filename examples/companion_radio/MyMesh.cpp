@@ -544,6 +544,32 @@ void MyMesh::setContactFav(ContactInfo& contact, bool fav) {
   dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
 }
 
+void MyMesh::setContactTelemTrusted(ContactInfo& contact, bool trusted) {
+  const uint8_t MASK = (TELEM_PERM_BASE | TELEM_PERM_LOCATION | TELEM_PERM_ENVIRONMENT) << 1;
+  contact.flags = (contact.flags & ~MASK) | (trusted ? MASK : 0);
+  dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
+}
+
+int MyMesh::uiSendLogin(const ContactInfo& contact, const char* password, uint32_t& est_timeout) {
+  if (!_tx_allowed) return MSG_SEND_FAILED;
+  return sendLogin(contact, password, est_timeout);
+}
+
+int MyMesh::uiSendStatusReq(const ContactInfo& contact, uint32_t& tag, uint32_t& est_timeout) {
+  if (!_tx_allowed) return MSG_SEND_FAILED;
+  return sendRequest(contact, REQ_TYPE_GET_STATUS, tag, est_timeout);
+}
+
+int MyMesh::uiSendTelemetryReq(const ContactInfo& contact, uint32_t& tag, uint32_t& est_timeout) {
+  if (!_tx_allowed) return MSG_SEND_FAILED;
+  return sendRequest(contact, REQ_TYPE_GET_TELEMETRY_DATA, tag, est_timeout);
+}
+
+int MyMesh::uiSendCliCmd(const ContactInfo& contact, const char* cmd, uint32_t& est_timeout) {
+  if (!_tx_allowed) return MSG_SEND_FAILED;
+  return sendCommandData(contact, getRTCClock()->getCurrentTimeUnique(), 0, TXT_TYPE_CLI_DATA, cmd, est_timeout);
+}
+
 void MyMesh::expectAck(uint32_t ack, ContactInfo* contact) {
   expected_ack_table[next_ack_idx].msg_sent = _ms->getMillis(); // add to circular table
   expected_ack_table[next_ack_idx].ack = ack;
@@ -1173,6 +1199,7 @@ bool MyMesh::setChannelAndSave(int idx, const ChannelDetails& ch) {
 }
 
 void MyMesh::logRx(mesh::Packet* packet, int len, float score) {
+  if (_listener) _listener->onPacketLogged(packet, false, (int8_t)_radio->getLastRSSI(), packet->_snr);
   if (packet->isRouteFlood() && packet->getPathHashCount() > 0) {
     // the last hop of a flood packet is the repeater that passed it on to us
     noteNeighbour(packet->path[(packet->getPathHashCount() - 1) * packet->getPathHashSize()], packet->_snr);
@@ -1180,6 +1207,10 @@ void MyMesh::logRx(mesh::Packet* packet, int len, float score) {
     noteRepeaterHeard();
 #endif
   }
+}
+
+void MyMesh::logTx(mesh::Packet* packet, int len) {
+  if (_listener) _listener->onPacketLogged(packet, true, 0, 0);
 }
 
 void MyMesh::noteNeighbour(uint8_t hash, int8_t snr4) {
@@ -2645,7 +2676,7 @@ static bool save_filter(const ContactInfo& c) {
 }
 
 void MyMesh::saveContacts() {
-  _store->saveContacts(this, save_filter);
+  if (!_store->saveContacts(this, save_filter) && _listener) _listener->onStorageFull();
 }
 
 void MyMesh::enterCLIRescue() {

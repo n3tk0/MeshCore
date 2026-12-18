@@ -65,10 +65,10 @@ static bool roomForCopy(FILESYSTEM* fs, const char* filename) {
 
 template <typename Writer>
 static bool saveFileSafely(FILESYSTEM* fs, const char* filename, Writer writer) {
-#if defined(NRF52_PLATFORM)
   char tmp_name[48];
   snprintf(tmp_name, sizeof(tmp_name), "%s.tmp", filename);
   fs->remove(tmp_name);
+#if defined(NRF52_PLATFORM)
   // a temp file that cannot fit would only cost a second full write before the fallback
   File tmp = roomForCopy(fs, filename) ? fs->open(tmp_name, FILE_O_WRITE) : File(*fs);
   if (tmp) {
@@ -83,6 +83,17 @@ static bool saveFileSafely(FILESYSTEM* fs, const char* filename, Writer writer) 
     if (ok && fs->rename(tmp_name, filename)) return true;
     fs->remove(tmp_name);
     MESH_DEBUG_PRINTLN("saveFileSafely: no room for %s, rewriting in place", tmp_name);
+  }
+#else
+  File tmp = openWrite(fs, tmp_name);
+  if (tmp) {
+    bool ok = writer(tmp);
+    tmp.close();
+    if (ok) {
+      fs->remove(filename);
+      if (fs->rename(tmp_name, filename)) return true;
+    }
+    fs->remove(tmp_name);
   }
 #endif
   File file = openWrite(fs, filename);
@@ -445,8 +456,8 @@ File file = openRead(_getContactsChannelsFS(), "/contacts3");
     }
 }
 
-void DataStore::saveContacts(DataStoreHost* host, bool (*filter)(const ContactInfo& c)) {
-  saveFileSafely(_getContactsChannelsFS(), "/contacts3", [&](File& file) {
+bool DataStore::saveContacts(DataStoreHost* host, bool (*filter)(const ContactInfo& c)) {
+  return saveFileSafely(_getContactsChannelsFS(), "/contacts3", [&](File& file) {
     uint32_t idx = 0;
     ContactInfo c;
     uint8_t unused = 0;
@@ -503,8 +514,8 @@ void DataStore::loadChannels(DataStoreHost* host) {
     }
 }
 
-void DataStore::saveChannels(DataStoreHost* host) {
-  saveFileSafely(_getContactsChannelsFS(), "/channels2", [&](File& file) {
+bool DataStore::saveChannels(DataStoreHost* host) {
+  return saveFileSafely(_getContactsChannelsFS(), "/channels2", [&](File& file) {
     uint8_t channel_idx = 0;
     ChannelDetails ch;
     uint8_t unused[4];

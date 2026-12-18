@@ -732,18 +732,140 @@ public:
 
 static SpectrumScreen* spectrum_screen;
 
+// ---- band scan: sweeps 32 frequencies (0.1 MHz step, 3.2 MHz span centered on the current channel),
+// one bin per 40 ms, restoring the radio immediately after each sample. Turn moves the cursor; Enter clears peak hold.
+class BandScanScreen : public UIScreen {
+  UITask* _task;
+  enum { N = 32, STEP_MILLIS = 40, FLOOR = -125, CEIL = -60 };
+  int8_t _cur[N], _peak[N];
+  uint8_t _idx = 0, _cursor = N / 2;
+  unsigned long _next = 0;
+  bool _any_ok = false, _tried = false;
+
+  float freqOf(int i) const { return _task->prefs()->freq + (i - N / 2) * 0.1f; }
+  static int yOf(int dbm, int top, int h) {
+    if (dbm < FLOOR) dbm = FLOOR;
+    if (dbm > CEIL) dbm = CEIL;
+    return top + h - 1 - (dbm - FLOOR) * (h - 1) / (CEIL - FLOOR);
+  }
+public:
+  BandScanScreen(UITask* task) : _task(task) { }
+  void open() {
+    memset(_cur, 0, sizeof(_cur));
+    memset(_peak, 0, sizeof(_peak));
+    _idx = 0;
+    _cursor = N / 2;
+    _next = 0;
+    _any_ok = _tried = false;
+  }
+  void poll() override {
+    if (!_task->displayOn()) return;
+    if (!timeReached(_next)) return;
+    _next = millis() + STEP_MILLIS;
+    NodePrefs* p = _task->prefs();
+    float rssi = 0;
+    _tried = true;
+    if (radio_driver.sampleFreqRSSI(freqOf(_idx), p->freq, p->bw, p->sf, p->cr, rssi) && rssi < 0) {
+      int v = (int)rssi;
+      if (v < -127) v = -127;
+      if (v > -1) v = -1;
+      _cur[_idx] = (int8_t)v;
+      if (_peak[_idx] == 0 || v > _peak[_idx]) _peak[_idx] = (int8_t)v;
+      _any_ok = true;
+    }
+    _idx = (_idx + 1) % N;
+  }
+  int render(DisplayDriver& d) override {
+    useSize(d, SIZE_TINY);
+    d.setColor(UIColor::primary_txt);
+    char buf[40], cbuf[6], pbuf[6];
+    int cv = _cur[_cursor], pv = _peak[_cursor];
+    if (cv != 0) snprintf(cbuf, sizeof(cbuf), "%d", cv); else snprintf(cbuf, sizeof(cbuf), "--");
+    if (pv != 0) snprintf(pbuf, sizeof(pbuf), "%d", pv); else snprintf(pbuf, sizeof(pbuf), "--");
+    snprintf(buf, sizeof(buf), "%.1f %s PK%s", freqOf(_cursor), cbuf, pbuf);
+    d.drawTextCentered(d.width() / 2, 0, buf);
+    const int TOP = 10, H = 43, W = N * 4;
+    int x0 = (d.width() - W) / 2;
+    if (_tried && !_any_ok) drawLines(d, TOP, 3, T(S_BAND_NO_IDLE), 2);
+    for (int i = 0; i < N; i++) {
+      int x = x0 + i * 4;
+      if (_cur[i] != 0) {
+        int y = yOf(_cur[i], TOP, H);
+        d.fillRect(x, y, 3, TOP + H - y);
+      }
+      if (_peak[i] != 0) {
+        int yp = yOf(_peak[i], TOP, H);
+        d.fillRect(x, yp, 3, 1);
+      }
+      if (i == _cursor) d.fillRect(x + 1, TOP, 1, 3);
+    }
+    for (int x = x0; x < x0 + W; x += 2) d.fillRect(x, TOP + H, 1, 1);
+    d.fillRect(x0 + (N / 2) * 4 + 1, TOP + H + 1, 1, 2);   // current channel marker
+    snprintf(buf, sizeof(buf), "%.1f  %.1f  %.1f", freqOf(0), freqOf(N / 2), freqOf(N - 1));
+    d.drawTextCentered(d.width() / 2, 56, buf);
+    return 120;
+  }
+  bool handleInput(char c) override {
+    if (c == KEY_NEXT || c == KEY_RIGHT) { _cursor = (_cursor + 1) % N; return true; }
+    if (c == KEY_PREV || c == KEY_LEFT)  { _cursor = (_cursor + N - 1) % N; return true; }
+    if (c == KEY_ENTER) { memset(_peak, 0, sizeof(_peak)); return true; }
+    return false;
+  }
+};
+
+static BandScanScreen* band_scan_screen;
+
+// ---- traffic log: ring buffer of the last packets seen on the air (RX and TX)
+class TrafficScreen : public ListScreen {
+protected:
+  bool isContent() override { return true; }
+  void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_TRAFFIC)); }
+  int count() override { return _task->trafficCount(); }
+  const char* emptyText() override { return T(S_NO_TRAFFIC); }
+  void label(int i, char* buf, size_t n) override {
+    const UITask::TrafficEntry* e = _task->trafficAt(i);
+    if (!e) { buf[0] = 0; return; }
+    if (e->tx) snprintf(buf, n, "TX %s h%u", ui::packetTypeName(e->type), e->hops);
+    else snprintf(buf, n, "RX %s h%u %d", ui::packetTypeName(e->type), e->hops, (int)e->rssi);
+  }
+  void rightText(int i, char* buf, size_t n) override {
+    const UITask::TrafficEntry* e = _task->trafficAt(i);
+    if (!e) { buf[0] = 0; return; }
+    formatAge(buf, n, (millis() - e->at_ms) / 1000UL);
+  }
+  bool onEnter(int i) override {
+    const UITask::TrafficEntry* e = _task->trafficAt(i);
+    if (!e) return false;
+    char msg[64], snr[10];
+    if (e->tx) {
+      snprintf(msg, sizeof(msg), "TX %s h%u %uB", ui::packetTypeName(e->type), e->hops, e->len);
+    } else {
+      fmtSnr(snr, sizeof(snr), e->snr4);
+      snprintf(msg, sizeof(msg), "RX %s h%u %ddBm SNR%s %uB", ui::packetTypeName(e->type), e->hops, (int)e->rssi, snr, e->len);
+    }
+    _task->showAlert(msg, 2500);
+    return true;
+  }
+public:
+  TrafficScreen(UITask* task) : ListScreen(task) { }
+};
+
+static TrafficScreen* traffic_screen;
+
 class NetworkMenuScreen : public ListScreen {
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_NETWORK)); }
-  int count() override { return 4; }
+  int count() override { return 6; }
   void label(int i, char* buf, size_t n) override {
-    static const StrId L[] = { S_NEARBY, S_SPECTRUM, S_AIRTIME, S_RANGE };
+    static const StrId L[] = { S_NEARBY, S_SPECTRUM, S_BAND_SCAN, S_TRAFFIC, S_AIRTIME, S_RANGE };
     snprintf(buf, n, "%s", T(L[i]));
   }
   bool onEnter(int i) override {
     if (i == 0) { nearby_screen->open(); _task->push(nearby_screen); }
     else if (i == 1) { spectrum_screen->open(); _task->push(spectrum_screen); }
-    else if (i == 2) { airtime_screen->open(); _task->push(airtime_screen); }
+    else if (i == 2) { band_scan_screen->open(); _task->push(band_scan_screen); }
+    else if (i == 3) { traffic_screen->reset(); _task->push(traffic_screen); }
+    else if (i == 4) { airtime_screen->open(); _task->push(airtime_screen); }
     else { range_screen->reset(); _task->push(range_screen); }
     return true;
   }

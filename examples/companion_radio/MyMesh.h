@@ -144,7 +144,7 @@ public:
 #endif
     _prefs.node_lat = sensors.node_lat;
     _prefs.node_lon = sensors.node_lon;
-    _store->savePrefs(_prefs);
+    if (!_store->savePrefs(_prefs) && _listener) _listener->onStorageFull();
     _prefs.clearDirty();
   }
 
@@ -245,6 +245,11 @@ public:
   // transmit gate (e.g. until the user confirms an antenna is fitted); receiving is unaffected
   void resetContactPath(ContactInfo& contact);   // next message floods and learns a new path
   void setContactFav(ContactInfo& contact, bool fav);   // flags bit 0, as the app sets it; saved lazily
+  void setContactTelemTrusted(ContactInfo& contact, bool trusted);   // flags bits 1..3 (base/loc/env telemetry)
+  int uiSendLogin(const ContactInfo& contact, const char* password, uint32_t& est_timeout);
+  int uiSendStatusReq(const ContactInfo& contact, uint32_t& tag, uint32_t& est_timeout);
+  int uiSendTelemetryReq(const ContactInfo& contact, uint32_t& tag, uint32_t& est_timeout);
+  int uiSendCliCmd(const ContactInfo& contact, const char* cmd, uint32_t& est_timeout);
   void setTxPower(int8_t dbm);                    // applied at once and saved
   bool setRadioParams(float freq, float bw, uint8_t sf, uint8_t cr);   // checked, applied and saved
   bool setRepeat(bool on);                        // false: not allowed on this frequency
@@ -374,7 +379,7 @@ private:
   bool isValidClientRepeatFreq(uint32_t f) const;
 
   // helpers, short-cuts
-  void saveChannels() { _store->saveChannels(this); }
+  void saveChannels() { if (!_store->saveChannels(this) && _listener) _listener->onStorageFull(); }
   void saveContacts();
 
 #ifdef WITH_PACKET_FILTER
@@ -439,6 +444,7 @@ private:
   Neighbour _nbr[NEIGHBOURS_MAX];
   void noteNeighbour(uint8_t hash, int8_t snr4);
   void logRx(mesh::Packet* packet, int len, float score) override;
+  void logTx(mesh::Packet* packet, int len) override;
 #ifdef BACK_ADVERT
   unsigned long _back_repeater_heard;   // millis a repeater next to us was last heard (advert or traffic), 0 = not yet
   unsigned long _back_advert_at;        // millis of the last "I'm back" advert, 0 = none yet

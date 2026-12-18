@@ -60,6 +60,7 @@ enum SettingId : uint8_t {
   ST_UD, ST_LR, ST_SWAP,   // 5-way: flip up/down, flip left/right, swap the axes
   ST_HOME_SZ,              // text size of the standby cards
   ST_NOW, ST_CLOCK, ST_SYNC,   // Time: the time and date (live), set by hand, from the phone again
+  ST_FLIP_SCR, ST_PATH_HASH, ST_TELEM,
 };
 
 // the EU/UK radio presets of the MeshCore app (api.meshcore.nz/api/v1/config, 2026-10-12):
@@ -100,6 +101,7 @@ static StrId settingName(uint8_t id) {
     S_SET_QUIET, S_BLOCKED, S_SET_SIG, S_SET_PS1, S_SET_PS2,
     S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_SET_HOME_SZ,
     S_EMPTY, S_SET_CLOCK, S_SYNC,   // ST_NOW shows the time itself (SettingsGroupScreen::label)
+    S_SET_FLIP_SCR, S_SET_PATH_HASH, S_SET_TELEM,
   };
   return N[id];
 }
@@ -109,12 +111,12 @@ static int optCount(uint8_t id) {
   switch (id) {
     case ST_OFF: return 4;
     case ST_BRIGHT: return BRIGHT_LEVELS;
-    case ST_DOTS: case ST_NOTIFY: case ST_ANT: case ST_WAKE: return 3;
+    case ST_DOTS: case ST_NOTIFY: case ST_ANT: case ST_WAKE: case ST_PATH_HASH: case ST_TELEM: return 3;
     case ST_PRESET: return NUM_PRESETS + 1;
     case ST_BATT: return BATT_CAL_STEPS;
     case ST_MENU_SZ: case ST_TEXT_SZ: case ST_HOME_SZ: case ST_SIG: case ST_PS1: case ST_PS2: return 4;
     case ST_VIBE: case ST_ENC: case ST_STEPS: case ST_SKIP: case ST_DELCONF: case ST_CSORT: case ST_LOCK:
-    case ST_TX: case ST_LANG: case ST_DST: case ST_REPEAT: case ST_UD: case ST_LR: case ST_SWAP: return 2;
+    case ST_TX: case ST_LANG: case ST_DST: case ST_REPEAT: case ST_UD: case ST_LR: case ST_SWAP: case ST_FLIP_SCR: return 2;
     case ST_TXPOW: return MAX_LORA_TX_POWER - TXPOW_MIN + 1;
     case ST_TZ: return TZ_MAX - TZ_MIN + 1;
     case ST_QUIET: return QUIET_PRESETS;
@@ -158,6 +160,9 @@ static int getOpt(UITask* task, uint8_t id) {
     case ST_SIG: { static const uint8_t V[] = { 1, 0, 2, 3 }; return V[p->ui_sig % 4]; }
     case ST_PS1: return p->ui_ps1 % 4;   // 1 / 2 / 4 h / off
     case ST_PS2: return p->ui_ps2 % 4;   // 6 / 12 / 24 h / off
+    case ST_FLIP_SCR: return p->ui_flip ? 1 : 0;
+    case ST_PATH_HASH: return p->path_hash_mode % 3;
+    case ST_TELEM: return p->telemetry_mode_base % 3;
     default: return 0;
   }
 }
@@ -198,6 +203,8 @@ static void optText(uint8_t id, int v, char* buf, size_t n) {
       if (v < 3) snprintf(buf, n, T(S_HOURS_FMT), id == ST_PS1 ? H1[v] : H2[v]); else snprintf(buf, n, "%s", T(S_OFF));
       break;
     }
+    case ST_PATH_HASH: snprintf(buf, n, "%dB", v + 1); break;
+    case ST_TELEM: snprintf(buf, n, "%s", T((StrId)(S_TELEM_OFF + v))); break;
     default: snprintf(buf, n, "%s", T(v ? S_ON : S_OFF)); break;
   }
 }
@@ -249,6 +256,9 @@ static void setOpt(UITask* task, uint8_t id, int v) {
     case ST_SIG: { static const uint8_t V[] = { 1, 0, 2, 3 }; p->ui_sig = V[v % 4]; break; }
     case ST_PS1: p->ui_ps1 = v; break;
     case ST_PS2: p->ui_ps2 = v; break;
+    case ST_FLIP_SCR: p->ui_flip = v ? 1 : 0; task->applyFlip(); break;
+    case ST_PATH_HASH: p->path_hash_mode = v; break;
+    case ST_TELEM: p->telemetry_mode_base = p->telemetry_mode_loc = p->telemetry_mode_env = v; break;
   }
 }
 
@@ -711,7 +721,7 @@ public:
 
 static SettingsGroupScreen* settings_group;
 
-static const uint8_t GROUP_DISPLAY[] = { ST_MENU_SZ, ST_TEXT_SZ, ST_HOME_SZ, ST_OFF, ST_BRIGHT, ST_DOTS };
+static const uint8_t GROUP_DISPLAY[] = { ST_MENU_SZ, ST_TEXT_SZ, ST_HOME_SZ, ST_OFF, ST_BRIGHT, ST_DOTS, ST_FLIP_SCR };
 // controls and hardware in one place: the input settings, the tests, then the readings
 static const uint8_t GROUP_INPUT[]   = {
 #ifdef UI_INPUT_ENCODER
@@ -733,7 +743,7 @@ static const uint8_t GROUP_MSGS[]    = { ST_NOTIFY, ST_WAKE, ST_QUIET, ST_DELCON
   , ST_BLOCKED
 #endif
 };
-static const uint8_t GROUP_RADIO[]   = { ST_TX, ST_TXPOW, ST_ANT, ST_SIG, ST_PRESET, ST_REPEAT };
+static const uint8_t GROUP_RADIO[]   = { ST_TX, ST_TXPOW, ST_ANT, ST_SIG, ST_PRESET, ST_PATH_HASH, ST_TELEM, ST_REPEAT };
 static const uint8_t GROUP_TIME[]    = { ST_NOW, ST_CLOCK, ST_SYNC, ST_TZ, ST_DST };
 static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG,
 #if defined(FAKETEC_V5) || defined(UI_SIM)

@@ -251,3 +251,50 @@ TEST(UIHelpers, HopsPrefixShowsDirectAndHopsButNotUnknown) {
   ui::formatHops(b, sizeof(b), 0x43, 0xFF); EXPECT_STREQ("(3)", b);   // hash size bits above the count
   ui::formatHops(b, sizeof(b), 0xFF, 0xFF); EXPECT_STREQ("", b);
 }
+
+TEST(UIHelpers, LoraAirtimeCalculatesReasonableMs) {
+  // EU/UK Narrow: SF8 BW62.5 CR8, 32 bytes payload, 16 preamble symbols
+  uint32_t narrow = ui::loraAirtimeMs(8, 62.5f, 8, 32, 16);
+  EXPECT_GT(narrow, 200u);
+  EXPECT_LT(narrow, 450u);
+  // Higher SF or narrower BW -> longer airtime
+  EXPECT_GT(ui::loraAirtimeMs(11, 62.5f, 5, 32, 16), narrow);
+  EXPECT_EQ(0u, ui::loraAirtimeMs(0, 62.5f, 5, 32, 16));
+}
+
+TEST(UIHelpers, PacketTypeNamesCoverKnownTypes) {
+  EXPECT_STREQ("ADV", ui::packetTypeName(4));
+  EXPECT_STREQ("TXT", ui::packetTypeName(2));
+  EXPECT_STREQ("ACK", ui::packetTypeName(3));
+  EXPECT_STREQ("TRC", ui::packetTypeName(9));
+}
+
+TEST(UIHelpers, MaidenheadLocatorMatchesSofia) {
+  char g[8];
+  ui::maidenhead(g, sizeof(g), 42.6977, 23.3219);
+  EXPECT_STREQ("KN12pq", g);
+}
+
+TEST(UIHelpers, GeoDistBearingComputesDistanceAndCompass) {
+  float dist = 0; int deg = 0;
+  // Sofia to Plovdiv (~132 km ESE)
+  ui::geoDistBearing(42.6977, 23.3219, 42.1354, 24.7453, dist, deg);
+  EXPECT_GT(dist, 125000.0f);
+  EXPECT_LT(dist, 140000.0f);
+  EXPECT_STREQ("SE", ui::compassDir(deg));
+  EXPECT_STREQ("N", ui::compassDir(0));
+  EXPECT_STREQ("N", ui::compassDir(355));
+  EXPECT_STREQ("E", ui::compassDir(90));
+  EXPECT_STREQ("W", ui::compassDir(270));
+}
+
+TEST(UIHelpers, ParseLppTelemetryDecodesBattTempHum) {
+  // ch1 voltage 3.92V (392 = 0x0188), ch1 temp 21.5C (215 = 0x00D7), ch1 hum 48% (96 = 0x60)
+  const uint8_t pkt[] = { 1, 116, 0x01, 0x88,  1, 103, 0x00, 0xD7,  1, 104, 0x60 };
+  uint16_t mv = 0; int16_t t10 = 0; uint8_t hum = 0;
+  bool hb = false, ht = false, hh = false;
+  EXPECT_TRUE(ui::parseLppTelemetry(pkt, sizeof(pkt), mv, t10, hum, hb, ht, hh));
+  EXPECT_TRUE(hb); EXPECT_EQ(3920u, mv);
+  EXPECT_TRUE(ht); EXPECT_EQ(215, t10);
+  EXPECT_TRUE(hh); EXPECT_EQ(48u, hum);
+}

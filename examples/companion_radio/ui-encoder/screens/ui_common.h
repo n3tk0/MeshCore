@@ -256,6 +256,18 @@ enum StrId {
   S_DG_OK, S_DG_NOISE, S_DG_POWER, S_DG_TX, S_DG_TXLINK, S_DG_ANTENNA, S_DG_AGC, S_DG_GAIN, S_DG_CLOCK, S_DG_OTHER,
   // Network > Spectrum, About > build
   S_SPECTRUM, S_SPEC_TOP_FMT, S_SPEC_NO_IDLE, S_BUILD_FMT,
+  // Band scan, Traffic log
+  S_BAND_SCAN, S_BAND_NO_IDLE, S_TRAFFIC, S_NO_TRAFFIC,
+  // Display flip, Path hash, Telemetry settings
+  S_SET_FLIP_SCR, S_SET_PATH_HASH, S_SET_TELEM, S_TELEM_OFF, S_TELEM_TRUSTED, S_TELEM_ANYONE,
+  // GPS extras
+  S_GRID_FMT, S_FIX_AGE_FMT, S_POS_SAVED, S_POS_LAST,
+  // Contact telemetry & trusted
+  S_TELEM, S_TELEM_SENT, S_TRUSTED_YES, S_TRUSTED_NO, S_TEMP_FMT, S_HUM_FMT,
+  // Repeater admin
+  S_ADMIN, S_LOGIN, S_LOGIN_PWD, S_LOGIN_OK, S_LOGIN_FAIL, S_STATUS, S_CLI_CMD, S_REBOOT, S_REBOOT_Q, S_QUEUE_FMT, S_REPLY_TITLE,
+  // Storage full
+  S_STORAGE_FULL,
   S_COUNT
 };
 
@@ -594,6 +606,44 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Ш%s СЕГ%s ПИК%s", "NF%s now%s PK%s" },
   { "Пестене на RX: само пакети", "RX power save: packets only" },
   { "Build %s", "Build %s" },
+  // Band scan, Traffic log
+  { "Скан лента", "Band scan" },
+  { "Пестене на RX: няма скан", "RX power save: no scan" },
+  { "Трафик", "Traffic" },
+  { "Няма пакети", "No packets" },
+  // Display flip, Path hash, Telemetry settings
+  { "Обърни 180°", "Flip 180°" },
+  { "Хеш път", "Path hash" },
+  { "Телеметрия", "Telemetry" },
+  { "Изкл.", "Off" },
+  { "Доверени", "Trusted" },
+  { "Всеки", "Anyone" },
+  // GPS extras
+  { "Грид %s", "Grid %s" },
+  { "Fix %s", "Fix %s" },
+  { "(ЗАП)", "(SAVED)" },
+  { "(ПОСЛ)", "(LAST)" },
+  // Contact telemetry & trusted
+  { "Телеметрия", "Telemetry" },
+  { "Заявена", "Requested" },
+  { "Доверен: да", "Trusted: yes" },
+  { "Доверен: не", "Trusted: no" },
+  { "Темп %sC", "Temp %sC" },
+  { "Влага %u%%", "Hum %u%%" },
+  // Repeater admin
+  { "Админ", "Admin" },
+  { "Вход", "Login" },
+  { "Парола", "Password" },
+  { "Влязъл", "Logged in" },
+  { "Грешен вход", "Login failed" },
+  { "Статус", "Status" },
+  { "CLI команда", "CLI command" },
+  { "Рестарт", "Reboot" },
+  { "Рестарт на възела?", "Reboot node?" },
+  { "Опашка %u", "Queue %u" },
+  { "Отговор", "Reply" },
+  // Storage full
+  { "Не е записано: пълно", "Not saved: storage full" },
 };
 
 // built-in quick replies, used until the user edits one in Settings

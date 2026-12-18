@@ -228,7 +228,11 @@ class StandbyScreen : public UIScreen {
     char buf[40];
     snprintf(buf, sizeof(buf), "%.3f", _prefs->freq);
     d.setCursor(0, rowY(0) + TEXT_DY); d.print(buf);
-    snprintf(buf, sizeof(buf), "SF%d BW%d", _prefs->sf, (int)(_prefs->bw + 0.5f));
+    uint32_t toa = ui::loraAirtimeMs(_prefs->sf, _prefs->bw, _prefs->cr, 32);
+    char bw[10];
+    ui::formatBw(bw, sizeof(bw), _prefs->bw);
+    if (cols(d) >= 15 && toa > 0) snprintf(buf, sizeof(buf), "SF%d BW%s %lums", _prefs->sf, bw, (unsigned long)toa);
+    else snprintf(buf, sizeof(buf), "SF%d BW%s", _prefs->sf, bw);
     d.setCursor(0, rowY(1) + TEXT_DY); d.print(buf);
     int8_t out4, in4;
     if (the_mesh.signalReading(out4, in4)) {   // the trace to a repeater next to us, as in the app
@@ -241,11 +245,20 @@ class StandbyScreen : public UIScreen {
       drawArrow(d, x, ya, false);
       fmtSnr(buf, sizeof(buf), in4);
       d.setCursor(x + 5, y + TEXT_DY); d.print(buf);
+      if (contentRows() >= 4 && toa > 0) {
+        snprintf(buf, sizeof(buf), "ToA %lums", (unsigned long)toa);
+        d.setCursor(0, rowY(3) + TEXT_DY); d.print(buf);
+      }
       return;
     }
     if (rx_any) snprintf(buf, sizeof(buf), "SNR %.1f", rx_snr);
+    else if (toa > 0) snprintf(buf, sizeof(buf), "%ddB %lums", _prefs->tx_power_dbm, (unsigned long)toa);
     else snprintf(buf, sizeof(buf), "TX %ddBm", _prefs->tx_power_dbm);
     d.setCursor(0, rowY(2) + TEXT_DY); d.print(buf);
+    if (contentRows() >= 4 && toa > 0) {
+      snprintf(buf, sizeof(buf), "ToA %lums", (unsigned long)toa);
+      d.setCursor(0, rowY(3) + TEXT_DY); d.print(buf);
+    }
   }
 
   void renderBattery(DisplayDriver& d) {
@@ -309,20 +322,72 @@ class StandbyScreen : public UIScreen {
 #endif
 
 #if ENV_INCLUDE_GPS == 1
+  uint8_t _gps_page = 0;
   void renderGPS(DisplayDriver& d) {
-    char buf[40];
+    char buf[40], grid[8];
     LocationProvider* nmea = sensors.getLocationProvider();
-    if (nmea == NULL || !_task->getGPSState()) {
+    bool gps_on = nmea != NULL && _task->getGPSState();
+    bool live = gps_on && nmea->isValid();
+    LocationProvider::LastFix last = nmea ? nmea->getLastFix() : LocationProvider::LastFix();
+    double lat = 0, lon = 0;
+    long alt = 0;
+    const char* tag = NULL;
+    if (live) {
+      lat = nmea->getLatitude() / 1000000.0;
+      lon = nmea->getLongitude() / 1000000.0;
+      alt = nmea->getAltitude() / 1000;
+    } else if (last.valid) {
+      lat = last.latitude / 1000000.0;
+      lon = last.longitude / 1000000.0;
+      alt = last.altitude / 1000;
+      tag = T(S_POS_LAST);
+    } else if (_prefs->node_lat != 0 || _prefs->node_lon != 0) {
+      lat = _prefs->node_lat;
+      lon = _prefs->node_lon;
+      tag = T(S_POS_SAVED);
+    }
+    if (!gps_on && tag == NULL) {
       drawLines(d, HOME_TOP, contentRows(), nmea == NULL ? T(S_NO_GPS) : T(S_GPS_OFF), 2);
       return;
     }
-    snprintf(buf, sizeof(buf), T(S_SAT_FMT), (int)nmea->satellitesCount());
-    if (!nmea->isValid()) snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " %s", T(S_NOFIX));
+    if (_gps_page == 1 && (live || tag != NULL)) {
+      ui::maidenhead(grid, sizeof(grid), lat, lon);
+      snprintf(buf, sizeof(buf), T(S_GRID_FMT), grid);
+      d.setCursor(0, rowY(0) + TEXT_DY); d.print(buf);
+      if (live || last.valid) {
+        snprintf(buf, sizeof(buf), T(S_ALT_FMT), (int)alt);
+        if (last.fixMode == 2 || last.fixMode == 3) snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " %uD", last.fixMode);
+      } else {
+        snprintf(buf, sizeof(buf), "%s", tag);
+      }
+      d.setCursor(0, rowY(1) + TEXT_DY); d.print(buf);
+      uint32_t age = nmea ? nmea->getLastFixAge() : UINT32_MAX;
+      if (age != UINT32_MAX) {
+        char ab[12];
+        formatAge(ab, sizeof(ab), age);
+        snprintf(buf, sizeof(buf), T(S_FIX_AGE_FMT), ab);
+      } else {
+        snprintf(buf, sizeof(buf), "%s", tag ? tag : T(S_NOFIX));
+      }
+      d.setCursor(0, rowY(2) + TEXT_DY); d.print(buf);
+      return;
+    }
+    if (gps_on) {
+      snprintf(buf, sizeof(buf), T(S_SAT_FMT), (int)nmea->satellitesCount());
+      if (!live) snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " %s", tag ? tag : T(S_NOFIX));
+    } else {
+      snprintf(buf, sizeof(buf), "%s", tag);
+    }
     d.setCursor(0, rowY(0) + TEXT_DY); d.print(buf);
-    snprintf(buf, sizeof(buf), "%.5f", nmea->getLatitude() / 1000000.);
+    snprintf(buf, sizeof(buf), "%.5f", lat);
     d.setCursor(0, rowY(1) + TEXT_DY); d.print(buf);
-    snprintf(buf, sizeof(buf), "%.5f", nmea->getLongitude() / 1000000.);
+    snprintf(buf, sizeof(buf), "%.5f", lon);
     d.setCursor(0, rowY(2) + TEXT_DY); d.print(buf);
+    if (contentRows() >= 4 && (live || tag != NULL)) {
+      ui::maidenhead(grid, sizeof(grid), lat, lon);
+      snprintf(buf, sizeof(buf), T(S_GRID_FMT), grid);
+      d.setCursor(0, rowY(3) + TEXT_DY); d.print(buf);
+    }
   }
 #endif
 
@@ -369,6 +434,9 @@ bool StandbyScreen::handleInput(char c) {
   if (c == KEY_NEXT) { _card = (_card + 1) % CARDS; _since = millis(); return true; }
   if (c == KEY_PREV) { _card = (_card + CARDS - 1) % CARDS; _since = millis(); return true; }
   if (c == KEY_ENTER) {
+#if ENV_INCLUDE_GPS == 1
+    if (_card == GPS && _task->unreadCount() == 0) { _gps_page ^= 1; return true; }
+#endif
     main_menu->reset();
     _task->push(main_menu);
     for (int i = 0; i < _task->historyCount(); i++) {

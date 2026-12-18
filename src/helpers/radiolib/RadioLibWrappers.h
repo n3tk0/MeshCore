@@ -125,6 +125,8 @@ public:
   virtual float getCurrentRSSI() =0;
   // RSSI of an idle channel (diagnose): false while a packet is coming in or going out, or not in RX
   bool sampleIdleRSSI(float& rssi);
+  // Brief RSSI sample at another frequency (band scan), restoring orig_freq immediately; false if busy or in RX power save
+  bool sampleFreqRSSI(float freq, float orig_freq, float bw, uint8_t sf, uint8_t cr, float& rssi);
   virtual uint8_t getSpreadingFactor() const { return LORA_SF; }
   static uint16_t preambleLengthForSF(uint8_t sf) { return sf <= 8 ? 32 : 16; }
   void updatePreamble(uint8_t sf) { _preamble_sf = sf; _radio->setPreambleLength(preambleLengthForSF(sf)); }

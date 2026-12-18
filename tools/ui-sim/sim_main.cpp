@@ -634,6 +634,20 @@ static void scenario(uint8_t lang) {
   }
   shot("spectrum", bg ? "Мрежа > Спектър: шумът (точки), пакетите (стълбове), сега и пик" : "Network > Spectrum: noise floor (dots), packets (bars), now and peak");
   back();
+  turn(1); press();
+  for (int i = 0; i < 36; i++) run(40);
+  shot("band_scan", bg ? "Мрежа > Скан лента: ниво по честота около текущия канал" : "Network > Band scan: signal level across frequencies");
+  back();
+  {
+    mesh::Packet p;
+    p.header = (4 << 2); p.path_len = 2; p.payload_len = 48;
+    ui->onPacketLogged(&p, false, -94, 24);
+    p.header = (2 << 2); p.path_len = 0; p.payload_len = 26;
+    ui->onPacketLogged(&p, true, 0, 0);
+  }
+  turn(1); press();
+  shot("traffic", bg ? "Мрежа > Трафик: последните пакети в ефира" : "Network > Traffic: recent packets on the air");
+  back();
   the_mesh.air_total = 3100;
   turn(1); press();
   shot("airtime", bg ? "Ефирно време: последния час срещу лимита 10%" : "Airtime: the last hour against the 10% limit");

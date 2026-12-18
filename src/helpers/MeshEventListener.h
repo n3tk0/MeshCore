@@ -30,5 +30,9 @@ public:
     virtual void onTransmitSet(bool on) { }
     // an app's send was refused because TX is off: a UI can show why (its antenna question)
     virtual void onTransmitRefused() { }
+    // every RX/TX LoRa packet, for the on-device traffic log
+    virtual void onPacketLogged(const mesh::Packet* pkt, bool tx, int8_t rssi, int8_t snr4) { }
+    // a flash save (prefs, contacts, channels) failed, e.g. storage full
+    virtual void onStorageFull() { }
     virtual ~MeshEventListener() { }
 };

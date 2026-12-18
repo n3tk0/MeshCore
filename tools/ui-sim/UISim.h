@@ -17,6 +17,9 @@
 #define FIRMWARE_VERSION     "v1.9.0-sim"
 #define FIRMWARE_BUILD_DATE  "11 Oct 2026"
 #define FIRMWARE_COMMIT      "abc1234"
+#define TELEM_PERM_BASE         0x01
+#define TELEM_PERM_LOCATION     0x02
+#define TELEM_PERM_ENVIRONMENT  0x04
 #define MAX_TEXT_LEN         (10*CIPHER_BLOCK_SIZE)
 #define MSG_SEND_FAILED       0
 #define MSG_SEND_SENT_FLOOD   1
@@ -173,6 +176,30 @@ public:
     if (idx < 0 || idx >= MAX_GROUP_CHANNELS) return false;
     channels[idx] = ch;
     return true;
+  }
+  void setContactTelemTrusted(ContactInfo& c, bool trusted) {
+    const uint8_t MASK = (TELEM_PERM_BASE | TELEM_PERM_LOCATION | TELEM_PERM_ENVIRONMENT) << 1;
+    c.flags = (c.flags & ~MASK) | (trusted ? MASK : 0);
+  }
+  int uiSendLogin(const ContactInfo&, const char*, uint32_t& est) {
+    if (!tx_allowed) return MSG_SEND_FAILED;
+    est = 3000;
+    return MSG_SEND_SENT_DIRECT;
+  }
+  int uiSendStatusReq(const ContactInfo&, uint32_t& tag, uint32_t& est) {
+    if (!tx_allowed) return MSG_SEND_FAILED;
+    tag = last_tag = next_tag++; est = 3000;
+    return MSG_SEND_SENT_DIRECT;
+  }
+  int uiSendTelemetryReq(const ContactInfo&, uint32_t& tag, uint32_t& est) {
+    if (!tx_allowed) return MSG_SEND_FAILED;
+    tag = last_tag = next_tag++; est = 3000;
+    return MSG_SEND_SENT_DIRECT;
+  }
+  int uiSendCliCmd(const ContactInfo&, const char*, uint32_t& est) {
+    if (!tx_allowed) return MSG_SEND_FAILED;
+    est = 3000;
+    return MSG_SEND_SENT_DIRECT;
   }
 };
 
