@@ -725,7 +725,6 @@ public:
 static SettingsGroupScreen* settings_group;
 
 static const uint8_t GROUP_DISPLAY[] = { ST_MENU_SZ, ST_TEXT_SZ, ST_HOME_SZ, ST_OFF, ST_BRIGHT, ST_DOTS, ST_FLIP_SCR };
-// controls and hardware in one place: the input settings, the tests, then the readings
 static const uint8_t GROUP_INPUT[]   = {
 #ifdef UI_INPUT_ENCODER
   ST_ENC, ST_STEPS, ST_UD, ST_LR, ST_SWAP,
@@ -735,14 +734,7 @@ static const uint8_t GROUP_INPUT[]   = {
 #if defined(PIN_VIBRATION) || defined(PIN_BUZZER)
   ST_VIBE,   // vibration, and the buzzer where there is one
 #endif
-  ST_SKIP, ST_LOCK,
-#ifdef UI_INPUT_ENCODER
-  ST_TEST_INPUT,
-#endif
-#ifdef PIN_VIBRATION
-  ST_TEST_VIBE,
-#endif
-  ST_TEST_SCREEN, ST_HW };
+  ST_SKIP, ST_LOCK };
 static const uint8_t GROUP_MSGS[]    = { ST_NOTIFY, ST_WAKE, ST_QUIET, ST_DELCONF, ST_CSORT, ST_QUICK, ST_WORDS
 #ifdef UI_FILTER
   , ST_BLOCKED
@@ -754,7 +746,7 @@ static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG,
 #if defined(FAKETEC_V5) || defined(UI_SIM)
   ST_BATT,   // calibration of the Faketec's battery divider
 #endif
-  ST_PS1, ST_PS2, ST_ABOUT, ST_RESCUE,
+  ST_PS1, ST_PS2, ST_HW, ST_ABOUT, ST_RESCUE,
 #if defined(NRF52_PLATFORM) || defined(UI_SIM)
   ST_DFU_USB, ST_DFU_BLE   // the nRF52 bootloaders
 #endif
@@ -764,6 +756,11 @@ class SettingsScreen : public ListScreen {
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_SETTINGS)); }
   int count() override { return 6; }
+  bool hasIcons() override { return true; }
+  const uint8_t* icon(int i) override {
+    static const uint8_t* const ICONS[6] = { icon_star, icon_knob, icon_mail, icon_radio, icon_moon, icon_gear };
+    return ICONS[i];
+  }
   void label(int i, char* buf, size_t n) override { snprintf(buf, n, "%s", T((StrId)(S_GRP_DISPLAY + i))); }
   bool onEnter(int i) override {
     switch (i) {

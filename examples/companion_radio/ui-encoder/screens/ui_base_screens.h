@@ -118,13 +118,24 @@ public:
     if (_sel >= n) select(n - 1);
     clampTop(n);   // the text size may have changed
     const int ROWS = rows();
-    useSize(d, level());
-    const int ROW_H = LH, TOP = ROW_TOP;
+    const int LVL = level();
+    useSize(d, LVL);
+    const int ROW_H = LH, TOP = ROW_TOP, cw = CW, dy = TEXT_DY;
     d.setColor(UIColor::title_txt);
     bool scrolling = false;
     if (!renderHeader(d)) {
       title(buf, sizeof(buf));
-      scrolling = drawMarquee(d, 0, TEXT_DY, buf, d.width() / CW, _sel_since, true);
+      int title_w = d.width();
+      if (n > ROWS) {   // index/total counter on the right of long lists (e.g. 3/18)
+        char cnt[24];
+        snprintf(cnt, sizeof(cnt), "%d/%d", _sel + 1, n);
+        int cw_tiny = (int)strlen(cnt) * 6;
+        useSize(d, SIZE_TINY);
+        d.drawTextRightAlign(d.width(), (TOP - 1 - 8) / 2, cnt);
+        useSize(d, LVL);
+        title_w -= cw_tiny + 4;
+      }
+      scrolling = drawMarquee(d, 0, dy, buf, title_w / cw, _sel_since, true);
       drawTitleRule(d);
     }
     d.setColor(UIColor::primary_txt);
@@ -135,31 +146,45 @@ public:
     }
     int text_w = (n > ROWS) ? d.width() - 4 : d.width();
     int x0 = hasIcons() ? ICON_W + 2 : 0;
+    const int RC = (LVL > SIZE_TINY) ? 6 : cw;   // secondary rightText uses 6x8 font for clear hierarchy
     for (int r = 0; r < ROWS && _top + r < n; r++) {
       int i = _top + r;
       int y = TOP + r * ROW_H;
       label(i, buf, sizeof(buf));
-      int max_chars = (text_w - x0) / CW;
+      int avail_px = text_w - x0;
+      int max_chars = avail_px / cw;
       int llen = utf8Len(buf);
       rightText(i, right, sizeof(right));
       int rlen = utf8Len(right);
-      if (rlen > 0 && llen + 1 + rlen > max_chars) {   // too long: the short form, if the screen has one
+      int rpx = rlen > 0 ? rlen * RC + 4 : 0;
+      if (rlen > 0 && llen * cw + rpx > avail_px) {   // too long: the short form, if the screen has one
         char shorter[16];
         rightShort(i, shorter, sizeof(shorter));
-        if (shorter[0]) { strcpy(right, shorter); rlen = utf8Len(right); }
+        if (shorter[0]) { strcpy(right, shorter); rlen = utf8Len(right); rpx = rlen * RC + 4; }
       }
-      if (rlen > 0 && (llen + 1 + rlen <= max_chars || (rightFirst() && rlen + 2 <= max_chars))) max_chars -= rlen + 1;
-      else right[0] = 0;   // no room: the label wins
+      if (rlen > 0 && (llen * cw + rpx <= avail_px || (rightFirst() && rpx + 2 * cw <= avail_px))) {
+        max_chars = (avail_px - rpx) / cw;
+      } else {
+        right[0] = 0;   // no room: the label wins
+      }
       const uint8_t* ic = icon(i);
       bool selected = i == _sel && listFocused();
       if (selected) {
         d.setColor(UIColor::primary_txt);
-        d.fillRect(0, y, text_w, ROW_H);
+        fillPill(d, 0, y, text_w, ROW_H);
         d.setColor(COLOR_BLACK);
       }
       if (ic) drawIcon2(d, 0, y, ic);
-      if (drawMarquee(d, x0, y + TEXT_DY, buf, max_chars, selected ? _sel_since : 0, selected)) scrolling = true;
-      if (right[0]) d.drawTextRightAlign(text_w, y + TEXT_DY, right);
+      if (drawMarquee(d, x0, y + dy, buf, max_chars, selected ? _sel_since : 0, selected)) scrolling = true;
+      if (right[0]) {
+        if (LVL > SIZE_TINY) {
+          useSize(d, SIZE_TINY);
+          d.drawTextRightAlign(text_w - 2, y + (ROW_H - 8) / 2, right);
+          useSize(d, LVL);
+        } else {
+          d.drawTextRightAlign(text_w - 1, y + dy, right);
+        }
+      }
       d.setColor(UIColor::primary_txt);
     }
     if (n > ROWS) {   // scrollbar

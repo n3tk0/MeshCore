@@ -45,17 +45,18 @@ static unsigned long activityLeft() {
 static bool isCharging() { return board.isExternalPowered(); }
 
 static bool rangeRunning();   // the range test (Network) is on: an icon in the status row
+static uint8_t currentProfile();
 
 class StandbyScreen : public UIScreen {
   UITask* _task;
   NodePrefs* _prefs;
   uint8_t _card = 0;
+#ifdef TELEMETRY_HISTORY
+  uint8_t _batt_page = 0;
+#endif
   unsigned long _since = 0;
   AdvertPath _recent[3];
   enum { SUMMARY, RECENT, RADIO, BATTERY,
-#ifdef TELEMETRY_HISTORY
-    BATT_GRAPH,
-#endif
 #if ENV_INCLUDE_GPS == 1
     GPS,
 #endif
@@ -117,9 +118,6 @@ class StandbyScreen : public UIScreen {
       }
     } else {
       static const uint8_t* const ICONS[] = { NULL, icon_person, icon_radio, icon_batt,
-#ifdef TELEMETRY_HISTORY
-        icon_batt,
-#endif
 #if ENV_INCLUDE_GPS == 1
         icon_pin,
 #endif
@@ -165,6 +163,16 @@ class StandbyScreen : public UIScreen {
       snprintf(buf, sizeof(buf), "--:--");
     }
     drawHomeBig(d, w / 2, HOME_TOP, by, buf);
+    uint8_t prof = currentProfile();
+    if (prof != ui::PROF_NORMAL && prof < ui::PROF_COUNT) {
+      static const char* const TAGS[ui::PROF_COUNT] = { "", "QUI", "STL", "SOS" };
+      useSize(d, SIZE_TINY);
+      fillPill(d, 0, HOME_TOP + 1, 22, 10);
+      d.setColor(COLOR_BLACK);
+      d.drawTextCentered(11, HOME_TOP + 2, TAGS[prof]);
+      d.setColor(UIColor::primary_txt);
+      homeSize(d);
+    }
     int max_chars = w / CW;
     if (now >= VALID_EPOCH && the_mesh.isClockApprox()) {
       d.drawTextRightAlign(w, by + TEXT_DY, "~");
@@ -406,10 +414,13 @@ public:
       case SUMMARY: scrolling = renderSummary(d); break;
       case RECENT: renderRecent(d); break;
       case RADIO: renderRadio(d); break;
-      case BATTERY: renderBattery(d); break;
+      case BATTERY:
 #ifdef TELEMETRY_HISTORY
-      case BATT_GRAPH: renderBatteryGraph(d); break;
+        if (_batt_page == 1) renderBatteryGraph(d);
+        else
 #endif
+        renderBattery(d);
+        break;
 #if ENV_INCLUDE_GPS == 1
       case GPS: renderGPS(d); break;
 #endif
@@ -434,6 +445,9 @@ bool StandbyScreen::handleInput(char c) {
   if (c == KEY_NEXT) { _card = (_card + 1) % CARDS; _since = millis(); return true; }
   if (c == KEY_PREV) { _card = (_card + CARDS - 1) % CARDS; _since = millis(); return true; }
   if (c == KEY_ENTER) {
+#ifdef TELEMETRY_HISTORY
+    if (_card == BATTERY && _task->unreadCount() == 0) { _batt_page ^= 1; return true; }
+#endif
 #if ENV_INCLUDE_GPS == 1
     if (_card == GPS && _task->unreadCount() == 0) { _gps_page ^= 1; return true; }
 #endif

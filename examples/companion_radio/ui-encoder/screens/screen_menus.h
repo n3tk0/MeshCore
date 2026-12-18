@@ -26,7 +26,7 @@ class MainMenuScreen : public ListScreen {
     for (int i = 0; i < ITEMS; i++) {
       int cx = (d.width() - CELL * ITEMS) / 2 + i * CELL + CELL / 2;
       if (i == _sel) {
-        d.fillRect(cx - BOX / 2, top, BOX, BOX);
+        fillPill(d, cx - BOX / 2, top, BOX, BOX);
         d.setColor(COLOR_BLACK);
       }
       d.drawXbm(cx - 8, top + (BOX - 16) / 2, ICONS[i], 16, 16);
@@ -172,8 +172,10 @@ public:
 
 static ProfileScreen* profile_screen;
 
+static uint8_t currentProfile() { profLoad(); return prof_cur; }
+
 class QuickMenuScreen : public ListScreen {
-  enum { ADVERT, ADVERT_ALL, TRANSMIT, PROFILE, BLUETOOTH, SYNC,
+  enum { ADVERT, ADVERT_ALL, TRANSMIT, PROFILE, BLUETOOTH,
 #if ENV_INCLUDE_GPS == 1
     GPS,
 #endif
@@ -189,7 +191,7 @@ protected:
       case ADVERT: snprintf(buf, n, "%s", T(S_SEND_ADV)); break;
       case ADVERT_ALL: snprintf(buf, n, "%s", T(S_SEND_ADV_ALL)); break;
       case TRANSMIT: snprintf(buf, n, T(S_TX_FMT), the_mesh.isTxAllowed() ? T(S_ON) : T(S_OFF)); break;
-      case PROFILE: snprintf(buf, n, "%s", T(S_PROFILE)); break;   // the current one is marked in the list
+      case PROFILE: snprintf(buf, n, "%s: %s", T(S_PROFILE), T((StrId)(S_PROF_NORMAL + currentProfile()))); break;
       case BLUETOOTH:
         // the pairing PIN is shown while Bluetooth waits for a phone
         if (_task->isBluetoothEnabled() && !_task->hasConnection() && the_mesh.getBLEPin() != 0) {
@@ -198,7 +200,6 @@ protected:
           snprintf(buf, n, "BT: %s", _task->isBluetoothEnabled() ? T(S_ON) : T(S_OFF));
         }
         break;
-      case SYNC: snprintf(buf, n, "%s", T(S_SYNC)); break;
 #if ENV_INCLUDE_GPS == 1
       case GPS: snprintf(buf, n, "GPS: %s", _task->getGPSState() ? T(S_ON) : T(S_OFF)); break;
 #endif
@@ -235,9 +236,6 @@ protected:
         if (_task->isBluetoothEnabled()) _task->disableBluetooth();
         else _task->enableBluetooth();
         _task->notify(UIEventType::ack);
-        break;
-      case SYNC:
-        doClockSync(_task);
         break;
 #if ENV_INCLUDE_GPS == 1
       case GPS:

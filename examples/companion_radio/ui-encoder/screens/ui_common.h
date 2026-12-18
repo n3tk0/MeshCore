@@ -741,6 +741,14 @@ static void drawTitleRule(DisplayDriver& d) {
   for (int x = 0; x < d.width(); x += 2) d.fillRect(x, ui_sz->rule, 1, 1);
 }
 
+// filled rectangle with 1 px chamfered corners (cleaner selection bar & icon box on 128x64 OLED)
+static void fillPill(DisplayDriver& d, int x, int y, int w, int h) {
+  if (w < 3 || h < 3) { d.fillRect(x, y, w, h); return; }
+  d.fillRect(x + 1, y, w - 2, 1);
+  d.fillRect(x, y + 1, w, h - 2);
+  d.fillRect(x + 1, y + h - 1, w - 2, 1);
+}
+
 static void useSize(DisplayDriver& d, int level) {
   ui_sz = &UI_SIZES[level];
   if (ui_sz->font) d.setTextFont(ui_sz->font);

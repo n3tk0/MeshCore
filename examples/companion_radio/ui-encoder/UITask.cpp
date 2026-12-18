@@ -1029,17 +1029,17 @@ char UITask::checkDisplayOn(char c) {
   return c;
 }
 
-// box over the screen, up to three lines
+// box over the screen, up to three lines, with a 2 px dark halo so it separates cleanly from bright rows underneath
 void UITask::renderAlert() {
   big(*_display);
   uint8_t starts[3], lens[3];
-  int n = ui::wrapLines(_alert, _display->width() / CW, starts, lens, 3);
+  int n = ui::wrapLines(_alert, (_display->width() - 8) / CW, starts, lens, 3);
   if (n < 1) n = 1;
   int h = n * LH + 6, y = (_display->height() - h) / 2;
   _display->setColor(UIColor::popup_bkg);
   _display->fillRect(0, y - 2, _display->width(), h + 4);
   _display->setColor(UIColor::popup_txt);
-  _display->drawRect(0, y, _display->width(), h);
+  _display->drawRect(2, y, _display->width() - 4, h);
   drawLines(*_display, y + 3, n, _alert, 3);
 }
 

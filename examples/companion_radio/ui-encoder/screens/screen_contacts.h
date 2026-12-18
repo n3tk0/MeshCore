@@ -39,7 +39,15 @@ static bool selfCoords(UITask* task, double& lat, double& lon) {
   return false;
 }
 
-// read-only details of one contact
+// ---- contact telemetry & repeater admin pending state
+static uint32_t ui_telem_tag = 0;
+static uint32_t ui_admin_status_tag = 0;
+static bool ui_admin_login_pending = false;
+static bool ui_admin_cli_pending = false;
+static uint8_t ui_admin_key[PUB_KEY_SIZE];
+static char ui_admin_name[32];
+
+// details of one contact, with interactive Telemetry request and Trusted toggle rows
 class ContactInfoScreen : public ListScreen {
   uint8_t _prefix[6];
   char _lines[12][40];
@@ -48,8 +56,37 @@ class ContactInfoScreen : public ListScreen {
 protected:
   bool isContent() override { return true; }
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", _name); }
-  int count() override { return _n; }
-  void label(int i, char* buf, size_t n) override { snprintf(buf, n, "%s", _lines[i]); }
+  int count() override { return _n + 2; }
+  void label(int i, char* buf, size_t n) override {
+    if (i < _n) { snprintf(buf, n, "%s", _lines[i]); return; }
+    if (i == _n) { snprintf(buf, n, "%s", T(S_TELEM)); return; }
+    ContactInfo* c = the_mesh.lookupContactByPubKey(_prefix, sizeof(_prefix));
+    bool tr = c && ((c->flags >> 1) & TELEM_PERM_BASE);
+    snprintf(buf, n, "%s", T(tr ? S_TRUSTED_YES : S_TRUSTED_NO));
+  }
+  bool onEnter(int i) override {
+    ContactInfo* c = the_mesh.lookupContactByPubKey(_prefix, sizeof(_prefix));
+    if (!c) { _task->showAlert(T(S_NO_TARGET), 1200); return true; }
+    if (i == _n) {
+      uint32_t tag = 0, est = 0;
+      if (the_mesh.uiSendTelemetryReq(*c, tag, est) == MSG_SEND_FAILED) {
+        _task->showAlert(T(S_SEND_FAIL), 1500);
+      } else {
+        ui_telem_tag = tag;
+        _task->haptic(UI_HAPTIC_ACK_MS);
+        _task->showAlert(T(S_TELEM_SENT), 1000);
+      }
+      return true;
+    }
+    if (i == _n + 1) {
+      bool tr = !((c->flags >> 1) & TELEM_PERM_BASE);
+      the_mesh.setContactTelemTrusted(*c, tr);
+      _task->haptic(UI_HAPTIC_ACK_MS);
+      _task->showAlert(T(tr ? S_TRUSTED_YES : S_TRUSTED_NO), 1000);
+      return true;
+    }
+    return false;
+  }
 public:
   ContactInfoScreen(UITask* task) : ListScreen(task) { _name[0] = 0; }
   const uint8_t* prefix() const { return _prefix; }
@@ -104,14 +141,6 @@ public:
 };
 
 static ContactInfoScreen* contact_info;
-
-// ---- contact telemetry & repeater admin pending state
-static uint32_t ui_telem_tag = 0;
-static uint32_t ui_admin_status_tag = 0;
-static bool ui_admin_login_pending = false;
-static bool ui_admin_cli_pending = false;
-static uint8_t ui_admin_key[PUB_KEY_SIZE];
-static char ui_admin_name[32];
 
 // read-only output list for repeater status or CLI command replies
 class RepeaterStatusScreen : public ListScreen {
@@ -280,12 +309,12 @@ static void doBlockContact(UITask* task) {
 }
 #endif
 
-// pop-up on a contact: write, admin (for repeaters/rooms), trace, details, telemetry, trusted, favourite, reset path, block
+// pop-up on a contact: write / admin (first for repeaters/rooms), info (with telemetry & trusted), trace, favourite, reset path, block
 class ContactActionsScreen : public ListScreen {
-  enum Act : uint8_t { ACT_WRITE, ACT_ADMIN, ACT_TRACE, ACT_INFO, ACT_TELEM, ACT_TRUSTED, ACT_FAV, ACT_RESET, ACT_BLOCK };
+  enum Act : uint8_t { ACT_WRITE, ACT_ADMIN, ACT_TRACE, ACT_INFO, ACT_FAV, ACT_RESET, ACT_BLOCK };
   uint8_t _key[PUB_KEY_SIZE];
   char _name[32];
-  uint8_t _acts[9];
+  uint8_t _acts[7];
   int _nacts = 0;
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", _name); }
@@ -297,13 +326,7 @@ protected:
       case ACT_ADMIN: snprintf(buf, n, "%s", T(S_ADMIN)); break;
       case ACT_TRACE: snprintf(buf, n, "%s", T(S_TRACE)); break;
       case ACT_INFO:  snprintf(buf, n, "%s", T(S_INFO)); break;
-      case ACT_TELEM: snprintf(buf, n, "%s", T(S_TELEM)); break;
-      case ACT_TRUSTED: {
-        bool tr = c && ((c->flags >> 1) & TELEM_PERM_BASE);
-        snprintf(buf, n, "%s", T(tr ? S_TRUSTED_YES : S_TRUSTED_NO));
-        break;
-      }
-      case ACT_FAV: snprintf(buf, n, "%s", T(c && c->isFav() ? S_FAV_YES : S_FAV_NO)); break;
+      case ACT_FAV:   snprintf(buf, n, "%s", T(c && c->isFav() ? S_FAV_YES : S_FAV_NO)); break;
       case ACT_RESET: snprintf(buf, n, "%s", T(S_RESET_PATH)); break;
       default: snprintf(buf, n, "%s", T(S_BLOCK)); break;
     }
@@ -330,24 +353,6 @@ protected:
         contact_info->open(c->id.pub_key);
         _task->push(contact_info);
         break;
-      case ACT_TELEM: {
-        uint32_t tag = 0, est = 0;
-        if (the_mesh.uiSendTelemetryReq(*c, tag, est) == MSG_SEND_FAILED) {
-          _task->showAlert(T(S_SEND_FAIL), 1500);
-        } else {
-          ui_telem_tag = tag;
-          _task->haptic(UI_HAPTIC_ACK_MS);
-          _task->showAlert(T(S_TELEM_SENT), 1000);
-        }
-        break;
-      }
-      case ACT_TRUSTED: {
-        bool tr = !((c->flags >> 1) & TELEM_PERM_BASE);
-        the_mesh.setContactTelemTrusted(*c, tr);
-        _task->haptic(UI_HAPTIC_ACK_MS);
-        _task->showAlert(T(tr ? S_TRUSTED_YES : S_TRUSTED_NO), 1000);
-        break;
-      }
       case ACT_FAV: {   // favourite on / off: the app shows it too (flags bit 0)
         bool fav = !c->isFav();
         the_mesh.setContactFav(*c, fav);
@@ -379,12 +384,20 @@ public:
     memcpy(_key, c.id.pub_key, PUB_KEY_SIZE);
     StrHelper::strncpy(_name, c.name, sizeof(_name));
     _nacts = 0;
-    _acts[_nacts++] = ACT_WRITE;
-    if (c.type == ADV_TYPE_REPEATER || c.type == ADV_TYPE_ROOM) _acts[_nacts++] = ACT_ADMIN;
-    _acts[_nacts++] = ACT_TRACE;
-    _acts[_nacts++] = ACT_INFO;
-    _acts[_nacts++] = ACT_TELEM;
-    _acts[_nacts++] = ACT_TRUSTED;
+    if (c.type == ADV_TYPE_REPEATER) {
+      _acts[_nacts++] = ACT_ADMIN;
+      _acts[_nacts++] = ACT_TRACE;
+      _acts[_nacts++] = ACT_INFO;
+    } else if (c.type == ADV_TYPE_ROOM) {
+      _acts[_nacts++] = ACT_ADMIN;
+      _acts[_nacts++] = ACT_WRITE;
+      _acts[_nacts++] = ACT_INFO;
+      _acts[_nacts++] = ACT_TRACE;
+    } else {
+      _acts[_nacts++] = ACT_WRITE;
+      _acts[_nacts++] = ACT_INFO;
+      _acts[_nacts++] = ACT_TRACE;
+    }
     _acts[_nacts++] = ACT_FAV;
     _acts[_nacts++] = ACT_RESET;
 #ifdef UI_FILTER
@@ -400,7 +413,7 @@ static ContactActionsScreen* contact_actions;
 // letters on top: turn left from the first entry to reach it, press to pick a letter, press again
 // to jump to the first name with that letter. Press = write, hold = more.
 class ContactsScreen : public ListScreen {
-  struct Entry { uint8_t pub_prefix[6]; uint32_t lastmod; char key[14]; bool fav; };   // by key: the table can change while open
+  struct Entry { uint8_t pub_prefix[6]; uint32_t lastmod; char key[14]; uint8_t type; bool fav; };   // by key: the table can change while open
   struct Group { char label[3]; uint16_t first; };   // label "\x01" = the favourites, drawn as a star
   int _num_favs = 0;
   enum { BAR_OFF, BAR_FOCUS, BAR_ACTIVE };
@@ -459,10 +472,16 @@ protected:
   int count() override { return _num_contacts; }
   const char* emptyText() override { return T(S_NO_CONTACTS); }
   bool listFocused() override { return _bar == BAR_OFF; }
-  // the star column exists only while there are favourites (they are the first rows), so names keep
-  // all 10 characters otherwise
-  bool hasIcons() override { return _num_favs > 0; }
-  const uint8_t* icon(int i) override { return _contacts[i].fav ? icon_star : NULL; }
+  bool hasIcons() override { return true; }
+  const uint8_t* icon(int i) override {
+    if (_contacts[i].fav) return icon_star;
+    switch (_contacts[i].type) {
+      case ADV_TYPE_REPEATER: return icon_tower;
+      case ADV_TYPE_ROOM: return icon_hash;
+      case ADV_TYPE_SENSOR: return icon_radio;
+      default: return icon_person;
+    }
+  }
   void label(int i, char* buf, size_t n) override {
     ContactInfo* c = contact(i);
     if (c) snprintf(buf, n, "%s", c->name);
@@ -516,6 +535,11 @@ protected:
   bool onEnter(int i) override {
     ContactInfo* c = contact(i);
     if (!c) return false;
+    if (c->type == ADV_TYPE_REPEATER) {
+      repeater_admin->open(*c);
+      _task->push(repeater_admin);
+      return true;
+    }
     ComposeTarget t;
     targetForContact(*c, t);
     openReplyPick(_task, t);
@@ -576,11 +600,11 @@ public:
     ContactInfo c;
     int total = the_mesh.getNumContacts() + MAX_ANON_CONTACTS;   // indices include the anonymous slots
     for (int i = MAX_ANON_CONTACTS; i < total && _num_contacts < MAX_CONTACTS; i++) {
-      if (the_mesh.getContactByIdx(i, c) && (c.type == ADV_TYPE_CHAT || c.type == ADV_TYPE_ROOM) &&
-          !the_mesh.isContactBlocked(c)) {
+      if (the_mesh.getContactByIdx(i, c) && !the_mesh.isContactBlocked(c)) {
         Entry& e = _contacts[_num_contacts++];
         memcpy(e.pub_prefix, c.id.pub_key, sizeof(e.pub_prefix));
         e.lastmod = c.lastmod;
+        e.type = c.type;
         e.fav = c.isFav();
         foldName(c.name, e.key, sizeof(e.key));
       }

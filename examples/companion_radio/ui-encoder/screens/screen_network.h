@@ -867,6 +867,11 @@ class NetworkMenuScreen : public ListScreen {
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_NETWORK)); }
   int count() override { return 6; }
+  bool hasIcons() override { return true; }
+  const uint8_t* icon(int i) override {
+    static const uint8_t* const ICONS[6] = { icon_tower, icon_radio, icon_range, icon_mail, icon_bolt, icon_pin };
+    return ICONS[i];
+  }
   void label(int i, char* buf, size_t n) override {
     static const StrId L[] = { S_NEARBY, S_SPECTRUM, S_BAND_SCAN, S_TRAFFIC, S_AIRTIME, S_RANGE };
     snprintf(buf, n, "%s", T(L[i]));

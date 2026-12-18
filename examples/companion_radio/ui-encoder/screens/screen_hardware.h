@@ -189,13 +189,21 @@ public:
 static DiagnoseScreen* diag_screen;
 #endif   // NO_DIAGNOSE
 
-// Settings > Hardware > Readings: live readings (the tests are rows of the Hardware group)
+// Settings > System > Hardware: diagnose, hardware tests, and live readings
 class HardwareScreen : public ListScreen {
+  enum {
 #ifndef NO_DIAGNOSE
-  enum { H_DIAG, H_FIRST_INFO };
-#else
-  enum { H_FIRST_INFO };
+    H_DIAG,
 #endif
+#ifdef UI_INPUT_ENCODER
+    H_TEST_INPUT,
+#endif
+#ifdef PIN_VIBRATION
+    H_TEST_VIBE,
+#endif
+    H_TEST_SCREEN,
+    H_FIRST_INFO
+  };
   char _lines[8][40];
   int _n = 0;
   __attribute__((noinline)) void build() {   // else GCC copies it into render() as well (900 bytes)
@@ -218,20 +226,28 @@ protected:
   int count() override { return H_FIRST_INFO + _n; }
   void label(int i, char* buf, size_t n) override {
 #ifndef NO_DIAGNOSE
-    if (i == H_DIAG) snprintf(buf, n, "%s", T(S_DIAG));
-    else
+    if (i == H_DIAG) { snprintf(buf, n, "%s", T(S_DIAG)); return; }
 #endif
+#ifdef UI_INPUT_ENCODER
+    if (i == H_TEST_INPUT) { snprintf(buf, n, "%s", T(S_TEST_INPUT)); return; }
+#endif
+#ifdef PIN_VIBRATION
+    if (i == H_TEST_VIBE) { snprintf(buf, n, "%s", T(S_TEST_VIBE)); return; }
+#endif
+    if (i == H_TEST_SCREEN) { snprintf(buf, n, "%s", T(S_TEST_SCREEN)); return; }
     snprintf(buf, n, "%s", _lines[i - H_FIRST_INFO]);
   }
   bool onEnter(int i) override {
 #ifndef NO_DIAGNOSE
-    if (i == H_DIAG) {
-      diag_screen->reset();
-      _task->push(diag_screen);
-    }
-#else
-    (void)i;
+    if (i == H_DIAG) { diag_screen->reset(); _task->push(diag_screen); return true; }
 #endif
+#ifdef UI_INPUT_ENCODER
+    if (i == H_TEST_INPUT) { encoder_test->open(); _task->push(encoder_test); return true; }
+#endif
+#ifdef PIN_VIBRATION
+    if (i == H_TEST_VIBE) { _task->testVibration(); return true; }
+#endif
+    if (i == H_TEST_SCREEN) { display_test->open(); _task->push(display_test); return true; }
     return true;   // the rest are readings only
   }
 public:
