@@ -133,8 +133,8 @@ copied to QSPI before a DFU, the LED blinks fast (`STATE_WRITING_STARTED`).
 set `OTA_OLED_SDA`/`OTA_OLED_SCL` in board.h: "ENTERING DFU..." (also while the app is copied to QSPI), "USB-DFU / COPY
 UF2 FILE", "BLE-DFU" with the minutes:seconds left in the timed Bluetooth window after a double reset ("CONNECTED" while a
 DFU app is connected). Boards: `promicro_nrf52840` on the Faketec v5 pins (SDA P1.04, SCL P0.11; nothing answers there on
-other Pro Micro boards, and the pins are released after a short probe) and `wio_tracker_l1` (SH1106, SDA P0.14, SCL
-P0.15). The screen goes off before the app starts.
+other Pro Micro boards, and the pins are released after a short probe) and `wio_tracker_l1` (SH1106 at 0x3D, SDA P0.06, SCL
+P0.05; not wired on the E-Ink L1, so the probe gets no answer). The screen goes off before the app starts.
 
 Room for it on the L1 (about 1.3 KB) came from two changes on every board: the startup code calls `main` directly and
 clears .bss itself (`-D__STARTUP_CLEAR_BSS -D__START=main -nostartfiles`: newlib's crt0, atexit and exit were dead code,

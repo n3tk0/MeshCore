@@ -171,10 +171,10 @@ index c7bece7..8c18fc1 100644
  #endif // _THINKNODE_M6_H
 \ No newline at end of file
 diff --git a/src/boards/wio_tracker_l1/board.h b/src/boards/wio_tracker_l1/board.h
-index 67670f7..66bf007 100644
+index 67670f7..cf5b38f 100644
 --- a/src/boards/wio_tracker_l1/board.h
 +++ b/src/boards/wio_tracker_l1/board.h
-@@ -63,4 +63,20 @@
+@@ -63,4 +63,21 @@
  #define UF2_BOARD_ID       "TRACKER L1"
  #define UF2_INDEX_URL      "https://www.seeedstudio.com/"
  
@@ -189,10 +189,11 @@ index 67670f7..66bf007 100644
 +#define OTA_STAGE_QSPI_IO3   _PINNUM(0, 23)
 +
 +/*------------------------------------------------------------------*/
-+/* SH1106 OLED: a few words while in DFU (src/oled.c)
++/* SH1106 OLED (0x3D): a few words while in DFU (src/oled.c)
 + *------------------------------------------------------------------*/
-+#define OTA_OLED_SDA         _PINNUM(0, 14)
-+#define OTA_OLED_SCL         _PINNUM(0, 15)
++#define OTA_OLED_SDA         _PINNUM(0, 6)    // Arduino D14
++#define OTA_OLED_SCL         _PINNUM(0, 5)    // Arduino D15 (E-Ink L1: not wired, probe NACKs)
++#define OTA_OLED_SH1106
 +
  #endif // _TRACKER_L1
 diff --git a/src/boards/xiao_nrf52840_ble/board.h b/src/boards/xiao_nrf52840_ble/board.h
