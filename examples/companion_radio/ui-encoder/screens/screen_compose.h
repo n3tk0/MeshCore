@@ -746,6 +746,7 @@ public:
   bool hasText() const { return _len > 0; }
   bool twoStrips() const { return two(); }
 
+  bool wantsAccel() override { return true; }
   bool handleInput(char c) override {
     int n = numKeys();
     if (two() && (c == KEY_LEFT || c == KEY_RIGHT || c == KEY_NEXT || c == KEY_PREV || c == KEY_UP || c == KEY_DOWN)) {

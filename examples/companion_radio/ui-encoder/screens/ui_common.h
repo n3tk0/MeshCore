@@ -63,10 +63,6 @@
     }
   };
 
-#ifdef UI_JOY4
-static JoyRepeat joy_up_rep, joy_down_rep;
-#endif
-
 // The screens ask only this: does the input deliver KEY_UP / KEY_DOWN / KEY_LEFT / KEY_RIGHT? A joystick board always
 // does; the Faketec only in "5-way" input mode (the encoder pins read as two three-state axes), found out at run time.
 #ifdef UI_INPUT_ENCODER

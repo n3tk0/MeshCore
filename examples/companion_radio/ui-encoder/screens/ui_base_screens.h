@@ -171,6 +171,7 @@ public:
     return scrolling ? MARQUEE_STEP_MILLIS : 1000;
   }
 
+  bool wantsAccel() override { return count() > 8; }
   bool handleInput(char c) override {
     if (c == KEY_NEXT) { select(_sel + 1); return true; }
     if (c == KEY_PREV) { select(_sel - 1); return true; }

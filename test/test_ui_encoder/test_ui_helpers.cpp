@@ -298,3 +298,22 @@ TEST(UIHelpers, ParseLppTelemetryDecodesBattTempHum) {
   EXPECT_TRUE(ht); EXPECT_EQ(215, t10);
   EXPECT_TRUE(hh); EXPECT_EQ(48u, hum);
 }
+
+TEST(UIHelpers, JoyRepeatStepAcceleratesOnLongHold) {
+  EXPECT_EQ(1, ui::joyRepeatStep(0));
+  EXPECT_EQ(1, ui::joyRepeatStep(11));
+  EXPECT_EQ(2, ui::joyRepeatStep(12));
+  EXPECT_EQ(2, ui::joyRepeatStep(23));
+  EXPECT_EQ(3, ui::joyRepeatStep(24));
+}
+
+TEST(UIHelpers, RemapDirIdxHandlesAxesAndFlip180) {
+  // 0=UP, 1=DOWN, 2=LEFT, 3=RIGHT
+  EXPECT_EQ(0u, ui::remapDirIdx(0, 0, false));
+  EXPECT_EQ(1u, ui::remapDirIdx(0, 0, true));   // flip 180: UP -> DOWN
+  EXPECT_EQ(3u, ui::remapDirIdx(2, 0, true));   // flip 180: LEFT -> RIGHT
+  EXPECT_EQ(1u, ui::remapDirIdx(0, 1, false));  // flip UD only
+  EXPECT_EQ(2u, ui::remapDirIdx(2, 1, false));  // LEFT unaffected by flip UD
+  EXPECT_EQ(2u, ui::remapDirIdx(0, 4, false));  // swap axes: UP -> LEFT
+  EXPECT_EQ(3u, ui::remapDirIdx(0, 4, true));   // swap + flip 180: UP -> LEFT -> RIGHT
+}

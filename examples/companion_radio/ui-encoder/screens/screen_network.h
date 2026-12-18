@@ -647,6 +647,7 @@ class SpectrumScreen : public UIScreen {
   uint32_t _rx_seen = 0;
   float _idle_max = 0;  // the strongest idle reading of this half second (0 = none yet)
   bool _any_idle = false;   // at least one idle reading since open (none: receive power save, packets only)
+  bool _paused = false;
 
   static int yOf(int dbm, int top, int h) {
     if (dbm < FLOOR) dbm = FLOOR;
@@ -663,9 +664,10 @@ public:
     _next_sample = 0;
     _idle_max = 0;
     _any_idle = false;
+    _paused = false;
   }
   void poll() override {
-    if (!_task->displayOn()) return;   // left open with the screen off: no SPI reads, no history
+    if (_paused || !_task->displayOn()) return;   // paused or screen off: no SPI reads, no history
     if (timeReached(_next_sample)) {   // a few reads per bar, not one per loop (each is an SPI exchange)
       _next_sample = millis() + SAMPLE_MILLIS;
       float rssi;
@@ -704,6 +706,7 @@ public:
     if (pk != 0) snprintf(c, sizeof(c), "%d", pk); else snprintf(c, sizeof(c), "--");
     snprintf(buf, sizeof(buf), T(S_SPEC_TOP_FMT), a, b, c);
     d.drawTextCentered(d.width() / 2, 0, buf);
+    if (_paused) { d.fillRect(0, 11, 2, 6); d.fillRect(4, 11, 2, 6); }
     // the graph: x = time (newest on the right), 2 px per bar
     const int TOP = 10, H = 44, W = N * 2;
     int x0 = (d.width() - W) / 2;
@@ -727,20 +730,25 @@ public:
     d.drawTextCentered(d.width() / 2, 56, buf);
     return STEP_MILLIS;
   }
-  bool handleInput(char c) override { return false; }   // Back closes it (UITask)
+  bool handleInput(char c) override {
+    if (c == KEY_ENTER) { _paused = !_paused; return true; }
+    if (c == KEY_CONTEXT_MENU) { open(); return true; }
+    return false;
+  }
 };
 
 static SpectrumScreen* spectrum_screen;
 
 // ---- band scan: sweeps 32 frequencies (0.1 MHz step, 3.2 MHz span centered on the current channel),
-// one bin per 40 ms, restoring the radio immediately after each sample. Turn moves the cursor; Enter clears peak hold.
+// one bin per 40 ms, restoring the radio immediately after each sample. Turn moves the cursor;
+// short press pauses, long press clears peak hold.
 class BandScanScreen : public UIScreen {
   UITask* _task;
   enum { N = 32, STEP_MILLIS = 40, FLOOR = -125, CEIL = -60 };
   int8_t _cur[N], _peak[N];
   uint8_t _idx = 0, _cursor = N / 2;
   unsigned long _next = 0;
-  bool _any_ok = false, _tried = false;
+  bool _any_ok = false, _tried = false, _paused = false;
 
   float freqOf(int i) const { return _task->prefs()->freq + (i - N / 2) * 0.1f; }
   static int yOf(int dbm, int top, int h) {
@@ -750,16 +758,17 @@ class BandScanScreen : public UIScreen {
   }
 public:
   BandScanScreen(UITask* task) : _task(task) { }
+  bool wantsAccel() override { return true; }
   void open() {
     memset(_cur, 0, sizeof(_cur));
     memset(_peak, 0, sizeof(_peak));
     _idx = 0;
     _cursor = N / 2;
     _next = 0;
-    _any_ok = _tried = false;
+    _any_ok = _tried = _paused = false;
   }
   void poll() override {
-    if (!_task->displayOn()) return;
+    if (_paused || !_task->displayOn()) return;
     if (!timeReached(_next)) return;
     _next = millis() + STEP_MILLIS;
     NodePrefs* p = _task->prefs();
@@ -784,6 +793,7 @@ public:
     if (pv != 0) snprintf(pbuf, sizeof(pbuf), "%d", pv); else snprintf(pbuf, sizeof(pbuf), "--");
     snprintf(buf, sizeof(buf), "%.1f %s PK%s", freqOf(_cursor), cbuf, pbuf);
     d.drawTextCentered(d.width() / 2, 0, buf);
+    if (_paused) { d.fillRect(0, 11, 2, 6); d.fillRect(4, 11, 2, 6); }
     const int TOP = 10, H = 43, W = N * 4;
     int x0 = (d.width() - W) / 2;
     if (_tried && !_any_ok) drawLines(d, TOP, 3, T(S_BAND_NO_IDLE), 2);
@@ -808,7 +818,8 @@ public:
   bool handleInput(char c) override {
     if (c == KEY_NEXT || c == KEY_RIGHT) { _cursor = (_cursor + 1) % N; return true; }
     if (c == KEY_PREV || c == KEY_LEFT)  { _cursor = (_cursor + N - 1) % N; return true; }
-    if (c == KEY_ENTER) { memset(_peak, 0, sizeof(_peak)); return true; }
+    if (c == KEY_ENTER) { _paused = !_paused; return true; }
+    if (c == KEY_CONTEXT_MENU) { memset(_peak, 0, sizeof(_peak)); _paused = false; return true; }
     return false;
   }
 };

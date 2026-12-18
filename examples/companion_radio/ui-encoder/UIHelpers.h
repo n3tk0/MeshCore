@@ -101,6 +101,24 @@ inline int accelSteps(unsigned long since_prev_ms, bool same_direction) {
   return 1;
 }
 
+// Steps per tick while a joystick direction is held (used only on screens that want acceleration)
+inline int joyRepeatStep(uint8_t repeats) {
+  if (repeats >= 24) return 3;
+  if (repeats >= 12) return 2;
+  return 1;
+}
+
+// Remap a 4-way direction index (0=UP, 1=DOWN, 2=LEFT, 3=RIGHT) by axes bitmask (bit 0 flip UD, bit 1 flip LR,
+// bit 2 swap axes) and optional 180-degree display flip.
+inline uint8_t remapDirIdx(uint8_t dir, uint8_t axes, bool flip180) {
+  dir &= 3;
+  if (axes & 4) dir ^= 2;
+  if ((axes & 1) && dir < 2) dir ^= 1;
+  if ((axes & 2) && dir >= 2) dir ^= 1;
+  if (flip180) dir ^= 1;
+  return dir;
+}
+
 // quiet hours (Settings > Messages > Quiet): 0 = off, else one of these spans of local time
 #define QUIET_PRESETS 6
 static const uint8_t QUIET_FROM[QUIET_PRESETS] = { 0, 22, 23, 0, 22, 23 };

@@ -302,6 +302,7 @@ class ValueEditScreen : public UIScreen {
   int _val = 0, _orig = 0;
 public:
   ValueEditScreen(UITask* task) : _task(task) { }
+  bool wantsAccel() override { return optCount(_id) > 10; }
   void open(uint8_t id) { _id = id; _val = _orig = getOpt(_task, id); }
   int render(DisplayDriver& d) override {
     big(d);
@@ -616,7 +617,9 @@ class SettingsGroupScreen : public ListScreen {
     bool btns = m == (uint8_t)RotaryInputMode::Buttons;
     if (id == ST_ENC) return five;
     if (id == ST_STEPS) return five || btns;
+#ifndef UI_JOY4
     if (id == ST_UD || id == ST_LR || id == ST_SWAP) return !five;
+#endif
     return false;
   }
   uint8_t item(int i, uint8_t m) const {
@@ -726,6 +729,8 @@ static const uint8_t GROUP_DISPLAY[] = { ST_MENU_SZ, ST_TEXT_SZ, ST_HOME_SZ, ST_
 static const uint8_t GROUP_INPUT[]   = {
 #ifdef UI_INPUT_ENCODER
   ST_ENC, ST_STEPS, ST_UD, ST_LR, ST_SWAP,
+#elif defined(UI_JOY4)
+  ST_UD, ST_LR, ST_SWAP,
 #endif
 #if defined(PIN_VIBRATION) || defined(PIN_BUZZER)
   ST_VIBE,   // vibration, and the buzzer where there is one

@@ -1178,17 +1178,35 @@ void UITask::loop() {
     ev_main = user_btn.check();
 #endif
 #if UI_HAS_JOYSTICK
-    // left / right repeat while held, like up / down (Petko 2026-12-04); check() only keeps their debounce state
-    static JoyRepeat joy_left_rep, joy_right_rep;
+    // left / right repeat while held, like up / down (Petko 2026-12-04); check() only keeps their debounce state.
+    // Lock onto the first pressed direction until released so a slight diagonal does not jump axes.
+    static JoyRepeat joy_rep[4];   // 0=UP, 1=DOWN, 2=LEFT, 3=RIGHT
+    static int8_t joy_active = -1;
     joystick_left.check();
     joystick_right.check();
-    if (joy_left_rep.step(joystick_left.isPressed())) ev_l = BUTTON_EVENT_CLICK;
-    if (joy_right_rep.step(joystick_right.isPressed())) ev_r = BUTTON_EVENT_CLICK;
-    ev_back = back_btn.check();
+    bool jp[4] = { false, false, joystick_left.isPressed(), joystick_right.isPressed() };
 #ifdef UI_JOY4
-    if (joy_up_rep.step(joy_up.isPressed())) ev_u = BUTTON_EVENT_CLICK;
-    if (joy_down_rep.step(joy_down.isPressed())) ev_d = BUTTON_EVENT_CLICK;
+    jp[0] = joy_up.isPressed();
+    jp[1] = joy_down.isPressed();
 #endif
+    if (joy_active >= 0 && !jp[joy_active]) joy_active = -1;
+    if (joy_active < 0) {
+      for (int i = 0; i < 4; i++) if (jp[i]) { joy_active = i; break; }
+    }
+    int8_t joy_dir = -1;
+    int joy_steps = 1;
+    for (int i = 0; i < 4; i++) {
+      if (joy_rep[i].step(i == joy_active && jp[i])) {
+        joy_dir = i;
+        UIScreen* cs = current();
+        joy_steps = (cs && cs->wantsAccel()) ? ui::joyRepeatStep(joy_rep[i].n) : 1;
+      }
+    }
+    if (joy_dir == 0) ev_u = BUTTON_EVENT_CLICK;
+    else if (joy_dir == 1) ev_d = BUTTON_EVENT_CLICK;
+    else if (joy_dir == 2) ev_l = BUTTON_EVENT_CLICK;
+    else if (joy_dir == 3) ev_r = BUTTON_EVENT_CLICK;
+    ev_back = back_btn.check();
 #endif
 #ifdef PIN_USER_BTN_ANA
     static unsigned long ana_read = 0;
@@ -1220,17 +1238,17 @@ void UITask::loop() {
 #if UI_HAS_JOYSTICK
       if (ev_main == BUTTON_EVENT_CLICK) k = KEY_ENTER;
       else if (ev_main == BUTTON_EVENT_LONG_PRESS) k = KEY_CONTEXT_MENU;
+      else if (joy_dir >= 0) {
+        static const char JKEYS[4] = { KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT };
 #ifdef UI_JOY4
-      // four ways: the screens take KEY_UP/DOWN/LEFT/RIGHT (standby: up newest message, down contacts, left/right cards, values in Settings lists, the
-      // keyboard grid, pages of a long message); what a screen does not use falls back to Prev / Next / Back / Enter
-      else if (ev_u == BUTTON_EVENT_CLICK) k = KEY_UP;
-      else if (ev_d == BUTTON_EVENT_CLICK) k = KEY_DOWN;
-      else if (ev_r == BUTTON_EVENT_CLICK) k = KEY_RIGHT;
-      else if (ev_l == BUTTON_EVENT_CLICK) k = KEY_LEFT;
+        uint8_t d = ui::remapDirIdx((uint8_t)joy_dir, _node_prefs->ui_axes, _node_prefs->ui_flip != 0);
+        k = JKEYS[d];
 #else
-      else if (ev_r == BUTTON_EVENT_CLICK) k = KEY_NEXT;
-      else if (ev_l == BUTTON_EVENT_CLICK) k = KEY_PREV;
+        uint8_t d = ui::remapDirIdx((uint8_t)joy_dir, 0, _node_prefs->ui_flip != 0);
+        k = (d == 3) ? KEY_NEXT : KEY_PREV;
 #endif
+        repeat = joy_steps;
+      }
       else if (ev_back == BUTTON_EVENT_CLICK) k = KEY_CANCEL;
       else if (ev_back == BUTTON_EVENT_LONG_PRESS) k = KEY_HOME;
 #else
@@ -1305,8 +1323,9 @@ void UITask::loop() {
       int n = net > 0 ? net : -net;
       unsigned long now = millis();
       unsigned long per_detent = (now - _last_turn) / n;
-      // buttons repeat at their own pace while held; only a turning encoder speeds up
-      int steps = buttonsFitted() ? 1 : ui::accelSteps(per_detent, dir == _last_dir);
+      // buttons repeat at their own pace while held; only a turning encoder speeds up, and only where useful
+      UIScreen* cs = current();
+      int steps = (buttonsFitted() || !cs || !cs->wantsAccel()) ? 1 : ui::accelSteps(per_detent, dir == _last_dir);
       _last_turn = now;
       _last_dir = dir;
       c = checkDisplayOn(dir > 0 ? KEY_NEXT : KEY_PREV);
@@ -1318,7 +1337,7 @@ void UITask::loop() {
   }
 
   // 5-way input (the encoder pins as two three-state axes): remembered as soon as it is found, then the four
-  // directions as KEY_UP/DOWN/LEFT/RIGHT with hold repeat, like the joystick boards
+  // directions as KEY_UP/DOWN/LEFT/RIGHT with hold repeat, active-axis lock, and Flip 180 support
   if (fiveWay()) {
     if (_node_prefs->ui_input != 3) {
       _node_prefs->ui_input = 3;
@@ -1326,10 +1345,23 @@ void UITask::loop() {
     }
     uint8_t dm = _locked ? 0 : rotary_input.directions();
     static JoyRepeat fw_rep[4];
+    static int8_t fw_active = -1;
     static const uint8_t BITS[4] = { DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT };
     static const char KEYS[4] = { KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT };
+    if (fw_active >= 0 && !(dm & BITS[fw_active])) fw_active = -1;
+    if (fw_active < 0) {
+      for (int i = 0; i < 4; i++) if (dm & BITS[i]) { fw_active = i; break; }
+    }
     char k = 0;
-    for (int i = 0; i < 4; i++) if (fw_rep[i].step(dm & BITS[i]) && k == 0) k = KEYS[i];
+    int fw_steps = 1;
+    for (int i = 0; i < 4; i++) {
+      if (fw_rep[i].step(i == fw_active && (dm & BITS[i])) && k == 0) {
+        uint8_t d = ui::remapDirIdx((uint8_t)i, 0, _node_prefs->ui_flip != 0);   // ui_axes already applied in rotary_input
+        k = KEYS[d];
+        UIScreen* cs = current();
+        fw_steps = (cs && cs->wantsAccel()) ? ui::joyRepeatStep(fw_rep[i].n) : 1;
+      }
+    }
     if (_locked && rotary_input.directions() != 0) {   // locked: only shows how to unlock
       static unsigned long lock_hint = 0;
       if (millis() - lock_hint > 1500) {
@@ -1341,12 +1373,13 @@ void UITask::loop() {
     }
     if (c == 0 && k != 0) {
       c = checkDisplayOn(k);
-      if (c != 0) haptic(UI_HAPTIC_TICK_MS);
+      if (c != 0) { repeat = fw_steps; haptic(UI_HAPTIC_TICK_MS); }
     }
   }
 #endif
 
   if (c != 0) {
+    if (_alert_expiry != 0) _alert_expiry = 0;   // next user action clears any toast alert
     if (c == KEY_HOME && keyboardLeave(this)) {
       // left the keyboard (or asked)
     } else if (c == KEY_HOME) {
