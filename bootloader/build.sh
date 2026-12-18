@@ -24,6 +24,7 @@ git submodule update --quiet --init --depth 1 lib/nrfx lib/tinyusb lib/uf2
 git apply --whitespace=nowarn "$here/otafix.patch"
 cp "$here/ota_stage.c" src/ota_stage.c
 cp "$here/../src/helpers/nrf52/OtaStage.h" src/ota_stage.h   # one copy, shared with the app
+cp -r "$here/boards/." src/boards/   # our own boards OTAFIX has none for (SenseCAP X1)
 
 BOARDS="$*"
 [ -n "$BOARDS" ] || BOARDS=$(cd src/boards && ls -d */ | tr -d / | tr '\n' ' ')

@@ -140,7 +140,8 @@ mode, and then only a SWD programmer brings it back. So we build ours only for t
 OTAFIX itself has a board for, and only change what the LoRa OTA needs. Every other board keeps the
 bootloader it came with. What decides what a board gets:
 
-1. **An OTAFIX board for it.** OTAFIX has 17 nRF52840 boards (`src/boards/` at the pinned commit). A
+1. **An OTAFIX board for it.** OTAFIX has 17 nRF52840 boards (`src/boards/` at the pinned commit), and
+   `bootloader/boards/` adds ours (SenseCAP MeshTracker X1, below). A
    board without one (Heltec Mesh Solar, Tower V2, Mesh Pocket, ThinkNode M4 / M8, T-Echo Card / Lite,
    GAT562, R1 Neo, ...) stays on its stock bootloader, even when it is close to a supported one.
 2. **Room for the new image.** The bootloader copies the new image from a place the copy does not
@@ -187,6 +188,7 @@ the same board; if it names another, keep the stock one.
 | RAKwireless RAK3401 | `RAK_3401_repeater` | `wiscore_rak3401` | staged only as a light build (full: 429 KB) |
 | Heltec Mesh Node T096 | `Heltec_t096_repeater` | `heltec_t096` | staged only as a light build (full: 432 KB) |
 | Heltec Mesh Node T1 | `Heltec_t1_repeater` | `heltec_t1` | staged only as a light build (full: 431 KB) |
+| Seeed SenseCAP MeshTracker X1 | `MeshTracker_X1_repeater` (mostly a companion: `MeshTracker_X1_companion_radio_*`) | `meshtracker_x1` (our own board, see below) | staged only as a light build (full: 430 KB); companion: Bluetooth DFU of the full 427 KB build + DFU rollback |
 
 "staged": the final copy survives a power cut. "rollback": also goes back to the old image if the new
 one does not come up. A full build over 396 KB on a board without rollback updates the old way even
@@ -210,7 +212,6 @@ copy leaves the node in the bootloader.
 | Elecrow ThinkNode M4 | `ThinkNode_M4_repeater` | |
 | Elecrow ThinkNode M8 | `ThinkNode_M8_repeater` | |
 | Keepteen LT1 | `KeepteenLT1_repeater` | |
-| Seeed SenseCAP MeshTracker X1 | `MeshTracker_X1_repeater` | none: keep Seeed's own bootloader (0.10.0-18, [wiki](https://wiki.seeedstudio.com/sensecap_meshtracker_x1_meshcore/#bootloader-installation)) |
 | Seeed Wio-WM1110 | `wio_wm1110_repeater` | |
 | B&Q Nano G2 Ultra | `Nano_G2_Ultra_repeater` | |
 
@@ -225,9 +226,35 @@ M5 / M7, Waveshare S3 LR1121, Seeed XIAO ESP32-C3 / S3 / S3 + Wio.
 **RP2040 and STM32 (stock, no LoRa OTA, update by cable):** Raspberry Pi Pico W, RAK11310, Waveshare
 RP2040-LoRa, Seeed XIAO RP2040; RAK3172 (RAK_3x72), Tiny Relay, Seeed Wio-E5 mini and dev board.
 
+### SenseCAP MeshTracker X1 (`meshtracker_x1`)
+
+OTAFIX has no X1 board, so `bootloader/boards/meshtracker_x1/` is ours (`build.sh` copies it into
+`src/boards/`): pins from `variants/meshtracker_x1/variant.h`, USB ids, UF2 board id and the button scheme as
+Seeed's factory bootloader (`UF2 Bootloader 0.10.0-18`, VID/PID 2886:0057, `nRF52840-MeshTracker-X1-v1`) and
+the Meshtastic bootloader's `mesh_tracker_x1`. Why: Seeed's bootloader is a stock Adafruit one, whose
+Bluetooth DFU is dual-bank only, so an app may be at most ~405 KB (half the app area); the X1 companion
+is 427 KB, and the bootloader turns it down right after the image size (the app stays, the X1 restarts
+into it). Ours writes single-bank, as on every other board.
+
+- The X1 has no RESET button (P0.18 has none), so no double reset. **Hold the button for 3 s while it starts**
+  (wake from off, or plug USB in while holding): then UF2 on the `X1` drive when a USB host is there within
+  10 s, else Bluetooth DFU (`MTX1_DFU`) for 5 minutes. A short press only wakes the X1, as before.
+- The green LED blinks (Seeed's shows white).
+- QSPI GD25Q64C (8 MB, the layout uses 2 MB), supply on P0.15 (`OTA_STAGE_QSPI_PWR_1`): DFU backup and
+  rollback for the companion.
+- Install once: hold the button and plug USB in, keep holding until the LED is white (Seeed's bootloader), copy
+  `update-meshtracker_x1_bootloader-…_nosd.uf2` to the `X1` drive. Seeed's bootloader takes it because the
+  VID/PID in it are the same; the firmware is kept. Back to Seeed's: its
+  [Bootloader.zip](https://files.seeedstudio.com/wiki/SenseCAP/Meshcore/MeshTrackerX1/Bootloader.zip) over USB serial
+  (`adafruit-nrfutil --verbose dfu serial --package Bootloader.zip -p <port> -b 115200 --singlebank --touch 1200`).
+- Risk: with no RESET and no SWD header, a bootloader that does not start needs a SWD programmer on the
+  board's test pads. Not hardware-tested yet.
+
 ### Adding a board
 
-A board needs its own folder in OTAFIX `src/boards/` (then `build.sh` builds it with no change). To
+A board needs its own folder in OTAFIX `src/boards/`, or in `bootloader/boards/` when OTAFIX has none
+(then `build.sh` builds it with no change; `BUTTON_DFU_HOLD` / `_MS` for a board with one button and no
+RESET button). To
 give it rollback: its QSPI pins (`OTA_STAGE_QSPI_*`, nRF pin numbers) in its `board.h` in
 `otafix.patch`, and `-D QSPI_STORAGE=1` in its repeater env. The flash must be at least 2 MB. If the
 app switches the flash's supply on (a power-enable pin), name that pin as `OTA_STAGE_QSPI_PWR_1` (and

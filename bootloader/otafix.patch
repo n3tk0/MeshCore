@@ -183,7 +183,7 @@ index e512c1b..20cb7b1 100644
  /* BUTTON
   *------------------------------------------------------------------*/
 diff --git a/src/main.c b/src/main.c
-index bd99713..a465c40 100644
+index bd99713..c722cef 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -48,6 +48,7 @@
@@ -308,7 +308,7 @@ index bd99713..a465c40 100644
  
    // Serial only mode
    bool const serial_only_dfu = (gpregret == DFU_MAGIC_SERIAL_ONLY_RESET);
-@@ -235,11 +297,11 @@ static void check_dfu_mode(void) {
+@@ -235,26 +297,47 @@ static void check_dfu_mode(void) {
    bool const dfu_skip        = (gpregret == DFU_MAGIC_SKIP);
  
    bool const reason_reset_pin = (NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk) ? true : false;
@@ -323,16 +323,51 @@ index bd99713..a465c40 100644
  
    // Clear GPREGRET if it is our values
    if (dfu_start || dfu_skip) NRF_POWER->GPREGRET = 0;
-@@ -254,7 +316,7 @@ static void check_dfu_mode(void) {
+ 
+   // skip dfu entirely
++#ifdef BUTTON_DFU_HOLD
++  // MeshCore: an app may set DFU_MAGIC_SKIP before System OFF; waking from it is a reset, so a start
++  // with the button down goes on to the hold check below
++  if (dfu_skip && !button_pressed(BUTTON_DFU_HOLD)) return;
++#else
+   if (dfu_skip) return;
++#endif
+ 
+   /*------------- Determine DFU mode (Serial, OTA, FRESET or normal) -------------*/
++#ifdef BUTTON_DFU_HOLD
++  // MeshCore: boards with one button and no RESET button (SenseCAP X1): a short press at start belongs
++  // to the app (it wakes the board), so only a hold of BUTTON_DFU_HOLD_MS enters DFU, and then the same
++  // way as a double reset: UF2 when a USB host enumerates it in DFU_DBL_USB_WAIT_MS, else BLE OTA
++  bool hold_dfu = false;
++  for (uint32_t held_ms = 0; !dfu_start && button_pressed(BUTTON_DFU_HOLD); held_ms += 50) {
++    if (held_ms >= BUTTON_DFU_HOLD_MS) {
++      dfu_start = hold_dfu = true;
++      break;
++    }
++    NRFX_DELAY_MS(50);
++  }
++#else
++  bool const hold_dfu = false;
+   // DFU button pressed
+   dfu_start = dfu_start || button_pressed(BUTTON_DFU);
+ 
    // DFU + FRESET are pressed --> OTA
    _ota_dfu = _ota_dfu || (button_pressed(BUTTON_DFU) && button_pressed(BUTTON_FRESET));
++#endif
  
 -  bool const valid_app = bootloader_app_is_valid();
 +  bool const valid_app = bootloader_app_is_valid() || _rescue_boot;   // MeshCore: or the rescue firmware
    bool const just_start_app = valid_app && !dfu_start && (*dbl_reset_mem) == DFU_DBL_RESET_APP;
  
    if (!just_start_app && APP_ASKS_FOR_SINGLE_TAP_RESET()) dfu_start = 1;
-@@ -292,6 +354,12 @@ static void check_dfu_mode(void) {
+@@ -286,12 +369,18 @@ static void check_dfu_mode(void) {
+     (*dbl_reset_mem) = 0;
+   }
+ 
+-  if ((dfu_start || !valid_app) && !serial_only_dfu && !uf2_dfu && !double_reset) {
++  if ((dfu_start || !valid_app) && !serial_only_dfu && !uf2_dfu && !double_reset && !hold_dfu) {
+     _ota_dfu = true; // set default to OTA only when no explicit UF2/serial/dbl-reset
+   }
  
    // Enter DFU mode accordingly to input
    if (dfu_start || !valid_app) {
@@ -345,12 +380,12 @@ index bd99713..a465c40 100644
      if (_ota_dfu) {
        #ifdef DISPLAY_PIN_SCK
          board_display_init();
-@@ -307,9 +375,28 @@ static void check_dfu_mode(void) {
+@@ -307,9 +396,28 @@ static void check_dfu_mode(void) {
      }
  
      // Initiate an update of the firmware.
 +    // MeshCore: a double reset waits DFU_DBL_USB_WAIT_MS for a USB host, else BLE OTA (below)
-+    bool const dbl_usb_wait = double_reset && !_ota_dfu && !APP_ASKS_FOR_SINGLE_TAP_RESET();
++    bool const dbl_usb_wait = (double_reset || hold_dfu) && !_ota_dfu && !APP_ASKS_FOR_SINGLE_TAP_RESET();
      if (APP_ASKS_FOR_SINGLE_TAP_RESET() || uf2_dfu || serial_only_dfu) {
        // If USB is not enumerated in 3s (eg. because we're running on battery), we restart into app.
        bootloader_dfu_start(_ota_dfu, 3000, true);
@@ -374,7 +409,7 @@ index bd99713..a465c40 100644
      } else {
        // No timeout if bootloader requires user action (double-reset).
        bootloader_dfu_start(_ota_dfu, 0, false);
-@@ -420,11 +507,16 @@ uint32_t proc_ble(void) {
+@@ -420,11 +528,16 @@ uint32_t proc_ble(void) {
      switch (evt->header.evt_id) {
        case BLE_GAP_EVT_CONNECTED:
          _ota_connected = true;
