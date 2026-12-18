@@ -57,6 +57,14 @@ public:
   void turnOff() override;
   void setContrast(uint8_t level) override;
   void setDim(uint8_t level) override;
+  void setFlipped(bool flip) override {
+#ifdef DISPLAY_ROTATION
+    const uint8_t base = DISPLAY_ROTATION;
+#else
+    const uint8_t base = 0;
+#endif
+    display.setRotation((base + (flip ? 2 : 0)) & 3);
+  }
   void clear() override;
   void startFrame(ColorVal bkg = UIColor::window_bkg) override;
   void setTextSize(int sz) override;

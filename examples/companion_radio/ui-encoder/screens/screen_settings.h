@@ -60,6 +60,8 @@ enum SettingId : uint8_t {
   ST_UD, ST_LR, ST_SWAP,   // 5-way: flip up/down, flip left/right, swap the axes
   ST_HOME_SZ,              // text size of the standby cards
   ST_NOW, ST_CLOCK, ST_SYNC,   // Time: the time and date (live), set by hand, from the phone again
+  ST_FLIP_SCR, ST_PATH_HASH, ST_TELEM,
+  ST_LOC,                  // location in telemetry, apart from the rest (Petko 2026-12-19)
 };
 
 // the EU/UK radio presets of the MeshCore app (api.meshcore.nz/api/v1/config, 2026-10-12):
@@ -100,6 +102,8 @@ static StrId settingName(uint8_t id) {
     S_SET_QUIET, S_BLOCKED, S_SET_SIG, S_SET_PS1, S_SET_PS2,
     S_SET_FLIP_UD, S_SET_FLIP_LR, S_SET_SWAP, S_SET_HOME_SZ,
     S_EMPTY, S_SET_CLOCK, S_SYNC,   // ST_NOW shows the time itself (SettingsGroupScreen::label)
+    S_SET_FLIP_SCR, S_SET_PATH_HASH, S_SET_TELEM,
+    S_SET_LOC,
   };
   return N[id];
 }
@@ -109,12 +113,12 @@ static int optCount(uint8_t id) {
   switch (id) {
     case ST_OFF: return 4;
     case ST_BRIGHT: return BRIGHT_LEVELS;
-    case ST_DOTS: case ST_NOTIFY: case ST_ANT: case ST_WAKE: return 3;
+    case ST_DOTS: case ST_NOTIFY: case ST_ANT: case ST_WAKE: case ST_PATH_HASH: case ST_TELEM: case ST_LOC: return 3;
     case ST_PRESET: return NUM_PRESETS + 1;
     case ST_BATT: return BATT_CAL_STEPS;
     case ST_MENU_SZ: case ST_TEXT_SZ: case ST_HOME_SZ: case ST_SIG: case ST_PS1: case ST_PS2: return 4;
     case ST_VIBE: case ST_ENC: case ST_STEPS: case ST_SKIP: case ST_DELCONF: case ST_CSORT: case ST_LOCK:
-    case ST_TX: case ST_LANG: case ST_DST: case ST_REPEAT: case ST_UD: case ST_LR: case ST_SWAP: return 2;
+    case ST_TX: case ST_LANG: case ST_DST: case ST_REPEAT: case ST_UD: case ST_LR: case ST_SWAP: case ST_FLIP_SCR: return 2;
     case ST_TXPOW: return MAX_LORA_TX_POWER - TXPOW_MIN + 1;
     case ST_TZ: return TZ_MAX - TZ_MIN + 1;
     case ST_QUIET: return QUIET_PRESETS;
@@ -158,6 +162,10 @@ static int getOpt(UITask* task, uint8_t id) {
     case ST_SIG: { static const uint8_t V[] = { 1, 0, 2, 3 }; return V[p->ui_sig % 4]; }
     case ST_PS1: return p->ui_ps1 % 4;   // 1 / 2 / 4 h / off
     case ST_PS2: return p->ui_ps2 % 4;   // 6 / 12 / 24 h / off
+    case ST_FLIP_SCR: return p->ui_flip ? 1 : 0;
+    case ST_PATH_HASH: return p->path_hash_mode % 3;
+    case ST_TELEM: return p->telemetry_mode_base % 3;
+    case ST_LOC: return p->telemetry_mode_loc % 3;
     default: return 0;
   }
 }
@@ -198,6 +206,8 @@ static void optText(uint8_t id, int v, char* buf, size_t n) {
       if (v < 3) snprintf(buf, n, T(S_HOURS_FMT), id == ST_PS1 ? H1[v] : H2[v]); else snprintf(buf, n, "%s", T(S_OFF));
       break;
     }
+    case ST_PATH_HASH: snprintf(buf, n, "%dB", v + 1); break;
+    case ST_TELEM: case ST_LOC: snprintf(buf, n, "%s", T((StrId)(S_TELEM_OFF + v))); break;
     default: snprintf(buf, n, "%s", T(v ? S_ON : S_OFF)); break;
   }
 }
@@ -249,6 +259,10 @@ static void setOpt(UITask* task, uint8_t id, int v) {
     case ST_SIG: { static const uint8_t V[] = { 1, 0, 2, 3 }; p->ui_sig = V[v % 4]; break; }
     case ST_PS1: p->ui_ps1 = v; break;
     case ST_PS2: p->ui_ps2 = v; break;
+    case ST_FLIP_SCR: p->ui_flip = v ? 1 : 0; task->applyFlip(); break;
+    case ST_PATH_HASH: p->path_hash_mode = v; break;
+    case ST_TELEM: p->telemetry_mode_base = p->telemetry_mode_env = v; break;   // battery and sensors
+    case ST_LOC: p->telemetry_mode_loc = v; break;   // apart: "Anyone" here gives the position to anyone
   }
 }
 
@@ -292,6 +306,7 @@ class ValueEditScreen : public UIScreen {
   int _val = 0, _orig = 0;
 public:
   ValueEditScreen(UITask* task) : _task(task) { }
+  bool wantsAccel() override { return optCount(_id) > 10; }
   void open(uint8_t id) { _id = id; _val = _orig = getOpt(_task, id); }
   int render(DisplayDriver& d) override {
     big(d);
@@ -470,7 +485,7 @@ static DateTimeEditScreen* datetime_edit;
 
 // read-only device facts
 class AboutScreen : public ListScreen {
-  char _lines[9][40];
+  char _lines[10][40];
   int _n = 0;
 protected:
   bool isContent() override { return true; }
@@ -484,6 +499,7 @@ public:
     snprintf(_lines[_n++], 40, "%s", _task->prefs()->node_name);
     snprintf(_lines[_n++], 40, T(S_VERSION_FMT), FIRMWARE_VERSION);
     snprintf(_lines[_n++], 40, "%s", FIRMWARE_BUILD_DATE);
+    snprintf(_lines[_n++], 40, T(S_BUILD_FMT), FIRMWARE_COMMIT);
     const uint8_t* k = the_mesh.self_id.pub_key;
     char hex[16];
     snprintf(hex, sizeof(hex), "%02X%02X%02X%02X", k[0], k[1], k[2], k[3]);
@@ -605,7 +621,9 @@ class SettingsGroupScreen : public ListScreen {
     bool btns = m == (uint8_t)RotaryInputMode::Buttons;
     if (id == ST_ENC) return five;
     if (id == ST_STEPS) return five || btns;
+#ifndef UI_JOY4
     if (id == ST_UD || id == ST_LR || id == ST_SWAP) return !five;
+#endif
     return false;
   }
   uint8_t item(int i, uint8_t m) const {
@@ -682,12 +700,6 @@ protected:
 #endif
     } else if (id == ST_HW) {
       openHardware(_task);
-    } else if (id == ST_TEST_INPUT) {
-      openInputTest(_task);
-    } else if (id == ST_TEST_VIBE) {
-      _task->testVibration();
-    } else if (id == ST_TEST_SCREEN) {
-      openScreenTest(_task);
     } else if (id == ST_RESCUE) {
       askConfirm(_task, T(S_RESCUE_Q), doRescue);
     } else if (id == ST_DFU_USB) {
@@ -710,35 +722,29 @@ public:
 
 static SettingsGroupScreen* settings_group;
 
-static const uint8_t GROUP_DISPLAY[] = { ST_MENU_SZ, ST_TEXT_SZ, ST_HOME_SZ, ST_OFF, ST_BRIGHT, ST_DOTS };
-// controls and hardware in one place: the input settings, the tests, then the readings
+static const uint8_t GROUP_DISPLAY[] = { ST_MENU_SZ, ST_TEXT_SZ, ST_HOME_SZ, ST_OFF, ST_BRIGHT, ST_DOTS, ST_FLIP_SCR };
 static const uint8_t GROUP_INPUT[]   = {
 #ifdef UI_INPUT_ENCODER
   ST_ENC, ST_STEPS, ST_UD, ST_LR, ST_SWAP,
+#elif defined(UI_JOY4)
+  ST_UD, ST_LR, ST_SWAP,
 #endif
 #if defined(PIN_VIBRATION) || defined(PIN_BUZZER)
   ST_VIBE,   // vibration, and the buzzer where there is one
 #endif
-  ST_SKIP, ST_LOCK,
-#ifdef UI_INPUT_ENCODER
-  ST_TEST_INPUT,
-#endif
-#ifdef PIN_VIBRATION
-  ST_TEST_VIBE,
-#endif
-  ST_TEST_SCREEN, ST_HW };
+  ST_SKIP, ST_LOCK };
 static const uint8_t GROUP_MSGS[]    = { ST_NOTIFY, ST_WAKE, ST_QUIET, ST_DELCONF, ST_CSORT, ST_QUICK, ST_WORDS
 #ifdef UI_FILTER
   , ST_BLOCKED
 #endif
 };
-static const uint8_t GROUP_RADIO[]   = { ST_TX, ST_TXPOW, ST_ANT, ST_SIG, ST_PRESET, ST_REPEAT };
+static const uint8_t GROUP_RADIO[]   = { ST_TX, ST_TXPOW, ST_ANT, ST_SIG, ST_PRESET, ST_PATH_HASH, ST_TELEM, ST_LOC, ST_REPEAT };
 static const uint8_t GROUP_TIME[]    = { ST_NOW, ST_CLOCK, ST_SYNC, ST_TZ, ST_DST };
 static const uint8_t GROUP_SYSTEM[]  = { ST_NAME, ST_LANG,
 #if defined(FAKETEC_V5) || defined(UI_SIM)
   ST_BATT,   // calibration of the Faketec's battery divider
 #endif
-  ST_PS1, ST_PS2, ST_ABOUT, ST_RESCUE,
+  ST_PS1, ST_PS2, ST_HW, ST_ABOUT, ST_RESCUE,
 #if defined(NRF52_PLATFORM) || defined(UI_SIM)
   ST_DFU_USB, ST_DFU_BLE   // the nRF52 bootloaders
 #endif
@@ -748,6 +754,11 @@ class SettingsScreen : public ListScreen {
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_SETTINGS)); }
   int count() override { return 6; }
+  bool hasIcons() override { return true; }
+  const uint8_t* icon(int i) override {
+    static const uint8_t* const ICONS[6] = { icon_screen, icon_knob, icon_mail, icon_radio, icon_pending, icon_gear };
+    return ICONS[i];
+  }
   void label(int i, char* buf, size_t n) override { snprintf(buf, n, "%s", T((StrId)(S_GRP_DISPLAY + i))); }
   bool onEnter(int i) override {
     switch (i) {

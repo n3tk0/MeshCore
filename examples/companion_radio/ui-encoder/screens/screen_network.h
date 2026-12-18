@@ -634,17 +634,274 @@ public:
 
 static AirtimeScreen* airtime_screen;
 
+// ---- spectrum: the channel's signal over the last ~30 s, one bar per 0.5 s. A bar is the strongest idle
+// reading (RSSI between packets, read every 50 ms, so a short carrier or interference shows) or, when a packet
+// came in during that half second, the packet's own RSSI. The dotted line is the noise floor the radio keeps;
+// on top NF / now / peak, at the bottom the channel. Nothing is read while the screen is off.
+class SpectrumScreen : public UIScreen {
+  UITask* _task;
+  enum { N = 64, STEP_MILLIS = 500, SAMPLE_MILLIS = 50, FLOOR = -125, CEIL = -70 };
+  int8_t _hist[N];      // dBm, newest at _head; 0 = no sample yet
+  uint8_t _head = 0, _count = 0;
+  unsigned long _next = 0, _next_sample = 0;
+  uint32_t _rx_seen = 0;
+  float _idle_max = 0;  // the strongest idle reading of this half second (0 = none yet)
+  bool _any_idle = false;   // at least one idle reading since open (none: receive power save, packets only)
+  bool _paused = false;
+
+  static int yOf(int dbm, int top, int h) {
+    if (dbm < FLOOR) dbm = FLOOR;
+    if (dbm > CEIL) dbm = CEIL;
+    return top + h - 1 - (dbm - FLOOR) * (h - 1) / (CEIL - FLOOR);
+  }
+public:
+  SpectrumScreen(UITask* task) : _task(task) { }
+  void open() {
+    memset(_hist, 0, sizeof(_hist));
+    _head = _count = 0;
+    _next = millis() + STEP_MILLIS;
+    _rx_seen = radio_driver.getPacketsRecv();
+    _next_sample = 0;
+    _idle_max = 0;
+    _any_idle = false;
+    _paused = false;
+  }
+  void poll() override {
+    if (_paused || !_task->displayOn()) return;   // paused or screen off: no SPI reads, no history
+    if (timeReached(_next_sample)) {   // a few reads per bar, not one per loop (each is an SPI exchange)
+      _next_sample = millis() + SAMPLE_MILLIS;
+      float rssi;
+      if (radio_driver.sampleIdleRSSI(rssi) && rssi < 0) {   // between packets only
+        if (_idle_max == 0 || rssi > _idle_max) _idle_max = rssi;
+        _any_idle = true;
+      }
+    }
+    if (!timeReached(_next)) return;
+    _next = millis() + STEP_MILLIS;
+    int v = 0;
+    uint32_t rx = radio_driver.getPacketsRecv();
+    if (rx != _rx_seen) { _rx_seen = rx; v = (int)radio_driver.getLastRSSI(); }   // a packet: its level
+    else if (_idle_max != 0) v = (int)_idle_max;
+    else if (_count > 0 && _hist[_head] != 0 && _any_idle) v = _hist[_head];   // no reading (busy): as before
+    if (v < -127) v = -127;
+    if (v > -1 && v != 0) v = -1;
+    _idle_max = 0;
+    _head = (_head + 1) % N;
+    _hist[_head] = (int8_t)v;
+    if (_count < N) _count++;
+  }
+  int render(DisplayDriver& d) override {
+    useSize(d, SIZE_TINY);
+    d.setColor(UIColor::primary_txt);
+    int nf = radio_driver.getNoiseFloor();
+    int now = _count > 0 ? _hist[_head] : 0;
+    int pk = 0;
+    for (int i = 0; i < _count; i++) {
+      int v = _hist[(_head - i + N) % N];
+      if (v != 0 && (pk == 0 || v > pk)) pk = v;
+    }
+    char buf[40], a[6], b[6], c[6];
+    if (nf < 0) snprintf(a, sizeof(a), "%d", nf); else snprintf(a, sizeof(a), "--");   // not calibrated yet
+    if (now != 0) snprintf(b, sizeof(b), "%d", now); else snprintf(b, sizeof(b), "--");
+    if (pk != 0) snprintf(c, sizeof(c), "%d", pk); else snprintf(c, sizeof(c), "--");
+    snprintf(buf, sizeof(buf), T(S_SPEC_TOP_FMT), a, b, c);
+    d.drawTextCentered(d.width() / 2, 0, buf);
+    if (_paused) { d.fillRect(0, 11, 2, 6); d.fillRect(4, 11, 2, 6); }
+    // the graph: x = time (newest on the right), 2 px per bar
+    const int TOP = 10, H = 44, W = N * 2;
+    int x0 = (d.width() - W) / 2;
+    if (_count > 0 && !_any_idle && pk == 0) drawLines(d, TOP, 3, T(S_SPEC_NO_IDLE), 2);   // power save: packets only, none yet
+    for (int i = 0; i < _count; i++) {
+      int v = _hist[(_head - i + N) % N];
+      if (v == 0) continue;
+      int x = x0 + W - 2 - i * 2;
+      int y = yOf(v, TOP, H);
+      d.fillRect(x, y, 1, TOP + H - y);
+    }
+    if (nf < 0) {   // the noise floor, dotted
+      int y = yOf(nf, TOP, H);
+      for (int x = x0; x < x0 + W; x += 3) d.fillRect(x, y, 1, 1);
+    }
+    for (int x = x0; x < x0 + W; x += 2) d.fillRect(x, TOP + H, 1, 1);   // the base line
+    NodePrefs* p = _task->prefs();
+    char bw[10];
+    ui::formatBw(bw, sizeof(bw), p->bw);
+    snprintf(buf, sizeof(buf), "%.3f SF%d BW%s", p->freq, p->sf, bw);
+    d.drawTextCentered(d.width() / 2, 56, buf);
+    return STEP_MILLIS;
+  }
+  bool handleInput(char c) override {
+    if (c == KEY_ENTER) { _paused = !_paused; return true; }
+    if (c == KEY_CONTEXT_MENU) { open(); return true; }
+    return false;
+  }
+};
+
+static SpectrumScreen* spectrum_screen;
+
+// ---- band scan: sweeps 32 frequencies (0.1 MHz step, 3.2 MHz span centered on the current channel),
+// one bin per 40 ms, restoring the radio immediately after each sample. Each sample retunes the radio twice,
+// so reception has gaps while it runs: "RX пауза" says so and it stops by itself after 2 minutes (Petko
+// 2026-12-19). Never while a temporary radio (tempradio / LoRa OTA) is on: the sample would return to the
+// normal channel. Turn moves the cursor; short press pauses / resumes, long press clears peak hold.
+class BandScanScreen : public UIScreen {
+  UITask* _task;
+  enum { N = 32, STEP_MILLIS = 40, FLOOR = -125, CEIL = -60 };
+  static const unsigned long RUN_MILLIS = 120000UL;
+  int8_t _cur[N], _peak[N];
+  uint8_t _idx = 0, _cursor = N / 2;
+  unsigned long _next = 0, _run_from = 0;
+  bool _any_ok = false, _tried = false, _paused = false, _side = false;
+
+  float freqOf(int i) const { return _task->prefs()->freq + (i - N / 2) * 0.1f; }
+  static int yOf(int dbm, int top, int h) {
+    if (dbm < FLOOR) dbm = FLOOR;
+    if (dbm > CEIL) dbm = CEIL;
+    return top + h - 1 - (dbm - FLOOR) * (h - 1) / (CEIL - FLOOR);
+  }
+  void resume() { _paused = false; _run_from = millis(); }
+public:
+  BandScanScreen(UITask* task) : _task(task) { }
+  bool wantsAccel() override { return true; }
+  void open() {
+    memset(_cur, 0, sizeof(_cur));
+    memset(_peak, 0, sizeof(_peak));
+    _idx = 0;
+    _cursor = N / 2;
+    _next = 0;
+    _any_ok = _tried = _side = false;
+    resume();
+  }
+  void poll() override {
+    if (_paused || !_task->displayOn()) return;
+    if (millis() - _run_from >= RUN_MILLIS) {   // stops by itself: the radio misses packets while it runs
+      _paused = true;
+      _task->showAlert(T(S_BAND_STOPPED), 1500);
+      return;
+    }
+    if (!timeReached(_next)) return;
+    _next = millis() + STEP_MILLIS;
+    _side = the_mesh.radioOnSideChannel();
+    if (_side) return;
+    NodePrefs* p = _task->prefs();
+    float rssi = 0;
+    _tried = true;
+    if (radio_driver.sampleFreqRSSI(freqOf(_idx), p->freq, p->bw, p->sf, p->cr, rssi) && rssi < 0) {
+      int v = (int)rssi;
+      if (v < -127) v = -127;
+      if (v > -1) v = -1;
+      _cur[_idx] = (int8_t)v;
+      if (_peak[_idx] == 0 || v > _peak[_idx]) _peak[_idx] = (int8_t)v;
+      _any_ok = true;
+    }
+    _idx = (_idx + 1) % N;
+  }
+  int render(DisplayDriver& d) override {
+    useSize(d, SIZE_TINY);
+    d.setColor(UIColor::primary_txt);
+    char buf[40], cbuf[6], pbuf[6];
+    int cv = _cur[_cursor], pv = _peak[_cursor];
+    if (cv != 0) snprintf(cbuf, sizeof(cbuf), "%d", cv); else snprintf(cbuf, sizeof(cbuf), "--");
+    if (pv != 0) snprintf(pbuf, sizeof(pbuf), "%d", pv); else snprintf(pbuf, sizeof(pbuf), "--");
+    snprintf(buf, sizeof(buf), "%.1f %s PK%s", freqOf(_cursor), cbuf, pbuf);
+    d.drawTextCentered(d.width() / 2, 0, buf);
+    if (_paused) { d.fillRect(0, 11, 2, 6); d.fillRect(4, 11, 2, 6); }
+    const int TOP = 10, H = 43, W = N * 4;
+    int x0 = (d.width() - W) / 2;
+    if (_side) drawLines(d, TOP, 3, T(S_BAND_SIDE), 2);
+    else if (_tried && !_any_ok) drawLines(d, TOP, 3, T(S_BAND_NO_IDLE), 2);
+    for (int i = 0; i < N; i++) {
+      int x = x0 + i * 4;
+      if (_cur[i] != 0) {
+        int y = yOf(_cur[i], TOP, H);
+        d.fillRect(x, y, 3, TOP + H - y);
+      }
+      if (_peak[i] != 0) {
+        int yp = yOf(_peak[i], TOP, H);
+        d.fillRect(x, yp, 3, 1);
+      }
+      if (i == _cursor) d.fillRect(x + 1, TOP, 1, 3);
+    }
+    for (int x = x0; x < x0 + W; x += 2) d.fillRect(x, TOP + H, 1, 1);
+    d.fillRect(x0 + (N / 2) * 4 + 1, TOP + H + 1, 1, 2);   // current channel marker
+    // bottom row: the span, and in the middle "RX пауза" while it scans (the channel itself when stopped)
+    char lo[8], hi[8];
+    snprintf(lo, sizeof(lo), "%.1f", freqOf(0));
+    snprintf(hi, sizeof(hi), "%.1f", freqOf(N - 1));
+    d.setCursor(0, 56); d.print(lo);
+    d.drawTextRightAlign(d.width(), 56, hi);
+    if (!_paused && !_side) snprintf(buf, sizeof(buf), "%s", T(S_RX_PAUSE));
+    else snprintf(buf, sizeof(buf), "%.1f", freqOf(N / 2));
+    d.drawTextCentered(d.width() / 2, 56, buf);
+    return 120;
+  }
+  bool handleInput(char c) override {
+    if (c == KEY_NEXT || c == KEY_RIGHT) { _cursor = (_cursor + 1) % N; return true; }
+    if (c == KEY_PREV || c == KEY_LEFT)  { _cursor = (_cursor + N - 1) % N; return true; }
+    if (c == KEY_ENTER) { if (_paused) resume(); else _paused = true; return true; }
+    if (c == KEY_CONTEXT_MENU) { memset(_peak, 0, sizeof(_peak)); resume(); return true; }
+    return false;
+  }
+};
+
+static BandScanScreen* band_scan_screen;
+
+// ---- traffic log: ring buffer of the last packets seen on the air (RX and TX)
+class TrafficScreen : public ListScreen {
+protected:
+  bool isContent() override { return true; }
+  void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_TRAFFIC)); }
+  int count() override { return _task->trafficCount(); }
+  const char* emptyText() override { return T(S_NO_TRAFFIC); }
+  void label(int i, char* buf, size_t n) override {
+    const UITask::TrafficEntry* e = _task->trafficAt(i);
+    if (!e) { buf[0] = 0; return; }
+    // short so the age fits on the right; RSSI / SNR / size are in the details (press)
+    snprintf(buf, n, "%s %s h%u", e->tx ? "TX" : "RX", ui::packetTypeName(e->type), e->hops);
+  }
+  void rightText(int i, char* buf, size_t n) override {
+    const UITask::TrafficEntry* e = _task->trafficAt(i);
+    if (!e) { buf[0] = 0; return; }
+    formatAge(buf, n, (millis() - e->at_ms) / 1000UL);
+  }
+  bool onEnter(int i) override {
+    const UITask::TrafficEntry* e = _task->trafficAt(i);
+    if (!e) return false;
+    char msg[64], snr[10];
+    if (e->tx) {
+      snprintf(msg, sizeof(msg), "TX %s h%u %uB", ui::packetTypeName(e->type), e->hops, e->len);
+    } else {
+      fmtSnr(snr, sizeof(snr), e->snr4);
+      snprintf(msg, sizeof(msg), "RX %s h%u %ddBm SNR%s %uB", ui::packetTypeName(e->type), e->hops, (int)e->rssi, snr, e->len);
+    }
+    _task->showAlert(msg, 2500);
+    return true;
+  }
+public:
+  TrafficScreen(UITask* task) : ListScreen(task) { }
+};
+
+static TrafficScreen* traffic_screen;
+
 class NetworkMenuScreen : public ListScreen {
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_NETWORK)); }
-  int count() override { return 3; }
+  int count() override { return 6; }
+  bool hasIcons() override { return true; }
+  const uint8_t* icon(int i) override {
+    static const uint8_t* const ICONS[6] = { icon_tower, icon_radio, icon_range, icon_traffic, icon_bolt, icon_bars };
+    return ICONS[i];
+  }
   void label(int i, char* buf, size_t n) override {
-    static const StrId L[] = { S_NEARBY, S_AIRTIME, S_RANGE };
+    static const StrId L[] = { S_NEARBY, S_SPECTRUM, S_BAND_SCAN, S_TRAFFIC, S_AIRTIME, S_RANGE };
     snprintf(buf, n, "%s", T(L[i]));
   }
   bool onEnter(int i) override {
     if (i == 0) { nearby_screen->open(); _task->push(nearby_screen); }
-    else if (i == 1) { airtime_screen->open(); _task->push(airtime_screen); }
+    else if (i == 1) { spectrum_screen->open(); _task->push(spectrum_screen); }
+    else if (i == 2) { band_scan_screen->open(); _task->push(band_scan_screen); }
+    else if (i == 3) { traffic_screen->reset(); _task->push(traffic_screen); }
+    else if (i == 4) { airtime_screen->open(); _task->push(airtime_screen); }
     else { range_screen->reset(); _task->push(range_screen); }
     return true;
   }

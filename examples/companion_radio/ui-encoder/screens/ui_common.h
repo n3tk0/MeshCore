@@ -63,10 +63,6 @@
     }
   };
 
-#ifdef UI_JOY4
-static JoyRepeat joy_up_rep, joy_down_rep;
-#endif
-
 // The screens ask only this: does the input deliver KEY_UP / KEY_DOWN / KEY_LEFT / KEY_RIGHT? A joystick board always
 // does; the Faketec only in "5-way" input mode (the encoder pins read as two three-state axes), found out at run time.
 #ifdef UI_INPUT_ENCODER
@@ -147,6 +143,10 @@ static const uint8_t icon_shift_o[] = { 0x10, 0x28, 0x44, 0xEE, 0x28, 0x28, 0x38
 static const uint8_t icon_moon[]    = { 0x38, 0x60, 0xC0, 0xC0, 0xC0, 0x66, 0x3E, 0x00 };   // quiet hours
 static const uint8_t icon_at[]      = { 0x7C, 0xC6, 0xBA, 0xA2, 0xAA, 0xA2, 0xBE, 0xC6 };   // a mention: a badge with the @ (the font's 5x7) cut out
 static const uint8_t icon_star[]    = { 0x18, 0x18, 0xFF, 0x7E, 0x3C, 0x3C, 0x66, 0x42 };   // favourite contact
+static const uint8_t icon_gear[]    = { 0x5A, 0x7E, 0xE7, 0xC3, 0xC3, 0xE7, 0x7E, 0x5A };   // settings (the menu tab strip)
+static const uint8_t icon_screen[]  = { 0xFF, 0x81, 0x81, 0x81, 0xFF, 0x18, 0x3C, 0x00 };   // Settings > Display
+static const uint8_t icon_traffic[] = { 0x42, 0xE2, 0x42, 0x42, 0x42, 0x47, 0x42, 0x00 };   // Network > Traffic: up / down
+static const uint8_t icon_bars[]    = { 0x02, 0x02, 0x0A, 0x0A, 0x2A, 0x2A, 0xAA, 0xAA };   // Network > Range
 #include "ui_icons16.h"
 
 static const unsigned long AUTO_OFF_TABLE[] = { 15000, 30000, 60000, 300000 };
@@ -253,6 +253,22 @@ enum StrId {
   // Settings > Hardware > Diagnose
   S_DIAG, S_DIAG_QUICK, S_DIAG_FULL, S_DIAG_TRACE, S_DIAG_STEP_FMT, S_DIAG_LEFT_FMT, S_DIAG_RESULT_FMT, S_DIAG_BUSY, S_DIAG_FULL_Q,
   S_DG_OK, S_DG_NOISE, S_DG_POWER, S_DG_TX, S_DG_TXLINK, S_DG_ANTENNA, S_DG_AGC, S_DG_GAIN, S_DG_CLOCK, S_DG_OTHER,
+  // Network > Spectrum, About > build
+  S_SPECTRUM, S_SPEC_TOP_FMT, S_SPEC_NO_IDLE, S_BUILD_FMT,
+  // Band scan, Traffic log
+  S_BAND_SCAN, S_BAND_NO_IDLE, S_TRAFFIC, S_NO_TRAFFIC,
+  // Display flip, Path hash, Telemetry settings
+  S_SET_FLIP_SCR, S_SET_PATH_HASH, S_SET_TELEM, S_TELEM_OFF, S_TELEM_TRUSTED, S_TELEM_ANYONE,
+  // GPS extras
+  S_GRID_FMT, S_FIX_AGE_FMT, S_POS_SAVED, S_POS_LAST,
+  // Contact telemetry & trusted
+  S_TELEM, S_TELEM_SENT, S_TRUSTED_YES, S_TRUSTED_NO, S_TEMP_FMT, S_HUM_FMT,
+  // Repeater admin
+  S_ADMIN, S_LOGIN, S_LOGIN_PWD, S_LOGIN_OK, S_LOGIN_FAIL, S_STATUS, S_CLI_CMD, S_REBOOT, S_REBOOT_Q, S_QUEUE_FMT, S_REPLY_TITLE,
+  // Storage full
+  S_STORAGE_FULL,
+  // review of PR #116 (Petko 2026-12-19)
+  S_BAND_STOPPED, S_BAND_SIDE, S_RX_PAUSE, S_SET_LOC, S_TRUSTED_NEEDS,
   S_COUNT
 };
 
@@ -364,7 +380,7 @@ static const char* const STRINGS[S_COUNT][2] = {
   // settings
   { "Настройки", "Settings" },
   { "Екран", "Display" },
-  { "Хардуер", "Hardware" },
+  { "Управление", "Controls" },   // the input settings (Petko 2026-12-19); the tests and readings are System > Hardware
   { "Съобщения", "Messages" },
   { "Радио", "Radio" },
   { "Време", "Time" },
@@ -485,7 +501,7 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Заглушен", "Muted" },
   { "Със звук", "Sound on" },
   { "Изтрий %s?", "Delete %s?" },
-  { "Показания", "Readings" },
+  { "Хардуер", "Hardware" },   // System > Hardware: diagnose, tests, readings
   { "Енкодер", "Encoder" },
   { "Стъпки %+d", "Steps %+d" },
   { "Натиск %d", "Presses %d" },
@@ -586,6 +602,55 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "RX gain помага", "RX gain helps" },
   { "Часът не е сверен", "Clock not set" },
   { "Внимание: %s", "Warning: %s" },
+  // Network > Spectrum (the top line is the 6x8 font: 21 characters, even with three 4-character values)
+  { "Спектър", "Spectrum" },
+  { "Ш%s СЕГ%s ПИК%s", "NF%s now%s PK%s" },
+  { "Пестене на RX: само пакети", "RX power save: packets only" },
+  { "Build %s", "Build %s" },
+  // Band scan, Traffic log
+  { "Скан лента", "Band scan" },
+  { "Пестене на RX: няма скан", "RX power save: no scan" },
+  { "Трафик", "Traffic" },
+  { "Няма пакети", "No packets" },
+  // Display flip, Path hash, Telemetry settings
+  { "Обърни 180°", "Flip 180°" },
+  { "Хеш път", "Path hash" },
+  { "Телеметрия", "Telemetry" },
+  { "Изкл.", "Off" },
+  { "Доверени", "Trusted" },
+  { "Всеки", "Anyone" },
+  // GPS extras
+  { "Грид %s", "Grid %s" },
+  { "Fix %s", "Fix %s" },
+  { "(ЗАП)", "(SAVED)" },
+  { "(ПОСЛ)", "(LAST)" },
+  // Contact telemetry & trusted
+  { "Телеметрия", "Telemetry" },
+  { "Заявена", "Requested" },
+  { "Доверен: да", "Trusted: yes" },
+  { "Доверен: не", "Trusted: no" },
+  { "Темп %sC", "Temp %sC" },
+  { "Влага %u%%", "Hum %u%%" },
+  // Repeater admin
+  { "Админ", "Admin" },
+  { "Вход", "Login" },
+  { "Парола", "Password" },
+  { "Влязъл", "Logged in" },
+  { "Грешен вход", "Login failed" },
+  { "Статус", "Status" },
+  { "CLI команда", "CLI command" },
+  { "Рестарт", "Reboot" },
+  { "Рестарт на възела?", "Reboot node?" },
+  { "Опашка %u", "Queue %u" },
+  { "Отговор", "Reply" },
+  // Storage full
+  { "Не е записано: пълно", "Not saved: storage full" },
+  // review of PR #116 (Petko 2026-12-19)
+  { "Скан спрян (2 мин)", "Scan stopped (2 min)" },
+  { "Страничен канал: няма скан", "Side channel: no scan" },
+  { "RX пауза", "RX paused" },
+  { "Локация", "Location" },
+  { "иска Телеметрия: Доверени", "needs Telemetry: Trusted" },
 };
 
 // built-in quick replies, used until the user edits one in Settings
@@ -685,6 +750,14 @@ static int colsFor(int level) { return ui_width / UI_SIZES[level].cw; }
 
 static void drawTitleRule(DisplayDriver& d) {
   for (int x = 0; x < d.width(); x += 2) d.fillRect(x, ui_sz->rule, 1, 1);
+}
+
+// filled rectangle with 1 px chamfered corners (cleaner selection bar & icon box on 128x64 OLED)
+static void fillPill(DisplayDriver& d, int x, int y, int w, int h) {
+  if (w < 3 || h < 3) { d.fillRect(x, y, w, h); return; }
+  d.fillRect(x + 1, y, w - 2, 1);
+  d.fillRect(x, y + 1, w, h - 2);
+  d.fillRect(x + 1, y + h - 1, w - 2, 1);
 }
 
 static void useSize(DisplayDriver& d, int level) {

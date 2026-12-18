@@ -9,30 +9,54 @@ static unsigned long rx_at = 0;
 static float rx_snr = 0;
 static bool rx_any = false;
 
-static void trackReception() {
+// the activity dot in the status row: lit for a moment after a packet goes out (filled) or comes in (ring)
+#define ACT_BLINK_MILLIS 600
+static uint32_t tx_count_seen = 0;
+static unsigned long act_at = 0;
+static bool act_tx = false, act_on = false;
+
+// true = a packet came in or went out since the last call (the status row should show it)
+static bool trackReception() {
+  bool changed = false;
   uint32_t n = radio_driver.getPacketsRecv();
   if (n != rx_count_seen) {
     rx_count_seen = n;
     rx_at = millis();
     rx_snr = radio_driver.getLastSNR();
     rx_any = true;
+    act_at = millis(); act_tx = false; act_on = changed = true;
   }
+  uint32_t t = radio_driver.getPacketsSent();
+  if (t != tx_count_seen) {
+    tx_count_seen = t;
+    act_at = millis(); act_tx = true; act_on = changed = true;   // a send wins over a reception at the same time
+  }
+  return changed;
+}
+
+// milliseconds the activity dot stays lit (0 = off)
+static unsigned long activityLeft() {
+  if (!act_on) return 0;
+  unsigned long age = millis() - act_at;
+  if (age >= ACT_BLINK_MILLIS) { act_on = false; return 0; }
+  return ACT_BLINK_MILLIS - age;
 }
 
 static bool isCharging() { return board.isExternalPowered(); }
 
 static bool rangeRunning();   // the range test (Network) is on: an icon in the status row
+static uint8_t currentProfile();
 
 class StandbyScreen : public UIScreen {
   UITask* _task;
   NodePrefs* _prefs;
   uint8_t _card = 0;
+#ifdef TELEMETRY_HISTORY
+  uint8_t _batt_page = 0;
+#endif
   unsigned long _since = 0;
   AdvertPath _recent[3];
   enum { SUMMARY, RECENT, RADIO, BATTERY,
-#ifdef TELEMETRY_HISTORY
-    BATT_GRAPH,
-#endif
 #if ENV_INCLUDE_GPS == 1
     GPS,
 #endif
@@ -58,6 +82,13 @@ class StandbyScreen : public UIScreen {
     }
     int x = d.width() - 24;
     drawBattery(d, x, 2, battPercent(_task->battMilliVolts()));
+    // radio activity: a 5x5 dot left of the battery, filled = sent, ring = heard (its 6 px stay reserved, so the
+    // icons do not jump while it blinks)
+    x -= 6;
+    if (activityLeft() > 0) {
+      if (act_tx) d.fillRect(x, 5, 5, 5);
+      else d.drawRect(x, 5, 5, 5);
+    }
     if (isCharging()) { x -= 16; drawIcon2(d, x, 0, icon_bolt); }
     if (_task->isBluetoothEnabled()) { x -= 16; drawIcon2(d, x, 0, icon_bt); }
     if (!the_mesh.isTxAllowed()) {   // crossed-out "TX": receive only
@@ -87,9 +118,6 @@ class StandbyScreen : public UIScreen {
       }
     } else {
       static const uint8_t* const ICONS[] = { NULL, icon_person, icon_radio, icon_batt,
-#ifdef TELEMETRY_HISTORY
-        icon_batt,
-#endif
 #if ENV_INCLUDE_GPS == 1
         icon_pin,
 #endif
@@ -135,6 +163,16 @@ class StandbyScreen : public UIScreen {
       snprintf(buf, sizeof(buf), "--:--");
     }
     drawHomeBig(d, w / 2, HOME_TOP, by, buf);
+    uint8_t prof = currentProfile();
+    if (prof != ui::PROF_NORMAL && prof < ui::PROF_COUNT) {
+      static const char* const TAGS[ui::PROF_COUNT] = { "", "QUI", "STL", "SOS" };
+      useSize(d, SIZE_TINY);
+      fillPill(d, 0, HOME_TOP + 1, 22, 10);
+      d.setColor(COLOR_BLACK);
+      d.drawTextCentered(11, HOME_TOP + 2, TAGS[prof]);
+      d.setColor(UIColor::primary_txt);
+      homeSize(d);
+    }
     int max_chars = w / CW;
     if (now >= VALID_EPOCH && the_mesh.isClockApprox()) {
       d.drawTextRightAlign(w, by + TEXT_DY, "~");
@@ -198,7 +236,11 @@ class StandbyScreen : public UIScreen {
     char buf[40];
     snprintf(buf, sizeof(buf), "%.3f", _prefs->freq);
     d.setCursor(0, rowY(0) + TEXT_DY); d.print(buf);
-    snprintf(buf, sizeof(buf), "SF%d BW%d", _prefs->sf, (int)(_prefs->bw + 0.5f));
+    // time on air of a 32-byte packet, with the preamble MeshCore really sends (32 symbols at SF<=8, else 16)
+    uint32_t toa = ui::loraAirtimeMs(_prefs->sf, _prefs->bw, _prefs->cr, 32, _prefs->sf <= 8 ? 32 : 16);
+    char bw[10];
+    ui::formatBw(bw, sizeof(bw), _prefs->bw);
+    snprintf(buf, sizeof(buf), "SF%d BW%s", _prefs->sf, bw);
     d.setCursor(0, rowY(1) + TEXT_DY); d.print(buf);
     int8_t out4, in4;
     if (the_mesh.signalReading(out4, in4)) {   // the trace to a repeater next to us, as in the app
@@ -211,11 +253,15 @@ class StandbyScreen : public UIScreen {
       drawArrow(d, x, ya, false);
       fmtSnr(buf, sizeof(buf), in4);
       d.setCursor(x + 5, y + TEXT_DY); d.print(buf);
-      return;
+    } else {
+      if (rx_any) snprintf(buf, sizeof(buf), "SNR %.1f", rx_snr);
+      else snprintf(buf, sizeof(buf), "TX %ddBm", _prefs->tx_power_dbm);
+      d.setCursor(0, rowY(2) + TEXT_DY); d.print(buf);
     }
-    if (rx_any) snprintf(buf, sizeof(buf), "SNR %.1f", rx_snr);
-    else snprintf(buf, sizeof(buf), "TX %ddBm", _prefs->tx_power_dbm);
-    d.setCursor(0, rowY(2) + TEXT_DY); d.print(buf);
+    if (contentRows() >= 4 && toa > 0) {   // one labelled row, only where there is room (Petko 2026-12-19)
+      snprintf(buf, sizeof(buf), "ToA 32B %lums", (unsigned long)toa);
+      d.setCursor(0, rowY(3) + TEXT_DY); d.print(buf);
+    }
   }
 
   void renderBattery(DisplayDriver& d) {
@@ -279,20 +325,72 @@ class StandbyScreen : public UIScreen {
 #endif
 
 #if ENV_INCLUDE_GPS == 1
+  uint8_t _gps_page = 0;
   void renderGPS(DisplayDriver& d) {
-    char buf[40];
+    char buf[40], grid[8];
     LocationProvider* nmea = sensors.getLocationProvider();
-    if (nmea == NULL || !_task->getGPSState()) {
+    bool gps_on = nmea != NULL && _task->getGPSState();
+    bool live = gps_on && nmea->isValid();
+    LocationProvider::LastFix last = nmea ? nmea->getLastFix() : LocationProvider::LastFix();
+    double lat = 0, lon = 0;
+    long alt = 0;
+    const char* tag = NULL;
+    if (live) {
+      lat = nmea->getLatitude() / 1000000.0;
+      lon = nmea->getLongitude() / 1000000.0;
+      alt = nmea->getAltitude() / 1000;
+    } else if (last.valid) {
+      lat = last.latitude / 1000000.0;
+      lon = last.longitude / 1000000.0;
+      alt = last.altitude / 1000;
+      tag = T(S_POS_LAST);
+    } else if (_prefs->node_lat != 0 || _prefs->node_lon != 0) {
+      lat = _prefs->node_lat;
+      lon = _prefs->node_lon;
+      tag = T(S_POS_SAVED);
+    }
+    if (!gps_on && tag == NULL) {
       drawLines(d, HOME_TOP, contentRows(), nmea == NULL ? T(S_NO_GPS) : T(S_GPS_OFF), 2);
       return;
     }
-    snprintf(buf, sizeof(buf), T(S_SAT_FMT), (int)nmea->satellitesCount());
-    if (!nmea->isValid()) snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " %s", T(S_NOFIX));
+    if (_gps_page == 1 && (live || tag != NULL)) {
+      ui::maidenhead(grid, sizeof(grid), lat, lon);
+      snprintf(buf, sizeof(buf), T(S_GRID_FMT), grid);
+      d.setCursor(0, rowY(0) + TEXT_DY); d.print(buf);
+      if (live || last.valid) {
+        snprintf(buf, sizeof(buf), T(S_ALT_FMT), (int)alt);
+        if (last.fixMode == 2 || last.fixMode == 3) snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " %uD", last.fixMode);
+      } else {
+        snprintf(buf, sizeof(buf), "%s", tag);
+      }
+      d.setCursor(0, rowY(1) + TEXT_DY); d.print(buf);
+      uint32_t age = nmea ? nmea->getLastFixAge() : UINT32_MAX;
+      if (age != UINT32_MAX) {
+        char ab[12];
+        formatAge(ab, sizeof(ab), age);
+        snprintf(buf, sizeof(buf), T(S_FIX_AGE_FMT), ab);
+      } else {
+        snprintf(buf, sizeof(buf), "%s", tag ? tag : T(S_NOFIX));
+      }
+      d.setCursor(0, rowY(2) + TEXT_DY); d.print(buf);
+      return;
+    }
+    if (gps_on) {
+      snprintf(buf, sizeof(buf), T(S_SAT_FMT), (int)nmea->satellitesCount());
+      if (!live) snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " %s", tag ? tag : T(S_NOFIX));
+    } else {
+      snprintf(buf, sizeof(buf), "%s", tag);
+    }
     d.setCursor(0, rowY(0) + TEXT_DY); d.print(buf);
-    snprintf(buf, sizeof(buf), "%.5f", nmea->getLatitude() / 1000000.);
+    snprintf(buf, sizeof(buf), "%.5f", lat);
     d.setCursor(0, rowY(1) + TEXT_DY); d.print(buf);
-    snprintf(buf, sizeof(buf), "%.5f", nmea->getLongitude() / 1000000.);
+    snprintf(buf, sizeof(buf), "%.5f", lon);
     d.setCursor(0, rowY(2) + TEXT_DY); d.print(buf);
+    if (contentRows() >= 4 && (live || tag != NULL)) {
+      ui::maidenhead(grid, sizeof(grid), lat, lon);
+      snprintf(buf, sizeof(buf), T(S_GRID_FMT), grid);
+      d.setCursor(0, rowY(3) + TEXT_DY); d.print(buf);
+    }
   }
 #endif
 
@@ -311,17 +409,24 @@ public:
       case SUMMARY: scrolling = renderSummary(d); break;
       case RECENT: renderRecent(d); break;
       case RADIO: renderRadio(d); break;
-      case BATTERY: renderBattery(d); break;
+      case BATTERY:
 #ifdef TELEMETRY_HISTORY
-      case BATT_GRAPH: renderBatteryGraph(d); break;
+        if (_batt_page == 1) renderBatteryGraph(d);
+        else
 #endif
+        renderBattery(d);
+        break;
 #if ENV_INCLUDE_GPS == 1
       case GPS: renderGPS(d); break;
 #endif
     }
     renderDots(d);
-    // nothing moves: the clock shows minutes, so a slow refresh is enough (saves I2C traffic)
-    return scrolling ? MARQUEE_STEP_MILLIS : 10000;
+    // nothing moves: the clock shows minutes, so a slow refresh is enough (saves I2C traffic); a lit activity
+    // dot comes back to go dark
+    unsigned long act = activityLeft();
+    int next = scrolling ? MARQUEE_STEP_MILLIS : 10000;
+    if (act > 0 && (unsigned long)next > act + 20) next = act + 20;
+    return next;
   }
 
   bool handleInput(char c) override;
@@ -335,6 +440,13 @@ bool StandbyScreen::handleInput(char c) {
   if (c == KEY_NEXT) { _card = (_card + 1) % CARDS; _since = millis(); return true; }
   if (c == KEY_PREV) { _card = (_card + CARDS - 1) % CARDS; _since = millis(); return true; }
   if (c == KEY_ENTER) {
+#ifdef TELEMETRY_HISTORY
+    // Battery / GPS cards: Enter always turns the page (Petko 2026-12-19); the menu opens from the other cards
+    if (_card == BATTERY) { _batt_page ^= 1; return true; }
+#endif
+#if ENV_INCLUDE_GPS == 1
+    if (_card == GPS) { _gps_page ^= 1; return true; }
+#endif
     main_menu->reset();
     _task->push(main_menu);
     for (int i = 0; i < _task->historyCount(); i++) {

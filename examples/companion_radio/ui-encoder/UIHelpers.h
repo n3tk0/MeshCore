@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <math.h>
+#include <stdio.h>
 #include <helpers/LocalTime.h>
 
 namespace ui {
@@ -100,6 +101,24 @@ inline int accelSteps(unsigned long since_prev_ms, bool same_direction) {
   return 1;
 }
 
+// Steps per tick while a joystick direction is held (used only on screens that want acceleration)
+inline int joyRepeatStep(uint8_t repeats) {
+  if (repeats >= 24) return 3;
+  if (repeats >= 12) return 2;
+  return 1;
+}
+
+// Remap a 4-way direction index (0=UP, 1=DOWN, 2=LEFT, 3=RIGHT) by axes bitmask (bit 0 flip UD, bit 1 flip LR,
+// bit 2 swap axes) and optional 180-degree display flip.
+inline uint8_t remapDirIdx(uint8_t dir, uint8_t axes, bool flip180) {
+  dir &= 3;
+  if (axes & 4) dir ^= 2;
+  if ((axes & 1) && dir < 2) dir ^= 1;
+  if ((axes & 2) && dir >= 2) dir ^= 1;
+  if (flip180) dir ^= 1;
+  return dir;
+}
+
 // quiet hours (Settings > Messages > Quiet): 0 = off, else one of these spans of local time
 #define QUIET_PRESETS 6
 static const uint8_t QUIET_FROM[QUIET_PRESETS] = { 0, 22, 23, 0, 22, 23 };
@@ -178,6 +197,143 @@ inline bool profDecode(const uint8_t* buf, int n, uint8_t max_bright, uint8_t& c
   cur = buf[1];
   snap = { buf[2], buf[3], buf[4], buf[5], buf[6] };
   return true;
+}
+
+// ---- radio text
+
+// a LoRa bandwidth in kHz without trailing zeros: 250, 62.5, 7.8, 31.25
+inline void formatBw(char* buf, size_t n, float bw) {
+  long x = lroundf(bw * 100);
+  if (x < 0) x = 0;
+  if (x > 99999) x = 99999;
+  unsigned int xu = (unsigned int)x;
+  if (xu % 100 == 0) snprintf(buf, n, "%u", xu / 100);
+  else if (xu % 10 == 0) snprintf(buf, n, "%u.%u", xu / 100, (xu % 100) / 10);
+  else snprintf(buf, n, "%u.%02u", xu / 100, xu % 100);
+}
+
+// the hop count in front of an age, as a list row shows it: "(0)" direct, "(2)" two hops; path_len is the
+// contact's out_path_len (unknown path: no prefix). Empty when hops are unknown.
+inline void formatHops(char* buf, size_t n, uint8_t path_len, uint8_t unknown) {
+  if (path_len == unknown) { if (n) buf[0] = 0; return; }
+  snprintf(buf, n, "(%d)", path_len & 63);
+}
+
+// Semtech LoRa time-on-air in ms (explicit header, CRC on). cr is 5..8 (or 1..4 -> +4).
+inline uint32_t loraAirtimeMs(uint8_t sf, float bw_khz, uint8_t cr, uint8_t payload_bytes, uint16_t preamble = 16) {
+  if (sf < 5 || sf > 12 || bw_khz <= 0.1f) return 0;
+  if (cr >= 1 && cr <= 4) cr += 4;
+  if (cr < 5 || cr > 8) cr = 5;
+  float t_sym = (float)(1u << sf) / bw_khz;   // ms
+  float t_pre = (preamble + 4.25f) * t_sym;
+  int de = (t_sym >= 16.0f) ? 1 : 0;
+  int num = 8 * (int)payload_bytes - 4 * (int)sf + 28 + 16;
+  int den = 4 * ((int)sf - 2 * de);
+  int blk = 0;
+  if (num > 0 && den > 0) blk = (num + den - 1) / den;
+  int n_pay = 8 + blk * (int)cr;
+  return (uint32_t)lroundf(t_pre + n_pay * t_sym);
+}
+
+// Short 3-char label for MeshCore PAYLOAD_TYPE_* (0..15)
+inline const char* packetTypeName(uint8_t type) {
+  static const char* const NAMES[16] = {
+    "REQ", "RSP", "TXT", "ACK", "ADV", "GRP", "GDT", "ANR",
+    "PTH", "TRC", "MPC", "CTL", "T12", "T13", "T14", "RAW"
+  };
+  return NAMES[type & 0x0F];
+}
+
+// 6-character Maidenhead grid locator (e.g. "KN12pq")
+inline void maidenhead(char* buf, size_t n, double lat, double lon) {
+  if (n < 7) { if (n) buf[0] = 0; return; }
+  double a = lon + 180.0;
+  double b = lat + 90.0;
+  if (a < 0) a = 0;
+  if (a >= 360.0) a = 359.9999;
+  if (b < 0) b = 0;
+  if (b >= 180.0) b = 179.9999;
+  int lon_f = (int)(a / 20.0);
+  int lat_f = (int)(b / 10.0);
+  double lon_r = a - lon_f * 20.0;
+  double lat_r = b - lat_f * 10.0;
+  int lon_s = (int)(lon_r / 2.0);
+  int lat_s = (int)(lat_r / 1.0);
+  int lon_ss = (int)((lon_r - lon_s * 2.0) * 12.0);
+  int lat_ss = (int)((lat_r - lat_s * 1.0) * 24.0);
+  if (lon_ss > 23) lon_ss = 23;
+  if (lat_ss > 23) lat_ss = 23;
+  buf[0] = 'A' + lon_f;
+  buf[1] = 'A' + lat_f;
+  buf[2] = '0' + lon_s;
+  buf[3] = '0' + lat_s;
+  buf[4] = 'a' + lon_ss;
+  buf[5] = 'a' + lat_ss;
+  buf[6] = 0;
+}
+
+// Haversine distance (metres) and initial bearing (0..359 deg)
+inline void geoDistBearing(double lat1, double lon1, double lat2, double lon2, float& dist_m, int& bearing_deg) {
+  const double D2R = 0.017453292519943295;
+  double p1 = lat1 * D2R, p2 = lat2 * D2R;
+  double dp = (lat2 - lat1) * D2R, dl = (lon2 - lon1) * D2R;
+  double s1 = sin(dp * 0.5), s2 = sin(dl * 0.5);
+  double h = s1 * s1 + cos(p1) * cos(p2) * s2 * s2;
+  if (h > 1.0) h = 1.0;
+  dist_m = (float)(2.0 * 6371000.0 * asin(sqrt(h)));
+  double y = sin(dl) * cos(p2);
+  double x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl);
+  int deg = (int)lround(atan2(y, x) / D2R);
+  bearing_deg = ((deg % 360) + 360) % 360;
+}
+
+inline const char* compassDir(int deg) {
+  static const char* const DIRS[8] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+  return DIRS[(((deg % 360) + 360 + 22) / 45) % 8];
+}
+
+// Compact CayenneLPP decoder for contact telemetry responses: battery voltage (type 116, 0.01V),
+// temperature (type 103, 0.1C signed), humidity (type 104, 0.5%).
+inline bool parseLppTelemetry(const uint8_t* data, size_t len, uint16_t& batt_mv, int16_t& temp_c10,
+                              uint8_t& hum_pct, bool& has_batt, bool& has_temp, bool& has_hum) {
+  has_batt = has_temp = has_hum = false;
+  batt_mv = 0; temp_c10 = 0; hum_pct = 0;
+  size_t i = 0;
+  while (i + 2 <= len) {
+    uint8_t type = data[i + 1];
+    i += 2;
+    size_t sz = 0;
+    if (type == 116) {          // LPP_VOLTAGE: 2 bytes unsigned, 0.01 V
+      sz = 2;
+      if (i + sz <= len && !has_batt) {
+        uint16_t raw = ((uint16_t)data[i] << 8) | data[i + 1];
+        batt_mv = raw * 10;
+        has_batt = true;
+      }
+    } else if (type == 103) {   // LPP_TEMPERATURE: 2 bytes signed, 0.1 C
+      sz = 2;
+      if (i + sz <= len && !has_temp) {
+        temp_c10 = (int16_t)(((uint16_t)data[i] << 8) | data[i + 1]);
+        has_temp = true;
+      }
+    } else if (type == 104) {   // LPP_RELATIVE_HUMIDITY: 1 byte unsigned, 0.5 %
+      sz = 1;
+      if (i + sz <= len && !has_hum) {
+        hum_pct = data[i] / 2;
+        has_hum = true;
+      }
+    } else if (type == 0 || type == 1 || type == 102 || type == 142) sz = 1;   // digital in/out, presence, switch
+    else if (type == 2 || type == 3 || type == 101 || type == 115 || type == 117 || type == 121 ||
+             type == 125 || type == 128 || type == 132) sz = 2;   // analog, lux, pressure, current, altitude, ppm, power, direction
+    else if (type == 135) sz = 3;   // colour
+    else if (type == 100 || type == 118 || type == 130 || type == 131 || type == 133) sz = 4;   // generic, Hz, distance, energy, time
+    else if (type == 113 || type == 134) sz = 6;   // accelerometer, gyrometer
+    else if (type == 136) sz = 9;   // LPP_GPS
+    else break;   // unknown LPP type: stop safely
+    if (i + sz > len) break;
+    i += sz;
+  }
+  return has_batt || has_temp || has_hum;
 }
 
 }  // namespace ui

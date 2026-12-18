@@ -200,8 +200,10 @@ static bool addHashtagChannel(UITask* task, const char* typed);
 // lands on its next letter ("letter jump", Settings) or back on the last letter typed.
 class ComposeScreen : public UIScreen {
 public:
-  enum Mode { MODE_SEND, MODE_QUICK, MODE_NAME, MODE_CHANNEL };
+  enum Mode { MODE_SEND, MODE_QUICK, MODE_NAME, MODE_CHANNEL, MODE_PROMPT };
 private:
+  StrId _prompt_title = S_WRITE;
+  void (*_prompt_cb)(UITask*, const char*) = NULL;
   enum Set { SET_BG, SET_EN, SET_SYM };
   enum Special { K_SHIFT = 1, K_SPACE, K_SYM, K_LANG, K_SEND };
   // rows 0-1: the text, row 2: the keys as a strip with the selected key in the middle,
@@ -368,7 +370,7 @@ private:
   // after every edit: a suggestion, if any, takes the cursor
   void updateSuggestion() {
     int ws = wordStart();
-    bool words = _mode != MODE_NAME && _mode != MODE_CHANNEL;
+    bool words = _mode != MODE_NAME && _mode != MODE_CHANNEL && _mode != MODE_PROMPT;
     _has_rest = words && ws < _len && _predict.suggest(&_text[ws], _rest, sizeof(_rest)) &&
                 _len + (int)strlen(_rest) + 1 <= _max_len;
     if (!_has_rest && words && ws == _len && _len >= 2 && _text[_len - 1] == ' ' && !_shift) {
@@ -386,7 +388,7 @@ private:
   }
 
   void autoShift() {   // capital letter at the start and after . ! ?
-    if (_mode == MODE_NAME || _mode == MODE_CHANNEL) { _shift = false; return; }
+    if (_mode == MODE_NAME || _mode == MODE_CHANNEL || _mode == MODE_PROMPT) { _shift = false; return; }
     if (_len == 0) { _shift = true; return; }
     if (_text[_len - 1] == ' ') {
       int i = _len - 1;
@@ -668,9 +670,21 @@ public:
     start();
   }
 
+  // generic Latin prompt (repeater password, CLI command)
+  void openPrompt(StrId title, void (*cb)(UITask*, const char*), int max_len = 48) {
+    stashDraft();
+    _mode = MODE_PROMPT;
+    _draft = false;
+    _prompt_title = title;
+    _prompt_cb = cb;
+    _max_len = max_len < MAX_TEXT_LEN ? max_len : MAX_TEXT_LEN;
+    setText("");
+    start();
+  }
+
   void start() {
     while (_len > _max_len) backspace();
-    _set = _letters = (_task->prefs()->ui_lang % LANG_COUNT) == 0 && _mode != MODE_CHANNEL ? SET_BG : SET_EN;
+    _set = _letters = (_task->prefs()->ui_lang % LANG_COUNT) == 0 && _mode != MODE_CHANNEL && _mode != MODE_PROMPT ? SET_BG : SET_EN;
     _sel = 0;
     _was_two = two();
     _info_until = millis() + 2000;
@@ -719,6 +733,7 @@ public:
     if (_mode == MODE_QUICK) snprintf(title, sizeof(title), T(S_QUICK_N_FMT), _slot + 1);
     else if (_mode == MODE_NAME) snprintf(title, sizeof(title), "%s", T(S_NAME_TITLE));
     else if (_mode == MODE_CHANNEL) snprintf(title, sizeof(title), "%s", T(S_CH_TITLE));
+    else if (_mode == MODE_PROMPT) snprintf(title, sizeof(title), "%s", T(_prompt_title));
     else snprintf(title, sizeof(title), "%s%s", _target.is_channel ? "#" : "", _target.name);
     int y = 3 * LH;
     for (int x = 0; x < d.width(); x += 2) d.fillRect(x, y, 1, 1);   // dotted rule over the bottom row
@@ -731,6 +746,7 @@ public:
   bool hasText() const { return _len > 0; }
   bool twoStrips() const { return two(); }
 
+  bool wantsAccel() override { return true; }
   bool handleInput(char c) override {
     int n = numKeys();
     if (two() && (c == KEY_LEFT || c == KEY_RIGHT || c == KEY_NEXT || c == KEY_PREV || c == KEY_UP || c == KEY_DOWN)) {
@@ -880,6 +896,15 @@ void ComposeScreen::finish() {
       if (_task->current() == this) _task->pop();
       clear();
     }
+    return;
+  }
+  if (_mode == MODE_PROMPT) {
+    void (*cb)(UITask*, const char*) = _prompt_cb;
+    char copy[MAX_TEXT_LEN + 1];
+    memcpy(copy, _text, _len + 1);
+    if (_task->current() == this) _task->pop();
+    clear();
+    if (cb) cb(_task, copy);
     return;
   }
   if (_mode == MODE_NAME) {

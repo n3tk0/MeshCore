@@ -12,19 +12,129 @@ static const char* contactTypeName(uint8_t type) {
   }
 }
 
-// read-only details of one contact
+// helper: our best known coordinates (live GPS, last GPS fix, or saved node_lat/node_lon)
+static bool selfCoords(UITask* task, double& lat, double& lon) {
+#if ENV_INCLUDE_GPS == 1
+  LocationProvider* nmea = sensors.getLocationProvider();
+  if (nmea) {
+    if (task->getGPSState() && nmea->isValid()) {
+      lat = nmea->getLatitude() / 1000000.0;
+      lon = nmea->getLongitude() / 1000000.0;
+      return true;
+    }
+    LocationProvider::LastFix last = nmea->getLastFix();
+    if (last.valid) {
+      lat = last.latitude / 1000000.0;
+      lon = last.longitude / 1000000.0;
+      return true;
+    }
+  }
+#endif
+  NodePrefs* p = task->prefs();
+  if (p->node_lat != 0 || p->node_lon != 0) {
+    lat = p->node_lat;
+    lon = p->node_lon;
+    return true;
+  }
+  return false;
+}
+
+// ---- contact telemetry & repeater admin pending state
+// every request waits for its answer until the route's estimate (at least 5 s) + 3 s, then "No answer"
+// (a repeater says nothing to a wrong password, so that is also how a failed login shows)
+static uint32_t ui_telem_tag = 0;
+static uint32_t ui_admin_status_tag = 0;
+static bool ui_admin_login_pending = false;
+static bool ui_admin_cli_pending = false;
+static unsigned long ui_telem_until = 0, ui_admin_status_until = 0, ui_admin_login_until = 0, ui_admin_cli_until = 0;
+static uint8_t ui_admin_key[PUB_KEY_SIZE];
+static char ui_admin_name[32];
+// logged in (the last good login), and the passwords that worked, in RAM until a restart (Petko 2026-12-19)
+static uint8_t ui_admin_logged[6];
+static bool ui_admin_logged_ok = false;
+static char ui_admin_try_pwd[17];
+struct AdminPwd { uint8_t key[6]; char pwd[17]; };
+static AdminPwd ui_admin_pwds[4];
+static uint8_t ui_admin_pwd_next = 0;
+
+static unsigned long uiAnswerBy(uint32_t est_ms) { return millis() + (est_ms > 5000 ? est_ms : 5000) + 3000; }
+static bool adminLoggedIn(const uint8_t* key) { return ui_admin_logged_ok && memcmp(ui_admin_logged, key, 6) == 0; }
+static AdminPwd* adminPwdFor(const uint8_t* key) {
+  for (AdminPwd& a : ui_admin_pwds) if (a.pwd[0] && memcmp(a.key, key, 6) == 0) return &a;
+  return NULL;
+}
+static void adminLoginDone(bool ok) {   // the answer to a login: remember (or forget) the password tried
+  AdminPwd* a = adminPwdFor(ui_admin_key);
+  if (ok) {
+    memcpy(ui_admin_logged, ui_admin_key, 6);
+    ui_admin_logged_ok = true;
+    if (!a) { a = &ui_admin_pwds[ui_admin_pwd_next]; ui_admin_pwd_next = (ui_admin_pwd_next + 1) % 4; }
+    memcpy(a->key, ui_admin_key, 6);
+    StrHelper::strncpy(a->pwd, ui_admin_try_pwd, sizeof(a->pwd));
+  } else {
+    if (a) a->pwd[0] = 0;
+    if (adminLoggedIn(ui_admin_key)) ui_admin_logged_ok = false;
+  }
+}
+// from UITask::loop: a request that got no answer in time
+static void uiRequestsTick(UITask* task) {
+  bool late = false;
+  if (ui_admin_login_pending && timeReached(ui_admin_login_until)) { ui_admin_login_pending = false; adminLoginDone(false); late = true; }
+  if (ui_admin_cli_pending && timeReached(ui_admin_cli_until)) { ui_admin_cli_pending = false; late = true; }
+  if (ui_admin_status_tag != 0 && timeReached(ui_admin_status_until)) { ui_admin_status_tag = 0; late = true; }
+  if (ui_telem_tag != 0 && timeReached(ui_telem_until)) { ui_telem_tag = 0; late = true; }
+  if (late) task->showAlert(T(S_NO_ANSWER), 1500);
+}
+
+// details of one contact, with interactive Telemetry request and Trusted toggle rows
 class ContactInfoScreen : public ListScreen {
   uint8_t _prefix[6];
-  char _lines[7][40];
+  char _lines[12][40];
   int _n = 0;
   char _name[32];
 protected:
   bool isContent() override { return true; }
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", _name); }
-  int count() override { return _n; }
-  void label(int i, char* buf, size_t n) override { snprintf(buf, n, "%s", _lines[i]); }
+  int count() override { return _n + 2; }
+  void label(int i, char* buf, size_t n) override {
+    if (i < _n) { snprintf(buf, n, "%s", _lines[i]); return; }
+    if (i == _n) { snprintf(buf, n, "%s", T(S_TELEM)); return; }
+    ContactInfo* c = the_mesh.lookupContactByPubKey(_prefix, sizeof(_prefix));
+    bool tr = c && ((c->flags >> 1) & TELEM_PERM_BASE);
+    // the flag only counts with Settings > Radio > Telemetry = Trusted: say so where it does nothing
+    // (battery/sensors or location: either one set to Trusted makes the flag count)
+    if (_task->prefs()->telemetry_mode_base != TELEM_MODE_ALLOW_FLAGS && _task->prefs()->telemetry_mode_loc != TELEM_MODE_ALLOW_FLAGS)
+      snprintf(buf, n, "%s (%s)", T(tr ? S_TRUSTED_YES : S_TRUSTED_NO), T(S_TRUSTED_NEEDS));
+    else
+      snprintf(buf, n, "%s", T(tr ? S_TRUSTED_YES : S_TRUSTED_NO));
+  }
+  bool onEnter(int i) override {
+    ContactInfo* c = the_mesh.lookupContactByPubKey(_prefix, sizeof(_prefix));
+    if (!c) { _task->showAlert(T(S_NO_TARGET), 1200); return true; }
+    if (i == _n) {
+      uint32_t tag = 0, est = 0;
+      if (the_mesh.uiSendTelemetryReq(*c, tag, est) == MSG_SEND_FAILED) {
+        _task->showAlert(T(S_SEND_FAIL), 1500);
+      } else {
+        ui_telem_tag = tag;
+        ui_telem_until = uiAnswerBy(est);
+        _task->haptic(UI_HAPTIC_ACK_MS);
+        _task->showAlert(T(S_TELEM_SENT), 1000);
+      }
+      return true;
+    }
+    if (i == _n + 1) {
+      bool tr = !((c->flags >> 1) & TELEM_PERM_BASE);
+      the_mesh.setContactTelemTrusted(*c, tr);
+      _task->haptic(UI_HAPTIC_ACK_MS);
+      _task->showAlert(T(tr ? S_TRUSTED_YES : S_TRUSTED_NO), 1000);
+      return true;
+    }
+    return false;
+  }
 public:
   ContactInfoScreen(UITask* task) : ListScreen(task) { _name[0] = 0; }
+  const uint8_t* prefix() const { return _prefix; }
   void open(const uint8_t* pub_key) {
     memcpy(_prefix, pub_key, sizeof(_prefix));
     _n = 0;
@@ -41,15 +151,203 @@ public:
     char hex[16];
     snprintf(hex, sizeof(hex), "%02X%02X%02X%02X", c->id.pub_key[0], c->id.pub_key[1], c->id.pub_key[2], c->id.pub_key[3]);
     snprintf(_lines[_n++], 40, T(S_ID_FMT), hex);
+    const UITask::TelemEntry* t = _task->telemFor(_prefix);
+    if (t) {
+      if ((t->flags & 1) && _n < 12) {
+        snprintf(_lines[_n++], 40, T(S_BATT_FMT), t->batt_mv / 1000, (t->batt_mv % 1000) / 10, battPercent(t->batt_mv));
+      }
+      if ((t->flags & 2) && _n < 12) {
+        char tb[12];
+        int v = t->temp_c10;
+        snprintf(tb, sizeof(tb), "%s%d.%d", v < 0 ? "-" : "", abs(v) / 10, abs(v) % 10);
+        snprintf(_lines[_n++], 40, T(S_TEMP_FMT), tb);
+      }
+      if ((t->flags & 4) && _n < 12) {
+        snprintf(_lines[_n++], 40, T(S_HUM_FMT), (unsigned)t->hum_pct);
+      }
+    }
     if (c->gps_lat != 0 || c->gps_lon != 0) {
-      snprintf(_lines[_n++], 40, "%.4f", c->gps_lat / 1000000.0);
-      snprintf(_lines[_n++], 40, "%.4f", c->gps_lon / 1000000.0);
+      double clat = c->gps_lat / 1000000.0, clon = c->gps_lon / 1000000.0;
+      double slat, slon;
+      if (selfCoords(_task, slat, slon) && _n < 12) {
+        float dm = 0; int deg = 0;
+        ui::geoDistBearing(slat, slon, clat, clon, dm, deg);
+        if (dm >= 1000.0f) snprintf(_lines[_n++], 40, "%.1fkm %s", dm / 1000.0f, ui::compassDir(deg));
+        else snprintf(_lines[_n++], 40, "%dm %s", (int)(dm + 0.5f), ui::compassDir(deg));
+      }
+      char grid[8];
+      ui::maidenhead(grid, sizeof(grid), clat, clon);
+      if (_n < 12) snprintf(_lines[_n++], 40, T(S_GRID_FMT), grid);
+      if (_n < 12) snprintf(_lines[_n++], 40, "%.4f", clat);
+      if (_n < 12) snprintf(_lines[_n++], 40, "%.4f", clon);
     }
     reset();
   }
 };
 
 static ContactInfoScreen* contact_info;
+
+// read-only output list for repeater status or CLI command replies
+class RepeaterStatusScreen : public ListScreen {
+  char _title[32];
+  char _lines[10][40];
+  int _n = 0;
+protected:
+  bool isContent() override { return true; }
+  void title(char* buf, size_t n) override { snprintf(buf, n, "%s", _title); }
+  int count() override { return _n; }
+  void label(int i, char* buf, size_t n) override { snprintf(buf, n, "%s", _lines[i]); }
+public:
+  RepeaterStatusScreen(UITask* task) : ListScreen(task) { _title[0] = 0; }
+  void openStatus(const char* name, const uint8_t* data, uint8_t len) {
+    StrHelper::strncpy(_title, name, sizeof(_title));
+    _n = 0;
+    if (len >= 24) {
+      uint16_t mv, q; int16_t nf, rssi; uint32_t rx, tx, air_s, up_s;
+      memcpy(&mv, data + 0, 2);
+      memcpy(&q, data + 2, 2);
+      memcpy(&nf, data + 4, 2);
+      memcpy(&rssi, data + 6, 2);
+      memcpy(&rx, data + 8, 4);
+      memcpy(&tx, data + 12, 4);
+      memcpy(&air_s, data + 16, 4);
+      memcpy(&up_s, data + 20, 4);
+      snprintf(_lines[_n++], 40, T(S_BATT_FMT), mv / 1000, (mv % 1000) / 10, battPercent(mv));
+      snprintf(_lines[_n++], 40, T(S_NOISE_FMT), (int)nf);
+      snprintf(_lines[_n++], 40, T(S_RSSI_FMT), (int)rssi);
+      if (len >= 44) {
+        int16_t snr4; memcpy(&snr4, data + 42, 2);
+        snprintf(_lines[_n++], 40, T(S_SNR_FMT), snr4 / 4.0f);
+      }
+      snprintf(_lines[_n++], 40, T(S_RX_FMT), (unsigned long)rx);
+      snprintf(_lines[_n++], 40, T(S_TXN_FMT), (unsigned long)tx);
+      snprintf(_lines[_n++], 40, T(S_QUEUE_FMT), (unsigned)q);
+      char age[12];
+      formatAge(age, sizeof(age), up_s);
+      snprintf(_lines[_n++], 40, T(S_UPTIME_FMT), age);
+      formatAge(age, sizeof(age), air_s);
+      snprintf(_lines[_n++], 40, T(S_AIR_TOTAL_FMT), age);
+    }
+    reset();
+  }
+  void openText(const char* name, const char* text) {
+    StrHelper::strncpy(_title, name, sizeof(_title));
+    _n = 0;
+    const char* p = text;
+    while (*p && _n < 10) {
+      const char* nl = strchr(p, '\n');
+      size_t l = nl ? (size_t)(nl - p) : strlen(p);
+      while (l > 0 && (p[l - 1] == '\r' || p[l - 1] == ' ')) l--;
+      if (l > 0) {
+        if (l >= 40) l = 39;
+        memcpy(_lines[_n], p, l);
+        _lines[_n][l] = 0;
+        _n++;
+      }
+      if (!nl) break;
+      p = nl + 1;
+    }
+    if (_n == 0) snprintf(_lines[_n++], 40, "%s", T(S_EMPTY));
+    reset();
+  }
+};
+
+static RepeaterStatusScreen* repeater_status;
+
+static void onAdminPassword(UITask* task, const char* pwd) {
+  ContactInfo* c = the_mesh.lookupContactByPubKey(ui_admin_key, PUB_KEY_SIZE);
+  if (!c) { task->showAlert(T(S_NO_TARGET), 1200); return; }
+  uint32_t est = 0;
+  StrHelper::strncpy(ui_admin_try_pwd, pwd, sizeof(ui_admin_try_pwd));
+  int r = the_mesh.uiSendLogin(*c, pwd, est);
+  if (r == MSG_SEND_FAILED) {
+    task->showAlert(T(S_SEND_FAIL), 1500);
+  } else {
+    ui_admin_login_pending = true;
+    ui_admin_login_until = uiAnswerBy(est);
+    task->haptic(UI_HAPTIC_ACK_MS);
+    task->showAlert(T(S_SENT), 1000);
+  }
+}
+
+static void sendAdminCli(UITask* task, const char* cmd) {
+  if (!cmd || !cmd[0]) return;
+  ContactInfo* c = the_mesh.lookupContactByPubKey(ui_admin_key, PUB_KEY_SIZE);
+  if (!c) { task->showAlert(T(S_NO_TARGET), 1200); return; }
+  uint32_t est = 0;
+  int r = the_mesh.uiSendCliCmd(*c, cmd, est);
+  if (r == MSG_SEND_FAILED) {
+    task->showAlert(T(S_SEND_FAIL), 1500);
+  } else {
+    ui_admin_cli_pending = true;
+    ui_admin_cli_until = uiAnswerBy(est);
+    task->haptic(UI_HAPTIC_ACK_MS);
+    task->showAlert(T(S_SENT), 1000);
+  }
+}
+
+static void doAdminReboot(UITask* task) { sendAdminCli(task, "reboot"); }
+
+class RepeaterAdminScreen : public ListScreen {
+protected:
+  void title(char* buf, size_t n) override { snprintf(buf, n, "%s", ui_admin_name); }
+  int count() override { return 5; }
+  void label(int i, char* buf, size_t n) override {
+    static const StrId L[] = { S_LOGIN, S_STATUS, S_SEND_ADV, S_CLI_CMD, S_REBOOT };
+    // no check mark in the fonts: the Login row itself says "Logged in" (press logs in again)
+    snprintf(buf, n, "%s", T(i == 0 && adminLoggedIn(ui_admin_key) ? S_LOGIN_OK : L[i]));
+  }
+  bool onEnter(int i) override {
+    ContactInfo* c = the_mesh.lookupContactByPubKey(ui_admin_key, PUB_KEY_SIZE);
+    if (!c) { _task->showAlert(T(S_NO_TARGET), 1200); return true; }
+    if (i == 0) {
+      AdminPwd* a = adminPwdFor(c->id.pub_key);
+      if (a) {   // a password that worked before (until a restart): log in again without typing it
+        char pwd[17];
+        StrHelper::strncpy(pwd, a->pwd, sizeof(pwd));
+        onAdminPassword(_task, pwd);
+      } else {
+        compose_screen->openPrompt(S_LOGIN_PWD, onAdminPassword, 16);
+        _task->push(compose_screen);
+      }
+    } else if (i == 1) {
+      uint32_t tag = 0, est = 0;
+      if (the_mesh.uiSendStatusReq(*c, tag, est) == MSG_SEND_FAILED) {
+        _task->showAlert(T(S_SEND_FAIL), 1500);
+      } else {
+        ui_admin_status_tag = tag;
+        ui_admin_status_until = uiAnswerBy(est);
+        _task->haptic(UI_HAPTIC_ACK_MS);
+        _task->showAlert(T(S_TELEM_SENT), 1000);
+      }
+    } else if (i == 2) {
+      sendAdminCli(_task, "advert");
+    } else if (i == 3) {
+      compose_screen->openPrompt(S_CLI_CMD, sendAdminCli, 48);
+      _task->push(compose_screen);
+    } else {
+      askConfirm(_task, T(S_REBOOT_Q), doAdminReboot);
+    }
+    return true;
+  }
+  // hold on Login: type a password, also when one is remembered (e.g. guest -> admin)
+  bool onContext(int i) override {
+    if (i != 0) return false;
+    if (!the_mesh.lookupContactByPubKey(ui_admin_key, PUB_KEY_SIZE)) { _task->showAlert(T(S_NO_TARGET), 1200); return true; }
+    compose_screen->openPrompt(S_LOGIN_PWD, onAdminPassword, 16);
+    _task->push(compose_screen);
+    return true;
+  }
+public:
+  RepeaterAdminScreen(UITask* task) : ListScreen(task) { }
+  void open(const ContactInfo& c) {
+    memcpy(ui_admin_key, c.id.pub_key, PUB_KEY_SIZE);
+    StrHelper::strncpy(ui_admin_name, c.name, sizeof(ui_admin_name));
+    reset();
+  }
+};
+
+static RepeaterAdminScreen* repeater_admin;
 
 static void traceContact(UITask* task, const ContactInfo& c);
 
@@ -76,55 +374,71 @@ static void doBlockContact(UITask* task) {
 }
 #endif
 
-// pop-up on a contact: write, trace, details, favourite, reset path, block
+// pop-up on a contact: write / admin (first for repeaters/rooms), info (with telemetry & trusted), trace, favourite, reset path, block
 class ContactActionsScreen : public ListScreen {
+  enum Act : uint8_t { ACT_WRITE, ACT_ADMIN, ACT_TRACE, ACT_INFO, ACT_FAV, ACT_RESET, ACT_BLOCK };
   uint8_t _key[PUB_KEY_SIZE];
   char _name[32];
+  uint8_t _acts[7];
+  int _nacts = 0;
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", _name); }
-#ifdef UI_FILTER
-  int count() override { return 6; }
-#else
-  int count() override { return 5; }
-#endif
+  int count() override { return _nacts; }
   void label(int i, char* buf, size_t n) override {
-    static const StrId L[] = { S_WRITE, S_TRACE, S_INFO, S_FAV_NO, S_RESET_PATH, S_BLOCK };
-    if (i == 3) {
-      ContactInfo* c = the_mesh.lookupContactByPubKey(_key, PUB_KEY_SIZE);
-      snprintf(buf, n, "%s", T(c && c->isFav() ? S_FAV_YES : S_FAV_NO));
-    } else {
-      snprintf(buf, n, "%s", T(L[i]));
+    ContactInfo* c = the_mesh.lookupContactByPubKey(_key, PUB_KEY_SIZE);
+    switch (_acts[i]) {
+      case ACT_WRITE: snprintf(buf, n, "%s", T(S_WRITE)); break;
+      case ACT_ADMIN: snprintf(buf, n, "%s", T(S_ADMIN)); break;
+      case ACT_TRACE: snprintf(buf, n, "%s", T(S_TRACE)); break;
+      case ACT_INFO:  snprintf(buf, n, "%s", T(S_INFO)); break;
+      case ACT_FAV:   snprintf(buf, n, "%s", T(c && c->isFav() ? S_FAV_YES : S_FAV_NO)); break;
+      case ACT_RESET: snprintf(buf, n, "%s", T(S_RESET_PATH)); break;
+      default: snprintf(buf, n, "%s", T(S_BLOCK)); break;
     }
   }
   bool onEnter(int i) override {
     _task->pop();
     ContactInfo* c = the_mesh.lookupContactByPubKey(_key, PUB_KEY_SIZE);
     if (!c) { _task->showAlert(T(S_NO_TARGET), 1200); return true; }
-    if (i == 0) {
-      ComposeTarget t;
-      targetForContact(*c, t);
-      openReplyPick(_task, t);
-    } else if (i == 1) {
-      traceContact(_task, *c);
-    } else if (i == 2) {
-      contact_info->open(c->id.pub_key);
-      _task->push(contact_info);
-    } else if (i == 3) {   // favourite on / off: the app shows it too (flags bit 0)
-      bool fav = !c->isFav();
-      the_mesh.setContactFav(*c, fav);
-      _task->haptic(UI_HAPTIC_ACK_MS);
-      _task->showAlert(T(fav ? S_FAV_YES : S_FAV_NO), 1000);
-      refreshContactsScreen(_key);   // it moves to or from the top
-    } else if (i == 4) {
-      the_mesh.resetContactPath(*c);
-      _task->haptic(UI_HAPTIC_ACK_MS);
-      _task->showAlert(T(S_PATH_RESET), 1000);
+    switch (_acts[i]) {
+      case ACT_WRITE: {
+        ComposeTarget t;
+        targetForContact(*c, t);
+        openReplyPick(_task, t);
+        break;
+      }
+      case ACT_ADMIN:
+        repeater_admin->open(*c);
+        _task->push(repeater_admin);
+        break;
+      case ACT_TRACE:
+        traceContact(_task, *c);
+        break;
+      case ACT_INFO:
+        contact_info->open(c->id.pub_key);
+        _task->push(contact_info);
+        break;
+      case ACT_FAV: {   // favourite on / off: the app shows it too (flags bit 0)
+        bool fav = !c->isFav();
+        the_mesh.setContactFav(*c, fav);
+        _task->haptic(UI_HAPTIC_ACK_MS);
+        _task->showAlert(T(fav ? S_FAV_YES : S_FAV_NO), 1000);
+        refreshContactsScreen(_key);   // it moves to or from the top
+        break;
+      }
+      case ACT_RESET:
+        the_mesh.resetContactPath(*c);
+        _task->haptic(UI_HAPTIC_ACK_MS);
+        _task->showAlert(T(S_PATH_RESET), 1000);
+        break;
 #ifdef UI_FILTER
-    } else {
-      memcpy(confirm_key, c->id.pub_key, PUB_KEY_SIZE);
-      char q[64];
-      snprintf(q, sizeof(q), T(S_BLOCK_Q_FMT), c->name);
-      askConfirm(_task, q, doBlockContact);
+      case ACT_BLOCK: {
+        memcpy(confirm_key, c->id.pub_key, PUB_KEY_SIZE);
+        char q[64];
+        snprintf(q, sizeof(q), T(S_BLOCK_Q_FMT), c->name);
+        askConfirm(_task, q, doBlockContact);
+        break;
+      }
 #endif
     }
     return true;
@@ -134,6 +448,26 @@ public:
   void open(const ContactInfo& c) {
     memcpy(_key, c.id.pub_key, PUB_KEY_SIZE);
     StrHelper::strncpy(_name, c.name, sizeof(_name));
+    _nacts = 0;
+    if (c.type == ADV_TYPE_REPEATER) {
+      _acts[_nacts++] = ACT_ADMIN;
+      _acts[_nacts++] = ACT_TRACE;
+      _acts[_nacts++] = ACT_INFO;
+    } else if (c.type == ADV_TYPE_ROOM) {
+      _acts[_nacts++] = ACT_ADMIN;
+      _acts[_nacts++] = ACT_WRITE;
+      _acts[_nacts++] = ACT_INFO;
+      _acts[_nacts++] = ACT_TRACE;
+    } else {
+      _acts[_nacts++] = ACT_WRITE;
+      _acts[_nacts++] = ACT_INFO;
+      _acts[_nacts++] = ACT_TRACE;
+    }
+    _acts[_nacts++] = ACT_FAV;
+    _acts[_nacts++] = ACT_RESET;
+#ifdef UI_FILTER
+    _acts[_nacts++] = ACT_BLOCK;
+#endif
     reset();
   }
 };
@@ -142,11 +476,13 @@ static ContactActionsScreen* contact_actions;
 
 // Contacts: chat and room contacts by name or by last heard. Sorted by name it has a row of first
 // letters on top: turn left from the first entry to reach it, press to pick a letter, press again
-// to jump to the first name with that letter. Press = write, hold = more.
+// to jump to the first name with that letter. Press = write (a repeater: Admin, a sensor: Info), hold = more.
+// Repeaters and sensors come after the people, as their own group with a tower in the letter row (Petko 2026-12-19).
 class ContactsScreen : public ListScreen {
-  struct Entry { uint8_t pub_prefix[6]; uint32_t lastmod; char key[14]; bool fav; };   // by key: the table can change while open
-  struct Group { char label[3]; uint16_t first; };   // label "\x01" = the favourites, drawn as a star
+  struct Entry { uint8_t pub_prefix[6]; uint32_t lastmod; char key[14]; uint8_t type; bool fav; };   // by key: the table can change while open
+  struct Group { char label[3]; uint16_t first; };   // label "\x01" = the favourites (star), "\x02" = repeaters (tower)
   int _num_favs = 0;
+  bool _any_icon = false;   // a favourite, room, repeater or sensor in the list: only then the icon column
   enum { BAR_OFF, BAR_FOCUS, BAR_ACTIVE };
   Entry* _contacts;
   int _num_contacts = 0;
@@ -181,8 +517,11 @@ class ContactsScreen : public ListScreen {
     groupLabel(key, l);
     return l[0] != '*';
   }
+  static bool isInfra(uint8_t type) { return type == ADV_TYPE_REPEATER || type == ADV_TYPE_SENSOR; }
   bool before(const Entry& a, const Entry& b) const {
     if (a.fav != b.fav) return a.fav;   // favourites first, each part sorted as usual
+    bool ia = !a.fav && isInfra(a.type), ib = !b.fav && isInfra(b.type);
+    if (ia != ib) return ib;   // then the people and rooms, the repeaters and sensors last
     if (!byName()) return a.lastmod > b.lastmod;
     bool la = isLetterKey(a.key), lb = isLetterKey(b.key);
     if (la != lb) return la;   // names starting with a symbol go last
@@ -203,16 +542,33 @@ protected:
   int count() override { return _num_contacts; }
   const char* emptyText() override { return T(S_NO_CONTACTS); }
   bool listFocused() override { return _bar == BAR_OFF; }
-  // the star column exists only while there are favourites (they are the first rows), so names keep
-  // all 10 characters otherwise
-  bool hasIcons() override { return _num_favs > 0; }
-  const uint8_t* icon(int i) override { return _contacts[i].fav ? icon_star : NULL; }
+  // no icon for a person (names keep their width); the column only when some row has one
+  bool hasIcons() override { return _any_icon; }
+  const uint8_t* icon(int i) override {
+    if (_contacts[i].fav) return icon_star;
+    switch (_contacts[i].type) {
+      case ADV_TYPE_REPEATER: return icon_tower;
+      case ADV_TYPE_ROOM: return icon_hash;
+      case ADV_TYPE_SENSOR: return icon_radio;
+      default: return NULL;
+    }
+  }
   void label(int i, char* buf, size_t n) override {
     ContactInfo* c = contact(i);
     if (c) snprintf(buf, n, "%s", c->name);
     else buf[0] = 0;
   }
+  // "(2)10m": hops to the contact (as its path stands; none while unknown), then when it was last heard.
+  // A long name keeps the age only.
   void rightText(int i, char* buf, size_t n) override {
+    ContactInfo* c = contact(i);
+    if (!c) { buf[0] = 0; return; }
+    char hops[8], age[12];
+    ui::formatHops(hops, sizeof(hops), c->out_path_len, OUT_PATH_UNKNOWN);
+    ageOf(age, sizeof(age), c->lastmod);
+    snprintf(buf, n, "%s%s", hops, age);
+  }
+  void rightShort(int i, char* buf, size_t n) override {
     ContactInfo* c = contact(i);
     if (c) ageOf(buf, n, c->lastmod);
     else buf[0] = 0;
@@ -236,8 +592,8 @@ protected:
       } else if (i == cur) {
         d.fillRect(x + 1, ROW_TOP - 2, CELL_W - 2, 2);
       }
-      if (_groups[i].label[0] == 1) {
-        d.drawXbm(x + (CELL_W - 8) / 2, (ROW_TOP - 1 - 8) / 2, icon_star, 8, 8);
+      if (_groups[i].label[0] == 1 || _groups[i].label[0] == 2) {
+        d.drawXbm(x + (CELL_W - 8) / 2, (ROW_TOP - 1 - 8) / 2, _groups[i].label[0] == 1 ? icon_star : icon_tower, 8, 8);
       } else {
         d.setCursor(x + 1, TEXT_DY);
         d.print(_groups[i].label);
@@ -250,6 +606,16 @@ protected:
   bool onEnter(int i) override {
     ContactInfo* c = contact(i);
     if (!c) return false;
+    if (c->type == ADV_TYPE_REPEATER) {
+      repeater_admin->open(*c);
+      _task->push(repeater_admin);
+      return true;
+    }
+    if (c->type == ADV_TYPE_SENSOR) {
+      contact_info->open(c->id.pub_key);
+      _task->push(contact_info);
+      return true;
+    }
     ComposeTarget t;
     targetForContact(*c, t);
     openReplyPick(_task, t);
@@ -310,11 +676,11 @@ public:
     ContactInfo c;
     int total = the_mesh.getNumContacts() + MAX_ANON_CONTACTS;   // indices include the anonymous slots
     for (int i = MAX_ANON_CONTACTS; i < total && _num_contacts < MAX_CONTACTS; i++) {
-      if (the_mesh.getContactByIdx(i, c) && (c.type == ADV_TYPE_CHAT || c.type == ADV_TYPE_ROOM) &&
-          !the_mesh.isContactBlocked(c)) {
+      if (the_mesh.getContactByIdx(i, c) && !the_mesh.isContactBlocked(c)) {
         Entry& e = _contacts[_num_contacts++];
         memcpy(e.pub_prefix, c.id.pub_key, sizeof(e.pub_prefix));
         e.lastmod = c.lastmod;
+        e.type = c.type;
         e.fav = c.isFav();
         foldName(c.name, e.key, sizeof(e.key));
       }
@@ -328,9 +694,12 @@ public:
     }
     _num_groups = 0;
     _num_favs = 0;
+    _any_icon = false;
+    for (int i = 0; i < _num_contacts; i++) if (_contacts[i].fav || _contacts[i].type != ADV_TYPE_CHAT) _any_icon = true;
     for (int i = 0; i < _num_contacts && _num_groups < (int)(sizeof(_groups) / sizeof(_groups[0])); i++) {
       char l[3];
       if (_contacts[i].fav) { l[0] = 1; l[1] = 0; _num_favs++; }
+      else if (isInfra(_contacts[i].type)) { l[0] = 2; l[1] = 0; }
       else groupLabel(_contacts[i].key, l);
       if (_num_groups > 0 && strcmp(_groups[_num_groups - 1].label, l) == 0) continue;
       snprintf(_groups[_num_groups].label, sizeof(_groups[_num_groups].label), "%s", l);

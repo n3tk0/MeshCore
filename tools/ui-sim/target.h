@@ -70,8 +70,18 @@ public:
   float snr = 6.5f;
   uint32_t getPacketsRecv() const { return recv; }
   float getLastSNR() const { return snr; }
-  float getLastRSSI() const { return -92; }
-  uint32_t getPacketsSent() const { return 37; }
+  float rssi = -92;
+  float idle = -118;    // what the idle channel reads (Spectrum); 0 = no live reading (receive power save)
+  uint32_t sent = 37;
+  float getLastRSSI() const { return rssi; }
+  uint32_t getPacketsSent() const { return sent; }
+  bool sampleIdleRSSI(float& r) { if (idle == 0) return false; r = idle; return true; }
+  bool sampleFreqRSSI(float freq, float orig_freq, float, uint8_t, uint8_t, float& r) {
+    if (idle == 0) return false;
+    float d = freq - orig_freq;
+    r = idle + (fabsf(d) < 0.15f ? 14.0f : fabsf(d - 0.8f) < 0.15f ? 22.0f : 0.0f);
+    return true;
+  }
   uint32_t getPacketsRecvErrors() const { return 4; }
   uint32_t getTxRepairs() const { return 0; }
   uint16_t getLastDeviceErrors() const { return 0; }

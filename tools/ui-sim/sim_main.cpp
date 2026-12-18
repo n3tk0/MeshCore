@@ -429,11 +429,11 @@ static void scenario(uint8_t lang) {
   board.external = true; ui->refresh(); run(100);
   shot("card_battery_usb", bg ? "Карта: батерия при USB (мълния в лентата)" : "Card: battery on USB (bolt in the bar)");
   board.external = false; ui->refresh();
-  turn(1); shot("card_batt_graph", bg ? "Карта: батерията за 24 ч (празно = изключен)" : "Card: the battery over 24 h (gap = switched off)");
+  press(); shot("card_batt_graph", bg ? "Карта: батерията за 24 ч (празно = изключен)" : "Card: the battery over 24 h (gap = switched off)");
   ui->onMailboxDelivered(3); run(100);
   shotFrame("mailbox_delivered", bg ? "Пощата на ретранслатора предаде 3 писма след нашия advert" : "The repeater's mailbox handed over 3 messages after our advert");
   run(3000);
-  turn(-1);
+  press();
   turn(1);
 
   // messages arrive
@@ -503,16 +503,16 @@ static void scenario(uint8_t lang) {
   turn(1);
   hold();
   shot("contact_actions", bg ? "Задържане на контакт" : "Hold on a contact");
-  turn(4);
+  turn(5);   // a person: Write, Info, Trace, Favourite, Reset path, Block
   shot("contact_actions_block", bg ? "Последен ред: Блокирай" : "Last row: Block");
   press();
   shot("confirm_block", bg ? "Блокиране иска потвърждение" : "Blocking asks first");
   back();
   hold();
-  turn(2); press();
+  turn(1); press();
   shot("contact_info", bg ? "Информация за контакт" : "Contact details");
   back();
-  hold(); turn(1); press();
+  hold(); turn(2); press();
   shot("trace_wait", bg ? "Трасиране: чака отговор" : "Trace: waiting for the answer");
   {
     mesh::Packet pkt;
@@ -567,6 +567,12 @@ static void scenario(uint8_t lang) {
   the_mesh.sig_known = true; the_mesh.sig_out4 = 34; the_mesh.sig_in4 = 22; run(1100);
   turn(2); shot("card_radio_signal", bg ? "Карта радио: ↑/↓ SNR от trace-а до съседен repeater" : "Radio card: up/down SNR from the trace to a nearby repeater"); turn(-2);
   shot("standby_signal", bg ? "Статус бар: ↑ как ни чува repeater-ът, ↓ как го чуваме (от trace)" : "Status bar: up = how the repeater hears us, down = how we hear it (from a trace)");
+  radio_driver.sent++; run(60);
+  shotFrame("standby_tx", bg ? "Точка вляво от батерията: пакет изпратен (плътна)" : "Dot left of the battery: a packet sent (filled)");
+  run(1000);
+  radio_driver.recv++; run(60);
+  shotFrame("standby_rx", bg ? "Точка вляво от батерията: пакет приет (кръгче)" : "Dot left of the battery: a packet heard (ring)");
+  run(1000);
 
   // menus
   press();
@@ -614,6 +620,34 @@ static void scenario(uint8_t lang) {
   press();
   shot("nearby_node", bg ? "Ретранслатор: как ни чува и как го чуваме" : "A repeater: how it hears us and how we hear it");
   back(); back();
+  turn(1); press();
+  {   // half a minute of channel: noise around -118, four packets at their own level
+    static const int8_t PK[] = { -96, -104, -88, -101 };
+    int k = 0;
+    for (int i = 0; i < 60; i++) {
+      radio_driver.idle = -118 + (i * 7 % 5) - 2;
+      if (i % 14 == 6 && k < 4) { radio_driver.rssi = PK[k++]; radio_driver.recv++; }
+      run(500);
+    }
+    radio_driver.idle = -118;
+    radio_driver.rssi = -92;
+  }
+  shot("spectrum", bg ? "Мрежа > Спектър: шумът (точки), пакетите (стълбове), сега и пик" : "Network > Spectrum: noise floor (dots), packets (bars), now and peak");
+  back();
+  turn(1); press();
+  for (int i = 0; i < 36; i++) run(40);
+  shot("band_scan", bg ? "Мрежа > Скан лента: ниво по честота около текущия канал" : "Network > Band scan: signal level across frequencies");
+  back();
+  {
+    mesh::Packet p;
+    p.header = (4 << 2); p.path_len = 2; p.payload_len = 48;
+    ui->onPacketLogged(&p, false, -94, 24);
+    p.header = (2 << 2); p.path_len = 0; p.payload_len = 26;
+    ui->onPacketLogged(&p, true, 0, 0);
+  }
+  turn(1); press();
+  shot("traffic", bg ? "Мрежа > Трафик: последните пакети в ефира" : "Network > Traffic: recent packets on the air");
+  back();
   the_mesh.air_total = 3100;
   turn(1); press();
   shot("airtime", bg ? "Ефирно време: последния час срещу лимита 10%" : "Airtime: the last hour against the 10% limit");
@@ -658,35 +692,21 @@ static void scenario(uint8_t lang) {
   for (int g = 0; g < 6; g++) {
     press();
     char name[24]; snprintf(name, sizeof(name), "settings_%d", g);
-    static const char* GB[] = { "Настройки: екран", "Настройки: хардуер", "Настройки: съобщения", "Настройки: радио", "Настройки: време", "Настройки: система" };
-    static const char* GE[] = { "Settings: display", "Settings: hardware", "Settings: messages", "Settings: radio", "Settings: time", "Settings: system" };
+    static const char* GB[] = { "Настройки: екран", "Настройки: управление", "Настройки: съобщения", "Настройки: радио", "Настройки: време", "Настройки: система" };
+    static const char* GE[] = { "Settings: display", "Settings: controls", "Settings: messages", "Settings: radio", "Settings: time", "Settings: system" };
     shot(name, bg ? GB[g] : GE[g]);
     if (g == 0) {
       press(); turn(2); shot("edit_menu_size", bg ? "Размер на менютата (стойността е в този размер)" : "Menu size (the value is shown in that size)"); back();
       turn(3); press(); turn(1); shot("edit_brightness", bg ? "Редакция на стойност (яркостта се вижда веднага)" : "Value editor (brightness previews live)"); back();
     }
-    if (g == 1) {   // Hardware: Direction, Steps, Vibration, Skip, Lock, the tests, Readings
+    if (g == 1) {   // Input: Direction, Steps, Vibration, Skip, Lock
       turn(4); press(); shot("edit_lock", bg ? "Заключване: ръчно или при изгасване" : "Key lock: by hand or when the screen goes off"); back();
-      turn(1); press(); turn(3); press(); hold(); turn(-1);
-      shot("encoder_test", bg ? "Тест вход: завъртания, натискания, задържания" : "Input test: turns, presses, holds");
-      back(); turn(2); press();
-      shot("display_test", bg ? "Тест екран: подсказка на първия образ" : "Screen test: a hint on the first pattern");
-      back(); turn(1); press();
-      shot("hardware", bg ? "Показания: батерия, ADC, USB, рестарт, шум" : "Readings: battery, ADC, USB, reset, noise");
-      back();
       sim_rotary.setMode(RotaryInputMode::FiveWay);   // the 5-way on the encoder pins instead
       ui->refresh(); run(50);
-      turn(-9);
-      shot("hardware_5way", bg ? "Хардуер с 5 посоки: без „Стъпки“, с настройки за осите" : "Hardware with the 5-way: no steps row, axis settings first");
+      turn(-5);
+      shot("hardware_5way", bg ? "Вход с 5 посоки: без „Стъпки“, с настройки за осите" : "Input with the 5-way: no steps row, axis settings first");
       press();
       shot("edit_flip_ud", bg ? "Обърни ↕: включено или изключено" : "Flip ↕: on or off");
-      back();
-      turn(5); press();
-      sim_rotary.dirs = DIR_UP | DIR_RIGHT; run(300);
-      shot("input_test_5way", bg ? "Тест вход с 5 посоки: държани посоки" : "Input test with the 5-way: directions held");
-      sim_rotary.dirs = 0;
-      back(); turn(1); press();
-      shot("display_test_5way", bg ? "Тест на екрана с 5 посоки: Натисни" : "Screen test with the 5-way: Press");
       back();
       sim_rotary.setMode(RotaryInputMode::Encoder);
     }
@@ -704,6 +724,9 @@ static void scenario(uint8_t lang) {
     if (g == 3) {
       turn(2); press(); turn(-1); press(); shot("antenna_never", bg ? "Антена: никога иска потвърждение" : "Antenna: never asks first"); back(); back();
       turn(2); press(); turn(1); shot("edit_preset", bg ? "Радио пресет" : "Radio preset"); back();   // past Signal
+      turn(1); press(); shot("edit_path_hash", bg ? "Хеш път: 1, 2 или 3 байта" : "Path hash: 1, 2 or 3 bytes"); back();
+      turn(1); press(); shot("edit_telem", bg ? "Телеметрия: батерия и сензори" : "Telemetry: battery and sensors"); back();
+      turn(1); press(); shot("edit_loc", bg ? "Локация: отделно от телеметрията (по подразбиране изкл.)" : "Location: apart from telemetry (off by default)"); back();
       turn(1); press(); turn(1); press();
       shot("repeat_q", bg ? "Репийтър: само при авария" : "Repeat: emergencies only"); back(); back();
     }
@@ -714,7 +737,14 @@ static void scenario(uint8_t lang) {
     }
     if (g == 5) {
       turn(2); press(); turn(3); shot("edit_battery", bg ? "Калибрация: въведи волтажа от мултиметъра" : "Calibration: enter the multimeter reading"); back();
-      turn(3); press(); shot("about", bg ? "За устройството" : "About"); back();   // past the power save steps
+      turn(3); press();
+      shot("hardware", bg ? "Хардуер: диагностика, тестове и показания" : "Hardware: diagnose, tests, and readings");
+      turn(1); press(); turn(3); press(); hold(); turn(-1);
+      shot("encoder_test", bg ? "Тест вход: завъртания, натискания, задържания" : "Input test: turns, presses, holds");
+      back(); turn(1); press();
+      shot("display_test", bg ? "Тест екран: подсказка на първия образ" : "Screen test: a hint on the first pattern");
+      back(); back();
+      turn(1); press(); shot("about", bg ? "За устройството" : "About"); back();
       turn(2); shot("settings_update", bg ? "Ъпдейт на фърмуера от менюто" : "Firmware update from the menu");
       press(); shot("update_usb_q", bg ? "Рестарт в bootloader-а (USB диск за UF2)" : "Restart into the bootloader (USB drive for a UF2)"); back();
     }
@@ -772,6 +802,12 @@ static void scenario(uint8_t lang) {
     press();
     snprintf(name, sizeof(name), "main_menu_%s", tag);
     snprintf(cap, sizeof(cap), "%s: %s", bg ? "Главно меню" : "Main menu", bg ? tb : te); shot(name, cap);
+    if (t >= 2) {   // the icon strip: the cursor on Network
+      turn(3);
+      snprintf(name, sizeof(name), "main_menu_net_%s", tag);
+      snprintf(cap, sizeof(cap), "%s: %s", bg ? "Лента с икони, Мрежа" : "Icon strip, Network", bg ? tb : te); shot(name, cap);
+      turn(-3);
+    }
     press();
     snprintf(name, sizeof(name), "conversations_%s", tag);
     snprintf(cap, sizeof(cap), "%s: %s", bg ? "Разговори" : "Conversations", bg ? tb : te); shot(name, cap);
