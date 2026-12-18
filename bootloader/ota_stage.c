@@ -195,6 +195,15 @@ static void qspi_wake(void) {
 
 static bool qspi_begin(void) {
   if (qspi_on) return true;
+  // After the app's jump to Bluetooth DFU (its SoftDevice running) the QSPI interrupt may still be on, as the app's
+  // flash driver left it, and the SoftDevice now forwards it to this bootloader, which has no handler (Default_Handler
+  // spins): the first READY hung the start until the app's watchdog reset it (Wio Tracker L1 Pro, mcota4/5). Polled
+  // here, so no interrupt at all
+  NRF_QSPI->INTENCLR = 0xFFFFFFFFu;
+#ifndef OTA_STAGE_HOST_TEST
+  NVIC_DisableIRQ(QSPI_IRQn);
+  NVIC_ClearPendingIRQ(QSPI_IRQn);
+#endif
   qspi_power();
   qspi_wake();
   NRF_QSPI->PSEL.SCK = OTA_STAGE_QSPI_SCK;

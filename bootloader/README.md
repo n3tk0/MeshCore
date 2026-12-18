@@ -127,6 +127,20 @@ start used up, no rollback started). Before a long flash copy (install, rollback
 magic: a reset during it is no double reset, so DFU never starts over a half-copied app. While the running app is
 copied to QSPI before a DFU, the LED blinks fast (`STATE_WRITING_STARTED`).
 
+### Words on an OLED (mcota5, Pro Micro / Faketec, Wio Tracker L1)
+
+`src/oled.c` (copied from `bootloader/oled.c`) draws on an I2C SSD1306/SH1106 at 0x3C or 0x3D, bit-banged, on boards that
+set `OTA_OLED_SDA`/`OTA_OLED_SCL` in board.h: "ENTERING DFU..." (also while the app is copied to QSPI), "USB-DFU / COPY
+UF2 FILE", "BLE-DFU" with the minutes:seconds left in the timed Bluetooth window after a double reset ("CONNECTED" while a
+DFU app is connected). Boards: `promicro_nrf52840` on the Faketec v5 pins (SDA P1.04, SCL P0.11; nothing answers there on
+other Pro Micro boards, and the pins are released after a short probe) and `wio_tracker_l1` (SH1106 at 0x3D, SDA P0.06, SCL
+P0.05; not wired on the E-Ink L1, so the probe gets no answer). The screen goes off before the app starts.
+
+Room for it on the L1 (about 1.3 KB) came from two changes on every board: the startup code calls `main` directly and
+clears .bss itself (`-D__STARTUP_CLEAR_BSS -D__START=main -nostartfiles`: newlib's crt0, atexit and exit were dead code,
+nothing uses constructors), and the timed DFU timer counts ticks in 32 bits instead of `APP_TIMER_TICKS` (which pulled
+in 700 B of 64-bit division). The L1 then has about 0.7 KB free.
+
 Firmware with an old bootloader still updates the old way (and now also stores the image's CRC16, which
 the stock bootloader checks at every start).
 
