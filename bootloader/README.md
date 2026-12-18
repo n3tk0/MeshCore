@@ -117,6 +117,16 @@ When the app asks for a DFU (the GPREGRET magics: USB, serial, the 1200 baud tou
 count anything; it clears an armed counter or `0xBD`, so the start after the DFU is not counted as a crash. Any other DFU
 entry (double reset, buttons) also ends the sticky rescue (above).
 
+### Double reset (mcota5)
+
+A first press on RST writes the double reset magic at the start of `main()`, before `ota_stage_run()` and the rescue
+check, as the stock bootloader does (mcota4 wrote it only after them, up to a CRC of the whole app later, so a quick
+second press only restarted the app). `check_dfu_mode()` does not take that magic for a second press and still waits
+its 500 ms. The second press skips the staged work and the rescue check and goes straight to DFU (no LoRa OTA trial
+start used up, no rollback started). Before a long flash copy (install, rollback, heal) `ota_stage_busy()` clears the
+magic: a reset during it is no double reset, so DFU never starts over a half-copied app. While the running app is
+copied to QSPI before a DFU, the LED blinks fast (`STATE_WRITING_STARTED`).
+
 Firmware with an old bootloader still updates the old way (and now also stores the image's CRC16, which
 the stock bootloader checks at every start).
 
@@ -152,7 +162,7 @@ needs a visit with USB or Bluetooth DFU).
 
 ### Every repeater board
 
-"Ours" means `update-<file>_bootloader-0.9.2-OTAFIX2.3-BP1.4-mcota4_nosd.uf2` from a `bootloader-v*`
+"Ours" means `update-<file>_bootloader-0.9.2-OTAFIX2.3-BP1.4-mcota5_nosd.uf2` from a `bootloader-v*`
 release (or the Build Bootloader artifacts). Use it only when `INFO_UF2.TXT` on the board's drive names
 the same board; if it names another, keep the stock one.
 
@@ -236,7 +246,7 @@ Needs `arm-none-eabi-gcc` and `pip install intelhex`. Output: `bootloader/_out/<
 
 ## Install
 
-Double-tap RST, copy `update-<board>_bootloader-…-mcota4_nosd.uf2` to the drive. Use the file for your
+Double-tap RST, copy `update-<board>_bootloader-…-mcota5_nosd.uf2` to the drive. Use the file for your
 board (`INFO_UF2.TXT` on the drive names the board the bootloader was built for; on a Xiao use Sense
 only if it says `SeeedXiaoSense`).
 
