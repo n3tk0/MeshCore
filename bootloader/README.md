@@ -237,11 +237,13 @@ is 427 KB, and the bootloader turns it down right after the image size (the app 
 into it). Ours writes single-bank, as on every other board.
 
 - The X1 has no RESET button (P0.18 has none), so no double reset. **Hold the button for 3 s while it starts**
-  (wake from off, or plug USB in while holding): then UF2 on the `X1` drive when a USB host is there within
-  10 s, else Bluetooth DFU (`MTX1_DFU`) for 5 minutes. A short press only wakes the X1, as before.
-- The green LED blinks (Seeed's shows white).
-- QSPI GD25Q64C (8 MB, the layout uses 2 MB), supply on P0.15 (`OTA_STAGE_QSPI_PWR_1`): DFU backup and
-  rollback for the companion.
+  (wake from off, or plug USB in while holding): the LED turns white once the hold counts (red + blue next to
+  the blinking green, `BUTTON_DFU_HOLD_LEDS`), let go; then UF2 on the `X1` drive when a USB host is there within
+  10 s, else Bluetooth DFU (`MTX1_DFU`) for 5 minutes. The hold is measured before the staged work, which it
+  skips, as a double reset does. A short press only wakes the X1, as before.
+- QSPI GD25Q64C (8 MB), supply on P0.15 (`OTA_STAGE_QSPI_PWR_1`). The 2 MB layout above sits in the **last**
+  2 MB (`OTA_STAGE_QSPI_BASE` 0x600000, the same in `board.h` and in the X1 envs): the companion's file system
+  keeps the first 7 MB (one-time move of its files, `QspiFsSplit.h`), the DFU backup and rollback the last 1 MB.
 - Install once: hold the button and plug USB in, keep holding until the LED is white (Seeed's bootloader), copy
   `update-meshtracker_x1_bootloader-…_nosd.uf2` to the `X1` drive. Seeed's bootloader takes it because the
   VID/PID in it are the same; the firmware is kept. Back to Seeed's: its

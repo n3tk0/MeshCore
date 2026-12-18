@@ -33,6 +33,7 @@
 
 #define BUTTON_DFU_HOLD       BUTTON_1
 #define BUTTON_DFU_HOLD_MS    3000
+#define BUTTON_DFU_HOLD_LEDS  { _PINNUM(0, 3), _PINNUM(0, 28) }   // red + blue: with the green one white once the hold counts
 
 //--------------------------------------------------------------------+
 // BLE OTA
@@ -54,7 +55,8 @@
 #define UF2_INDEX_URL      "https://wiki.seeedstudio.com/meshtracker_x1_node"
 
 /*------------------------------------------------------------------*/
-/* QSPI flash GD25Q64C (8 MB, the layout uses the first 2 MB): DFU backup / rollback (src/ota_stage.c).
+/* QSPI flash GD25Q64C (8 MB, the layout uses the last 2 MB; the companion's file system the first 7 MB):
+ * DFU backup / rollback (src/ota_stage.c).
  * Its supply is switched by P0.15 (high = on, PIN_FLASH_EN in the variant).
  *------------------------------------------------------------------*/
 #define OTA_STAGE_QSPI_SCK    _PINNUM(0, 19)
@@ -64,5 +66,6 @@
 #define OTA_STAGE_QSPI_IO2    _PINNUM(0, 23)
 #define OTA_STAGE_QSPI_IO3    _PINNUM(1, 0)
 #define OTA_STAGE_QSPI_PWR_1  _PINNUM(0, 15)
+#define OTA_STAGE_QSPI_BASE   0x600000u   // the 2 MB layout in the last 2 MB (as -D in variants/meshtracker_x1)
 
 #endif // _MESHTRACKER_X1_H

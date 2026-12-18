@@ -1,4 +1,5 @@
-// The move on the real littlefs v1 code, over a RAM flash of 512 x 4 KB: files spread over the whole 2 MB, the move,
+// The move on the real littlefs v1 code, over a RAM flash of QFS_FULL_BLOCKS x 4 KB (512: 2 MB; test_qspi_fs_split_8mb
+// builds this file again for the SenseCAP X1's 8 MB): files spread over the whole flash, the move,
 // every file compared, and a power cut at every flash operation of the move (a torn write or a half erase, then all
 // later operations fail) followed by the next start.
 #include <gtest/gtest.h>
@@ -28,7 +29,7 @@ struct RamFlash {
   long ops = 0;            // write/erase operations so far
   int violations = 0;      // raw access that the design forbids, or a program onto bytes that are not erased
   uint32_t rnd = 12345;
-  RamFlash() : mem(512 * 4096, 0xFF) {}
+  RamFlash() : mem(QFS_FULL_BLOCKS * 4096, 0xFF) {}
   uint8_t rb() { rnd = rnd * 1664525u + 1013904223u; return rnd >> 24; }
 
   bool alive() {   // count an operation; false when the power is gone
@@ -84,13 +85,13 @@ public:
     memset(&cfg, 0, sizeof(cfg));
     cfg.context = &f;
     cfg.read = bd_read; cfg.prog = bd_prog; cfg.erase = bd_erase; cfg.sync = bd_sync;
-    cfg.read_size = 256; cfg.prog_size = 256; cfg.block_size = 4096; cfg.block_count = 512; cfg.lookahead = 32;
+    cfg.read_size = 256; cfg.prog_size = 256; cfg.block_size = 4096; cfg.block_count = QFS_FULL_BLOCKS; cfg.lookahead = 32;
     cfg.read_buffer = rbuf; cfg.prog_buffer = pbuf; cfg.lookahead_buffer = lbuf;
   }
   lfs_t* fs() override { return &lfs; }
   // the design: raw access only to blocks 256..510 (read), 256..510 (write/erase), never block 511
   bool rawOk(uint32_t addr, uint32_t n) {
-    if (addr < 256 * 4096 || addr + n > 511 * 4096) { f.violations++; return false; }
+    if (addr < QFS_SMALL_BLOCKS * 4096 || addr + n > (QFS_FULL_BLOCKS - 1) * 4096) { f.violations++; return false; }
     return true;
   }
   bool rawRead(uint32_t a, void* b, uint32_t n) override {
@@ -108,20 +109,20 @@ public:
   }
   void unmount() override { if (mnt) lfs_unmount(&lfs); mnt = false; }
   bool mountWith(uint32_t blocks) { cfg.block_count = blocks; mnt = lfs_mount(&lfs, &cfg) == 0; return mnt; }
-  bool mountSmall() override { return mountWith(256); }
-  bool mountFull() override { return mountWith(512); }
+  bool mountSmall() override { return mountWith(QFS_SMALL_BLOCKS); }
+  bool mountFull() override { return mountWith(QFS_FULL_BLOCKS); }
   bool formatSmall() override {
     unmount();
-    cfg.block_count = 256;
+    cfg.block_count = QFS_SMALL_BLOCKS;
     if (lfs_format(&lfs, &cfg) != 0) return false;
-    return mountWith(256);
+    return mountWith(QFS_SMALL_BLOCKS);
   }
   bool mounted() override { return mnt; }
   void feed() override { feeds++; }
   // what the device's begin() does: mount with the whole flash, format that when it does not mount
   bool deviceBegin() {
     if (mountFull()) return true;
-    cfg.block_count = 512;
+    cfg.block_count = QFS_FULL_BLOCKS;
     return lfs_format(&lfs, &cfg) == 0 && mountFull();
   }
 };
@@ -161,7 +162,7 @@ static bool highBlocksUsedImpl(TestHost& h) {
   QfsBitmap bm;
   bm.clear();
   lfs_traverse(&h.lfs, [](void* p, lfs_block_t b) { ((QfsBitmap*)p)->set(b); return 0; }, &bm);
-  return bm.anyFrom(256);
+  return bm.anyFrom(QFS_SMALL_BLOCKS);
 }
 
 // churn the file system over the whole flash (allocation walks round the 512 blocks), then leave `w` in it
@@ -169,7 +170,7 @@ static void fillSpread(TestHost& h, World& w, int nfiles, size_t minSize, size_t
   ASSERT_TRUE(h.deviceBegin());
   ASSERT_EQ(0, lfs_mkdir(&h.lfs, "/junk"));
   unsigned done = 0, k = 0;
-  while (done < churnKB * 1024) {   // write and delete scratch files: the free blocks move on
+  while (done < churnKB * 1024 * (QFS_FULL_BLOCKS / 512)) {   // a bigger chip (8 MB test): as much more churn   // write and delete scratch files: the free blocks move on
     char nm[32];
     snprintf(nm, sizeof(nm), "/junk/s%u", k++ % 5);
     size_t n = 20000 + (k * 7919) % 30000;
@@ -191,7 +192,7 @@ static void fillSpread(TestHost& h, World& w, int nfiles, size_t minSize, size_t
   w.files["/empty"] = "";
   ASSERT_TRUE(writeFile(h, "/empty", ""));
   // rewrite files (the allocator keeps walking on) until some of them sit in the upper half
-  for (int i = 0; i < 400 && nfiles && !highBlocksUsedImpl(h); i++) {
+  for (int i = 0; i < 400 * (int)(QFS_FULL_BLOCKS / 512) && nfiles && !highBlocksUsedImpl(h); i++) {
     auto it = w.files.begin();
     std::advance(it, i % w.files.size());
     ASSERT_TRUE(writeFile(h, it->first, it->second));
@@ -202,7 +203,7 @@ static bool highBlocksUsed(TestHost& h) {
   QfsBitmap bm;
   bm.clear();
   EXPECT_EQ(0, lfs_traverse(&h.lfs, [](void* p, lfs_block_t b) { ((QfsBitmap*)p)->set(b); return 0; }, &bm));
-  return bm.anyFrom(256);
+  return bm.anyFrom(QFS_SMALL_BLOCKS);
 }
 
 static std::string checkWorld(TestHost& h, const World& w) {
@@ -220,7 +221,7 @@ static std::string checkWorld(TestHost& h, const World& w) {
 
 static bool sigIn(RamFlash& f) {
   uint32_t w[2];
-  f.read(OTA_QSPI_SIG_ADDR, w, 8);
+  f.read(QFS_SIG_BLOCK * 4096, w, 8);   // OTA_STAGE_QSPI_BASE + OTA_QSPI_SIG_ADDR
   return w[0] == OTA_QSPI_FREE_MAGIC && w[1] == ~OTA_QSPI_FREE_MAGIC;
 }
 
@@ -236,13 +237,13 @@ TEST(QfsMove, SpreadFilesAreMovedIntact) {
   QfsEngine e(h);
   EXPECT_EQ(QFS_R_MIGRATED, e.boot());
   EXPECT_EQ(0, f.violations);
-  EXPECT_EQ(256u, h.cfg.block_count);
+  EXPECT_EQ(QFS_SMALL_BLOCKS, h.cfg.block_count);
   EXPECT_FALSE(highBlocksUsed(h));
   EXPECT_EQ("", checkWorld(h, w));
   EXPECT_TRUE(sigIn(f));
   EXPECT_GT(h.feeds, 0);
   // the archive header is gone: nothing in the upper half counts as an archive
-  for (uint32_t b = 256; b <= 509; b++) EXPECT_NE(QFS_ARCH_MAGIC, ((uint32_t*)&f.mem[b * 4096])[0]) << b;
+  for (uint32_t b = QFS_ARCH_FIRST; b <= QFS_ARCH_LAST; b++) EXPECT_NE(QFS_ARCH_MAGIC, ((uint32_t*)&f.mem[b * 4096])[0]) << b;
   // it is a real small file system: still works, and a new file stays inside the first 256 blocks
   ASSERT_TRUE(writeFile(h, "/new", payload(9, 5000)));
   EXPECT_FALSE(highBlocksUsed(h));
@@ -267,7 +268,7 @@ TEST(QfsMove, NothingInTheUpperHalfJustMountsSmall) {
   ASSERT_FALSE(highBlocksUsed(h));
   QfsEngine e(h);
   EXPECT_EQ(QFS_R_SMALL, e.boot());
-  EXPECT_EQ(256u, h.cfg.block_count);
+  EXPECT_EQ(QFS_SMALL_BLOCKS, h.cfg.block_count);
   EXPECT_TRUE(sigIn(f));
   EXPECT_EQ(0, f.violations);
   std::string got;
@@ -280,8 +281,8 @@ TEST(QfsMove, TooMuchDataStaysWholeAndWithoutSignature) {
   TestHost h(f);
   World w;
   fillSpread(h, w, 0, 1, 2, 500);
-  // 40 files of ~ 6 blocks: more than the small file system should be asked to hold
-  for (int i = 0; i < 40; i++) {
+  // 40 files of ~ 6 blocks (8 MB chip: enough to reach its top): more than the small file system should be asked to hold
+  for (int i = 0; i < (QFS_FULL_BLOCKS == 512 ? 40 : (int)(QFS_FULL_BLOCKS * 3 / 4 / 6)); i++) {   // 8 MB: ~3/4 of it
     char nm[32];
     snprintf(nm, sizeof(nm), "/big%d", i);
     w.files[nm] = payload(i + 7, 23000 + i);
@@ -292,11 +293,16 @@ TEST(QfsMove, TooMuchDataStaysWholeAndWithoutSignature) {
   alignas(4) uint8_t sig[256];
   memset(sig, 0xFF, sizeof(sig));
   qfs_put32(sig, OTA_QSPI_FREE_MAGIC); qfs_put32(sig + 4, ~OTA_QSPI_FREE_MAGIC);
-  ASSERT_TRUE(f.prog(OTA_QSPI_SIG_ADDR, sig, 256));
-  ASSERT_TRUE(sigIn(f));
+  QfsBitmap used;
+  used.clear();
+  lfs_traverse(&h.lfs, [](void* p, lfs_block_t b) { ((QfsBitmap*)p)->set(b); return 0; }, &used);
+  if (!used.test(QFS_SIG_BLOCK)) {   // (the 8 MB run may have files there: then no old signature to plant)
+    ASSERT_TRUE(f.prog(QFS_SIG_BLOCK * 4096, sig, 256));
+    ASSERT_TRUE(sigIn(f));
+  }
   QfsEngine e(h);
   EXPECT_EQ(QFS_R_FULL, e.boot());
-  EXPECT_EQ(512u, h.cfg.block_count);
+  EXPECT_EQ(QFS_FULL_BLOCKS, h.cfg.block_count);
   EXPECT_FALSE(sigIn(f));
   EXPECT_EQ(0, f.violations);
   EXPECT_EQ("", checkWorld(h, w));
@@ -343,7 +349,7 @@ TEST(QfsMove, ADamagedArchiveIsNotRestored) {
     RamFlash g = f;
     g.budget = k;
     { TestHost hg(g); hg.mountFull(); QfsEngine eg(hg); eg.boot(); }
-    for (uint32_t b = 256; b <= 509; b++)
+    for (uint32_t b = QFS_ARCH_FIRST; b <= QFS_ARCH_LAST; b++)
       if (((uint32_t*)&g.mem[b * 4096])[0] == QFS_ARCH_MAGIC) { found = true; g.mem[(b + 1) * 4096 + 40] ^= 0x01; break; }
     if (!found) continue;
     // the damaged archive is ignored: the start formats whatever is left small, and the engine does not crash or
@@ -379,7 +385,7 @@ static void checkFinal(RamFlash& f, const World& w, const std::string& what) {
   QfsResult r = e.boot();
   ASSERT_TRUE(r == QFS_R_SMALL || r == QFS_R_RESTORED || r == QFS_R_MIGRATED) << what << " result " << r;
   EXPECT_EQ(0, f.violations) << what;
-  EXPECT_EQ(256u, h.cfg.block_count) << what;
+  EXPECT_EQ(QFS_SMALL_BLOCKS, h.cfg.block_count) << what;
   EXPECT_FALSE(highBlocksUsed(h)) << what;
   EXPECT_TRUE(sigIn(f)) << what;
   EXPECT_EQ("", checkWorld(h, w)) << what;
@@ -406,7 +412,7 @@ TEST(QfsMove, PowerCutAtEveryOperationLosesNothing) {
     f.budget = k;
     startOnce(f);                 // the cut start (or a complete one when k >= total)
     bool archive = false;
-    for (uint32_t b = 256; b <= 509; b++) if (((uint32_t*)&f.mem[b * 4096])[0] == QFS_ARCH_MAGIC) archive = true;
+    for (uint32_t b = QFS_ARCH_FIRST; b <= QFS_ARCH_LAST; b++) if (((uint32_t*)&f.mem[b * 4096])[0] == QFS_ARCH_MAGIC) archive = true;
     cutsWithArchiveLeft += archive;
     f.dead = false; f.budget = -1;   // power back
     checkFinal(f, w, "cut at op " + std::to_string(k));

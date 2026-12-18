@@ -3,11 +3,12 @@
 // Pure logic of the "file system in the first MB of the QSPI flash" move (QspiFsSplit.h, QspiFsSplitEngine.h).
 // No Arduino, no littlefs: it is built and tested on the host (test/test_qspi_fs_split).
 //
-// Flash map (4 KB blocks, a 2 MB chip = 512 blocks):
-//   0..255    the companion's littlefs, once it is small (QFS_SMALL_BLOCKS)
+// Flash map (4 KB blocks, a 2 MB chip = 512 blocks; a bigger chip: QFS_FULL_BLOCKS, the last 256 blocks the same):
+//   0..255    the companion's littlefs, once it is small (QFS_SMALL_BLOCKS; 8 MB SenseCAP X1: 0..1791, 7 MB)
 //   256..509  free: the bootloader's app backup lives here (OTA_DFU_BACKUP_ADDR = block 304); during the one-time
 //             move of the files it holds a temporary archive of them
 //   510       OTA_QSPI_SIG_ADDR (the signature)        511  OTA_DFU_HDR_ADDR (the bootloader's, never touched)
+// The bootloader's 2 MB layout (OtaStage.h) starts at OTA_STAGE_QSPI_BASE = (QFS_FULL_BLOCKS - 512) blocks.
 
 #include <stdint.h>
 #include <string.h>
@@ -15,11 +16,17 @@
 
 #define QFS_BLOCK_SIZE     4096u
 #define QFS_PAGE           256u
-#define QFS_SMALL_BLOCKS   256u
-#define QFS_FULL_BLOCKS    512u
-#define QFS_ARCH_FIRST     256u    // an archive starts in 256..QFS_ARCH_LAST and ends before block 510
-#define QFS_ARCH_LAST      509u
-#define QFS_SIG_BLOCK      510u
+#ifndef QFS_FULL_BLOCKS
+  #ifdef OTA_STAGE_QSPI_BASE
+    #define QFS_FULL_BLOCKS  ((OTA_STAGE_QSPI_BASE) / QFS_BLOCK_SIZE + 512u)   // the chip: base + the 2 MB layout
+  #else
+    #define QFS_FULL_BLOCKS  512u
+  #endif
+#endif
+#define QFS_SMALL_BLOCKS   (QFS_FULL_BLOCKS - 256u)   // the 1 MB below the bootloader's backup area stays free
+#define QFS_ARCH_FIRST     QFS_SMALL_BLOCKS           // an archive starts in QFS_ARCH_FIRST..QFS_ARCH_LAST, ends before the signature
+#define QFS_ARCH_LAST      (QFS_FULL_BLOCKS - 3u)
+#define QFS_SIG_BLOCK      (QFS_FULL_BLOCKS - 2u)     // = OTA_STAGE_QSPI_BASE + OTA_QSPI_SIG_ADDR
 
 #define QFS_ARCH_MAGIC     0x31485141u   // "AQH1"
 #define QFS_ARCH_VERSION   1u
@@ -27,7 +34,7 @@
 #define QFS_ENTRY_HDR      8u
 #define QFS_PATH_MAX       100u          // longest path kept (with the NUL)
 #define QFS_DEPTH_MAX      3             // directory levels below the root
-#define QFS_MAX_EST_BLOCKS 192u          // the files must fit the small file system with room to spare
+#define QFS_MAX_EST_BLOCKS (QFS_SMALL_BLOCKS * 3u / 4u)   // the files must fit the small file system with room to spare
 
 #define QFS_ENT_FILE       1
 #define QFS_ENT_DIR        2
@@ -89,7 +96,7 @@ static inline bool qfs_entry_decode(const uint8_t in[QFS_ENTRY_HDR], uint8_t* ty
   return true;
 }
 
-// ---- block bitmap (512 blocks) ----
+// ---- block bitmap (QFS_FULL_BLOCKS) ----
 struct QfsBitmap {
   uint32_t w[QFS_FULL_BLOCKS / 32];
   void clear() { memset(w, 0, sizeof(w)); }
@@ -118,7 +125,7 @@ static inline uint32_t qfs_est_add(uint32_t est, uint8_t type, uint32_t size) {
 // ---- what to do at boot ----
 enum QfsAction {
   QFS_ACT_RESTORE,        // a complete archive is in the upper half: a move was cut, finish it
-  QFS_ACT_REMOUNT_SMALL,  // nothing in the upper half: just mount with 256 blocks
+  QFS_ACT_REMOUNT_SMALL,  // nothing in the upper part: just mount with QFS_SMALL_BLOCKS
   QFS_ACT_MIGRATE,        // files there: archive, format small, restore
   QFS_ACT_STAY_FULL       // files there and no room for the archive: leave everything as it is
 };

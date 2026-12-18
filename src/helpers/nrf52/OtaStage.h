@@ -25,6 +25,12 @@
 #define OTA_STAGE_VERSION       1u
 #define OTA_STAGE_TRIAL_BOOTS   3u      // 1..14 (boots + boots_extra[] live in the old reserved words)
 #define OTA_STAGE_QSPI_SIZE     0x200000u   // the QSPI flash the layout uses (2 MB): sources must lie inside
+// Where that 2 MB starts in the chip: 0 on the 2 MB boards; the last 2 MB of a bigger flash (SenseCAP X1, 8 MB:
+// 0x600000), so a companion's file system keeps the rest. Every QSPI address in this file is from here: the
+// bootloader (board.h) and the firmware (-D in the env) must name the same base.
+#ifndef OTA_STAGE_QSPI_BASE
+  #define OTA_STAGE_QSPI_BASE   0u
+#endif
 
 // flags
 #define OTA_STAGE_SRC_QSPI      0x01u   // src (and backup) are addresses in the QSPI flash

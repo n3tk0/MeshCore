@@ -32,7 +32,7 @@ __attribute__((section(".otaStageInfo"), used))
 const uint32_t ota_stage_info[2] = { OTA_STAGE_BL_INFO_MAGIC, FEATURES };
 
 static uint32_t buf[PAGE / 4];
-static void wdt_feed(void);
+void wdt_feed(void);   // also main.c (the DFU button hold)
 
 // CRC-32 as ota_stage_crc32(), 4 bits at a time (a 64 byte table): about 3x faster, for the checks
 // at every start (self-heal, rescue firmware)
@@ -61,7 +61,7 @@ static uint32_t crc_flash(uint32_t addr, uint32_t size) {
   return crc;
 }
 
-static void wdt_feed(void) {
+void wdt_feed(void) {
   if (NRF_WDT->RUNSTATUS) {
     for (uint32_t r = 0; r < 8; r++) {
       if (NRF_WDT->RREN & (1UL << r)) NRF_WDT->RR[r] = WDT_RR_RR_Reload;
@@ -233,7 +233,7 @@ static void qspi_end(void) {
 }
 
 static bool qspi_read(uint32_t addr, uint32_t len) {
-  NRF_QSPI->READ.SRC = addr;
+  NRF_QSPI->READ.SRC = OTA_STAGE_QSPI_BASE + addr;   // the layout's 2 MB start at the base (OtaStage.h)
   NRF_QSPI->READ.DST = (uint32_t)(uintptr_t) buf;
   NRF_QSPI->READ.CNT = len;
   NRF_QSPI->EVENTS_READY = 0;
@@ -243,7 +243,7 @@ static bool qspi_read(uint32_t addr, uint32_t len) {
 
 // DFU backup (see OtaStage.h): the peripheral sends the write enable itself; then the status is polled
 static bool qspi_write(uint32_t addr, uint32_t len) {   // len: a multiple of 4, from buf
-  NRF_QSPI->WRITE.DST = addr;
+  NRF_QSPI->WRITE.DST = OTA_STAGE_QSPI_BASE + addr;
   NRF_QSPI->WRITE.SRC = (uint32_t)(uintptr_t) buf;
   NRF_QSPI->WRITE.CNT = len;
   NRF_QSPI->EVENTS_READY = 0;
@@ -252,7 +252,7 @@ static bool qspi_write(uint32_t addr, uint32_t len) {   // len: a multiple of 4,
 }
 
 static bool qspi_erase(uint32_t addr, uint32_t len) {   // len: 0 = 4 KB, 1 = 64 KB
-  NRF_QSPI->ERASE.PTR = addr;
+  NRF_QSPI->ERASE.PTR = OTA_STAGE_QSPI_BASE + addr;
   NRF_QSPI->ERASE.LEN = len;
   NRF_QSPI->EVENTS_READY = 0;
   NRF_QSPI->TASKS_ERASESTART = 1;

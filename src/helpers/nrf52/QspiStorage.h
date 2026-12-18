@@ -18,6 +18,7 @@
   #define NRFX_QSPI_DEFAULT_CONFIG_IRQ_PRIORITY 6   // unused: no handler, the calls block
 #endif
 #include <nrfx_qspi.h>
+#include "OtaStage.h"   // OTA_STAGE_QSPI_BASE: the addresses below are from there (0, or the last 2 MB of a bigger chip)
 
 #define QSPI_OTA_ADDR        0x000000
 #define QSPI_OTA_SIZE        0x0D0000
@@ -293,7 +294,7 @@ public:
 
   bool erase(uint32_t addr) {   // one 4 KB sector
     if (!on() || !waitIdle(500)) return false;
-    bool r = nrfx_qspi_erase(NRF_QSPI_ERASE_LEN_4KB, addr) == NRFX_SUCCESS && waitIdle(500);
+    bool r = nrfx_qspi_erase(NRF_QSPI_ERASE_LEN_4KB, OTA_STAGE_QSPI_BASE + addr) == NRFX_SUCCESS && waitIdle(500);
     _used = millis();
     return r;
   }
@@ -309,7 +310,7 @@ public:
       size_t words = (lead + n + 3) / 4;
       memset(_buf, 0xFF, words * 4);
       memcpy((uint8_t*)_buf + lead, src, n);
-      if (!waitIdle(100) || nrfx_qspi_write(_buf, words * 4, base) != NRFX_SUCCESS) return false;
+      if (!waitIdle(100) || nrfx_qspi_write(_buf, words * 4, OTA_STAGE_QSPI_BASE + base) != NRFX_SUCCESS) return false;
       addr += n; src += n; len -= n;
     }
     _used = millis();
@@ -323,7 +324,7 @@ public:
       uint32_t base = addr - lead;
       size_t n = len < sizeof(_buf) - lead ? len : sizeof(_buf) - lead;
       size_t words = (lead + n + 3) / 4;
-      if (nrfx_qspi_read(_buf, words * 4, base) != NRFX_SUCCESS) return false;
+      if (nrfx_qspi_read(_buf, words * 4, OTA_STAGE_QSPI_BASE + base) != NRFX_SUCCESS) return false;
       memcpy(dest, (uint8_t*)_buf + lead, n);
       addr += n; dest += n; len -= n;
     }
