@@ -453,6 +453,24 @@ static const uint8_t icon16_star[] = {
   0x30, 0x0C,   // ..##........##..
   0x00, 0x00,   // ................
 };
+static const uint8_t icon16_gear[] = {
+  0x01, 0x80,   // .......##.......
+  0x19, 0x98,   // ...##..##..##...
+  0x1F, 0xF8,   // ...##########...
+  0x0F, 0xF0,   // ....########....
+  0x3C, 0x3C,   // ..####....####..
+  0x38, 0x1C,   // ..###......###..
+  0xFC, 0x3F,   // ######....######
+  0xF8, 0x1F,   // #####......#####
+  0xF8, 0x1F,   // #####......#####
+  0xFC, 0x3F,   // ######....######
+  0x38, 0x1C,   // ..###......###..
+  0x3C, 0x3C,   // ..####....####..
+  0x0F, 0xF0,   // ....########....
+  0x1F, 0xF8,   // ...##########...
+  0x19, 0x98,   // ...##..##..##...
+  0x01, 0x80,   // .......##.......
+};
 
 // 8x8 icon -> its 16x16 twin (drawIcon2 at icon_scale 2); defined after both
 struct IconTwin { const uint8_t* i8; const uint8_t* i16; };
@@ -482,4 +500,5 @@ struct IconTwin { const uint8_t* i8; const uint8_t* i16; };
   { icon_moon, icon16_moon }, \
   { icon_at, icon16_at }, \
   { icon_star, icon16_star }, \
+  { icon_gear, icon16_gear }, \
 

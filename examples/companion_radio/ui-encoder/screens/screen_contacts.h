@@ -212,7 +212,17 @@ protected:
     if (c) snprintf(buf, n, "%s", c->name);
     else buf[0] = 0;
   }
+  // "(2)10m": hops to the contact (as its path stands; none while unknown), then when it was last heard.
+  // A long name keeps the age only.
   void rightText(int i, char* buf, size_t n) override {
+    ContactInfo* c = contact(i);
+    if (!c) { buf[0] = 0; return; }
+    char hops[8], age[12];
+    ui::formatHops(hops, sizeof(hops), c->out_path_len, OUT_PATH_UNKNOWN);
+    ageOf(age, sizeof(age), c->lastmod);
+    snprintf(buf, n, "%s%s", hops, age);
+  }
+  void rightShort(int i, char* buf, size_t n) override {
     ContactInfo* c = contact(i);
     if (c) ageOf(buf, n, c->lastmod);
     else buf[0] = 0;

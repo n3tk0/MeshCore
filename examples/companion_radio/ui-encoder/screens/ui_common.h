@@ -147,6 +147,7 @@ static const uint8_t icon_shift_o[] = { 0x10, 0x28, 0x44, 0xEE, 0x28, 0x28, 0x38
 static const uint8_t icon_moon[]    = { 0x38, 0x60, 0xC0, 0xC0, 0xC0, 0x66, 0x3E, 0x00 };   // quiet hours
 static const uint8_t icon_at[]      = { 0x7C, 0xC6, 0xBA, 0xA2, 0xAA, 0xA2, 0xBE, 0xC6 };   // a mention: a badge with the @ (the font's 5x7) cut out
 static const uint8_t icon_star[]    = { 0x18, 0x18, 0xFF, 0x7E, 0x3C, 0x3C, 0x66, 0x42 };   // favourite contact
+static const uint8_t icon_gear[]    = { 0x5A, 0x7E, 0xE7, 0xC3, 0xC3, 0xE7, 0x7E, 0x5A };   // settings (the menu tab strip)
 #include "ui_icons16.h"
 
 static const unsigned long AUTO_OFF_TABLE[] = { 15000, 30000, 60000, 300000 };
@@ -253,6 +254,8 @@ enum StrId {
   // Settings > Hardware > Diagnose
   S_DIAG, S_DIAG_QUICK, S_DIAG_FULL, S_DIAG_TRACE, S_DIAG_STEP_FMT, S_DIAG_LEFT_FMT, S_DIAG_RESULT_FMT, S_DIAG_BUSY, S_DIAG_FULL_Q,
   S_DG_OK, S_DG_NOISE, S_DG_POWER, S_DG_TX, S_DG_TXLINK, S_DG_ANTENNA, S_DG_AGC, S_DG_GAIN, S_DG_CLOCK, S_DG_OTHER,
+  // Network > Spectrum, About > build
+  S_SPECTRUM, S_SPEC_TOP_FMT, S_SPEC_NO_IDLE, S_BUILD_FMT,
   S_COUNT
 };
 
@@ -586,6 +589,11 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "RX gain помага", "RX gain helps" },
   { "Часът не е сверен", "Clock not set" },
   { "Внимание: %s", "Warning: %s" },
+  // Network > Spectrum (the top line is the 6x8 font: 21 characters)
+  { "Спектър", "Spectrum" },
+  { "Ш%s СЕГА%s ПИК%s", "NF%s now%s PK%s" },
+  { "Пестене на RX: само пакети", "RX power save: packets only" },
+  { "Build %s", "Build %s" },
 };
 
 // built-in quick replies, used until the user edits one in Settings

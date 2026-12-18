@@ -9,6 +9,9 @@
 #else
   #include "../MyMesh.h"
 #endif
+#ifndef FIRMWARE_COMMIT
+  #define FIRMWARE_COMMIT "local"   // the build's git commit (build.sh passes it); shown on the splash and in About
+#endif
 #include "WordPredictor.h"
 #include "UIHelpers.h"
 #include "target.h"
@@ -147,6 +150,7 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   nearby_screen = new NearbyScreen(this);
   node_screen = new NodeScreen(this);
   airtime_screen = new AirtimeScreen(this);
+  spectrum_screen = new SpectrumScreen(this);
   trace_screen = new TraceScreen(this);
   range_screen = new RangeScreen(this);
   range_graph = new RangeGraphScreen(this);
@@ -1277,7 +1281,7 @@ void UITask::loop() {
   if (buzzer.isPlaying()) buzzer.loop();
 #endif
 
-  trackReception();
+  if (trackReception() && current() == standby) _next_refresh = 0;   // the activity dot in the status row
   checkAckTimeouts();
   rangePoll(this);
   tracePoll(this);

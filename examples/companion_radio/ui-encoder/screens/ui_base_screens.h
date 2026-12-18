@@ -22,7 +22,12 @@ public:
     display.drawXbm((display.width() - 128) / 2, 3, meshcore_logo, 128, 13);
     display.setColor(UIColor::primary_txt);
     big(display);
-    display.drawTextCentered(display.width() / 2, 32 + TEXT_DY, _version_info);
+    display.drawTextCentered(display.width() / 2, 28 + TEXT_DY, _version_info);
+    // the build (git commit), so a device can be matched to a release or a test file
+    useSize(display, SIZE_TINY);
+    char build[24];
+    snprintf(build, sizeof(build), T(S_BUILD_FMT), FIRMWARE_COMMIT);
+    display.drawTextCentered(display.width() / 2, 54, build);
     return 500;
   }
   void poll() override {
@@ -83,6 +88,7 @@ protected:
   virtual const uint8_t* icon(int i) { return NULL; }
   virtual bool hasIcons() { return false; }                         // reserve the icon column
   virtual void rightText(int i, char* buf, size_t n) { buf[0] = 0; }
+  virtual void rightShort(int i, char* buf, size_t n) { buf[0] = 0; }   // tried when rightText() does not fit
   virtual bool rightFirst() { return false; }   // true: the right text (a number) is never dropped
   virtual bool onEnter(int i) { return false; }
   virtual bool onContext(int i) { return false; }
@@ -134,9 +140,15 @@ public:
       int y = TOP + r * ROW_H;
       label(i, buf, sizeof(buf));
       int max_chars = (text_w - x0) / CW;
+      int llen = utf8Len(buf);
       rightText(i, right, sizeof(right));
       int rlen = utf8Len(right);
-      if (rlen > 0 && (utf8Len(buf) + 1 + rlen <= max_chars || (rightFirst() && rlen + 2 <= max_chars))) max_chars -= rlen + 1;
+      if (rlen > 0 && llen + 1 + rlen > max_chars) {   // too long: the short form, if the screen has one
+        char shorter[16];
+        rightShort(i, shorter, sizeof(shorter));
+        if (shorter[0]) { strcpy(right, shorter); rlen = utf8Len(right); }
+      }
+      if (rlen > 0 && (llen + 1 + rlen <= max_chars || (rightFirst() && rlen + 2 <= max_chars))) max_chars -= rlen + 1;
       else right[0] = 0;   // no room: the label wins
       const uint8_t* ic = icon(i);
       bool selected = i == _sel && listFocused();

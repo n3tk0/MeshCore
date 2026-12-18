@@ -634,17 +634,110 @@ public:
 
 static AirtimeScreen* airtime_screen;
 
+// ---- spectrum: the channel's signal over the last ~30 s, one bar per 0.5 s. A bar is the idle channel
+// (RSSI between packets) or, when a packet came in during that half second, the packet's own RSSI. The dotted
+// line is the noise floor the radio keeps; on top NF / now / peak, at the bottom the channel.
+class SpectrumScreen : public UIScreen {
+  UITask* _task;
+  enum { N = 64, STEP_MILLIS = 500, FLOOR = -125, CEIL = -70 };
+  int8_t _hist[N];      // dBm, newest at _head; 0 = no sample yet
+  uint8_t _head = 0, _count = 0;
+  unsigned long _next = 0;
+  uint32_t _rx_seen = 0;
+  float _idle_min = 0;  // the lowest idle reading of this half second (0 = none yet)
+  bool _any_idle = false;   // at least one idle reading since open (none: receive power save, packets only)
+
+  static int yOf(int dbm, int top, int h) {
+    if (dbm < FLOOR) dbm = FLOOR;
+    if (dbm > CEIL) dbm = CEIL;
+    return top + h - 1 - (dbm - FLOOR) * (h - 1) / (CEIL - FLOOR);
+  }
+public:
+  SpectrumScreen(UITask* task) : _task(task) { }
+  void open() {
+    memset(_hist, 0, sizeof(_hist));
+    _head = _count = 0;
+    _next = millis() + STEP_MILLIS;
+    _rx_seen = radio_driver.getPacketsRecv();
+    _idle_min = 0;
+    _any_idle = false;
+  }
+  void poll() override {
+    float rssi;
+    if (radio_driver.sampleIdleRSSI(rssi) && rssi < 0) {   // between packets only; the lowest one is the channel
+      if (_idle_min == 0 || rssi < _idle_min) _idle_min = rssi;
+      _any_idle = true;
+    }
+    if (!timeReached(_next)) return;
+    _next = millis() + STEP_MILLIS;
+    int v = 0;
+    uint32_t rx = radio_driver.getPacketsRecv();
+    if (rx != _rx_seen) { _rx_seen = rx; v = (int)radio_driver.getLastRSSI(); }   // a packet: its level
+    else if (_idle_min != 0) v = (int)_idle_min;
+    else if (_count > 0 && _hist[_head] != 0 && _any_idle) v = _hist[_head];   // no reading (busy): as before
+    if (v < -127) v = -127;
+    if (v > -1 && v != 0) v = -1;
+    _idle_min = 0;
+    _head = (_head + 1) % N;
+    _hist[_head] = (int8_t)v;
+    if (_count < N) _count++;
+  }
+  int render(DisplayDriver& d) override {
+    useSize(d, SIZE_TINY);
+    d.setColor(UIColor::primary_txt);
+    int nf = radio_driver.getNoiseFloor();
+    int now = _count > 0 ? _hist[_head] : 0;
+    int pk = 0;
+    for (int i = 0; i < _count; i++) {
+      int v = _hist[(_head - i + N) % N];
+      if (v != 0 && (pk == 0 || v > pk)) pk = v;
+    }
+    char buf[40], a[6], b[6], c[6];
+    snprintf(a, sizeof(a), "%d", nf);
+    if (now != 0) snprintf(b, sizeof(b), "%d", now); else snprintf(b, sizeof(b), "--");
+    if (pk != 0) snprintf(c, sizeof(c), "%d", pk); else snprintf(c, sizeof(c), "--");
+    snprintf(buf, sizeof(buf), T(S_SPEC_TOP_FMT), a, b, c);
+    d.drawTextCentered(d.width() / 2, 0, buf);
+    // the graph: x = time (newest on the right), 2 px per bar
+    const int TOP = 10, H = 44, W = N * 2;
+    int x0 = (d.width() - W) / 2;
+    if (_count > 0 && !_any_idle && pk == 0) drawLines(d, TOP, 3, T(S_SPEC_NO_IDLE), 2);   // power save: packets only, none yet
+    for (int i = 0; i < _count; i++) {
+      int v = _hist[(_head - i + N) % N];
+      if (v == 0) continue;
+      int x = x0 + W - 2 - i * 2;
+      int y = yOf(v, TOP, H);
+      d.fillRect(x, y, 1, TOP + H - y);
+    }
+    if (nf < 0) {   // the noise floor, dotted
+      int y = yOf(nf, TOP, H);
+      for (int x = x0; x < x0 + W; x += 3) d.fillRect(x, y, 1, 1);
+    }
+    for (int x = x0; x < x0 + W; x += 2) d.fillRect(x, TOP + H, 1, 1);   // the base line
+    NodePrefs* p = _task->prefs();
+    char bw[10];
+    ui::formatBw(bw, sizeof(bw), p->bw);
+    snprintf(buf, sizeof(buf), "%.3f SF%d BW%s", p->freq, p->sf, bw);
+    d.drawTextCentered(d.width() / 2, 56, buf);
+    return STEP_MILLIS;
+  }
+  bool handleInput(char c) override { return false; }   // Back closes it (UITask)
+};
+
+static SpectrumScreen* spectrum_screen;
+
 class NetworkMenuScreen : public ListScreen {
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_NETWORK)); }
-  int count() override { return 3; }
+  int count() override { return 4; }
   void label(int i, char* buf, size_t n) override {
-    static const StrId L[] = { S_NEARBY, S_AIRTIME, S_RANGE };
+    static const StrId L[] = { S_NEARBY, S_SPECTRUM, S_AIRTIME, S_RANGE };
     snprintf(buf, n, "%s", T(L[i]));
   }
   bool onEnter(int i) override {
     if (i == 0) { nearby_screen->open(); _task->push(nearby_screen); }
-    else if (i == 1) { airtime_screen->open(); _task->push(airtime_screen); }
+    else if (i == 1) { spectrum_screen->open(); _task->push(spectrum_screen); }
+    else if (i == 2) { airtime_screen->open(); _task->push(airtime_screen); }
     else { range_screen->reset(); _task->push(range_screen); }
     return true;
   }

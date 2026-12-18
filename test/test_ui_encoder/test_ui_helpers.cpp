@@ -232,3 +232,22 @@ TEST(UIHelpers, SeparatorRowIsTheTopRowWhenTheGlyphsStartBelowIt) {
   EXPECT_EQ(0, ui::sepRow(0, 1));   // small: the 6x12 font leaves its row 0 to ` Ё Й
   EXPECT_EQ(-1, ui::sepRow(0, 0));  // tiny: glyphs reach row 0, so the last row of the line above
 }
+
+// ---- radio text
+
+TEST(UIHelpers, BandwidthDropsTrailingZeros) {
+  char b[12];
+  ui::formatBw(b, sizeof(b), 250.0f);  EXPECT_STREQ("250", b);
+  ui::formatBw(b, sizeof(b), 62.5f);   EXPECT_STREQ("62.5", b);
+  ui::formatBw(b, sizeof(b), 7.8f);    EXPECT_STREQ("7.8", b);
+  ui::formatBw(b, sizeof(b), 31.25f);  EXPECT_STREQ("31.25", b);
+  ui::formatBw(b, sizeof(b), 10.4f);   EXPECT_STREQ("10.4", b);
+}
+
+TEST(UIHelpers, HopsPrefixShowsDirectAndHopsButNotUnknown) {
+  char b[8];
+  ui::formatHops(b, sizeof(b), 0, 0xFF);    EXPECT_STREQ("(0)", b);
+  ui::formatHops(b, sizeof(b), 2, 0xFF);    EXPECT_STREQ("(2)", b);
+  ui::formatHops(b, sizeof(b), 0x43, 0xFF); EXPECT_STREQ("(3)", b);   // hash size bits above the count
+  ui::formatHops(b, sizeof(b), 0xFF, 0xFF); EXPECT_STREQ("", b);
+}

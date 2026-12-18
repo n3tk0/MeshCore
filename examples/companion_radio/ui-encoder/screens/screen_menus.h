@@ -5,10 +5,45 @@
 
 static ListScreen* network_menu;   // Network: nearby, airtime, range test (defined with the tools)
 
+// The main menu. With the Menu font set to small or mini it is a strip of five icons (tabs) instead of a list:
+// the title row names the one under the cursor, turning (or left / right, up / down) moves along the strip and
+// press opens it, as in the list. Large and medium keep the list.
 class MainMenuScreen : public ListScreen {
+  enum { ITEMS = 5 };
+  bool strip() { return level() <= SIZE_SMALL; }
+
+  int renderStrip(DisplayDriver& d) {
+    static const uint8_t* const ICONS[ITEMS] = { icon16_mail, icon16_person, icon16_hash, icon16_radio, icon16_gear };
+    char buf[40];
+    useSize(d, level());
+    d.setColor(UIColor::title_txt);
+    label(_sel, buf, sizeof(buf));
+    d.drawTextCentered(d.width() / 2, TEXT_DY, buf);
+    drawTitleRule(d);
+    d.setColor(UIColor::primary_txt);
+    const int CELL = d.width() / ITEMS, BOX = 22;
+    const int top = ROW_TOP + (ui_height - ROW_TOP - BOX - 10) / 2;   // the boxes, with a row for the unread count below
+    for (int i = 0; i < ITEMS; i++) {
+      int cx = (d.width() - CELL * ITEMS) / 2 + i * CELL + CELL / 2;
+      if (i == _sel) {
+        d.fillRect(cx - BOX / 2, top, BOX, BOX);
+        d.setColor(COLOR_BLACK);
+      }
+      d.drawXbm(cx - 8, top + (BOX - 16) / 2, ICONS[i], 16, 16);
+      d.setColor(UIColor::primary_txt);
+    }
+    int unread = _task->unreadCount();   // under the envelope, as the status row shows it on standby
+    if (unread > 0) {
+      useSize(d, SIZE_TINY);
+      snprintf(buf, sizeof(buf), unread > 99 ? "99+" : "%d", unread);
+      d.drawTextCentered((d.width() - CELL * ITEMS) / 2 + CELL / 2, top + BOX + 2, buf);
+    }
+    return 1000;
+  }
+
 protected:
   void title(char* buf, size_t n) override { snprintf(buf, n, "%s", T(S_MENU)); }
-  int count() override { return 5; }
+  int count() override { return ITEMS; }
   void label(int i, char* buf, size_t n) override {
     static const StrId L[] = { S_MSGS, S_CONTACTS, S_CHANNELS, S_NETWORK, S_SETTINGS };
     snprintf(buf, n, "%s", T(L[i]));
@@ -23,6 +58,14 @@ protected:
   }
 public:
   MainMenuScreen(UITask* task) : ListScreen(task) { }
+  int render(DisplayDriver& d) override { return strip() ? renderStrip(d) : ListScreen::render(d); }
+  bool handleInput(char c) override {
+    if (strip()) {   // across the strip: every direction moves, the ends wrap
+      if (c == KEY_RIGHT || c == KEY_DOWN) c = KEY_NEXT;
+      else if (c == KEY_LEFT || c == KEY_UP) c = KEY_PREV;
+    }
+    return ListScreen::handleInput(c);
+  }
 };
 
 static void doHibernate(UITask* task) { task->hibernate(false); }

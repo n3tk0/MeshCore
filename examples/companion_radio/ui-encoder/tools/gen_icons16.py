@@ -438,12 +438,32 @@ ART["star"] = """
 ..##........##..
 """
 
+ART["gear"] = """
+.......##.......
+...##..##..##...
+...##########...
+....########....
+..####....####..
+..###......###..
+######....######
+#####......#####
+#####......#####
+######....######
+..###......###..
+..####....####..
+....########....
+...##########...
+...##..##..##...
+.......##.......
+"""
+
 # the order of ICONS16 in the header: (8x8 name, art name)
 PAIRS = [("mail", "mail"), ("bt", "bt"), ("hash", "hash"), ("person", "person"), ("unread", "unread"),
          ("sent", "sent"), ("pending", "pending"), ("acked", "acked"), ("failed", "failed"), ("bolt", "bolt"),
          ("radio", "radio"), ("batt", "batt"), ("pin", "pin"), ("knob", "knob"), ("back", "back"),
          ("mute", "mute"), ("up", "up"), ("down", "down"), ("range", "range"), ("tower", "tower"),
-         ("shift", "shift"), ("shift_o", "shift_o"), ("moon", "moon"), ("at", "at"), ("star", "star")]
+         ("shift", "shift"), ("shift_o", "shift_o"), ("moon", "moon"), ("at", "at"), ("star", "star"),
+         ("gear", "gear")]
 
 
 def rows(name):

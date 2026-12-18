@@ -567,6 +567,12 @@ static void scenario(uint8_t lang) {
   the_mesh.sig_known = true; the_mesh.sig_out4 = 34; the_mesh.sig_in4 = 22; run(1100);
   turn(2); shot("card_radio_signal", bg ? "Карта радио: ↑/↓ SNR от trace-а до съседен repeater" : "Radio card: up/down SNR from the trace to a nearby repeater"); turn(-2);
   shot("standby_signal", bg ? "Статус бар: ↑ как ни чува repeater-ът, ↓ как го чуваме (от trace)" : "Status bar: up = how the repeater hears us, down = how we hear it (from a trace)");
+  radio_driver.sent++; run(60);
+  shotFrame("standby_tx", bg ? "Точка вляво от батерията: пакет изпратен (плътна)" : "Dot left of the battery: a packet sent (filled)");
+  run(1000);
+  radio_driver.recv++; run(60);
+  shotFrame("standby_rx", bg ? "Точка вляво от батерията: пакет приет (кръгче)" : "Dot left of the battery: a packet heard (ring)");
+  run(1000);
 
   // menus
   press();
@@ -614,6 +620,20 @@ static void scenario(uint8_t lang) {
   press();
   shot("nearby_node", bg ? "Ретранслатор: как ни чува и как го чуваме" : "A repeater: how it hears us and how we hear it");
   back(); back();
+  turn(1); press();
+  {   // half a minute of channel: noise around -118, four packets at their own level
+    static const int8_t PK[] = { -96, -104, -88, -101 };
+    int k = 0;
+    for (int i = 0; i < 60; i++) {
+      radio_driver.idle = -118 + (i * 7 % 5) - 2;
+      if (i % 14 == 6 && k < 4) { radio_driver.rssi = PK[k++]; radio_driver.recv++; }
+      run(500);
+    }
+    radio_driver.idle = -118;
+    radio_driver.rssi = -92;
+  }
+  shot("spectrum", bg ? "Мрежа > Спектър: шумът (точки), пакетите (стълбове), сега и пик" : "Network > Spectrum: noise floor (dots), packets (bars), now and peak");
+  back();
   the_mesh.air_total = 3100;
   turn(1); press();
   shot("airtime", bg ? "Ефирно време: последния час срещу лимита 10%" : "Airtime: the last hour against the 10% limit");
@@ -772,6 +792,12 @@ static void scenario(uint8_t lang) {
     press();
     snprintf(name, sizeof(name), "main_menu_%s", tag);
     snprintf(cap, sizeof(cap), "%s: %s", bg ? "Главно меню" : "Main menu", bg ? tb : te); shot(name, cap);
+    if (t >= 2) {   // the icon strip: the cursor on Network
+      turn(3);
+      snprintf(name, sizeof(name), "main_menu_net_%s", tag);
+      snprintf(cap, sizeof(cap), "%s: %s", bg ? "Лента с икони, Мрежа" : "Icon strip, Network", bg ? tb : te); shot(name, cap);
+      turn(-3);
+    }
     press();
     snprintf(name, sizeof(name), "conversations_%s", tag);
     snprintf(cap, sizeof(cap), "%s: %s", bg ? "Разговори" : "Conversations", bg ? tb : te); shot(name, cap);

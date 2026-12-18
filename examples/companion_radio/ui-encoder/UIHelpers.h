@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <math.h>
+#include <stdio.h>
 #include <helpers/LocalTime.h>
 
 namespace ui {
@@ -178,6 +179,24 @@ inline bool profDecode(const uint8_t* buf, int n, uint8_t max_bright, uint8_t& c
   cur = buf[1];
   snap = { buf[2], buf[3], buf[4], buf[5], buf[6] };
   return true;
+}
+
+// ---- radio text
+
+// a LoRa bandwidth in kHz without trailing zeros: 250, 62.5, 7.8, 31.25
+inline void formatBw(char* buf, size_t n, float bw) {
+  long x = lroundf(bw * 100);
+  if (x < 0) x = 0;
+  if (x % 100 == 0) snprintf(buf, n, "%ld", x / 100);
+  else if (x % 10 == 0) snprintf(buf, n, "%ld.%ld", x / 100, (x % 100) / 10);
+  else snprintf(buf, n, "%ld.%02ld", x / 100, x % 100);
+}
+
+// the hop count in front of an age, as a list row shows it: "(0)" direct, "(2)" two hops; path_len is the
+// contact's out_path_len (unknown path: no prefix). Empty when hops are unknown.
+inline void formatHops(char* buf, size_t n, uint8_t path_len, uint8_t unknown) {
+  if (path_len == unknown) { if (n) buf[0] = 0; return; }
+  snprintf(buf, n, "(%d)", path_len & 63);
 }
 
 }  // namespace ui

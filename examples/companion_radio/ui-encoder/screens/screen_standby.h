@@ -9,14 +9,37 @@ static unsigned long rx_at = 0;
 static float rx_snr = 0;
 static bool rx_any = false;
 
-static void trackReception() {
+// the activity dot in the status row: lit for a moment after a packet goes out (filled) or comes in (ring)
+#define ACT_BLINK_MILLIS 600
+static uint32_t tx_count_seen = 0;
+static unsigned long act_at = 0;
+static bool act_tx = false, act_on = false;
+
+// true = a packet came in or went out since the last call (the status row should show it)
+static bool trackReception() {
+  bool changed = false;
   uint32_t n = radio_driver.getPacketsRecv();
   if (n != rx_count_seen) {
     rx_count_seen = n;
     rx_at = millis();
     rx_snr = radio_driver.getLastSNR();
     rx_any = true;
+    act_at = millis(); act_tx = false; act_on = changed = true;
   }
+  uint32_t t = radio_driver.getPacketsSent();
+  if (t != tx_count_seen) {
+    tx_count_seen = t;
+    act_at = millis(); act_tx = true; act_on = changed = true;   // a send wins over a reception at the same time
+  }
+  return changed;
+}
+
+// milliseconds the activity dot stays lit (0 = off)
+static unsigned long activityLeft() {
+  if (!act_on) return 0;
+  unsigned long age = millis() - act_at;
+  if (age >= ACT_BLINK_MILLIS) { act_on = false; return 0; }
+  return ACT_BLINK_MILLIS - age;
 }
 
 static bool isCharging() { return board.isExternalPowered(); }
@@ -58,6 +81,13 @@ class StandbyScreen : public UIScreen {
     }
     int x = d.width() - 24;
     drawBattery(d, x, 2, battPercent(_task->battMilliVolts()));
+    // radio activity: a 5x5 dot left of the battery, filled = sent, ring = heard (its 6 px stay reserved, so the
+    // icons do not jump while it blinks)
+    x -= 6;
+    if (activityLeft() > 0) {
+      if (act_tx) d.fillRect(x, 5, 5, 5);
+      else d.drawRect(x, 5, 5, 5);
+    }
     if (isCharging()) { x -= 16; drawIcon2(d, x, 0, icon_bolt); }
     if (_task->isBluetoothEnabled()) { x -= 16; drawIcon2(d, x, 0, icon_bt); }
     if (!the_mesh.isTxAllowed()) {   // crossed-out "TX": receive only
@@ -320,8 +350,12 @@ public:
 #endif
     }
     renderDots(d);
-    // nothing moves: the clock shows minutes, so a slow refresh is enough (saves I2C traffic)
-    return scrolling ? MARQUEE_STEP_MILLIS : 10000;
+    // nothing moves: the clock shows minutes, so a slow refresh is enough (saves I2C traffic); a lit activity
+    // dot comes back to go dark
+    unsigned long act = activityLeft();
+    int next = scrolling ? MARQUEE_STEP_MILLIS : 10000;
+    if (act > 0 && (unsigned long)next > act + 20) next = act + 20;
+    return next;
   }
 
   bool handleInput(char c) override;

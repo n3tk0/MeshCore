@@ -470,7 +470,7 @@ static DateTimeEditScreen* datetime_edit;
 
 // read-only device facts
 class AboutScreen : public ListScreen {
-  char _lines[9][40];
+  char _lines[10][40];
   int _n = 0;
 protected:
   bool isContent() override { return true; }
@@ -484,6 +484,7 @@ public:
     snprintf(_lines[_n++], 40, "%s", _task->prefs()->node_name);
     snprintf(_lines[_n++], 40, T(S_VERSION_FMT), FIRMWARE_VERSION);
     snprintf(_lines[_n++], 40, "%s", FIRMWARE_BUILD_DATE);
+    snprintf(_lines[_n++], 40, T(S_BUILD_FMT), FIRMWARE_COMMIT);
     const uint8_t* k = the_mesh.self_id.pub_key;
     char hex[16];
     snprintf(hex, sizeof(hex), "%02X%02X%02X%02X", k[0], k[1], k[2], k[3]);

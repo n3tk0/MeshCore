@@ -16,6 +16,7 @@
 
 #define FIRMWARE_VERSION     "v1.9.0-sim"
 #define FIRMWARE_BUILD_DATE  "11 Oct 2026"
+#define FIRMWARE_COMMIT      "abc1234"
 #define MAX_TEXT_LEN         (10*CIPHER_BLOCK_SIZE)
 #define MSG_SEND_FAILED       0
 #define MSG_SEND_SENT_FLOOD   1
