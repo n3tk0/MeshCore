@@ -47,12 +47,17 @@ import io.github.n3tk0.loraota.ui.QueueUi
 import io.github.n3tk0.loraota.ui.HealthUi
 import io.github.n3tk0.loraota.ui.BatteryChem
 import io.github.n3tk0.loraota.ota.HealthStore
+import io.github.n3tk0.loraota.backup.BackupDiff
+import io.github.n3tk0.loraota.backup.CompanionBackup
+import io.github.n3tk0.loraota.backup.DiffRow
+import io.github.n3tk0.loraota.backup.RestoreResult
 import io.github.n3tk0.loraota.ota.SelfTest
 import io.github.n3tk0.loraota.ota.HealthWarning
 import io.github.n3tk0.loraota.ota.HealthCheck
 import io.github.n3tk0.loraota.ota.HistorySeries
 import io.github.n3tk0.loraota.ota.BattSave
 import io.github.n3tk0.loraota.ota.BattCapacity
+import io.github.n3tk0.loraota.ota.LinkTrace
 import io.github.n3tk0.loraota.ui.CliUi
 import io.github.n3tk0.loraota.ui.CliState
 import io.github.n3tk0.loraota.ui.CliLogStore
@@ -60,7 +65,15 @@ import io.github.n3tk0.loraota.ui.CliHistoryStore
 import io.github.n3tk0.loraota.ui.CliSnippetStore
 import io.github.n3tk0.loraota.ui.CliLine
 import io.github.n3tk0.loraota.ui.CliLineKind
+import io.github.n3tk0.loraota.tools.CandidateNode
 import io.github.n3tk0.loraota.tools.CliHelper
+import io.github.n3tk0.loraota.tools.ManualRoute
+import io.github.n3tk0.loraota.tools.ManualRoutes
+import io.github.n3tk0.loraota.tools.NextHopSuggestion
+import io.github.n3tk0.loraota.tools.PathNameResolver
+import io.github.n3tk0.loraota.tools.RepeaterFilter
+import io.github.n3tk0.loraota.tools.RoutePlanner
+import io.github.n3tk0.loraota.tools.SuggestedRoute
 import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -68,11 +81,37 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
 enum class Screen { COMPANION, REPEATERS, REPEATER, QUEUE, CLI, HEALTH, DFU, BACKUPS }
+
+enum class DesktopTraceState { MEASURING, OK, NO_REPLY, FAILED, NO_BUDGET, NOT_DIRECT }
+
+class DesktopRouteTrace(
+    val state: DesktopTraceState,
+    val names: List<String>,
+    val route: LinkTrace.Route?,
+    val tracedHopsHex: String? = null,
+)
+
+data class SavedWindowBounds(val x: Float?, val y: Float?, val width: Float, val height: Float) {
+    fun format(): String = "${x?.toInt() ?: ""},${y?.toInt() ?: ""},${width.toInt()},${height.toInt()}"
+    companion object {
+        fun parse(s: String?): SavedWindowBounds? {
+            val p = s?.split(',') ?: return null
+            if (p.size != 4) return null
+            val w = p[2].toFloatOrNull()?.takeIf { it in 640f..4000f } ?: return null
+            val h = p[3].toFloatOrNull()?.takeIf { it in 480f..3000f } ?: return null
+            val x = p[0].toFloatOrNull()?.takeIf { it in -3000f..6000f }
+            val y = p[1].toFloatOrNull()?.takeIf { it in -2000f..4000f }
+            return SavedWindowBounds(x, y, w, h)
+        }
+    }
+}
 
 /** A firmware image in memory: its name, bytes and board (env), when known. */
 class Img(val name: String, val data: ByteArray, val env: String? = null) {
@@ -99,6 +138,8 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
 
     var lang by mutableStateOf(settings.get("lang") ?: "bg")
         private set
+    var theme by mutableStateOf(settings.get("theme")?.takeIf { it in setOf("system", "light", "dark") } ?: "system")
+        private set
     var screen by mutableStateOf(Screen.COMPANION)
     var working by mutableStateOf<String?>(null)
     var error by mutableStateOf<String?>(null)
@@ -118,6 +159,16 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         Texts.lang = l
         settings.put("lang", l)
     }
+
+    fun changeTheme(t: String) {
+        theme = t
+        settings.put("theme", t)
+    }
+
+    fun cycleTheme() = changeTheme(when (theme) { "system" -> "light"; "light" -> "dark"; else -> "system" })
+
+    fun savedWindowBounds(): SavedWindowBounds? = SavedWindowBounds.parse(settings.get("window"))
+    fun saveWindowBounds(b: SavedWindowBounds) = settings.put("window", b.format())
 
     fun addLog(s: String) {
         scope.launch {
@@ -258,6 +309,9 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         companionOta = false
         canReadRepeater = null
         repeater = null
+        routeSheet = null
+        routeResetAsk = null
+        closeRestore()
         if (leavingOnPurpose) return
         if (screen != Screen.DFU && screen != Screen.BACKUPS) screen = Screen.COMPANION
         error = tr("Връзката с companion-а прекъсна.", "The connection to the companion was lost.")
@@ -274,15 +328,20 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         leavingOnPurpose = false
         repeaters.clear()
         repeater = null
+        routeSheet = null
+        routeResetAsk = null
+        closeRestore()
         screen = Screen.COMPANION
     }
 
     private suspend fun loadRepeaters() {
         val c = companion ?: return
         working = tr("Чета контактите...", "Reading the contacts...")
-        val list = c.contacts().filter { it.isRepeater }.sortedBy { it.name.lowercase() }
+        val raw = c.contacts().filter { it.isRepeater }.sortedBy { it.name.lowercase() }
+        val list = enforceLockedRoutes(c, raw)
         repeaters.clear()
         repeaters.addAll(list)
+        routeInputsStamp++
     }
 
     fun refreshRepeaters() = work { loadRepeaters() }
@@ -1129,9 +1188,18 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
             if (dfuCompanion) tr(" Сдвоете companion-а отново при следващото свързване.", " Pair the companion again at the next connection.") else ""
     }
 
-    // ---- backups ----
+    // ---- backups (with restore & diff) ----
 
     val backups = mutableStateListOf<Backup>()
+    var restoreFrom by mutableStateOf<Backup?>(null)
+        private set
+    var restoreRows by mutableStateOf<List<DiffRow>>(emptyList())
+        private set
+    val restoreChecked = mutableStateMapOf<String, Boolean>()
+    var pendingImportFile by mutableStateOf<File?>(null)
+
+    /** Public key hex of the currently active device for [kind] (empty if not connected / not logged in). */
+    fun backupDeviceKey(kind: DeviceKind): String = healthKey(kind)
 
     fun openBackups() {
         screen = Screen.BACKUPS
@@ -1146,7 +1214,97 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     fun backupNow() = work {
         val r = repeater ?: return@work
         backupRepeater(r)?.let { throw Exception(it) }
+        reloadBackups()
         message = tr("Backup-ът е запазен.", "Backup saved.")
+    }
+
+    fun backupCompanionNow() = work {
+        val c = companion ?: throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
+        working = Texts.app("working_backup_companion")
+        val items = CompanionBackup.read(c)
+        val priv = runCatching { c.privateKey() }.getOrNull()
+        val devKey = backupDeviceKey(DeviceKind.COMPANION)
+        val fw = listOf(companionModel, companionVersion).filter { it.isNotEmpty() }.joinToString(" ")
+        val b = Backup(DeviceKind.COMPANION, devKey, companionName, System.currentTimeMillis(), false, fw, items, priv)
+        withContext(Dispatchers.IO) { backupFiles.save(b) }
+        reloadBackups()
+        message = tr("Backup-ът на companion-а е запазен.", "Companion backup saved.")
+    }
+
+    /** Reads the connected device now and shows what differs from [b], all ticked except identity key. */
+    fun startRestore(b: Backup) = work {
+        val c = companion ?: throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
+        val now = when (b.kind) {
+            DeviceKind.COMPANION -> {
+                working = Texts.app("working_backup_companion")
+                CompanionBackup.read(c)
+            }
+            DeviceKind.REPEATER -> {
+                val r = repeater ?: throw Exception(tr("Влез в repeater, за да възстановиш неговия backup.", "Log in to a repeater to restore its backup."))
+                if (!RepeaterBackup.supported(c)) throw Exception(Texts.app("backup_no_capture"))
+                val items = RepeaterBackup.read(c, r, withOta = true, withFilter = b.items.any { RepeaterFilter.isBackupId(it.id) }) { i, n ->
+                    working = Texts.app("working_backup_repeater", i, n)
+                }.toMutableList()
+                passwords.get(hex(r.publicKey))?.let {
+                    items.add(BackupItem(BackupItem.GROUP_SETTING, RepeaterBackup.PASSWORD, RepeaterBackup.PASSWORD, it))
+                }
+                items
+            }
+        }
+        val rows = BackupDiff.diff(b.items, now)
+            .filter { it.item.group != BackupItem.GROUP_KEY || b.privateKey != null }
+            .filter { it.item.id != RepeaterFilter.INCOMPLETE_ID }
+        restoreChecked.clear()
+        for (r in rows) restoreChecked[r.item.ref] = r.item.group != BackupItem.GROUP_KEY
+        restoreRows = rows
+        restoreFrom = b
+        if (rows.isEmpty()) message = Texts.app("restore_same")
+    }
+
+    fun closeRestore() {
+        restoreFrom = null
+        restoreRows = emptyList()
+        restoreChecked.clear()
+    }
+
+    fun applyRestore() = work {
+        val c = companion ?: throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
+        val b = restoreFrom ?: return@work
+        val items = restoreRows.map { it.item }.filter { restoreChecked[it.ref] == true }
+        if (items.isEmpty()) return@work
+        working = Texts.app("working_restore")
+        val res: RestoreResult = when (b.kind) {
+            DeviceKind.COMPANION -> {
+                val r = CompanionBackup.apply(c, items, b.privateKey)
+                runCatching {
+                    c.start()
+                    companionName = c.nodeName.ifEmpty { companionName }
+                    loadRepeaters()
+                }
+                r
+            }
+            DeviceKind.REPEATER -> {
+                val r = repeater ?: return@work
+                val res = try {
+                    RepeaterBackup.apply(c, r, items) { i, n ->
+                        working = Texts.app("working_restore_repeater", i, n)
+                    }
+                } finally {
+                    withContext(NonCancellable) { runCatching { c.captureCli(0) } }
+                }
+                items.firstOrNull { it.id == RepeaterBackup.PASSWORD && res.failed.none { f -> f.first.id == it.id } }
+                    ?.let { passwords.put(hex(r.publicKey), it.value) }
+                res
+            }
+        }
+        closeRestore()
+        reloadBackups()
+        val restart = b.kind == DeviceKind.REPEATER && items.any { it.id in RepeaterBackup.NEEDS_RESTART } &&
+            res.failed.none { it.first.id in RepeaterBackup.NEEDS_RESTART }
+        val text = if (res.failed.isEmpty()) Texts.app("restore_done", res.done)
+            else Texts.app("restore_partly", res.done, res.failed.joinToString(", ") { it.first.label.ifEmpty { it.first.id } })
+        val full = if (restart) text + "\n" + Texts.app("restore_restart") else text
+        if (res.failed.isNotEmpty()) error = full else message = full
     }
 
     fun exportBackup(b: Backup, to: File, password: String) = work {
@@ -1161,9 +1319,292 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         message = tr("Внесен: ${b.deviceName}", "Imported: ${b.deviceName}")
     }
 
+    fun pickImportFile(f: File) {
+        if (runCatching { PasswordBox.needsPassword(f.readText()) }.getOrDefault(true)) pendingImportFile = f
+        else importBackup(f, "")
+    }
+
     fun deleteBackup(b: Backup) {
         backupFiles.delete(b)
         reloadBackups()
+    }
+
+    // ---- manual routes (same cards and lists as the Android app's RouteSheet) ----
+
+    private val routeStore = ManualRoutes.Store(FileKeyValue(File(AppDirs.base, "manual_routes.json")))
+    var savedRoutes by mutableStateOf(routeStore.keys().associateWith { routeStore.get(it)!! })
+        private set
+    var routeSheet by mutableStateOf<Contact?>(null)
+        private set
+    var routeResetAsk by mutableStateOf<Contact?>(null)
+    var routeTrace by mutableStateOf<DesktopRouteTrace?>(null)
+        private set
+    var routeInputsStamp by mutableStateOf(0)
+        private set
+    private var routeDraftKey by mutableStateOf("")
+    private var routeDraftNowHex by mutableStateOf("")
+    private var routeDraftValue by mutableStateOf("")
+    private var routeRefreshJob: Job? = null
+
+    val routeHashSize: Int get() = companion?.traceHashSize() ?: 1
+
+    fun savedRoute(c: Contact): ManualRoute? = savedRoutes[hex(c.publicKey)]
+    fun isRouteLocked(c: Contact): Boolean = savedRoute(c)?.locked == true
+
+    private fun saveRoute(c: Contact, r: ManualRoute?) {
+        val key = hex(c.publicKey)
+        if (r == null) routeStore.remove(key) else routeStore.put(key, r)
+        savedRoutes = routeStore.keys().associateWith { routeStore.get(it)!! }
+    }
+
+    private fun patchContact(fresh: Contact) {
+        val idx = repeaters.indexOfFirst { it.publicKey.contentEquals(fresh.publicKey) }
+        if (idx >= 0) repeaters[idx] = fresh
+        if (repeater?.publicKey?.contentEquals(fresh.publicKey) == true) repeater = fresh
+        if (routeSheet?.publicKey?.contentEquals(fresh.publicKey) == true) routeSheet = fresh
+        routeInputsStamp++
+    }
+
+    fun currentRouteDraft(key: String, nowHex: String, defaultText: String): String =
+        if (routeDraftKey == key && routeDraftNowHex == nowHex) routeDraftValue else defaultText
+
+    fun updateRouteDraft(key: String, nowHex: String, text: String) {
+        routeDraftKey = key
+        routeDraftNowHex = nowHex
+        routeDraftValue = text
+    }
+
+    fun openRoute(c: Contact) {
+        if (busy || companion == null) return
+        routeRefreshJob?.cancel()
+        routeTrace = null
+        routeDraftKey = ""
+        routeDraftNowHex = ""
+        routeDraftValue = ""
+        routeSheet = c
+        val comp = companion ?: return
+        routeRefreshJob = scope.launch {
+            val fresh = try { comp.contact(c.publicKey) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (isActive && fresh != null) patchContact(fresh)
+        }
+    }
+
+    fun closeRoute() {
+        routeRefreshJob?.cancel()
+        routeSheet = null
+        routeTrace = null
+        routeResetAsk = null
+        routeDraftKey = ""
+        routeDraftNowHex = ""
+        routeDraftValue = ""
+    }
+
+    private suspend fun applyRouteNow(c: Contact, route: ManualRoute): Contact {
+        val comp = companion ?: throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
+        val cur = comp.contact(c.publicKey) ?: throw Exception(Texts.app("route_no_contact"))
+        comp.addContact(ManualRoutes.applyTo(cur.frame, route))
+        val fresh = comp.contact(c.publicKey) ?: throw Exception(Texts.app("route_not_applied"))
+        if (ManualRoutes.differs(fresh.frame, route)) throw Exception(Texts.app("route_not_applied"))
+        saveRoute(fresh, route)
+        patchContact(fresh)
+        return fresh
+    }
+
+    private suspend fun enforceLockedRoutes(comp: CompanionRadio, contacts: List<Contact>): List<Contact> {
+        val locked = savedRoutes.filterValues { it.locked }
+        if (locked.isEmpty()) return contacts
+        return contacts.map { c ->
+            val r = locked[hex(c.publicKey)]
+            if (r == null || !c.isRepeater || c.frame.size < 100 || !ManualRoutes.differs(c.frame, r)) return@map c
+            try {
+                val f = ManualRoutes.applyTo(c.frame, r)
+                comp.addContact(f)
+                f[0] = 3
+                Contact(f)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                c
+            }
+        }
+    }
+
+    fun setRoute(c: Contact, hops: List<ByteArray>) = work {
+        working = Texts.app("route_working_set")
+        val route = ManualRoute(if (hops.isEmpty()) 1 else hops[0].size, hops, savedRoute(c)?.locked == true)
+        applyRouteNow(c, route)
+        routeDraftKey = ""
+        routeTrace = null
+        message = Texts.app("route_set_done")
+    }
+
+    fun reapplySaved(c: Contact) = work {
+        working = Texts.app("route_working_set")
+        applyRouteNow(c, savedRoute(c) ?: return@work)
+        routeDraftKey = ""
+        routeTrace = null
+        message = Texts.app("route_set_done")
+    }
+
+    fun resetRoute(c: Contact) {
+        if (busy) return
+        if (isRouteLocked(c)) routeResetAsk = c else doResetRoute(c)
+    }
+
+    fun confirmResetLocked() {
+        val c = routeResetAsk ?: return
+        routeResetAsk = null
+        doResetRoute(c, unlock = true)
+    }
+
+    private fun doResetRoute(c: Contact, unlock: Boolean = false) = work {
+        val comp = companion ?: return@work
+        working = Texts.app("route_working_set")
+        comp.resetPath(c)
+        if (unlock) savedRoute(c)?.let { saveRoute(c, it.withLocked(false)) }
+        comp.contact(c.publicKey)?.let { patchContact(it) }
+        routeDraftKey = ""
+        routeTrace = null
+        message = Texts.app("route_reset_done")
+    }
+
+    fun toggleRouteLock(c: Contact) = work {
+        val comp = companion ?: return@work
+        val saved = savedRoute(c) ?: return@work
+        if (saved.locked) {
+            saveRoute(c, saved.withLocked(false))
+            message = Texts.app("route_unlocked")
+        } else {
+            val locked = saved.withLocked(true)
+            val cur = comp.contact(c.publicKey) ?: c
+            if (ManualRoutes.differs(cur.frame, locked)) applyRouteNow(cur, locked) else saveRoute(cur, locked)
+            message = Texts.app("route_locked")
+        }
+    }
+
+    fun forgetRoute(c: Contact) {
+        saveRoute(c, null)
+    }
+
+    private suspend fun runTracePlan(c: Contact, plan: LinkTrace.Plan?, tracedHex: String?) {
+        val comp = companion ?: return
+        if (plan == null) {
+            routeTrace = DesktopRouteTrace(DesktopTraceState.NOT_DIRECT, emptyList(), null, tracedHopsHex = tracedHex)
+            return
+        }
+        routeTrace = DesktopRouteTrace(DesktopTraceState.MEASURING, emptyList(), null, tracedHopsHex = tracedHex)
+        val data = try {
+            comp.tracePath(plan.path, plan.hashSize)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            routeTrace = DesktopRouteTrace(DesktopTraceState.FAILED, emptyList(), null, tracedHopsHex = tracedHex)
+            return
+        }
+        if (data == null) {
+            routeTrace = DesktopRouteTrace(DesktopTraceState.NO_REPLY, emptyList(), null, tracedHopsHex = tracedHex)
+            return
+        }
+        val parsed = LinkTrace.route(data, plan)
+        if (parsed == null) {
+            routeTrace = DesktopRouteTrace(DesktopTraceState.FAILED, emptyList(), null, tracedHopsHex = tracedHex)
+            return
+        }
+        val names = routeHopNames(c, plan.hopHashes()) + c.name.ifEmpty { hex(plan.target()).uppercase(Locale.ROOT) }
+        routeTrace = DesktopRouteTrace(DesktopTraceState.OK, names, parsed, tracedHopsHex = tracedHex)
+    }
+
+    fun traceRoute(c: Contact) = work {
+        val comp = companion ?: return@work
+        working = Texts.app("route_working_trace")
+        val cur = comp.contact(c.publicKey) ?: c
+        patchContact(cur)
+        val hops = cur.hops
+        val plan = LinkTrace.plan(cur.publicKey, hops, cur.outPath.takeIf { cur.hops == hops }, cur.outHashSize, comp.traceHashSize())
+        val tracedHex = plan?.hopHashes()?.joinToString(",") { hex(it).lowercase(Locale.ROOT) }
+        runTracePlan(cur, plan, tracedHex)
+    }
+
+    fun traceDraftRoute(c: Contact, draftHops: List<ByteArray>) = work {
+        val comp = companion ?: return@work
+        working = Texts.app("route_working_trace")
+        val cur = comp.contact(c.publicKey) ?: c
+        patchContact(cur)
+        val draftHex = draftHops.joinToString(",") { hex(it).lowercase(Locale.ROOT) }
+        val plan = if (draftHops.isEmpty()) {
+            LinkTrace.plan(cur.publicKey, 0, null, 1, comp.traceHashSize())
+        } else {
+            val hs = draftHops[0].size
+            if (!draftHops.all { it.size == hs }) null
+            else {
+                val raw = ByteArray(draftHops.size * hs)
+                for (i in draftHops.indices) System.arraycopy(draftHops[i], 0, raw, i * hs, hs)
+                LinkTrace.plan(cur.publicKey, draftHops.size, raw, hs, comp.traceHashSize())
+            }
+        }
+        runTracePlan(cur, plan, draftHex)
+    }
+
+    fun routeHopName(hash: ByteArray): String {
+        val hh = hex(hash).lowercase(Locale.ROOT)
+        val matches = repeaters.filter { hex(it.publicKey).lowercase(Locale.ROOT).startsWith(hh) }
+        return if (matches.size == 1 && matches[0].name.isNotBlank()) matches[0].name else hh.uppercase(Locale.ROOT)
+    }
+
+    fun routeHopNames(target: Contact, hops: List<ByteArray>): List<String> =
+        hops.map { routeHopName(it) }
+
+    private fun routeCandidates(): List<CandidateNode> = repeaters.map { r ->
+        CandidateNode(hex(r.publicKey).lowercase(Locale.ROOT), r.name, r.coords, null)
+    }
+
+    private fun directRepeaterKeys(): Set<String> = repeaters.filter { it.hops == 0 }
+        .map { hex(it.publicKey).lowercase(Locale.ROOT) }.toSet()
+
+    suspend fun suggestedRoutesAsync(target: Contact): List<SuggestedRoute> = withContext(Dispatchers.Default) {
+        RoutePlanner.suggestRoutes(
+            targetKeyHex = hex(target.publicKey),
+            candidates = routeCandidates(),
+            companionDirectKeys = directRepeaterKeys(),
+            observedNeighbors = emptyMap(),
+            companionCoords = companion?.selfCoords(),
+            targetCoords = target.coords,
+            hashBytes = routeHashSize,
+        )
+    }
+
+    suspend fun smartNextHopsAsync(target: Contact, currentHops: List<ByteArray>): List<NextHopSuggestion> =
+        withContext(Dispatchers.Default) {
+            RoutePlanner.rankNextHops(
+                currentHopHexes = currentHops.map { hex(it) },
+                targetKeyHex = hex(target.publicKey),
+                candidates = routeCandidates(),
+                companionDirectKeys = directRepeaterKeys(),
+                observedNeighbors = emptyMap(),
+                companionCoords = companion?.selfCoords(),
+            )
+        }
+
+    // ---- drag-and-drop ----
+
+    /** Routes a file dropped on the window according to the active screen and file extension. */
+    fun handleDroppedFile(f: File) {
+        if (busy || !f.isFile) return
+        val lower = f.name.lowercase(Locale.ROOT)
+        when {
+            lower.endsWith(".json") || lower.endsWith(".mcbackup") -> {
+                openBackups()
+                pickImportFile(f)
+            }
+            screen == Screen.REPEATER && (lower.endsWith(".bin") || lower.endsWith(".uf2") || lower.endsWith(".zip")) -> {
+                pickFile(f, isOld = oldImage == null)
+            }
+            lower.endsWith(".zip") || lower.endsWith(".uf2") -> {
+                openDfu()
+                pickDfuFile(f)
+            }
+            else -> error = tr("Неподдържан файл: ${f.name}", "Unsupported file: ${f.name}")
+        }
     }
 
     fun shutdown() {

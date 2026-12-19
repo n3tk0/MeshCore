@@ -28,4 +28,14 @@ class StorageTest {
         assertEquals("a_b_c_ d", safeFileName("a/b:c? d."))
         assertEquals("backup", safeFileName("..."))
     }
+
+    @Test
+    fun windowBoundsRoundTripsAndRejectsGarbage() {
+        val b = SavedWindowBounds(120f, 80f, 1280f, 820f)
+        assertEquals(b, SavedWindowBounds.parse(b.format()))
+        val noPos = SavedWindowBounds(null, null, 1150f, 780f)
+        assertEquals(noPos, SavedWindowBounds.parse(noPos.format()))
+        assertEquals(null, SavedWindowBounds.parse("10,20,100,100")) // too small
+        assertEquals(null, SavedWindowBounds.parse("bad"))
+    }
 }
