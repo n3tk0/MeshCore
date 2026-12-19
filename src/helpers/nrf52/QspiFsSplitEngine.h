@@ -105,23 +105,23 @@ public:
     return QFS_R_MIGRATED;
   }
 
-  // ---- signature: {OTA_QSPI_FREE_MAGIC, ~OTA_QSPI_FREE_MAGIC} at OTA_QSPI_SIG_ADDR ----
+  // ---- signature: {OTA_QSPI_FREE_MAGIC, ~OTA_QSPI_FREE_MAGIC} at OTA_QSPI_SIG_ADDR (from OTA_STAGE_QSPI_BASE) ----
   bool sigPresent() {
     alignas(4) uint32_t w[2] = {0, 0};
-    return h.rawRead(OTA_QSPI_SIG_ADDR, w, 8) && w[0] == qfs_sig_word() && w[1] == ~qfs_sig_word();
+    return h.rawRead(QFS_SIG_BLOCK * QFS_BLOCK_SIZE, w, 8) && w[0] == qfs_sig_word() && w[1] == ~qfs_sig_word();
   }
   bool ensureSig() {   // only with the small file system mounted
     if (sigPresent()) return true;
-    if (!h.rawErase(OTA_QSPI_SIG_ADDR)) return false;
+    if (!h.rawErase(QFS_SIG_BLOCK * QFS_BLOCK_SIZE)) return false;
     alignas(4) uint8_t b[QFS_PAGE];
     memset(b, 0xFF, sizeof(b));
     qfs_put32(b, qfs_sig_word());
     qfs_put32(b + 4, ~qfs_sig_word());
-    return h.rawWrite(OTA_QSPI_SIG_ADDR, b, sizeof(b)) && sigPresent();
+    return h.rawWrite(QFS_SIG_BLOCK * QFS_BLOCK_SIZE, b, sizeof(b)) && sigPresent();
   }
   bool clearSig() {
     if (!sigPresent()) return true;
-    return h.rawErase(OTA_QSPI_SIG_ADDR);
+    return h.rawErase(QFS_SIG_BLOCK * QFS_BLOCK_SIZE);
   }
 
 private:

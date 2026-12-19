@@ -84,5 +84,6 @@ The LoRa OTA app installs the rescue firmware before the first update, only when
 | Minewsemi ME25LS01 | `minewsemi_mx25le01` | – | ✓ |
 | Heltec T114 / T096 / T1 | `heltec_t114` / `heltec_t096` / `heltec_t1` | – | ✓ |
 | RAK4631 / RAK3401 | `wiscore_rak4631_board` / `wiscore_rak3401` | – | ✓ |
+| Seeed SenseCAP MeshTracker X1 (UF2 drive: hold the button 3 s while it starts / Задръж бутона 3 s при старт) | `meshtracker_x1` | DFU rollback | – |
 
 ESP32 has its own A/B rollback (nothing to install); RP2040/STM32 have no LoRa OTA. `SHA256SUMS`: `sha256sum -c SHA256SUMS`.

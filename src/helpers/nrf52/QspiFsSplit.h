@@ -2,7 +2,8 @@
 
 // Companions with the file system in the QSPI flash (-D QSPIFLASH=1: Xiao, T-Echo, Wio Tracker L1, ThinkNode M1,
 // ikoka...) keep it in the first MB (QSPI_FS_1MB, on by default; -D QSPI_FS_1MB=0 keeps the whole flash as before).
-// The upper half is then free for the bootloader's app backup (OtaStage.h: OTA_DFU_BACKUP_ADDR...).
+// The upper half is then free for the bootloader's app backup (OtaStage.h: OTA_DFU_BACKUP_ADDR...). A bigger chip
+// (SenseCAP X1, 8 MB, -D OTA_STAGE_QSPI_BASE=0x600000) keeps all but its last 1 MB (7 MB), as the 2 MB boards keep all but their last 1 MB.
 //
 // Use from one file only (companion main.cpp):  DataStore store(InternalFS, QSPI_FS, rtc_clock);
 // and in setup():  qspiFsBegin(watchdogFeed)  instead of QSPIFlash.begin().
@@ -94,8 +95,10 @@ static inline bool qspiFsBegin(void (*feed)()) {
   qspiFsWake();
   if (!qspi_fs.begin()) return false;
   (void) *(const volatile uint32_t*) &mc_ota_qspi_fs1m;   // read once: the linker keeps the word in the image
-  if (qspi_fs.getFlashSize() != OTA_STAGE_QSPI_SIZE) {    // other sizes: the layout of OtaStage.h does not apply
-    QFS_LOG("QSPI FS: flash is not 2 MB: whole flash, no app backup");
+  // the chip must end where the layout of OtaStage.h does (2 MB, or OTA_STAGE_QSPI_BASE + 2 MB): else whole flash
+  if (qspi_fs.getFlashSize() != OTA_STAGE_QSPI_BASE + OTA_STAGE_QSPI_SIZE) {
+    QFS_LOG("QSPI FS: flash is %u KB, layout wants %u KB: whole flash, no app backup", (unsigned)(qspi_fs.getFlashSize() >> 10),
+            (unsigned)((OTA_STAGE_QSPI_BASE + OTA_STAGE_QSPI_SIZE) >> 10));
     return true;
   }
   // on the heap: the engine holds about 1.2 KB of buffers, and the loop task's stack is not large

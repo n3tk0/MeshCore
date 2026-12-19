@@ -239,7 +239,7 @@ index e512c1b..20cb7b1 100644
  /* BUTTON
   *------------------------------------------------------------------*/
 diff --git a/src/main.c b/src/main.c
-index bd99713..5702548 100644
+index bd99713..7ce2f1f 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -48,6 +48,7 @@
@@ -309,7 +309,7 @@ index bd99713..5702548 100644
  bool is_ota(void) {
    return _ota_dfu;
  }
-@@ -160,6 +206,22 @@ static void mbr_init_sd(void) {
+@@ -160,6 +206,37 @@ static void mbr_init_sd(void) {
  //--------------------------------------------------------------------+
  //
  //--------------------------------------------------------------------+
@@ -323,6 +323,21 @@ index bd99713..5702548 100644
 +// the rescue check), as in the stock bootloader: a quick second press on RST lands inside it. Set when this
 +// start wrote the magic itself (a first press), so check_dfu_mode() does not take it for the second one.
 +static bool _dbl_armed = false;
++static bool _hold_dfu = false;   // MeshCore: BUTTON_DFU_HOLD held through the start (main())
++// MeshCore: BUTTON_DFU_HOLD_LEDS (X1: red + blue) lit next to the blinking primary LED: white while in a DFU the
++// button hold started (also the BLE window after it); off again before the app starts
++static void hold_leds(bool on) {
++#ifdef BUTTON_DFU_HOLD_LEDS
++  static uint8_t const pins[] = BUTTON_DFU_HOLD_LEDS;
++  for (uint32_t i = 0; i < sizeof(pins); i++) {
++    if (on) { nrf_gpio_cfg_output(pins[i]); nrf_gpio_pin_write(pins[i], LED_STATE_ON); }
++    else nrf_gpio_cfg_default(pins[i]);
++  }
++#else
++  (void) on;
++#endif
++}
++void wdt_feed(void);             // ota_stage.c
 +
 +// ota_stage.c, before a long flash copy (install, rollback, heal): a reset during it is no double reset
 +void ota_stage_busy(void) {
@@ -332,10 +347,26 @@ index bd99713..5702548 100644
  int main(void) {
    // Populate Boot Address and MBR Param into MBR if not already
    // MBR_BOOTLOADER_ADDR/MBR_PARAM_PAGE_ADDR are used if available, else UICR registers are used
-@@ -185,9 +247,37 @@ int main(void) {
+@@ -185,9 +262,53 @@ int main(void) {
      led_state(STATE_WRITING_FINISHED);
    }
  
++#ifdef BUTTON_DFU_HOLD
++  // MeshCore: boards with no RESET button: a hold of the button through the start is the way into DFU. Measured
++  // here, before the staged work, which a hold then skips (as a double reset does). A short press (it wakes the
++  // board) changes nothing. Once the hold counts it goes on at once (as Seeed's and Meshtastic's): the drive comes
++  // up while the button is still down, and the LED is white (hold_leds) for the whole DFU.
++  for (uint32_t ms = 0; button_pressed(BUTTON_DFU_HOLD); ms += 50) {
++    if (ms >= BUTTON_DFU_HOLD_MS) {
++      _hold_dfu = true;
++      hold_leds(true);
++      break;
++    }
++    wdt_feed();
++    NRFX_DELAY_MS(50);
++  }
++#endif
++
 +  // LoRa OTA from a MeshCore repeater: a staged image to copy over the app (or the old one back).
 +  // Not when the app jumped here with the SoftDevice running (it owns the flash then) or when DFU
 +  // was explicitly requested via GPREGRET.
@@ -353,7 +384,7 @@ index bd99713..5702548 100644
 +    }
 +    // the second press: straight to DFU (check_dfu_mode() clears the counters), no staged work. It would use up a
 +    // LoRa OTA trial start or start a rollback that a third press could cut, unguarded (not armed)
-+    if (!(pin && m == DFU_DBL_RESET_MAGIC)) {
++    if (!(pin && m == DFU_DBL_RESET_MAGIC) && !_hold_dfu) {
 +      ota_stage_run();
 +      // a broken app, or the app crashed again and again: the rescue firmware, when there is one
 +      _rescue_boot = ota_stage_boot_rescue(bootloader_app_is_valid());
@@ -370,7 +401,7 @@ index bd99713..5702548 100644
  
    // Reset peripherals
    board_teardown();
-@@ -199,7 +289,7 @@ int main(void) {
+@@ -199,7 +320,7 @@ int main(void) {
     * - sd_softdevice_vector_table_base_set(APP_ADDR)
     * - jump to App reset
     */
@@ -379,7 +410,7 @@ index bd99713..5702548 100644
      PRINTF("App is valid\r\n");
      if (is_sd_existed()) {
        // MBR forward IRQ to SD (if not already)
-@@ -213,6 +303,7 @@ int main(void) {
+@@ -213,6 +334,7 @@ int main(void) {
      (*dbl_reset_mem) = 0;
  
      // start application
@@ -387,7 +418,7 @@ index bd99713..5702548 100644
      bootloader_app_start();
    }
  
-@@ -227,7 +318,8 @@ static void check_dfu_mode(void) {
+@@ -227,7 +349,8 @@ static void check_dfu_mode(void) {
    _sd_inited = (gpregret == DFU_MAGIC_OTA_APPJUM);
  
    // Start Bootloader in BLE OTA mode
@@ -397,7 +428,7 @@ index bd99713..5702548 100644
  
    // Serial only mode
    bool const serial_only_dfu = (gpregret == DFU_MAGIC_SERIAL_ONLY_RESET);
-@@ -235,11 +327,11 @@ static void check_dfu_mode(void) {
+@@ -235,26 +358,42 @@ static void check_dfu_mode(void) {
    bool const dfu_skip        = (gpregret == DFU_MAGIC_SKIP);
  
    bool const reason_reset_pin = (NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk) ? true : false;
@@ -412,16 +443,46 @@ index bd99713..5702548 100644
  
    // Clear GPREGRET if it is our values
    if (dfu_start || dfu_skip) NRF_POWER->GPREGRET = 0;
-@@ -254,7 +346,7 @@ static void check_dfu_mode(void) {
+ 
+   // skip dfu entirely
++#ifdef BUTTON_DFU_HOLD
++  // MeshCore: an app may set DFU_MAGIC_SKIP before System OFF; waking from it is a reset, so a hold
++  // at that start still counts
++  if (dfu_skip && !_hold_dfu) return;
++#else
+   if (dfu_skip) return;
++#endif
+ 
+   /*------------- Determine DFU mode (Serial, OTA, FRESET or normal) -------------*/
++#ifdef BUTTON_DFU_HOLD
++  // MeshCore: boards with one button and no RESET button (SenseCAP X1): a short press at start belongs
++  // to the app (it wakes the board), so only a hold of BUTTON_DFU_HOLD_MS enters DFU, and then the same
++  // way as a double reset: UF2 when a USB host enumerates it in DFU_DBL_USB_WAIT_MS, else BLE OTA
++  // (main() measured the hold before the staged work)
++  bool const hold_dfu = _hold_dfu && !dfu_start;
++  dfu_start = dfu_start || hold_dfu;
++#else
++  bool const hold_dfu = false;
+   // DFU button pressed
+   dfu_start = dfu_start || button_pressed(BUTTON_DFU);
+ 
    // DFU + FRESET are pressed --> OTA
    _ota_dfu = _ota_dfu || (button_pressed(BUTTON_DFU) && button_pressed(BUTTON_FRESET));
++#endif
  
 -  bool const valid_app = bootloader_app_is_valid();
 +  bool const valid_app = bootloader_app_is_valid() || _rescue_boot;   // MeshCore: or the rescue firmware
    bool const just_start_app = valid_app && !dfu_start && (*dbl_reset_mem) == DFU_DBL_RESET_APP;
  
    if (!just_start_app && APP_ASKS_FOR_SINGLE_TAP_RESET()) dfu_start = 1;
-@@ -292,11 +384,19 @@ static void check_dfu_mode(void) {
+@@ -286,17 +425,25 @@ static void check_dfu_mode(void) {
+     (*dbl_reset_mem) = 0;
+   }
+ 
+-  if ((dfu_start || !valid_app) && !serial_only_dfu && !uf2_dfu && !double_reset) {
++  if ((dfu_start || !valid_app) && !serial_only_dfu && !uf2_dfu && !double_reset && !hold_dfu) {
+     _ota_dfu = true; // set default to OTA only when no explicit UF2/serial/dbl-reset
+   }
  
    // Enter DFU mode accordingly to input
    if (dfu_start || !valid_app) {
@@ -441,12 +502,12 @@ index bd99713..5702548 100644
        led_state(STATE_BLE_DISCONNECTED);
        if (!_sd_inited) mbr_init_sd();
        _sd_inited = true;
-@@ -307,9 +407,30 @@ static void check_dfu_mode(void) {
+@@ -307,9 +454,33 @@ static void check_dfu_mode(void) {
      }
  
      // Initiate an update of the firmware.
 +    // MeshCore: a double reset waits DFU_DBL_USB_WAIT_MS for a USB host, else BLE OTA (below)
-+    bool const dbl_usb_wait = double_reset && !_ota_dfu && !APP_ASKS_FOR_SINGLE_TAP_RESET();
++    bool const dbl_usb_wait = (double_reset || hold_dfu) && !_ota_dfu && !APP_ASKS_FOR_SINGLE_TAP_RESET();
      if (APP_ASKS_FOR_SINGLE_TAP_RESET() || uf2_dfu || serial_only_dfu) {
        // If USB is not enumerated in 3s (eg. because we're running on battery), we restart into app.
        bootloader_dfu_start(_ota_dfu, 3000, true);
@@ -461,6 +522,9 @@ index bd99713..5702548 100644
 +        NVIC_SystemReset();
 +      }
 +    } else if (ota_timed) {
++#ifdef BUTTON_DFU_HOLD
++      hold_leds(true);   // the BLE window of a hold (no USB host came): still white
++#endif
 +      app_timer_create(&_ble_window_timer, APP_TIMER_MODE_REPEATED, ble_window_timer_handler);
 +      _ble_left = DFU_DBL_BLE_WINDOW_MS / 1000;
 +      ble_left_show();
@@ -472,7 +536,15 @@ index bd99713..5702548 100644
      } else {
        // No timeout if bootloader requires user action (double-reset).
        bootloader_dfu_start(_ota_dfu, 0, false);
-@@ -420,11 +541,22 @@ uint32_t proc_ble(void) {
+@@ -321,6 +492,7 @@ static void check_dfu_mode(void) {
+     } else {
+       usb_teardown();
+     }
++    hold_leds(false);   // MeshCore: the app gets its LED pins back as after a reset
+   }
+ }
+ 
+@@ -420,11 +592,22 @@ uint32_t proc_ble(void) {
      switch (evt->header.evt_id) {
        case BLE_GAP_EVT_CONNECTED:
          _ota_connected = true;
