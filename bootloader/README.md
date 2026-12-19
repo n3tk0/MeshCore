@@ -251,9 +251,9 @@ is 427 KB, and the bootloader turns it down right after the image size (the app 
 into it). Ours writes single-bank, as on every other board.
 
 - The X1 has no RESET button (P0.18 has none), so no double reset. **Hold the button for 3 s while it starts**
-  (wake from off, or plug USB in while holding): the LED turns white once the hold counts (red + blue next to
-  the blinking green, `BUTTON_DFU_HOLD_LEDS`), let go; then UF2 on the `X1` drive when a USB host is there within
-  10 s, else Bluetooth DFU (`MTX1_DFU`) for 5 minutes. The hold is measured before the staged work, which it
+  (wake from off, or plug USB in while holding): after 3 s it goes on at once, as Seeed's does, and the LED is
+  white (red + blue next to the blinking green, `BUTTON_DFU_HOLD_LEDS`) for the whole DFU; you may let go. Then UF2
+  on the `X1` drive when a USB host is there within 10 s, else Bluetooth DFU (`MTX1_DFU`) for 5 minutes. The hold is measured before the staged work, which it
   skips, as a double reset does. A short press only wakes the X1, as before.
 - QSPI GD25Q64C (8 MB), supply on P0.15 (`OTA_STAGE_QSPI_PWR_1`). The 2 MB layout above sits in the **last**
   2 MB (`OTA_STAGE_QSPI_BASE` 0x600000, the same in `board.h` and in the X1 envs): the companion's file system
