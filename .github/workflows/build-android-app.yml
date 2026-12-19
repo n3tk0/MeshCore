@@ -59,7 +59,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Unit Tests
-        run: ./gradlew --no-daemon :delta:test :app:testDebugUnitTest
+        run: ./gradlew --no-daemon :delta:test :core:test :app:testDebugUnitTest
 
       # the release key from the repository secrets (Settings > Secrets and variables > Actions):
       # LORAOTA_KEYSTORE_BASE64, LORAOTA_KEYSTORE_PASSWORD, LORAOTA_KEY_ALIAS, LORAOTA_KEY_PASSWORD.

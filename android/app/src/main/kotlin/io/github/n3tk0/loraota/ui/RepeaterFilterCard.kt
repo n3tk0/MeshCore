@@ -417,7 +417,7 @@ private fun FilterStats(vm: AppViewModel) {
                 val text = when {
                     air == null -> raw
                     air.ms == null -> stringResource(R.string.filter_stats_air_none)
-                    else -> stringResource(if (air.dry) R.string.filter_stats_air_dry else R.string.filter_stats_air, airText(air.ms))
+                    else -> stringResource(if (air.dry) R.string.filter_stats_air_dry else R.string.filter_stats_air, airText(air.ms ?: 0L))
                 }
                 Text(text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
             }

@@ -297,7 +297,7 @@ private fun MailboxBody(vm: AppViewModel, status: MailboxStatus) {
 @Composable
 private fun recipientName(r: MailboxRecipient): String = when {
     r.isSelf -> stringResource(R.string.mailbox_you)
-    r.name != null -> r.name
+    r.name != null -> r.name.orEmpty()
     else -> stringResource(R.string.mailbox_unknown_contact)
 }
 
