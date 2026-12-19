@@ -172,16 +172,53 @@ void halt(const char* reason) {
 static void loopDuringDisplayRefresh();
 #endif
 
+#ifdef X1_BOOT_DIAG
+  #define X1_DIAG(msg) do { Serial.println("[X1-DIAG] " msg); Serial.flush(); } while (0)
+#else
+  #define X1_DIAG(msg) do {} while (0)
+#endif
+
 void setup() {
   watchdogFeed();   // still running after a soft or watchdog reset; feeding a stopped one does nothing
   Serial.begin(115200);
+#ifdef X1_BOOT_DIAG
+  pinMode(PIN_STATUS_LED_B, OUTPUT);
+  for (int s = 15; s > 0; s--) {
+    watchdogFeed();
+    digitalWrite(PIN_STATUS_LED_B, HIGH);
+    Serial.printf("[X1-DIAG] waiting %2ds before boot... (btn=%d)\r\n", s, (int)digitalRead(PIN_USER_BTN));
+    Serial.flush();
+    delay(100);
+    digitalWrite(PIN_STATUS_LED_B, LOW);
+    delay(900);
+  }
+  {
+    const uint32_t* bl = (const uint32_t*)(uintptr_t)OTA_STAGE_BL_INFO_ADDR;
+    Serial.printf("[X1-DIAG] RESETREAS=0x%08lX GPREGRET=0x%02lX GPREGRET2=0x%02lX BL=0x%08lX/0x%08lX\r\n",
+                  (unsigned long)NRF_POWER->RESETREAS, (unsigned long)(NRF_POWER->GPREGRET & 0xFF),
+                  (unsigned long)(NRF_POWER->GPREGRET2 & 0xFF), (unsigned long)bl[0], (unsigned long)bl[1]);
+    const ota_stage_t* r = ota_stage_find();
+    if (r) {
+      Serial.printf("[X1-DIAG] ota_stage: flags=0x%lX size=%lu backup=0x%lX inst=0x%lX conf=0x%lX fail=0x%lX rb=0x%lX boots=%lu\r\n",
+                    (unsigned long)r->flags, (unsigned long)r->size, (unsigned long)r->backup,
+                    (unsigned long)r->installed, (unsigned long)r->confirmed, (unsigned long)r->failed,
+                    (unsigned long)r->rb_done, (unsigned long)ota_stage_boots_used(r));
+    } else {
+      Serial.println("[X1-DIAG] ota_stage: none");
+    }
+    Serial.flush();
+  }
+#endif
+  X1_DIAG("1. board.begin()");
   board.begin();
+  X1_DIAG("1. board.begin() OK");
 
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.begin();
 #endif
 
 #ifdef DISPLAY_CLASS
+  X1_DIAG("2. display.begin()");
   DisplayDriver* disp = NULL;
   if (display.begin()) {
     disp = &display;
@@ -193,28 +230,39 @@ void setup() {
     disp->endFrame();
   }
   the_mesh.setHasScreen(disp != NULL);   // headless builds and an undetected screen: no signal bars, no traces
+  X1_DIAG("2. display.begin() OK");
 #endif
 
+  X1_DIAG("3. radio_init()");
   if (!radio_init()) { halt("Radio init failed"); }
+  X1_DIAG("3. radio_init() OK");
 
+  X1_DIAG("4. fast_rng.begin()");
   fast_rng.begin(radio_driver.getRngSeed());
+  X1_DIAG("4. fast_rng.begin() OK");
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+  X1_DIAG("5. InternalFS.begin()");
   InternalFS.begin();
+  X1_DIAG("5. InternalFS.begin() OK");
   #if defined(QSPIFLASH)
+    X1_DIAG("6. qspiFsBegin()");
     if (!qspiFsBegin(watchdogFeed)) {
       // debug output might not be available at this point, might be too early. maybe should fall back to InternalFS here?
       MESH_DEBUG_PRINTLN("CustomLFS_QSPIFlash: failed to initialize");
     } else {
       MESH_DEBUG_PRINTLN("CustomLFS_QSPIFlash: initialized successfully");
     }
+    X1_DIAG("6. qspiFsBegin() DONE");
   #else
   #if defined(EXTRAFS)
       ExtraFS.begin();
   #endif
   #endif
   watchdogFeed();   // the watchdog keeps running through a reset: slow file steps get a full 60 s each
+  X1_DIAG("7. store.begin()");
   store.begin();
+  X1_DIAG("7. store.begin() OK");
   #if defined(BLOB_GUARD_TEST) && defined(DISPLAY_CLASS)
   if (disp && g_blob_guard_test) {   // test build: the result on screen (Faketec has no USB data)
     disp->startFrame();
@@ -224,7 +272,9 @@ void setup() {
   }
   #endif
   watchdogFeed();
+  X1_DIAG("8. the_mesh.begin()");
   the_mesh.begin();
+  X1_DIAG("8. the_mesh.begin() OK");
   watchdogFeed();
 #elif defined(RP2040_PLATFORM)
   LittleFS.begin();
@@ -259,6 +309,7 @@ void setup() {
 
 // add bluetooth interface
 #if defined(BLE_PIN_CODE)
+  X1_DIAG("9. bluetooth_interface.begin()");
   char *prefix = BLE_NAME_PREFIX;
   char *ble_name = the_mesh.getNodePrefs()->node_name;
   if (the_mesh.getNodePrefs()->ble_name[0]) {
@@ -267,6 +318,7 @@ void setup() {
   }
   bluetooth_interface.begin((const char *) prefix, ble_name, the_mesh.getBLEPin());
   interface_manager.addInterface(InterfaceType::Bluetooth, &bluetooth_interface);
+  X1_DIAG("9. bluetooth_interface.begin() OK");
 #endif
 
 // add wifi interface
@@ -363,14 +415,18 @@ void setup() {
   interface_manager.addInterface(InterfaceType::HardwareSerial, &hardware_serial_interface);
 #endif
 
+  X1_DIAG("10. the_mesh.startInterface()");
   the_mesh.startInterface(interface_manager);
+  X1_DIAG("11. sensors.begin()");
   sensors.begin();
 
 #if ENV_INCLUDE_GPS == 1
+  X1_DIAG("12. the_mesh.applyGpsPrefs()");
   the_mesh.applyGpsPrefs();
 #endif
 
 #ifdef DISPLAY_CLASS
+  X1_DIAG("13. ui_task.begin()");
   ui_task.begin(disp, &sensors, the_mesh.getNodePrefs(), &interface_manager, &the_mesh, the_mesh.getBLEPin(), FIRMWARE_VERSION, FIRMWARE_BUILD_DATE);
   the_mesh.setListener(&ui_task);
 #ifdef EINK_REFRESH_LOOP
@@ -378,15 +434,26 @@ void setup() {
 #endif
 #endif
 
+  X1_DIAG("14. board.onBootComplete()");
   board.onBootComplete();
 #if defined(NRF52_PLATFORM)
+  X1_DIAG("15. NrfWatchdog::start()");
   NrfWatchdog::start(COMPANION_WATCHDOG_SECS);   // after setup: a first-boot format may take a while
 #endif
+  X1_DIAG("16. setup() DONE -> entering loop()");
 }
 
 // Work that must keep running even while the UI is blocked (e.g. by an e-ink refresh).
 // Called from loop() and from the display busy hook, so both always run the same set.
 static void loopCore() {
+#ifdef X1_BOOT_DIAG
+  static unsigned long last_hb = 0;
+  if (millis() - last_hb >= 5000) {
+    last_hb = millis();
+    Serial.printf("[X1-DIAG] loop alive t=%lu ms btn=%d\r\n", (unsigned long)last_hb, (int)digitalRead(PIN_USER_BTN));
+    Serial.flush();
+  }
+#endif
   watchdogFeed();
   the_mesh.loop();
   interface_manager.loop();

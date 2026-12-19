@@ -92,9 +92,26 @@ static inline void qspiFsWake() {
 
 // Start the QSPI flash and mount the file system, in the first MB when it can be moved there.
 static inline bool qspiFsBegin(void (*feed)()) {
+#ifdef X1_BOOT_DIAG
+  Serial.println("[X1-DIAG] qspiFsBegin: calling qspiFsWake()"); Serial.flush();
+#endif
   qspiFsWake();
-  if (!qspi_fs.begin()) return false;
+#ifdef X1_BOOT_DIAG
+  Serial.println("[X1-DIAG] qspiFsBegin: calling qspi_fs.begin()"); Serial.flush();
+#endif
+  if (!qspi_fs.begin()) {
+#ifdef X1_BOOT_DIAG
+    Serial.println("[X1-DIAG] qspiFsBegin: qspi_fs.begin() FAILED"); Serial.flush();
+#endif
+    return false;
+  }
   (void) *(const volatile uint32_t*) &mc_ota_qspi_fs1m;   // read once: the linker keeps the word in the image
+#ifdef X1_BOOT_DIAG
+  Serial.printf("[X1-DIAG] qspiFsBegin: flashSize=%u base=0x%X layoutSize=%u fullBlk=%u smallBlk=%u\r\n",
+                (unsigned)qspi_fs.getFlashSize(), (unsigned)OTA_STAGE_QSPI_BASE, (unsigned)OTA_STAGE_QSPI_SIZE,
+                (unsigned)QFS_FULL_BLOCKS, (unsigned)QFS_SMALL_BLOCKS);
+  Serial.flush();
+#endif
   // the chip must end where the layout of OtaStage.h does (2 MB, or OTA_STAGE_QSPI_BASE + 2 MB): else whole flash
   if (qspi_fs.getFlashSize() != OTA_STAGE_QSPI_BASE + OTA_STAGE_QSPI_SIZE) {
     QFS_LOG("QSPI FS: flash is %u KB, layout wants %u KB: whole flash, no app backup", (unsigned)(qspi_fs.getFlashSize() >> 10),
@@ -104,9 +121,15 @@ static inline bool qspiFsBegin(void (*feed)()) {
   // on the heap: the engine holds about 1.2 KB of buffers, and the loop task's stack is not large
   QfsDeviceHost* host = new (std::nothrow) QfsDeviceHost(qspi_fs, feed);
   QfsEngine* eng = host ? new (std::nothrow) QfsEngine(*host) : nullptr;
+#ifdef X1_BOOT_DIAG
+  Serial.printf("[X1-DIAG] qspiFsBegin: host=%p eng=%p calling eng->boot()\r\n", host, eng); Serial.flush();
+#endif
   if (eng) {
     QfsResult r = eng->boot();
     QFS_LOG("QSPI FS: result %d (0 small, 1 moved, 2 finished a cut move, 3 stays whole, 4 error)", (int)r);
+#ifdef X1_BOOT_DIAG
+    Serial.printf("[X1-DIAG] qspiFsBegin: eng->boot() -> %d, mounted=%d\r\n", (int)r, (int)qspi_fs.isMounted()); Serial.flush();
+#endif
     delete eng;
   }
   delete host;
