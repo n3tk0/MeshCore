@@ -158,13 +158,13 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     var helperOk by mutableStateOf<Boolean?>(null)
     var fastSupported by mutableStateOf(false)
     private var link: GattFrameLink? = null
-    var companion: CompanionRadio? = null
+    var companion by mutableStateOf<CompanionRadio?>(null)
         private set
     var companionName by mutableStateOf("")
     var companionAddress by mutableStateOf("")
     var companionModel by mutableStateOf("")
     var companionVersion by mutableStateOf("")
-    private var companionOta = false
+    private var companionOta by mutableStateOf(false)
     private var companionFsk = false
     private var leavingOnPurpose = false
     val repeaters = mutableStateListOf<Contact>()
@@ -228,6 +228,8 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
             link = l
             companion = c
             companionAddress = address
+            canReadRepeater = null
+            repeater = null
             g.onDisconnect = { scope.launch { lostCompanion() } }
             companionOta = runCatching { c.cli("tempradio off").trim() == "OK" }.getOrDefault(false)
             companionFsk = companionOta && runCatching { c.cli("tempradio caps").trim().let { it.startsWith("OK") && it.contains("fsk") } }.getOrDefault(false)
@@ -253,6 +255,9 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         if (companion == null) return
         companion = null
         link = null
+        companionOta = false
+        canReadRepeater = null
+        repeater = null
         if (leavingOnPurpose) return
         if (screen != Screen.DFU && screen != Screen.BACKUPS) screen = Screen.COMPANION
         error = tr("Връзката с companion-а прекъсна.", "The connection to the companion was lost.")
@@ -264,6 +269,8 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         runCatching { link?.close() }
         companion = null
         link = null
+        companionOta = false
+        canReadRepeater = null
         leavingOnPurpose = false
         repeaters.clear()
         repeater = null
@@ -982,11 +989,13 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     var dfuCompanion by mutableStateOf(false)
 
     fun openDfu() {
-        dfuTarget = null
-        dfuImage = null
-        dfuCompanion = false
-        dfuSent = 0
-        dfuTotal = 0
+        if (screen != Screen.DFU && !busy) {
+            dfuTarget = null
+            dfuImage = null
+            dfuCompanion = false
+            dfuSent = 0
+            dfuTotal = 0
+        }
         screen = Screen.DFU
         if (releases.isEmpty()) loadReleases()
     }
@@ -1092,6 +1101,9 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
                 val l = link
                 companion = null
                 link = null
+                companionOta = false
+                canReadRepeater = null
+                repeater = null
                 repeaters.clear()
                 // wait until Windows really dropped the link, then give the companion a moment before connecting again
                 runCatching { l?.closeAndWait() }
@@ -1100,11 +1112,13 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
             }
         }
         working = tr("Bluetooth DFU на ${t.name}...", "Bluetooth DFU of ${t.name}...")
-        PowerKeeper.awake {
+        val bootAddr = PowerKeeper.awake {
             LegacyDfu(central, { addLog(it) }, { s, n -> dfuSent = s; dfuTotal = n }, dfuPrn).flash(t.address, pkg, paired)
         }
         if (pkg.isBootloader) {
             // single-bank bootloaders write the new bootloader over the app: the board then waits in DFU for firmware
+            // keep the bootloader's address (may be address + 1) so the follow-up firmware flash connects right away
+            if (!bootAddr.equals(t.address, true)) dfuTarget = t.copy(address = bootAddr)
             dfuImage = null
             dfuSent = 0
             dfuTotal = 0

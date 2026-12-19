@@ -11,6 +11,7 @@ on:
     paths:
       - 'android/desktop/**'
       - 'android/core/**'
+      - 'android/ui/**'
       - 'android/delta/**'
       - 'android/app/src/main/res/values*/strings.xml'
       - '.github/workflows/build-windows-app.yml'
@@ -21,6 +22,7 @@ on:
     paths:
       - 'android/desktop/**'
       - 'android/core/**'
+      - 'android/ui/**'
       - 'android/delta/**'
       - 'android/app/src/main/res/values*/strings.xml'
       - '.github/workflows/build-windows-app.yml'

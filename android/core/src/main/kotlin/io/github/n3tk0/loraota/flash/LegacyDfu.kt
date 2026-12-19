@@ -101,15 +101,17 @@ class LegacyDfu(
      * Flashes [pkg] to the device on [address]: a running app jumps to its bootloader first. [paired]: the computer
      * has a pairing with it (a companion); a bootloader on the same address then gets it removed first, else
      * Windows talks to it with the app's keys. Up to 3 tries; a bootloader left waiting is found again.
+     * Returns the Bluetooth address the bootloader was flashed on (may be [address] + 1).
      */
-    suspend fun flash(address: String, pkg: DfuPackage, paired: Boolean) {
+    suspend fun flash(address: String, pkg: DfuPackage, paired: Boolean): String {
         var last: Exception? = null
         for (attempt in 1..3) {
             try {
                 val boot = if (attempt == 1) toBootloader(address, paired) else findBootloader(address, paired)
                     ?: throw (last ?: DfuFailed("no bootloader found"))
+                val bootAddr = boot.address
                 transfer(boot, pkg)
-                return
+                return bootAddr
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -120,6 +122,7 @@ class LegacyDfu(
                 delay(2_000)
             }
         }
+        throw (last ?: DfuFailed("no bootloader found"))
     }
 
     /** Connects; a running app is sent to its bootloader, which is then looked for. Returns the bootloader's link. */

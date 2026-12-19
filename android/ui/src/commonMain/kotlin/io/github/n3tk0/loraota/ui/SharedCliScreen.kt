@@ -51,6 +51,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -349,7 +354,27 @@ fun CliConsole(vm: CliUi, isCompanion: Boolean, share: ((String) -> Unit)? = nul
         OutlinedTextField(
             value = input,
             onValueChange = { input = it; historyIdx = -1 },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown || vm.busy) return@onPreviewKeyEvent false
+                when (ev.key) {
+                    Key.Enter, Key.NumPadEnter -> { submit(input); true }
+                    Key.DirectionUp -> {
+                        CliHistory.older(history.size, historyIdx)?.let { i ->
+                            history.getOrNull(i)?.let { historyIdx = i; input = it }
+                        }
+                        true
+                    }
+                    Key.DirectionDown -> {
+                        if (historyIdx >= 0) {
+                            val next = CliHistory.newer(historyIdx)
+                            historyIdx = next
+                            input = if (next >= 0) history.getOrNull(next) ?: "" else ""
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            },
             singleLine = true,
             enabled = !vm.busy,
             placeholder = { Text(str("cli_input_hint")) },

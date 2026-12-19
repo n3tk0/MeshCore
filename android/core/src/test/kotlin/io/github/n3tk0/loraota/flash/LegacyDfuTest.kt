@@ -113,8 +113,9 @@ class LegacyDfuTest {
     fun appJumpsAndBootloaderIsFoundOnAddressPlusOne() = runBlocking {
         val b = FakeBoard("AA:BB:CC:DD:EE:FF", inBootloader = false, bootOnPlusOne = true)
         var last = 0
-        LegacyDfu(b, {}, { s, _ -> last = s }).flash(b.appAddress, pkg, paired = false)
+        val bootAddr = LegacyDfu(b, {}, { s, _ -> last = s }).flash(b.appAddress, pkg, paired = false)
         assertEquals("AA:BB:CC:DD:EE:00", b.bootAddress)   // wraps in the last byte, as the bootloader does
+        assertEquals(b.bootAddress, bootAddr)
         assertContentEquals(image, b.received.toByteArray())
         assertEquals(image.size, last)
         assertTrue(b.unpaired.isEmpty())
