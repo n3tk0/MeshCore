@@ -137,7 +137,13 @@ public:
   int  getRecentlyHeard(AdvertPath dest[], int max_num);
 
   void enterCLIRescue() override;
-  void saveBeforePowerOff() override { flushPendingWrites(); saveOfflineQueue(); }
+  void saveBeforePowerOff() override {
+    flushPendingWrites();
+    saveOfflineQueue();
+#ifdef TELEMETRY_HISTORY
+    saveHistoryNow();
+#endif
+  }
   void savePrefs() override {
 #ifndef NO_DIAGNOSE
     diag.onPrefsSave();   // a `diagnose` test value must not be written
@@ -431,7 +437,7 @@ private:
   int8_t _sig_out4, _sig_in4;
   bool _has_screen = false;
   bool _sig_known, _sig_waiting;
-  unsigned long _sig_at, _sig_sent_at, _sig_deadline;
+  unsigned long _sig_at, _sig_sent_at, _sig_deadline, _sig_retry_at;
   uint32_t _sig_tag;
   uint32_t _own_tags[4];   // tags of the last traces this node sent (UI, signal bars, app)
   uint8_t _own_tag_i;
@@ -501,7 +507,8 @@ private:
   struct AckTableEntry {
     unsigned long msg_sent;
     uint32_t ack;
-    ContactInfo* contact;
+    uint8_t pub_prefix[6];
+    bool has_contact;
   };
   #define EXPECTED_ACK_TABLE_SIZE 8
   AckTableEntry expected_ack_table[EXPECTED_ACK_TABLE_SIZE]; // circular table

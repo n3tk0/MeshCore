@@ -32,17 +32,50 @@ inline const char* utf8Skip(const char* s, int chars) {
 
 // copy up to max_chars characters starting at character 'from'
 inline void utf8Slice(char* dest, size_t dest_size, const char* src, int from, int max_chars) {
+  if (!dest || dest_size == 0) return;
+  if (!src) { dest[0] = 0; return; }
   const char* a = utf8Skip(src, from);
   const char* b = utf8Skip(a, max_chars);
   size_t n = b - a;
-  if (n >= dest_size) n = dest_size - 1;
+  if (n >= dest_size) {
+    n = dest_size - 1;
+    // avoid cutting a multi-byte UTF-8 sequence or leaving a lone lead byte
+    while (n > 0 && ((unsigned char)a[n] & 0xC0) == 0x80) n--;
+  }
   memcpy(dest, a, n);
   dest[n] = 0;
+}
+
+// copy a UTF-8 string into a fixed buffer, trimming any trailing partial UTF-8 sequence
+inline void utf8Copy(char* dst, const char* src, size_t size) {
+  if (!dst || size == 0) return;
+  if (!src) { dst[0] = 0; return; }
+  size_t n = 0;
+  while (n < size - 1 && src[n]) {
+    dst[n] = src[n];
+    n++;
+  }
+  if (n > 0) {
+    size_t i = n;
+    while (i > 0 && ((unsigned char)dst[i - 1] & 0xC0) == 0x80) i--;
+    if (i == 0) {
+      n = 0;
+    } else {
+      unsigned char lead = (unsigned char)dst[i - 1];
+      size_t need = (lead < 0x80) ? 1
+                  : ((lead & 0xE0) == 0xC0) ? 2
+                  : ((lead & 0xF0) == 0xE0) ? 3
+                  : ((lead & 0xF8) == 0xF0) ? 4 : 0;
+      if (need == 0 || n - (i - 1) < need) n = i - 1;
+    }
+  }
+  dst[n] = 0;
 }
 
 // Word wrap into lines of at most line_chars characters, breaking at the last space that fits.
 // Fills start offsets (bytes into text) and lengths (characters); returns the number of lines.
 inline int wrapLines(const char* text, int line_chars, uint8_t* starts, uint8_t* lens, int max_lines) {
+  if (line_chars <= 0) line_chars = 1;
   int n = 0;
   const char* p = text;
   while (*p && n < max_lines) {

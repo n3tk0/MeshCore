@@ -7,16 +7,6 @@
 #include <ESPmDNS.h>
 #endif
 
-// Believe it or not, this std C function is busted on some platforms!
-static uint32_t _atoi(const char* sp) {
-  uint32_t n = 0;
-  while (*sp && *sp >= '0' && *sp <= '9') {
-    n *= 10;
-    n += (*sp++ - '0');
-  }
-  return n;
-}
-
 // interface manager
 #include <helpers/MultiSerialInterface.h>
 MultiSerialInterface interface_manager;
@@ -160,7 +150,7 @@ void halt(const char* reason) {
 
 /* WIFI RECONNECT TRACKERS */
 #ifdef ENABLE_WIFI_INTERFACE
-  bool wifi_needs_reconnect = false;
+  volatile bool wifi_needs_reconnect = false;
   unsigned long last_wifi_reconnect_attempt = 0;
   char wifi_ssid[33] = WIFI_SSID;   // replaced by stored prefs at boot, if set
   char wifi_pwd[64] = WIFI_PWD;
@@ -200,18 +190,24 @@ void setup() {
   fast_rng.begin(radio_driver.getRngSeed());
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
-  InternalFS.begin();
+  if (!InternalFS.begin()) {
+    InternalFS.format();
+    if (!InternalFS.begin()) {
+      MESH_DEBUG_PRINTLN("InternalFS: failed to initialize");
+    }
+  }
   #if defined(QSPIFLASH)
     if (!qspiFsBegin(watchdogFeed)) {
-      // debug output might not be available at this point, might be too early. maybe should fall back to InternalFS here?
-      MESH_DEBUG_PRINTLN("CustomLFS_QSPIFlash: failed to initialize");
+      MESH_DEBUG_PRINTLN("CustomLFS_QSPIFlash: failed to initialize, falling back to InternalFS");
+      store.disableSecondaryFS();
     } else {
       MESH_DEBUG_PRINTLN("CustomLFS_QSPIFlash: initialized successfully");
     }
-  #else
-  #if defined(EXTRAFS)
-      ExtraFS.begin();
-  #endif
+  #elif defined(EXTRAFS)
+    if (!ExtraFS.begin()) {
+      MESH_DEBUG_PRINTLN("CustomLFS ExtraFS: failed to initialize, falling back to InternalFS");
+      store.disableSecondaryFS();
+    }
   #endif
   watchdogFeed();   // the watchdog keeps running through a reset: slow file steps get a full 60 s each
   store.begin();
@@ -326,32 +322,34 @@ void setup() {
 #endif
 
 #ifdef HAS_ESP_MDNS
-  const char* nodeName = the_mesh.getNodeName();
+  if (wifi_enabled && wifi_ssid[0]) {
+    const char* nodeName = the_mesh.getNodeName();
 
-  // "meshcore_" prefix + sanitized node name, capped at 63 chars (max DNS label length)
-  char mdnsName[64];
-  const size_t prefixLen = snprintf(mdnsName, sizeof(mdnsName), "meshcore_");
-  size_t pos = prefixLen;
-  for (size_t i = 0; nodeName[i] != '\0' && pos < sizeof(mdnsName) - 1; ++i) {
-    const char c = nodeName[i];
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c == '-' || c == '_') {
-      mdnsName[pos++] = c;
+    // "meshcore_" prefix + sanitized node name, capped at 63 chars (max DNS label length)
+    char mdnsName[64];
+    const size_t prefixLen = snprintf(mdnsName, sizeof(mdnsName), "meshcore_");
+    size_t pos = prefixLen;
+    for (size_t i = 0; nodeName[i] != '\0' && pos < sizeof(mdnsName) - 1; ++i) {
+      const char c = nodeName[i];
+      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '-' || c == '_') {
+        mdnsName[pos++] = c;
+      }
     }
-  }
-  mdnsName[pos] = '\0';
+    mdnsName[pos] = '\0';
 
-  if (!MDNS.begin(mdnsName)) {
-    WIFI_DEBUG_PRINTLN("mDNS failed to start!");
-  } else {
-    MDNS.addService("meshcore", "tcp", TCP_PORT);
-    MDNS.addServiceTxt("meshcore", "tcp", "node-name", nodeName);
-    MDNS.addServiceTxt("meshcore", "tcp", "firmware-version", FIRMWARE_VERSION);
-    char protocol[12];
-    snprintf(protocol, sizeof(protocol), "%d", (int)FIRMWARE_VER_CODE);
-    MDNS.addServiceTxt("meshcore", "tcp", "protocol-version", (const char*)protocol);
-    MDNS.addServiceTxt("meshcore", "tcp", "build-date", __DATE__);
-    MDNS.addServiceTxt("meshcore", "tcp", "build-time", __TIME__);
+    if (!MDNS.begin(mdnsName)) {
+      WIFI_DEBUG_PRINTLN("mDNS failed to start!");
+    } else {
+      MDNS.addService("meshcore", "tcp", TCP_PORT);
+      MDNS.addServiceTxt("meshcore", "tcp", "node-name", nodeName);
+      MDNS.addServiceTxt("meshcore", "tcp", "firmware-version", FIRMWARE_VERSION);
+      char protocol[12];
+      snprintf(protocol, sizeof(protocol), "%d", (int)FIRMWARE_VER_CODE);
+      MDNS.addServiceTxt("meshcore", "tcp", "protocol-version", (const char*)protocol);
+      MDNS.addServiceTxt("meshcore", "tcp", "build-date", __DATE__);
+      MDNS.addServiceTxt("meshcore", "tcp", "build-time", __TIME__);
+    }
   }
 #endif
 

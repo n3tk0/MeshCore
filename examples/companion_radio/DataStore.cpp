@@ -42,6 +42,16 @@ static File openWrite(FILESYSTEM* fs, const char* filename) {
 #endif
 }
 
+static File openReadRaw(FILESYSTEM* fs, const char* filename) {
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+  return fs->open(filename, FILE_O_READ);
+#elif defined(RP2040_PLATFORM)
+  return fs->open(filename, "r");
+#else
+  return fs->open(filename, "r", false);
+#endif
+}
+
 // Rewrite 'filename' so that a reset or brown-out mid-write cannot leave it truncated or
 // missing. On nRF52 (LittleFS) the new content goes to '<filename>.tmp' and is renamed over
 // the original, which LittleFS does atomically. If there is no room for a second copy (eg. a
@@ -55,7 +65,9 @@ static bool roomForCopy(FILESYSTEM* fs, const char* filename) {
   if (!cur) return true;   // first save: nothing to keep safe, the temp file costs nothing extra
   uint32_t size = cur.size();
   cur.close();
-  const lfs_config* cfg = fs->_getFS()->cfg;
+  lfs_t* lfs = fs->_getFS();
+  if (!lfs || !lfs->cfg) return true;
+  const lfs_config* cfg = lfs->cfg;
   lfs_ssize_t used = _getLfsUsedBlockCount(fs);
   if (used <= 0) return true;   // unknown: just try
   uint32_t need = (size + size / 8) / cfg->block_size + 2;   // +12% growth, partial blocks, metadata
@@ -88,11 +100,21 @@ static bool saveFileSafely(FILESYSTEM* fs, const char* filename, Writer writer) 
   File tmp = openWrite(fs, tmp_name);
   if (tmp) {
     bool ok = writer(tmp);
+    uint32_t expected = tmp.position();
     tmp.close();
     if (ok) {
+      File check = openReadRaw(fs, tmp_name);
+      ok = check && check.size() == expected;
+      if (check) check.close();
+    }
+    if (ok) {
+  #if defined(STM32_PLATFORM) || defined(RP2040_PLATFORM)
+      if (fs->rename(tmp_name, filename)) return true;
+  #else
       if (fs->rename(tmp_name, filename)) return true;
       fs->remove(filename);
       if (fs->rename(tmp_name, filename)) return true;
+  #endif
     }
     fs->remove(tmp_name);
   }
@@ -100,7 +122,13 @@ static bool saveFileSafely(FILESYSTEM* fs, const char* filename, Writer writer) 
   File file = openWrite(fs, filename);
   if (!file) return false;
   bool ok = writer(file);
+  uint32_t expected = file.position();
   file.close();
+  if (ok) {
+    File check = openReadRaw(fs, filename);
+    ok = check && check.size() == expected;
+    if (check) check.close();
+  }
   return ok;
 }
 
@@ -159,9 +187,13 @@ void DataStore::begin() {
 #endif
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
-  _ContactsChannelsTotalBlocks = _getContactsChannelsFS()->_getFS()->cfg->block_count;
+  FILESYSTEM* ccfs = _getContactsChannelsFS();
+  lfs_t* lfs = ccfs ? ccfs->_getFS() : nullptr;
+  _ContactsChannelsTotalBlocks = (lfs && lfs->cfg) ? lfs->cfg->block_count : 0;
   #if defined(EXTRAFS) || defined(QSPIFLASH)
-  migrateToSecondaryFS();   // first: an empty /adv_blobs made there would stop the old one moving over
+  if (_fsExtra != nullptr) {
+    migrateToSecondaryFS();   // first: an empty /adv_blobs made there would stop the old one moving over
+  }
   #endif
   #if defined(NRF52_PLATFORM)
   checkBlobGuard();
@@ -225,7 +257,7 @@ void DataStore::begin() {
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
 int _countLfsBlock(void *p, lfs_block_t block){
-      if (block > _ContactsChannelsTotalBlocks) {
+      if (block >= _ContactsChannelsTotalBlocks) {
         MESH_DEBUG_PRINTLN("ERROR: Block %d exceeds filesystem bounds - CORRUPTION DETECTED!", block);
         return LFS_ERR_CORRUPT;  // return error to abort lfs_traverse() gracefully
     }
@@ -235,6 +267,7 @@ int _countLfsBlock(void *p, lfs_block_t block){
 }
 
 lfs_ssize_t _getLfsUsedBlockCount(FILESYSTEM* fs) {
+  if (!fs || !fs->_getFS()) return 0;
   lfs_size_t size = 0;
   int err = lfs_traverse(fs->_getFS(), _countLfsBlock, &size);
   if (err) {
@@ -254,8 +287,11 @@ uint32_t DataStore::getStorageUsedKb() const {
   _fs->info(info);
   return info.usedBytes / 1024;
 #elif defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
-  const lfs_config* config = _getContactsChannelsFS()->_getFS()->cfg;
-  int usedBlockCount = _getLfsUsedBlockCount(_getContactsChannelsFS());
+  FILESYSTEM* ccfs = _getContactsChannelsFS();
+  lfs_t* lfs = ccfs ? ccfs->_getFS() : nullptr;
+  if (!lfs || !lfs->cfg) return 0;
+  const lfs_config* config = lfs->cfg;
+  int usedBlockCount = _getLfsUsedBlockCount(ccfs);
   int usedBytes = config->block_size * usedBlockCount;
   return usedBytes / 1024;
 #else
@@ -272,7 +308,10 @@ uint32_t DataStore::getStorageTotalKb() const {
   _fs->info(info);
   return info.totalBytes / 1024;
 #elif defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
-  const lfs_config* config = _getContactsChannelsFS()->_getFS()->cfg;
+  FILESYSTEM* ccfs = _getContactsChannelsFS();
+  lfs_t* lfs = ccfs ? ccfs->_getFS() : nullptr;
+  if (!lfs || !lfs->cfg) return 0;
+  const lfs_config* config = lfs->cfg;
   int totalBytes = config->block_size * config->block_count;
   return totalBytes / 1024;
 #else
@@ -281,13 +320,7 @@ uint32_t DataStore::getStorageTotalKb() const {
 }
 
 File DataStore::openRead(const char* filename) {
-#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
-  return _fs->open(filename, FILE_O_READ);
-#elif defined(RP2040_PLATFORM)
-  return _fs->open(filename, "r");
-#else
-  return _fs->open(filename, "r", false);
-#endif
+  return openRead(_fs, filename);
 }
 
 File DataStore::openRead(FILESYSTEM* fs, const char* filename) {
@@ -369,15 +402,13 @@ bool DataStore::saveMainIdentity(const mesh::LocalIdentity &identity) {
 }
 
 void DataStore::loadPrefs(NodePrefs& prefs) {
-  if (_fs->exists("/prefs.json")) {
-    File file = openRead(_fs, "/prefs.json");
-    if (file) {
-      prefs.loadSerial(file);   // new Serial prefs
-      file.close();
-    }
+  File file = openRead(_fs, "/prefs.json");
+  if (file) {
+    prefs.loadSerial(file);   // new Serial prefs
+    file.close();
   } else if (_fs->exists("/new_prefs")) {
     loadPrefsInt("/new_prefs", prefs);
-    if (savePrefs(prefs) ) {                // save to new format
+    if (savePrefs(prefs)) {                // save to new format
       //_fs->remove("/new_prefs"); // remove old
     }
   }
@@ -388,35 +419,49 @@ void DataStore::loadPrefsInt(const char *filename, NodePrefs& _prefs) {
   if (file) {
     uint8_t pad[8];
 
-    file.read((uint8_t *)&_prefs.airtime_factor, sizeof(float));                           // 0
-    file.read((uint8_t *)_prefs.node_name, sizeof(_prefs.node_name));                      // 4
-    file.read(pad, 4);                                                                     // 36
-    file.read((uint8_t *)&_prefs.node_lat, sizeof(_prefs.node_lat));                       // 40
-    file.read((uint8_t *)&_prefs.node_lon, sizeof(_prefs.node_lon));                       // 48
-    file.read((uint8_t *)&_prefs.freq, sizeof(_prefs.freq));                               // 56
-    file.read((uint8_t *)&_prefs.sf, sizeof(_prefs.sf));                                   // 60
-    file.read((uint8_t *)&_prefs.cr, sizeof(_prefs.cr));                                   // 61
-    file.read((uint8_t *)&_prefs._client_repeat, sizeof(_prefs._client_repeat));             // 62
-    file.read((uint8_t *)&_prefs.manual_add_contacts, sizeof(_prefs.manual_add_contacts)); // 63
-    file.read((uint8_t *)&_prefs.bw, sizeof(_prefs.bw));                                   // 64
-    file.read((uint8_t *)&_prefs.tx_power_dbm, sizeof(_prefs.tx_power_dbm));               // 68
-    file.read((uint8_t *)&_prefs.telemetry_mode_base, sizeof(_prefs.telemetry_mode_base)); // 69
-    file.read((uint8_t *)&_prefs.telemetry_mode_loc, sizeof(_prefs.telemetry_mode_loc));   // 70
-    file.read((uint8_t *)&_prefs.telemetry_mode_env, sizeof(_prefs.telemetry_mode_env));   // 71
-    file.read((uint8_t *)&_prefs.rx_delay_base, sizeof(_prefs.rx_delay_base));             // 72
-    file.read((uint8_t *)&_prefs.advert_loc_policy, sizeof(_prefs.advert_loc_policy));     // 76
-    file.read((uint8_t *)&_prefs.multi_acks, sizeof(_prefs.multi_acks));                   // 77
-    file.read((uint8_t *)&_prefs.path_hash_mode, sizeof(_prefs.path_hash_mode));           // 78
-    file.read(pad, 1);                                                                     // 79
-    file.read((uint8_t *)&_prefs.ble_pin, sizeof(_prefs.ble_pin));                         // 80
-    file.read((uint8_t *)&_prefs.buzzer_quiet, sizeof(_prefs.buzzer_quiet));               // 84
-    file.read((uint8_t *)&_prefs.gps_enabled, sizeof(_prefs.gps_enabled));                 // 85
-    file.read((uint8_t *)&_prefs.gps_interval, sizeof(_prefs.gps_interval));               // 86
-    file.read((uint8_t *)&_prefs.autoadd_config, sizeof(_prefs.autoadd_config));           // 87
-    file.read((uint8_t *)&_prefs.autoadd_max_hops, sizeof(_prefs.autoadd_max_hops));       // 88
-    file.read((uint8_t *)&_prefs.rx_boosted_gain, sizeof(_prefs.rx_boosted_gain));         // 89
-    file.read((uint8_t *)_prefs.default_scope_name, sizeof(_prefs.default_scope_name));    // 90
-    file.read((uint8_t *)_prefs.default_scope_key, sizeof(_prefs.default_scope_key));     // 121
+    bool ok = (file.read((uint8_t *)&_prefs.airtime_factor, sizeof(float)) == sizeof(float));             // 0
+    if (ok) {
+      int n = file.read((uint8_t *)_prefs.node_name, sizeof(_prefs.node_name));                          // 4
+      _prefs.node_name[sizeof(_prefs.node_name) - 1] = 0;
+      if (n != (int)sizeof(_prefs.node_name)) {
+        if (n >= 0) _prefs.node_name[n] = 0;
+        ok = false;
+      }
+    }
+    ok = ok && (file.read(pad, 4) == 4);                                                                 // 36
+    ok = ok && (file.read((uint8_t *)&_prefs.node_lat, sizeof(_prefs.node_lat)) == sizeof(_prefs.node_lat)); // 40
+    ok = ok && (file.read((uint8_t *)&_prefs.node_lon, sizeof(_prefs.node_lon)) == sizeof(_prefs.node_lon)); // 48
+    ok = ok && (file.read((uint8_t *)&_prefs.freq, sizeof(_prefs.freq)) == sizeof(_prefs.freq));         // 56
+    ok = ok && (file.read((uint8_t *)&_prefs.sf, sizeof(_prefs.sf)) == sizeof(_prefs.sf));               // 60
+    ok = ok && (file.read((uint8_t *)&_prefs.cr, sizeof(_prefs.cr)) == sizeof(_prefs.cr));               // 61
+    ok = ok && (file.read((uint8_t *)&_prefs._client_repeat, sizeof(_prefs._client_repeat)) == sizeof(_prefs._client_repeat)); // 62
+    ok = ok && (file.read((uint8_t *)&_prefs.manual_add_contacts, sizeof(_prefs.manual_add_contacts)) == sizeof(_prefs.manual_add_contacts)); // 63
+    ok = ok && (file.read((uint8_t *)&_prefs.bw, sizeof(_prefs.bw)) == sizeof(_prefs.bw));               // 64
+    ok = ok && (file.read((uint8_t *)&_prefs.tx_power_dbm, sizeof(_prefs.tx_power_dbm)) == sizeof(_prefs.tx_power_dbm)); // 68
+    ok = ok && (file.read((uint8_t *)&_prefs.telemetry_mode_base, sizeof(_prefs.telemetry_mode_base)) == sizeof(_prefs.telemetry_mode_base)); // 69
+    ok = ok && (file.read((uint8_t *)&_prefs.telemetry_mode_loc, sizeof(_prefs.telemetry_mode_loc)) == sizeof(_prefs.telemetry_mode_loc)); // 70
+    ok = ok && (file.read((uint8_t *)&_prefs.telemetry_mode_env, sizeof(_prefs.telemetry_mode_env)) == sizeof(_prefs.telemetry_mode_env)); // 71
+    ok = ok && (file.read((uint8_t *)&_prefs.rx_delay_base, sizeof(_prefs.rx_delay_base)) == sizeof(_prefs.rx_delay_base)); // 72
+    ok = ok && (file.read((uint8_t *)&_prefs.advert_loc_policy, sizeof(_prefs.advert_loc_policy)) == sizeof(_prefs.advert_loc_policy)); // 76
+    ok = ok && (file.read((uint8_t *)&_prefs.multi_acks, sizeof(_prefs.multi_acks)) == sizeof(_prefs.multi_acks)); // 77
+    ok = ok && (file.read((uint8_t *)&_prefs.path_hash_mode, sizeof(_prefs.path_hash_mode)) == sizeof(_prefs.path_hash_mode)); // 78
+    ok = ok && (file.read(pad, 1) == 1);                                                                 // 79
+    ok = ok && (file.read((uint8_t *)&_prefs.ble_pin, sizeof(_prefs.ble_pin)) == sizeof(_prefs.ble_pin)); // 80
+    ok = ok && (file.read((uint8_t *)&_prefs.buzzer_quiet, sizeof(_prefs.buzzer_quiet)) == sizeof(_prefs.buzzer_quiet)); // 84
+    ok = ok && (file.read((uint8_t *)&_prefs.gps_enabled, sizeof(_prefs.gps_enabled)) == sizeof(_prefs.gps_enabled)); // 85
+    ok = ok && (file.read((uint8_t *)&_prefs.gps_interval, sizeof(_prefs.gps_interval)) == sizeof(_prefs.gps_interval)); // 86
+    ok = ok && (file.read((uint8_t *)&_prefs.autoadd_config, sizeof(_prefs.autoadd_config)) == sizeof(_prefs.autoadd_config)); // 87
+    ok = ok && (file.read((uint8_t *)&_prefs.autoadd_max_hops, sizeof(_prefs.autoadd_max_hops)) == sizeof(_prefs.autoadd_max_hops)); // 88
+    ok = ok && (file.read((uint8_t *)&_prefs.rx_boosted_gain, sizeof(_prefs.rx_boosted_gain)) == sizeof(_prefs.rx_boosted_gain)); // 89
+    if (ok) {
+      int n = file.read((uint8_t *)_prefs.default_scope_name, sizeof(_prefs.default_scope_name));        // 90
+      _prefs.default_scope_name[sizeof(_prefs.default_scope_name) - 1] = 0;
+      if (n != (int)sizeof(_prefs.default_scope_name)) {
+        if (n >= 0) _prefs.default_scope_name[n] = 0;
+        ok = false;
+      }
+    }
+    ok = ok && (file.read((uint8_t *)_prefs.default_scope_key, sizeof(_prefs.default_scope_key)) == sizeof(_prefs.default_scope_key)); // 121
 
     // migrate old fields
     _prefs.setRepeatEn(_prefs._client_repeat != 0);
@@ -567,110 +612,144 @@ void DataStore::checkAdvBlobFile() {
 }
 
 void DataStore::migrateToSecondaryFS() {
+  if (_fsExtra == nullptr) return;
+
   // migrate old adv_blobs, contacts3 and channels2 files to secondary FS if they don't already exist
-  if (!_fsExtra->exists("/adv_blobs")) {
-    if (_fs->exists("/adv_blobs")) {
+  if (!_fsExtra->exists("/adv_blobs") && _fs->exists("/adv_blobs")) {
     File oldAdvBlobs = openRead(_fs, "/adv_blobs");
-    File newAdvBlobs = openWrite(_fsExtra, "/adv_blobs");
+    if (oldAdvBlobs) {
+      uint32_t src_size = oldAdvBlobs.size();
+      File newAdvBlobs = openWrite(_fsExtra, "/adv_blobs");
+      bool write_ok = false;
+      if (newAdvBlobs) {
+        write_ok = true;
+        BlobRec rec;
+        size_t count = 0;
 
-    if (oldAdvBlobs && newAdvBlobs) {
-      BlobRec rec;
-      size_t count = 0;
+        // Copy BlobRecs from old to new
+        while (count < MAX_BLOBRECS && oldAdvBlobs.read((uint8_t *)&rec, sizeof(rec)) == sizeof(rec)) {
+          newAdvBlobs.seek(count * sizeof(BlobRec));
+          if (newAdvBlobs.write((uint8_t *)&rec, sizeof(rec)) != sizeof(rec)) {
+            write_ok = false;
+            break;
+          }
+          count++;
+        }
+        newAdvBlobs.close();
+      }
+      oldAdvBlobs.close();
 
-      // Copy 20 BlobRecs from old to new
-      while (count < 20 && oldAdvBlobs.read((uint8_t *)&rec, sizeof(rec)) == sizeof(rec)) {
-        newAdvBlobs.seek(count * sizeof(BlobRec));
-        newAdvBlobs.write((uint8_t *)&rec, sizeof(rec));
-        count++;
+      bool verified = false;
+      if (write_ok && _fsExtra->exists("/adv_blobs")) {
+        File check = openReadRaw(_fsExtra, "/adv_blobs");
+        if (check) {
+          verified = (check.size() == src_size);
+          check.close();
+        }
+      }
+      if (verified) {
+        _fs->remove("/adv_blobs");
+      } else {
+        _fsExtra->remove("/adv_blobs");
       }
     }
-    if (oldAdvBlobs) oldAdvBlobs.close();
-    if (newAdvBlobs) newAdvBlobs.close();
-    _fs->remove("/adv_blobs");
-    }
   }
-  if (!_fsExtra->exists("/contacts3")) {
-    if (_fs->exists("/contacts3")) {
-      File oldFile = openRead(_fs, "/contacts3");
-      File newFile = openWrite(_fsExtra, "/contacts3");
 
-      if (oldFile && newFile) {
+  auto copyToSecondary = [&](const char* name) {
+    if (!_fsExtra->exists(name) && _fs->exists(name)) {
+      File oldFile = openRead(_fs, name);
+      if (!oldFile) return;
+      uint32_t src_size = oldFile.size();
+      File newFile = openWrite(_fsExtra, name);
+      bool write_ok = false;
+      if (newFile) {
+        write_ok = true;
         uint8_t buf[64];
         int n;
         while ((n = oldFile.read(buf, sizeof(buf))) > 0) {
-          newFile.write(buf, n);
+          if (newFile.write(buf, n) != (size_t)n) {
+            write_ok = false;
+            break;
+          }
         }
+        if (n < 0) write_ok = false;
+        newFile.close();
       }
-      if (oldFile) oldFile.close();
-      if (newFile) newFile.close();
-      _fs->remove("/contacts3");
-    }
-  }
-  if (!_fsExtra->exists("/channels2")) {
-    if (_fs->exists("/channels2")) {
-      File oldFile = openRead(_fs, "/channels2");
-      File newFile = openWrite(_fsExtra, "/channels2");
+      oldFile.close();
 
-      if (oldFile && newFile) {
-        uint8_t buf[64];
-        int n;
-        while ((n = oldFile.read(buf, sizeof(buf))) > 0) {
-          newFile.write(buf, n);
+      bool verified = false;
+      if (write_ok && _fsExtra->exists(name)) {
+        File check = openReadRaw(_fsExtra, name);
+        if (check) {
+          verified = (check.size() == src_size);
+          check.close();
         }
       }
-      if (oldFile) oldFile.close();
-      if (newFile) newFile.close();
-      _fs->remove("/channels2");
+      if (verified) {
+        _fs->remove(name);
+      } else {
+        _fsExtra->remove(name);
+      }
     }
-  }
+  };
+
+  copyToSecondary("/contacts3");
+  copyToSecondary("/channels2");
+
   // cleanup nodes which have been testing the extra fs, copy _main.id and new_prefs back to primary
-  if (_fsExtra->exists("/_main.id")) {
-      if (_fs->exists("/_main.id")) {_fs->remove("/_main.id");}
-      File oldFile = openRead(_fsExtra, "/_main.id");
-      File newFile = openWrite(_fs, "/_main.id");
-
-      if (oldFile && newFile) {
+  auto copyBackToPrimary = [&](const char* name) {
+    if (_fsExtra->exists(name)) {
+      File oldFile = openRead(_fsExtra, name);
+      if (!oldFile) return;
+      uint32_t src_size = oldFile.size();
+      char tmp_name[32];
+      snprintf(tmp_name, sizeof(tmp_name), "%s.tmp", name);
+      File tmpFile = openWrite(_fs, tmp_name);
+      bool write_ok = false;
+      if (tmpFile) {
+        write_ok = true;
         uint8_t buf[64];
         int n;
         while ((n = oldFile.read(buf, sizeof(buf))) > 0) {
-          newFile.write(buf, n);
+          if (tmpFile.write(buf, n) != (size_t)n) {
+            write_ok = false;
+            break;
+          }
         }
+        if (n < 0) write_ok = false;
+        tmpFile.close();
       }
-      if (oldFile) oldFile.close();
-      if (newFile) newFile.close();
-      _fsExtra->remove("/_main.id");
-  }
-  if (_fsExtra->exists("/new_prefs")) {
-    if (_fs->exists("/new_prefs")) {_fs->remove("/new_prefs");}
-      File oldFile = openRead(_fsExtra, "/new_prefs");
-      File newFile = openWrite(_fs, "/new_prefs");
+      oldFile.close();
 
-      if (oldFile && newFile) {
-        uint8_t buf[64];
-        int n;
-        while ((n = oldFile.read(buf, sizeof(buf))) > 0) {
-          newFile.write(buf, n);
+      bool verified = false;
+      if (write_ok && _fs->exists(tmp_name)) {
+        File check = openReadRaw(_fs, tmp_name);
+        if (check) {
+          verified = (check.size() == src_size);
+          check.close();
         }
       }
-      if (oldFile) oldFile.close();
-      if (newFile) newFile.close();
-      _fsExtra->remove("/new_prefs");
-  }
-  // remove files from where they should not be anymore
-  if (_fs->exists("/adv_blobs")) {
+      // LittleFS rename atomically replaces the destination
+      if (verified && _fs->rename(tmp_name, name)) {
+        _fsExtra->remove(name);
+      } else {
+        _fs->remove(tmp_name);
+      }
+    }
+  };
+
+  copyBackToPrimary("/_main.id");
+  copyBackToPrimary("/new_prefs");
+
+  // remove files from primary only if the secondary copy is already present
+  if (_fsExtra->exists("/adv_blobs") && _fs->exists("/adv_blobs")) {
     _fs->remove("/adv_blobs");
   }
-  if (_fs->exists("/contacts3")) {
+  if (_fsExtra->exists("/contacts3") && _fs->exists("/contacts3")) {
     _fs->remove("/contacts3");
   }
-  if (_fs->exists("/channels2")) {
+  if (_fsExtra->exists("/channels2") && _fs->exists("/channels2")) {
     _fs->remove("/channels2");
-  }
-  if (_fsExtra->exists("/_main.id")) {
-    _fsExtra->remove("/_main.id");
-  }
-  if (_fsExtra->exists("/new_prefs")) {
-    _fsExtra->remove("/new_prefs");
   }
 }
 
@@ -742,22 +821,28 @@ bool DataStore::deleteBlobByKey(const uint8_t key[], int key_len) {
   return true; // this is just a stub on NRF52/STM32 platforms
 }
 #else
-inline void makeBlobPath(const uint8_t key[], int key_len, char* path, size_t path_size) {
+inline bool makeBlobPath(const uint8_t key[], int key_len, char* path, size_t path_size) {
+  if (key_len <= 0 || path_size == 0) {
+    if (path_size > 0) path[0] = '\0';
+    return false;
+  }
   char fname[18];
   if (key_len > 8) key_len = 8; // just use first 8 bytes (prefix)
   mesh::Utils::toHex(fname, key, key_len);
-  sprintf(path, "/bl/%s", fname);
+  snprintf(path, path_size, "/bl/%s", fname);
+  return true;
 }
 
 uint8_t DataStore::getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_buf[]) {
   char path[64];
-  makeBlobPath(key, key_len, path, sizeof(path));
+  if (!makeBlobPath(key, key_len, path, sizeof(path))) return 0;
 
   if (_fs->exists(path)) {
     File f = openRead(_fs, path);
     if (f) {
-      int len = f.read(dest_buf, 255); // currently MAX 255 byte blob len supported!!
+      int len = f.read(dest_buf, 255); // MAX 255 byte blob len supported; caller dest_buf must be >= 255 bytes
       f.close();
+      if (len < 0) len = 0;
       return len;
     }
   }
@@ -766,7 +851,7 @@ uint8_t DataStore::getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_b
 
 bool DataStore::putBlobByKey(const uint8_t key[], int key_len, const uint8_t src_buf[], uint8_t len) {
   char path[64];
-  makeBlobPath(key, key_len, path, sizeof(path));
+  if (!makeBlobPath(key, key_len, path, sizeof(path))) return false;
 
   File f = openWrite(_fs, path);
   if (f) {
@@ -781,7 +866,7 @@ bool DataStore::putBlobByKey(const uint8_t key[], int key_len, const uint8_t src
 
 bool DataStore::deleteBlobByKey(const uint8_t key[], int key_len) {
   char path[64];
-  makeBlobPath(key, key_len, path, sizeof(path));
+  if (!makeBlobPath(key, key_len, path, sizeof(path))) return false;
 
   _fs->remove(path);
   

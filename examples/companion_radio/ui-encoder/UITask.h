@@ -87,6 +87,9 @@ class UITask : public AbstractUITask {
   bool _locked;              // key lock: turning does nothing, hold Back unlocks
   unsigned long _ant_remind; // next vibration while the antenna question waits
   unsigned long _refused_at = 0;   // last time an app's send woke the antenna question (at most every 30 s)
+  bool _refused_seen = false;
+  bool _deep_sleep = false;
+  bool _skip_auto_lock = false;
   uint32_t _hist_hash;       // message history as last written to flash
   unsigned long _hist_check; // next look for changes to write
 
@@ -171,7 +174,9 @@ private:
 
 public:
   bool displayOn() const { return _display != NULL && _display->isOn(); }   // Spectrum samples only while seen
-  UITask(mesh::MainBoard* board, DisplayDriver* display = NULL) : AbstractUITask(board), _display(display), _sensors(NULL) {
+  UITask(mesh::MainBoard* board, DisplayDriver* display = NULL)
+      : AbstractUITask(board), _display(display), _sensors(NULL), _node_prefs(NULL), _splash(NULL) {
+    _alert[0] = 0;
     next_batt_chck = _next_refresh = 0;
     _auto_off = _off_at = 0;
     ui_started_at = 0;

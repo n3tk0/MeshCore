@@ -39,6 +39,8 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   lang_prefs = node_prefs;
   _auto_off = millis() + autoOffMillis();
   in_rescue = false;
+  _deep_sleep = false;
+  _skip_auto_lock = false;
   rx_count_seen = 0;
   rx_any = false;
 
@@ -207,7 +209,7 @@ void UITask::loadQuickReplies() {
   for (int i = 0; i < UI_QUICK_COUNT && p; i++) {   // one reply per line, empty lines are empty slots
     char* nl = strchr(p, '\n');
     if (nl) *nl = 0;
-    StrHelper::strncpy(_quick[i], p, UI_QUICK_LEN);
+    ui::utf8Copy(_quick[i], p, UI_QUICK_LEN);
     p = nl ? nl + 1 : NULL;
   }
 }
@@ -227,7 +229,7 @@ bool UITask::setQuickReply(int i, const char* text) {
     for (int k = 0; k < UI_QUICK_COUNT; k++) StrHelper::strncpy(_quick[k], quickReply(k), UI_QUICK_LEN);
     _quick_custom = true;
   }
-  StrHelper::strncpy(_quick[i], text, UI_QUICK_LEN);
+  ui::utf8Copy(_quick[i], text, UI_QUICK_LEN);
   for (char* c = _quick[i]; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
   char* buf = quick_buf;
   int len = 0;
@@ -318,6 +320,7 @@ unsigned long UITask::autoOffMillis() const {
 
 void UITask::push(UIScreen* s) {
   if (_depth < (int)(sizeof(_stack) / sizeof(_stack[0]))) _stack[_depth++] = s;
+  else if (_depth > 0) _stack[_depth - 1] = s;
   _next_refresh = 0;
 }
 
@@ -328,6 +331,7 @@ void UITask::pop() {
 
 void UITask::home() {
   if (in_rescue) return;   // stays until restart
+  if (value_edit) value_edit->cancelPreview();
   _stack[0] = standby;
   _depth = 1;
   standby->showSummary();
@@ -384,12 +388,21 @@ void UITask::setTransmit(bool on) {
 
 void UITask::lock() {
   _locked = true;
+  _skip_auto_lock = false;
   home();
   if (_display != NULL) { _display->turnOff(); _off_at = millis(); }
 }
 
+#ifndef UI_BATT_MIN_PLAUSIBLE_MV
+  #define UI_BATT_MIN_PLAUSIBLE_MV  2500
+#endif
+
 uint16_t UITask::battMilliVolts() {
-  if (_batt_mv == 0) _batt_mv = getBattMilliVolts();
+  if (_batt_mv == 0) {
+    uint16_t mv = getBattMilliVolts();
+    if (mv >= UI_BATT_MIN_PLAUSIBLE_MV) _batt_mv = mv;
+    return mv;
+  }
   return _batt_mv;
 }
 
@@ -413,10 +426,11 @@ void UITask::answerAntenna(bool fitted) {
 // comes on with the question, and one buzz, so the reason is in sight (also with apps that only say 'error 4')
 void UITask::onTransmitRefused() {
   if (!_ask_antenna || _display == NULL) return;
-  if (_refused_at != 0 && millis() - _refused_at < 30000UL) return;
-  _refused_at = millis() | 1;
+  if (_refused_seen && millis() - _refused_at < 30000UL) return;
+  _refused_at = millis();
+  _refused_seen = true;
   if (!_display->isOn()) wakeDisplay();
-  else _auto_off = millis() + autoOffMillis();
+  else { _auto_off = millis() + autoOffMillis(); _skip_auto_lock = false; }
   if (!_locked && current() != antenna_screen) home();   // home() puts the question on top
   _next_refresh = 0;
 #ifdef PIN_VIBRATION
@@ -487,7 +501,7 @@ bool UITask::onUnhandledResponse(const ContactInfo &from, uint32_t tag, const ui
   if (ui_admin_status_tag != 0 && tag == ui_admin_status_tag) {
     ui_admin_status_tag = 0;
     repeater_status->openStatus(from.name, data, len);
-    if (current() != repeater_status) push(repeater_status);
+    if (!_locked && !in_rescue && current() != send_undo && current() != repeater_status) push(repeater_status);
     haptic(UI_HAPTIC_ACK_MS);
     _next_refresh = 0;
     return true;
@@ -506,7 +520,8 @@ bool UITask::onUnhandledResponse(const ContactInfo &from, uint32_t tag, const ui
         _next_refresh = 0;
       } else if (matched) {
         contact_info->open(from.id.pub_key);
-        push(contact_info);
+        if (!_locked && !in_rescue && current() != send_undo && current() != contact_info) push(contact_info);
+        _next_refresh = 0;
       }
       if (matched) haptic(UI_HAPTIC_ACK_MS);
       return matched;
@@ -516,7 +531,7 @@ bool UITask::onUnhandledResponse(const ContactInfo &from, uint32_t tag, const ui
 }
 
 void UITask::showAlert(const char* text, int duration_millis) {
-  StrHelper::strncpy(_alert, text, sizeof(_alert));
+  ui::utf8Copy(_alert, text, sizeof(_alert));
   _alert_expiry = millis() + duration_millis;
   _next_refresh = 0;
 }
@@ -658,7 +673,7 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
   if (txt_type == TXT_TYPE_CLI_DATA && ui_admin_cli_pending && memcmp(from.id.pub_key, ui_admin_key, 6) == 0) {
     ui_admin_cli_pending = false;
     repeater_status->openText(T(S_REPLY_TITLE), text);
-    if (current() != repeater_status) push(repeater_status);
+    if (!_locked && !in_rescue && current() != send_undo && current() != repeater_status) push(repeater_status);
     haptic(UI_HAPTIC_ACK_MS);
     _next_refresh = 0;
     return;
@@ -716,8 +731,8 @@ UIMsgEntry* UITask::addSent(const char* conv_name, uint8_t src, uint8_t channel_
   m->attempt = 0;
   m->tries_left = ack ? UI_SEND_ATTEMPTS - 1 : 0;
   m->acks[0] = ack;
-  StrHelper::strncpy(m->from, conv_name, sizeof(m->from));
-  StrHelper::strncpy(m->text, text, sizeof(m->text));
+  ui::utf8Copy(m->from, conv_name, sizeof(m->from));
+  ui::utf8Copy(m->text, text, sizeof(m->text));
   m->src = src;
   m->channel_idx = channel_idx;
   if (pub_prefix) memcpy(m->pub_prefix, pub_prefix, sizeof(m->pub_prefix));
@@ -758,8 +773,8 @@ void UITask::newMsg(uint8_t path_len, const char* from_name, const char* text, i
   m->path_len = path_len;
   m->unread = true;
   m->state = MSG_IN;
-  StrHelper::strncpy(m->from, from_name, sizeof(m->from));
-  StrHelper::strncpy(m->text, text, sizeof(m->text));
+  ui::utf8Copy(m->from, from_name, sizeof(m->from));
+  ui::utf8Copy(m->text, text, sizeof(m->text));
   m->src = _next_src;
   m->channel_idx = _next_channel;
   memcpy(m->pub_prefix, _next_prefix, sizeof(m->pub_prefix));
@@ -793,7 +808,7 @@ void UITask::newMsg(uint8_t path_len, const char* from_name, const char* text, i
       snprintf(alert, sizeof(alert), T(S_NEW_FMT), from_name);
       showAlert(alert, 1500);
     }
-    if (_display->isOn()) _auto_off = millis() + autoOffMillis();
+    if (_display->isOn()) { _auto_off = millis() + autoOffMillis(); _skip_auto_lock = false; }
     _next_refresh = 0;
   }
 }
@@ -808,6 +823,7 @@ bool UITask::isQuietNow() const {
 // power save step 2: radio and Bluetooth are off; back to standby with the screen off. The first
 // press shows the screen as usual (and wakes the radio); the key lock stays as it was
 void UITask::onDeepSleep(bool sleeping) {
+  _deep_sleep = sleeping;
   if (sleeping) {
     home();
     if (_display != NULL && _display->isOn()) { _display->turnOff(); _off_at = millis(); }
@@ -994,10 +1010,6 @@ void UITask::shutdown(bool restart) {
   else _board->powerOff();
 }
 
-#ifndef UI_BATT_MIN_PLAUSIBLE_MV
-  #define UI_BATT_MIN_PLAUSIBLE_MV  2500
-#endif
-
 #ifndef UI_BATT_LOW_CHECKS
   #define UI_BATT_LOW_CHECKS  3   // battery checks (8 s apart) below the limit before powering off
 #endif
@@ -1012,6 +1024,7 @@ void UITask::wakeDisplay() {
   // writing or reading something when the screen timed out: keep it, otherwise standby
   if (_locked || _depth <= 1 || current() == _splash || millis() - _off_at > UI_RESUME_MILLIS) home();
   _auto_off = millis() + autoOffMillis();
+  _skip_auto_lock = false;
   _next_refresh = 0;
 }
 
@@ -1025,6 +1038,7 @@ char UITask::checkDisplayOn(char c) {
       c = 0;
     }
     _auto_off = millis() + autoOffMillis();
+    _skip_auto_lock = false;
     _next_refresh = 0;
   }
   return c;
@@ -1034,7 +1048,7 @@ char UITask::checkDisplayOn(char c) {
 void UITask::renderAlert() {
   big(*_display);
   uint8_t starts[3], lens[3];
-  int n = ui::wrapLines(_alert, (_display->width() - 8) / CW, starts, lens, 3);
+  int n = ui::wrapLines(_alert, _display->width() / CW, starts, lens, 3);
   if (n < 1) n = 1;
   int h = n * LH + 6, y = (_display->height() - h) / 2;
   _display->setColor(UIColor::popup_bkg);
@@ -1154,8 +1168,9 @@ void UITask::loop() {
       combo_shown = false;
       showAlert(T(S_CANCELLED), 800);
       _next_refresh = 0;
-      // the screen was off before: back off once "Cancelled" has been read
+      // the screen was off before: back off once "Cancelled" has been read without locking
       _auto_off = millis() + (combo_was_off ? 900 : autoOffMillis());
+      _skip_auto_lock = combo_was_off;
     }
   }
 #endif
@@ -1402,7 +1417,7 @@ void UITask::loop() {
         }
         if (!handled && key == KEY_CANCEL) {
           if (_depth > 1) pop();
-          else if (_display != NULL && !in_rescue) {   // Back on standby = screen off
+          else if (_depth > 0 && _display != NULL && !in_rescue) {   // Back on standby = screen off (_depth == 0 is splash)
             _display->turnOff();
             _off_at = millis();
             if (_node_prefs->ui_lock % 2 == LOCK_AUTO) _locked = true;
@@ -1411,7 +1426,7 @@ void UITask::loop() {
         if (current() != s) break;   // a step opened or closed a screen: the rest is not for it
       }
     }
-    if (_display != NULL && _display->isOn()) _auto_off = millis() + autoOffMillis();
+    if (_display != NULL && _display->isOn()) { _auto_off = millis() + autoOffMillis(); _skip_auto_lock = false; }
     _next_refresh = 0;
   }
 
@@ -1421,7 +1436,7 @@ void UITask::loop() {
 
   if (trackReception() && current() == standby) _next_refresh = 0;   // the activity dot in the status row
   checkAckTimeouts();
-  rangePoll(this);
+  if (!_deep_sleep) rangePoll(this);
   tracePoll(this);
   if (_air_next == 0 || timeReached(_air_next)) {   // the airtime of the last hour, a sample a minute
     _air_next = millis() + 60000UL;
@@ -1429,7 +1444,7 @@ void UITask::loop() {
   }
 
   // the antenna question is still open (receive only): a short reminder now and then
-  if (_ask_antenna && timeReached(_ant_remind)) {
+  if (!_deep_sleep && _ask_antenna && timeReached(_ant_remind)) {
     _ant_remind = millis() + ANT_REMIND_MILLIS;
 #ifdef PIN_VIBRATION
     if (!_node_prefs->vibe_quiet) vibration.playPattern(HAPTIC_REMIND, sizeof(HAPTIC_REMIND) / sizeof(HAPTIC_REMIND[0]));
@@ -1456,7 +1471,8 @@ void UITask::loop() {
     if (timeReached(_auto_off) && !in_rescue) {
       _display->turnOff();
       _off_at = millis();
-      if (_node_prefs->ui_lock % 2 == LOCK_AUTO) _locked = true;
+      if (_node_prefs->ui_lock % 2 == LOCK_AUTO && !_skip_auto_lock) _locked = true;
+      _skip_auto_lock = false;
     }
   }
 

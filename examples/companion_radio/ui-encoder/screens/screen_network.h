@@ -661,7 +661,7 @@ public:
     _head = _count = 0;
     _next = millis() + STEP_MILLIS;
     _rx_seen = radio_driver.getPacketsRecv();
-    _next_sample = 0;
+    _next_sample = millis();
     _idle_max = 0;
     _any_idle = false;
     _paused = false;
@@ -768,7 +768,7 @@ public:
     memset(_peak, 0, sizeof(_peak));
     _idx = 0;
     _cursor = N / 2;
-    _next = 0;
+    _next = millis();
     _any_ok = _tried = _side = false;
     resume();
   }
