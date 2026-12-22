@@ -785,8 +785,12 @@ static void doDeleteChannel(UITask* task) {
   ChannelDetails empty;
   memset(&empty, 0, sizeof(empty));
   int idx = confirm_channel;
-  if (idx >= 0 && the_mesh.setChannelAndSave(idx, empty)) {
-    task->setChannelMuted(idx, false);
+  // unmute first: the mute entry is keyed on the channel secret, which is gone once the slot is cleared
+  bool was_muted = idx >= 0 && task->isChannelMuted(idx);
+  if (was_muted) task->setChannelMuted(idx, false);
+  bool deleted = idx >= 0 && the_mesh.setChannelAndSave(idx, empty);
+  if (!deleted && was_muted) task->setChannelMuted(idx, true);   // no-op if the slot was cleared anyway
+  if (deleted) {
     task->haptic(UI_HAPTIC_ACK_MS);
     task->showAlert(T(S_DELETED), 800);
   } else {
