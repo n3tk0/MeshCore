@@ -1,4 +1,5 @@
 #include "CommonRadioPrefs.h"
+#include <helpers/FiniteCheck.h>
 #include "TxtDataHelpers.h"
 #include "Utils.h"
 #include "target.h"
@@ -29,7 +30,7 @@ bool parseFloatStrict(const char* s, float& out) {
   float v = strtof(s, &end);
   while (*end == ' ') end++;
   if (end == s || *end != '\0' || (errno == ERANGE && (v > 1.0f || v < -1.0f)) ||
-      isnan(v) || isinf(v) || !isfinite(v)) {
+      !isFiniteFloat(v)) {
     return false;
   }
   out = v;

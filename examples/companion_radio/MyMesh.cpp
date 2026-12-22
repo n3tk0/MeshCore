@@ -1,4 +1,5 @@
 #include "MyMesh.h"
+#include <helpers/FiniteCheck.h>
 
 #include <Arduino.h> // needed for PlatformIO
 #ifdef ENABLE_WIFI_INTERFACE
@@ -1525,14 +1526,14 @@ void MyMesh::begin() {
   sensors.node_lon = _prefs.node_lon;
 
   // sanitise bad pref values (replace NaN before constrain, since constrain passes NaN through)
-  if (isnan(_prefs.rx_delay_base)) _prefs.rx_delay_base = 0.0f;
-  if (isnan(_prefs.tx_delay_factor)) _prefs.tx_delay_factor = 0.5f;
-  if (isnan(_prefs.direct_tx_delay_factor)) _prefs.direct_tx_delay_factor = 0.2f;
-  if (isnan(_prefs.airtime_factor)) _prefs.airtime_factor = 1.0f;
-  if (isnan(_prefs.freq)) _prefs.freq = LORA_FREQ;
-  if (isnan(_prefs.bw)) _prefs.bw = LORA_BW;
-  if (isnan(_prefs.adc_multiplier)) _prefs.adc_multiplier = 0.0f;
-  if (isnan(_prefs.tz_offset)) _prefs.tz_offset = 0.0f;
+  if (!isFiniteFloat(_prefs.rx_delay_base)) _prefs.rx_delay_base = 0.0f;
+  if (!isFiniteFloat(_prefs.tx_delay_factor)) _prefs.tx_delay_factor = 0.5f;
+  if (!isFiniteFloat(_prefs.direct_tx_delay_factor)) _prefs.direct_tx_delay_factor = 0.2f;
+  if (!isFiniteFloat(_prefs.airtime_factor)) _prefs.airtime_factor = 1.0f;
+  if (!isFiniteFloat(_prefs.freq)) _prefs.freq = LORA_FREQ;
+  if (!isFiniteFloat(_prefs.bw)) _prefs.bw = LORA_BW;
+  if (!isFiniteFloat(_prefs.adc_multiplier)) _prefs.adc_multiplier = 0.0f;
+  if (!isFiniteFloat(_prefs.tz_offset)) _prefs.tz_offset = 0.0f;
   _prefs.rx_delay_base = constrain(_prefs.rx_delay_base, 0, 20.0f);
   _prefs.tx_delay_factor = constrain(_prefs.tx_delay_factor, 0, 2.0f);
   _prefs.direct_tx_delay_factor = constrain(_prefs.direct_tx_delay_factor, 0, 2.0f);

@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <helpers/FiniteCheck.h>
 #include "CommonCLI.h"
 #include "radiolib/SideFskConfig.h"
 #include <ctype.h>
@@ -41,7 +42,7 @@ static bool parseFloatStrict(const char* s, float& out) {
   float v = strtof(s, &end);
   while (*end == ' ') end++;
   if (end == s || *end != '\0' || (errno == ERANGE && (v > 1.0f || v < -1.0f)) ||
-      isnan(v) || isinf(v) || !isfinite(v)) {
+      !isFiniteFloat(v)) {
     return false;
   }
   out = v;
@@ -58,7 +59,7 @@ static bool parseDoubleStrict(const char* s, double& out) {
   double v = strtod(s, &end);
   while (*end == ' ') end++;
   if (end == s || *end != '\0' || (errno == ERANGE && (v > 1.0 || v < -1.0)) ||
-      isnan(v) || isinf(v) || !isfinite(v)) {
+      !isFiniteDouble(v)) {
     return false;
   }
   out = v;
@@ -206,16 +207,16 @@ void CommonCLI::sanitisePrefs() {
   _prefs->bridge_secret[sizeof(_prefs->bridge_secret) - 1] = 0;
   _prefs->owner_info[sizeof(_prefs->owner_info) - 1] = 0;
 
-  if (isnan(_prefs->rx_delay_base)) _prefs->rx_delay_base = 0.0f;
-  if (isnan(_prefs->tx_delay_factor)) _prefs->tx_delay_factor = 0.0f;
-  if (isnan(_prefs->direct_tx_delay_factor)) _prefs->direct_tx_delay_factor = 0.0f;
-  if (isnan(_prefs->airtime_factor)) _prefs->airtime_factor = 0.0f;
-  if (isnan(_prefs->freq)) _prefs->freq = 0.0f;
-  if (isnan(_prefs->bw)) _prefs->bw = 0.0f;
-  if (isnan(_prefs->adc_multiplier)) _prefs->adc_multiplier = 0.0f;
-  if (isnan(_prefs->tz_offset)) _prefs->tz_offset = 0.0f;
-  if (isnan(_prefs->node_lat)) _prefs->node_lat = 0.0;
-  if (isnan(_prefs->node_lon)) _prefs->node_lon = 0.0;
+  if (!isFiniteFloat(_prefs->rx_delay_base)) _prefs->rx_delay_base = 0.0f;
+  if (!isFiniteFloat(_prefs->tx_delay_factor)) _prefs->tx_delay_factor = 0.0f;
+  if (!isFiniteFloat(_prefs->direct_tx_delay_factor)) _prefs->direct_tx_delay_factor = 0.0f;
+  if (!isFiniteFloat(_prefs->airtime_factor)) _prefs->airtime_factor = 0.0f;
+  if (!isFiniteFloat(_prefs->freq)) _prefs->freq = 0.0f;
+  if (!isFiniteFloat(_prefs->bw)) _prefs->bw = 0.0f;
+  if (!isFiniteFloat(_prefs->adc_multiplier)) _prefs->adc_multiplier = 0.0f;
+  if (!isFiniteFloat(_prefs->tz_offset)) _prefs->tz_offset = 0.0f;
+  if (!isFiniteDouble(_prefs->node_lat)) _prefs->node_lat = 0.0;
+  if (!isFiniteDouble(_prefs->node_lon)) _prefs->node_lon = 0.0;
 
   // sanitise bad pref values
   _prefs->rx_delay_base = constrain(_prefs->rx_delay_base, 0, 20.0f);
