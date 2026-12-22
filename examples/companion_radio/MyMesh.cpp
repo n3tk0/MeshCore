@@ -3107,10 +3107,14 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     return true;
   }
 #ifdef DISPLAY_CLASS
+#ifndef STM32_PLATFORM   // no UI that reads these prefs is built for STM32, and its flash is full
   auto parseUiInt = [](const char* arg, int& out) -> bool {
-    while (*arg == ' ') arg++;
-    if (*arg == 0) return false;
-    out = atoi(arg);
+    char* end = nullptr;
+    long v = strtol(arg, &end, 10);   // skips leading spaces
+    if (end == arg) return false;
+    while (*end == ' ') end++;
+    if (*end != 0) return false;
+    out = (int)v;
     return true;
   };
   if (memcmp(command, "set ui.show_clock ", 18) == 0) {
@@ -3274,6 +3278,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     sprintf(reply, "> %d", _prefs.ui_nd_name);
     return true;
   }
+#endif   // STM32_PLATFORM
 #endif
 
   return false;  // not handled
