@@ -402,11 +402,16 @@ bool DataStore::saveMainIdentity(const mesh::LocalIdentity &identity) {
 }
 
 void DataStore::loadPrefs(NodePrefs& prefs) {
-  File file = openRead(_fs, "/prefs.json");
-  if (file) {
-    prefs.loadSerial(file);   // new Serial prefs
-    file.close();
-  } else if (_fs->exists("/new_prefs")) {
+  // only open what is there; openRead() takes back the .tmp of an interrupted save
+  if (_fs->exists("/prefs.json") || _fs->exists("/prefs.json.tmp")) {
+    File file = openRead(_fs, "/prefs.json");
+    if (file) {
+      prefs.loadSerial(file);   // new Serial prefs
+      file.close();
+      return;
+    }
+  }
+  if (_fs->exists("/new_prefs")) {
     loadPrefsInt("/new_prefs", prefs);
     if (savePrefs(prefs)) {                // save to new format
       //_fs->remove("/new_prefs"); // remove old
@@ -424,7 +429,7 @@ void DataStore::loadPrefsInt(const char *filename, NodePrefs& _prefs) {
       int n = file.read((uint8_t *)_prefs.node_name, sizeof(_prefs.node_name));                          // 4
       _prefs.node_name[sizeof(_prefs.node_name) - 1] = 0;
       if (n != (int)sizeof(_prefs.node_name)) {
-        if (n >= 0) _prefs.node_name[n] = 0;
+        if (n > 0) _prefs.node_name[n] = 0;   // nothing read: keep the default
         ok = false;
       }
     }
@@ -457,7 +462,7 @@ void DataStore::loadPrefsInt(const char *filename, NodePrefs& _prefs) {
       int n = file.read((uint8_t *)_prefs.default_scope_name, sizeof(_prefs.default_scope_name));        // 90
       _prefs.default_scope_name[sizeof(_prefs.default_scope_name) - 1] = 0;
       if (n != (int)sizeof(_prefs.default_scope_name)) {
-        if (n >= 0) _prefs.default_scope_name[n] = 0;
+        if (n > 0) _prefs.default_scope_name[n] = 0;   // nothing read: keep the default
         ok = false;
       }
     }
