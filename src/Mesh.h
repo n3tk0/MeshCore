@@ -2,6 +2,9 @@
 
 #include <Dispatcher.h>
 
+// most that createPathReturn() takes: path bytes + extra data + 5
+#define MAX_COMBINED_PATH  (MAX_PACKET_PAYLOAD - 2 - CIPHER_BLOCK_SIZE)
+
 namespace mesh {
 
 class GroupChannel {

@@ -330,6 +330,17 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
 #endif
 }
 
+// Longest response to 'request' that still fits: in a datagram, and - when the request came by flood -
+// in the path return that answers it (createPathReturn() gives NULL for more, so nothing would be sent).
+static int replyCap(const mesh::Packet* request) {
+  int cap = MAX_PACKET_PAYLOAD - CIPHER_MAC_SIZE - (CIPHER_BLOCK_SIZE - 1);
+  if (request && request->isRouteFlood()) {
+    int flood_cap = MAX_COMBINED_PATH - 5 - request->getPathByteLen();
+    if (flood_cap < cap) cap = flood_cap;
+  }
+  return cap;
+}
+
 uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secret, uint32_t sender_timestamp, const uint8_t* data, bool is_flood) {
   ClientInfo* client = NULL;
   if (data[0] == 0) {   // blank password, just check if sender is in ACL
@@ -576,7 +587,7 @@ bool MyMesh::telemHasChanged(ClientInfo* c) {
   return changed;
 }
 
-int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t *payload, size_t payload_len) {
+int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t *payload, size_t payload_len, int max_reply) {
   if (payload_len == 0) return 0;
   // uint32_t now = getRTCClock()->getCurrentTimeUnique();
   // memcpy(reply_data, &now, 4);   // response packets always prefixed with timestamp
@@ -624,7 +635,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
       telemetry.addTemperature(TELEM_CHANNEL_SELF, temperature); // Built-in MCU Temperature
     }
 
-    const uint8_t max_telem = MAX_PACKET_PAYLOAD - CIPHER_MAC_SIZE - (CIPHER_BLOCK_SIZE - 1) - 4;
+    const uint8_t max_telem = max_reply - 4;
     uint8_t tlen = lppTruncate(telemetry.getBuffer(), telemetry.getSize(), max_telem);
     memcpy(&reply_data[4], telemetry.getBuffer(), tlen);
     return 4 + tlen; // reply_len
@@ -634,7 +645,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
       && (sender->permissions & PERM_ACL_ROLE_MASK) >= PERM_ACL_READ_ONLY) {
     // sensor history like the live sensor data: a guest gets only the base telemetry
     // values of one field for a stretch of the day or week ring (see TelemetryHistory.h)
-    int n = history.formatReply(&payload[1], payload_len - 1, &reply_data[4], 140);
+    int n = history.formatReply(&payload[1], payload_len - 1, &reply_data[4], std::min(140, max_reply - 4));
     return n > 0 ? 4 + n : 0;
   }
 #endif
@@ -642,9 +653,8 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
     uint8_t res1 = payload[1];   // reserved for future  (extra query params)
     uint8_t res2 = payload[2];
     if (res1 == 0 && res2 == 0) {
-      const int max_acl_reply = MAX_PACKET_PAYLOAD - CIPHER_MAC_SIZE - (CIPHER_BLOCK_SIZE - 1);
       uint8_t ofs = 4;
-      for (int i = 0; i < acl.getNumClients() && ofs + 7 <= max_acl_reply; i++) {
+      for (int i = 0; i < acl.getNumClients() && ofs + 7 <= max_reply; i++) {
         auto c = acl.getClientByIdx(i);
         if (c->permissions == 0) continue;  // skip deleted entries
         memcpy(&reply_data[ofs], c->id.pub_key, 6); ofs += 6;  // just 6-byte pub_key prefix
@@ -720,6 +730,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
       int results_count = 0;
       int results_offset = 0;
       uint8_t results_buffer[130];
+      const int results_max = std::min((int)sizeof(results_buffer), max_reply - 8);   // 8: tag + the two counts
       uint32_t now = getRTCClock()->getCurrentTime();
       for(int index = 0; index < count && index + offset < neighbours_count; index++){
 
@@ -729,7 +740,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
         if (request_version == 1) {
           size_t written = NeighbourNames::packV1Entry(
               &results_buffer[results_offset],
-              sizeof(results_buffer) - results_offset,
+              results_max - results_offset,
               neighbour->id.pub_key,
               pubkey_prefix_length,
               heard_seconds_ago,
@@ -743,7 +754,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
         } else {
           // stop if we can't fit another entry in results
           int entry_size = pubkey_prefix_length + 4 + 1;
-          if(results_offset + entry_size > (int)sizeof(results_buffer)){
+          if(results_offset + entry_size > results_max){
             MESH_DEBUG_PRINTLN("REQ_TYPE_GET_NEIGHBOURS no more entries can fit in results buffer");
             break;
           }
@@ -765,8 +776,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
       return reply_offset;
     }
   } else if (payload[0] == REQ_TYPE_GET_OWNER_INFO) {
-    const int max_datagram = MAX_PACKET_PAYLOAD - CIPHER_MAC_SIZE - (CIPHER_BLOCK_SIZE - 1);
-    snprintf((char *) &reply_data[4], max_datagram - 4, "%s\n%s\n%s", FIRMWARE_VERSION, _prefs.node_name, _prefs.owner_info);
+    snprintf((char *) &reply_data[4], max_reply - 4, "%s\n%s\n%s", FIRMWARE_VERSION, _prefs.node_name, _prefs.owner_info);
     return 4 + strlen((char *) &reply_data[4]);
   }
 
@@ -1252,7 +1262,7 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
         return;
       }
 #endif
-      int reply_len = handleRequest(client, timestamp, &data[4], len - 4);
+      int reply_len = handleRequest(client, timestamp, &data[4], len - 4, replyCap(packet));
       if (reply_len == 0) return; // invalid command
 
       client->last_req_timestamp = timestamp;
@@ -2393,7 +2403,7 @@ int MyMesh::bleRequest(const uint8_t* req, size_t len, uint8_t* out, size_t max)
   memset(payload, 0, sizeof(payload));   // short requests read zeros, not old stack bytes
   memcpy(payload, req, len);
   uint32_t ts = getRTCClock()->getCurrentTime();
-  int n = handleRequest(&ble_client, ts, payload, len);   // reply_data: [timestamp][reply]
+  int n = handleRequest(&ble_client, ts, payload, len, replyCap(NULL));   // reply_data: [timestamp][reply]
   if (n <= 4) return 0;
   n -= 4;
   if ((size_t)n > max) n = max;
