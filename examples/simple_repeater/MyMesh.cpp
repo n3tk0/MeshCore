@@ -2029,8 +2029,14 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       if (hex_len < 2 || (hex_len & 1) || !isValidHex(hex, hex_len)) {   // an empty prefix would match (and delete) the first ACL entry
         strcpy(reply, "Err - bad pubkey");
       } else if (mesh::Utils::fromHex(pubkey, hex_len / 2, hex)) {
-        uint8_t perms = atoi(sp);
-        if (acl.applyPermissions(self_id, pubkey, hex_len / 2, perms)) {
+        // strict: atoi() takes text as 0, and 0 deletes the client
+        char* end = sp;
+        long perms = strtol(sp, &end, 10);
+        bool number = end != sp;
+        while (*end == ' ') end++;
+        if (!number || *end != 0 || perms < 0 || perms > 255) {
+          strcpy(reply, "Err - bad perm");
+        } else if (acl.applyPermissions(self_id, pubkey, hex_len / 2, (uint8_t)perms)) {
           dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);   // trigger acl.save()
           strcpy(reply, "OK");
         } else {
