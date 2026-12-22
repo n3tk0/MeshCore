@@ -170,7 +170,7 @@ void smpptCommand(TwoWire& w, const char* args, char* reply, size_t max) {
     if (!parseReg(p, reg, sg)) { snprintf(reply, max, "Err - unknown name (see: smppt names)"); return; }
     char* end;
     long v = strtol(p, &end, 0);
-    if (end == p || v < -32768 || v > 65535) { snprintf(reply, max, "Err - value"); return; }
+    if (end == p || (*end != '\0' && *end != ' ') || v < -32768 || v > 65535) { snprintf(reply, max, "Err - value"); return; }
     uint16_t r;
     if (!writeReg(w, reg, (uint16_t)v) || !readReg(w, R_RESULT, r)) { snprintf(reply, max, "Err - no board on 0x42"); return; }
     snprintf(reply, max, r == 0 ? "OK (smppt save keeps it)" : "Err - %s", errText(r));
@@ -178,9 +178,11 @@ void smpptCommand(TwoWire& w, const char* args, char* reply, size_t max) {
   }
 
   if (memcmp(args, "bq ", 3) == 0) {
-    unsigned long reg = strtoul(args + 3, nullptr, 0);
+    char* end;
+    unsigned long reg = strtoul(args + 3, &end, 0);
     uint16_t v;
-    if (reg > 0x48 || !readReg(w, (uint8_t)(R_BQ_FIRST + reg), v)) { snprintf(reply, max, "Err"); return; }
+    if (end == args + 3 || (*end != '\0' && *end != ' ') || reg > 0x48 ||
+        !readReg(w, (uint8_t)(R_BQ_FIRST + reg), v)) { snprintf(reply, max, "Err"); return; }
     snprintf(reply, max, "> REG%02lX = 0x%02X", reg, v & 0xFF);
     return;
   }
@@ -200,6 +202,7 @@ void smpptCommand(TwoWire& w, const char* args, char* reply, size_t max) {
       if (cur == page) n += snprintf(reply + n, max - n, "%s%s", n > 0 ? " " : "", nm.name);
       else n += (int)need;   // count only, for the page break
     }
+    if (reply[0] == 0) snprintf(reply, max, "Err - page");
     return;
   }
 
@@ -305,7 +308,7 @@ void smpptCharger(TwoWire& w, const char* sub, const char* val, char* reply, siz
     setAndSave(w, R_NTC, (uint16_t)m, reply, max);
   } else if (strcmp(sub, "cutoff") == 0) {
     long mv = wholeNumber(val);
-    if (mv <= 0) { snprintf(reply, max, "Err - charger cutoff <mV> (the board always cuts off)"); return; }
+    if (mv <= 0 || mv > 65535) { snprintf(reply, max, "Err - charger cutoff <mV> (the board always cuts off)"); return; }
     setAndSave(w, R_OD_OFF, (uint16_t)mv, reply, max);   // discharge FET off under this
   } else if (strcmp(sub, "shipfet") == 0) {
     snprintf(reply, max, "Err - no ship FET setting on this board");

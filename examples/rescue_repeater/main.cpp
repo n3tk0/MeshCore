@@ -85,7 +85,7 @@ struct RescueAdmin {
   unsigned long used_at;
 };
 
-#ifndef USE_TINYUSB
+#if defined(RESCUE_FIRMWARE) && !defined(USE_TINYUSB)
 RescueNullSerial RescueSerial;   // no USB here (tools/rescue_select.py)
 #endif
 
@@ -120,7 +120,7 @@ class RescueMesh : public mesh::Mesh {
       a = &_admins[_num_admins++];
     } else {   // the one heard from least lately goes
       a = &_admins[0];
-      for (int i = 1; i < RESCUE_ADMINS; i++) if (_admins[i].used_at < a->used_at) a = &_admins[i];
+      for (int i = 1; i < RESCUE_ADMINS; i++) if ((long)(_admins[i].used_at - a->used_at) < 0) a = &_admins[i];
     }
     memset(a, 0, sizeof(*a));
     a->id = id;
@@ -151,7 +151,7 @@ class RescueMesh : public mesh::Mesh {
       uint8_t st = lora_ota.getState();
       sprintf(reply, "> rescue, %s, %s", st < 5 ? states[st] : "?", ota_ident);
     } else if (strcmp(cmd, "start main") == 0 || strcmp(cmd, "reboot") == 0) {
-      if (lora_ota.isActive()) {
+      if (lora_ota.isActive() || lora_ota.getState() == OTA_STATE_PAUSED || _radio_away) {
         strcpy(reply, "Err - OTA in progress");
       } else {
         _main_at = futureMillis(3000);
@@ -194,7 +194,8 @@ protected:
                       size_t len) override {
     if (packet->getPayloadType() != PAYLOAD_TYPE_ANON_REQ || len < 5) return;
     data[len] = 0;
-    if (!(data[4] >= ' ') || strcmp((const char*) &data[4], cfg.password) != 0) return;   // the admin only
+    size_t pw_len = strnlen(cfg.password, sizeof(cfg.password));
+    if (!(data[4] >= ' ') || strlen((const char*) &data[4]) != pw_len || memcmp(&data[4], cfg.password, pw_len) != 0) return;   // the admin only
     uint32_t ts;
     memcpy(&ts, data, 4);
     RescueAdmin* a = putAdmin(sender);
@@ -413,7 +414,7 @@ void setup() {
                  board.getManufacturerName());
 
   if (!radio_init()) {
-    delay(60000);
+    for (int i = 0; i < 600; i++) { rescueFeedWatchdog(); delay(100); }
     BootGuard::tryMain();
     NVIC_SystemReset();
   }

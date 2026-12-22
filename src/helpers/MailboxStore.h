@@ -81,6 +81,7 @@ public:
   const MailboxEntry& at(int i) const { return _items[i]; }
 
   int findOwner(const uint8_t* pub_key, int key_len) const {
+    if (pub_key == NULL || key_len <= 0 || key_len > MAILBOX_KEY_SIZE) return -1;
     for (int i = 0; i < _cfg.num_owners; i++) {
       if (memcmp(_cfg.owners[i], pub_key, key_len) == 0) return i;
     }
@@ -105,7 +106,9 @@ public:
       _blocked[k] = _blocked[k + 1];
     }
     _cfg.num_owners--;
+    _heard[_cfg.num_owners] = 0;
     _blocked[_cfg.num_owners] = false;   // the vacated slot
+    memset(_cfg.owners[_cfg.num_owners], 0, MAILBOX_KEY_SIZE);
     return true;
   }
 
@@ -116,6 +119,7 @@ public:
   // the owner was heard with no hop between (its advert, or a flood packet it just sent)
   void markHeard(int owner, uint32_t now) { if (owner >= 0 && owner < MAILBOX_MAX_OWNERS) _heard[owner] = now ? now : 1; }
   bool isPresent(int owner, uint32_t now) const {
+    if (owner < 0 || owner >= _cfg.num_owners) return false;
     uint32_t h = _heard[owner];
     return h != 0 && now >= h && now - h < (uint32_t)_cfg.away_mins * 60;
   }
@@ -125,9 +129,9 @@ public:
     if (!isEnabled() || !isMessage(payload_type, len)) return false;
     int owner = -1;
     for (int i = 0; i < _cfg.num_owners; i++) {
-      if (!_blocked[i] && _cfg.owners[i][0] == payload[0]) { owner = i; break; }   // a blocked owner must not shadow another with the same first byte
+      if (!_blocked[i] && _cfg.owners[i][0] == payload[0] && !isPresent(i, now)) { owner = i; break; }   // a blocked or present owner must not shadow another with the same first byte
     }
-    if (owner < 0 || isPresent(owner, now)) return false;
+    if (owner < 0) return false;
 
     for (int i = 0; i < _count; i++) {
       if (memcmp(_items[i].hash, pkt_hash, MAILBOX_HASH_SIZE) == 0) return false;   // already kept

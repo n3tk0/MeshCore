@@ -188,7 +188,7 @@ public:
   }
 
   bool readNew(uint32_t offset, uint8_t* dest, size_t len) override {
-    if (offset + len > _size) return false;
+    if (offset > _size || len > _size - offset) return false;
     memcpy(dest, (const void*)(uintptr_t)(OTA_RESCUE_START + offset), len);
     return true;
   }
@@ -236,6 +236,8 @@ static inline uint16_t rescueCrc16(uint16_t crc, const uint8_t* p, uint32_t len)
 // app" from the first write on, so a power cut half way brings the rescue firmware back, not half an app.
 class NRF52MainSlotTarget : public OtaTarget {
   uint32_t _size, _pos;
+  uint8_t _page[4096] __attribute__((aligned(4)));
+  uint32_t _page_off;
 
   static uint32_t appStart() { return SD_SIZE_GET(MBR_SIZE); }   // right after the SoftDevice
 
@@ -244,8 +246,52 @@ class NRF52MainSlotTarget : public OtaTarget {
     memcpy(w, (const void*)(uintptr_t) RESCUE_BL_SETTINGS, 8 * 4);
   }
 
+  static void nvmcEnsureReady() {
+    uint8_t sd_en = 0;
+    sd_softdevice_is_enabled(&sd_en);
+    if (sd_en) sd_softdevice_disable();
+  }
+
+  static void nvmcErasePage(uint32_t addr) {
+    nvmcEnsureReady();
+    NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Een;
+    while (NRF_NVMC->READY == 0) { }
+    NRF_NVMC->ERASEPAGE = addr;
+    while (NRF_NVMC->READY == 0) { }
+    NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren;
+    while (NRF_NVMC->READY == 0) { }
+  }
+
+  static void nvmcWriteWords(uint32_t addr, const uint32_t* src, uint32_t words) {
+    nvmcEnsureReady();
+    NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Wen;
+    while (NRF_NVMC->READY == 0) { }
+    volatile uint32_t* dst = (volatile uint32_t*)(uintptr_t) addr;
+    for (uint32_t i = 0; i < words; i++) {
+      dst[i] = src[i];
+      while (NRF_NVMC->READY == 0) { }
+    }
+    NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren;
+    while (NRF_NVMC->READY == 0) { }
+  }
+
+  // erases the entire 4 KB settings page (including staged install records) and writes w[0..7]
+  static bool writeSettingsPage(const uint32_t w[8]) {
+    nvmcErasePage(RESCUE_BL_SETTINGS);
+    nvmcWriteWords(RESCUE_BL_SETTINGS, w, 8);
+    return memcmp((const void*)(uintptr_t) RESCUE_BL_SETTINGS, w, 8 * 4) == 0;
+  }
+
+  bool flushPage(uint32_t page_start) {
+    rescueFeedWatchdog();
+    uint32_t addr = appStart() + page_start;
+    nvmcErasePage(addr);
+    nvmcWriteWords(addr, (const uint32_t*) _page, sizeof(_page) / 4);
+    return memcmp((const void*)(uintptr_t) addr, _page, sizeof(_page)) == 0;
+  }
+
 public:
-  NRF52MainSlotTarget() : _size(0), _pos(0) { }
+  NRF52MainSlotTarget() : _size(0), _pos(0), _page_off(0) { }
 
   uint8_t platform() const override { return OTA_PLATFORM_NRF52; }
   uint32_t imageSize() override { return 0; }
@@ -256,56 +302,56 @@ public:
     return start >= 0x1000 && start < OTA_RESCUE_START ? OTA_RESCUE_START - start : 0;
   }
 
-  // the records of earlier staged installs, erased (one page write with the settings): none of them is about
-  // the app written here, and a power cut half way must not leave one the bootloader would act on
-  static bool clearRecords() {
-    static const uint8_t erased[256] = {
-#define RS_FF16 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF
-      RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16,
-      RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16, RS_FF16
-#undef RS_FF16
-    };
-    for (uint32_t off = OTA_STAGE_FIRST; off < 0x1000; off += sizeof(erased)) {
-      if (memcmp((const void*)(uintptr_t)(RESCUE_BL_SETTINGS + off), erased, sizeof(erased)) == 0) continue;
-      if (flash_nrf5x_write(RESCUE_BL_SETTINGS + off, erased, sizeof(erased)) < 0) return false;
-    }
-    return true;
-  }
-
   bool beginNew(uint32_t size) override {
     if (size < 256 || size > maxNewSize()) return false;
     uint32_t w[8];
     readSettings(w);
-    if (!clearRecords()) return false;
     w[0] &= 0xFFFF0000u;   // bank_0 = 0: no valid app while it is written
-    if (flash_nrf5x_write(RESCUE_BL_SETTINGS, w, 4) < 0) return false;
-    flash_nrf5x_flush();
+    if (!writeSettingsPage(w)) return false;
     _size = size;
     _pos = 0;
+    _page_off = 0;
+    memset(_page, 0xFF, sizeof(_page));
     return true;
   }
 
   bool writeNew(const uint8_t* src, size_t len) override {
-    if (_pos + len > _size) return false;
-    if (flash_nrf5x_write(appStart() + _pos, src, len) < 0) return false;
-    _pos += len;
+    if (_pos > _size || len > _size - _pos) return false;
+    while (len > 0) {
+      size_t room = sizeof(_page) - _page_off;
+      size_t n = len < room ? len : room;
+      memcpy(&_page[_page_off], src, n);
+      _page_off += n;
+      _pos += n;
+      src += n;
+      len -= n;
+      if (_page_off == sizeof(_page)) {
+        if (!flushPage(_pos - sizeof(_page))) return false;
+        _page_off = 0;
+        memset(_page, 0xFF, sizeof(_page));
+      }
+    }
     return true;
   }
 
   bool finishNew() override {
-    flash_nrf5x_flush();
-    return _pos == _size;
+    if (_pos != _size) return false;
+    if (_page_off > 0) {
+      if (!flushPage(_pos - _page_off)) return false;
+      _page_off = 0;
+    }
+    return true;
   }
 
   bool readNew(uint32_t offset, uint8_t* dest, size_t len) override {
-    if (offset + len > _size) return false;
+    if (offset > _size || len > _size - offset) return false;
     memcpy(dest, (const void*)(uintptr_t)(appStart() + offset), len);
     return true;
   }
 
   void abortNew() override {
-    flash_nrf5x_flush();
     _pos = 0;
+    _page_off = 0;
   }
 
   bool newLooksBootable() override {
@@ -317,7 +363,6 @@ public:
   // valid again with the new image's CRC16 (checked by the bootloader at every start); the page is written
   // anew (the records were cleared at beginNew)
   void commit() override {
-    flash_nrf5x_flush();
     if (_pos != _size || _size == 0) return;
     uint16_t crc = 0xFFFF;
     for (uint32_t off = 0; off < _size; off += 4096) {
@@ -329,14 +374,17 @@ public:
     readSettings(w);
     w[0] = 0x00000001u | ((uint32_t) crc << 16);
     w[2] = _size;
-    if (!clearRecords()) return;
-    if (flash_nrf5x_write(RESCUE_BL_SETTINGS, w, sizeof(w)) < 0) return;
-    flash_nrf5x_flush();
-    if (memcmp((const void*)(uintptr_t) RESCUE_BL_SETTINGS, w, sizeof(w)) != 0) return;
+    if (!writeSettingsPage(w)) return;
     // a new app: the rescue firmware is not wanted at every start any more. After the app is valid: a power cut
     // in this page write then only costs the rescue settings (the app writes them again at its start), and a
     // word left set only starts the rescue firmware once more, which tries the app after 30 min.
-    rescueWantErase();
+    if (ota_rescue_want_dirty()) {
+      memcpy(_page, (const void*)(uintptr_t) OTA_RESCUE_CFG_ADDR, sizeof(_page));
+      memset(&_page[OTA_RESCUE_WANT_ADDR - OTA_RESCUE_CFG_ADDR], 0xFF, OTA_RESCUE_WANT_WORDS * 4);
+      rescueFeedWatchdog();
+      nvmcErasePage(OTA_RESCUE_CFG_ADDR);
+      nvmcWriteWords(OTA_RESCUE_CFG_ADDR, (const uint32_t*) _page, sizeof(_page) / 4);
+    }
     BootGuard::deliberate();
     __DSB();
     NVIC_SystemReset();

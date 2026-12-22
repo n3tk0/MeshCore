@@ -77,7 +77,7 @@ public:
   uint8_t path_hash_mode = 0;   // which path mode to use when sending
   uint8_t loop_detect = 0;
   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
-  uint8_t extra_sf[4];
+  uint8_t extra_sf[4] = {0};
   float tz_offset = 0;          // local time zone, hours (-12..+14, half hours allowed): the companion's tz.offset register
   uint8_t tz_dst = 0;           // 1 = EU summer time on top of tz_offset
   uint8_t rx_powersave = 0;     // radio receive duty cycle level (`set radio.rxps`): 0 = off, 1-3

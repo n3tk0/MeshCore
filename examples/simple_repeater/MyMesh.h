@@ -280,7 +280,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
     uint32_t uptimeS() override;
   };
   DiagHost diag_host{*this};
-  DiagnoseRunner diag{diag_host};
+  mutable DiagnoseRunner diag{diag_host};
 #endif
 #ifdef WITH_TELEMETRY_HISTORY
   TelemetryHistory history;

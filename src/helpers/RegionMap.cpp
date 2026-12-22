@@ -70,11 +70,21 @@ static File openWrite(FILESYSTEM* _fs, const char* filename) {
 }
 
 bool RegionMap::load(FILESYSTEM* _fs, const char* path) {
-  if (_fs->exists(path ? path : "/regions2")) {
+  if (!_fs) return false;
+  const char* target = path ? path : "/regions2";
+  char tmp_path[96];
+  int tn = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", target);
+  if (tn > 0 && (size_t)tn < sizeof(tmp_path)) {
+    if (!_fs->exists(target) && _fs->exists(tmp_path)) {
+      _fs->rename(tmp_path, target);
+    }
+  }
+
+  if (_fs->exists(target)) {
   #if defined(RP2040_PLATFORM)
-    File file = _fs->open(path ? path : "/regions2", "r");
+    File file = _fs->open(target, "r");
   #else
-    File file = _fs->open(path ? path : "/regions2");
+    File file = _fs->open(target);
   #endif
 
     if (file) {
@@ -103,13 +113,22 @@ bool RegionMap::load(FILESYSTEM* _fs, const char* path) {
 
           if (!success) break;  // partial read or corruption
 
+          r->name[sizeof(r->name) - 1] = '\0';
+          if (r->id == 0) continue;  // skip invalid id
           if (r->id >= next_id) {    // make sure next_id is valid
-            next_id = r->id + 1;
+            next_id = r->id == 0xFFFF ? 0xFFFF : r->id + 1;
           }
           num_regions++;
         }
       }
       file.close();
+      if (!success) {
+        num_regions = 0;
+        next_id = 1;
+        home_id = 0;
+        default_id = 0;
+        wildcard.flags = 0;
+      }
       return success;
     }
   }
@@ -117,7 +136,14 @@ bool RegionMap::load(FILESYSTEM* _fs, const char* path) {
 }
 
 bool RegionMap::save(FILESYSTEM* _fs, const char* path) {
-  File file = openWrite(_fs, path ? path : "/regions2");
+  if (!_fs) return false;
+  const char* target = path ? path : "/regions2";
+  char tmp_path[96];
+  int tn = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", target);
+  if (tn < 0 || (size_t)tn >= sizeof(tmp_path)) return false;
+
+  _fs->remove(tmp_path);
+  File file = openWrite(_fs, tmp_path);
   if (file) {
     uint8_t pad[128];
     memset(pad, 0, sizeof(pad));
@@ -127,6 +153,7 @@ bool RegionMap::save(FILESYSTEM* _fs, const char* path) {
     success = success && file.write((uint8_t *) &home_id, sizeof(home_id)) == sizeof(home_id);
     success = success && file.write((uint8_t *) &wildcard.flags, sizeof(wildcard.flags)) == sizeof(wildcard.flags);
     success = success && file.write((uint8_t *) &next_id, sizeof(next_id)) == sizeof(next_id);
+    uint32_t expected = 3 + sizeof(default_id) + sizeof(home_id) + sizeof(wildcard.flags) + sizeof(next_id);
 
     if (success) {
       for (int i = 0; i < num_regions; i++) {
@@ -138,39 +165,91 @@ bool RegionMap::save(FILESYSTEM* _fs, const char* path) {
         success = success && file.write((uint8_t *) &r->flags, sizeof(r->flags)) == sizeof(r->flags);
         success = success && file.write(pad, sizeof(pad)) == sizeof(pad);
         if (!success) break; // write failed
+        expected += sizeof(r->id) + sizeof(r->parent) + sizeof(r->name) + sizeof(r->flags) + sizeof(pad);
       }
     }
     file.close();
+
+    if (success) {
+    #if defined(RP2040_PLATFORM)
+      File check = _fs->open(tmp_path, "r");
+    #else
+      File check = _fs->open(tmp_path);
+    #endif
+      success = check && ((uint32_t)check.size() == expected);
+      if (check) check.close();
+    }
+    if (success) {
+    #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM) || defined(RP2040_PLATFORM)
+      success = _fs->rename(tmp_path, target);
+    #else
+      success = _fs->rename(tmp_path, target);
+      if (!success) {
+        _fs->remove(target);
+        success = _fs->rename(tmp_path, target);
+      }
+    #endif
+    }
+    if (!success) {
+      _fs->remove(tmp_path);
+    }
     return success;
   }
   return false;  // failed
 }
 
 RegionEntry* RegionMap::putRegion(const char* name, uint16_t parent_id, uint16_t id) {
+  if (!name || !name[0]) return NULL;
+
   const char* sp = name;  // check for illegal name chars
   while (*sp) {
     if (!is_name_char(*sp)) return NULL;   // error
     sp++;
   }
 
-  auto region = findByName(name);
+  char norm[sizeof(regions[0].name)];
+  StrHelper::strncpy(norm, name, sizeof(norm));
+
+  auto region = findByName(norm);
   if (region) {
     if (region->id == parent_id) return NULL;   // ERROR: invalid parent!
+
+    // prevent multi-node parent cycles
+    uint16_t anc_id = parent_id;
+    for (int steps = 0; anc_id != 0 && steps < num_regions; steps++) {
+      if (anc_id == region->id) return NULL;
+      RegionEntry* anc = findById(anc_id);
+      if (anc == NULL) break;
+      anc_id = anc->parent;
+    }
 
     region->parent = parent_id;   // re-parent / move this region in the hierarchy
   } else {
     if (num_regions >= MAX_REGION_ENTRIES) return NULL;  // full! (also when a specific id is given, else regions[] overflows)
 
+    uint16_t new_id = id;
+    if (new_id == 0) {
+      if (next_id == 0 || findById(next_id) != NULL) return NULL;
+      new_id = next_id;
+      next_id = (next_id == 0xFFFF) ? 0 : next_id + 1;
+    } else {
+      if (findById(new_id) != NULL) return NULL;
+      if (new_id >= next_id) {
+        next_id = (new_id == 0xFFFF) ? 0xFFFF : new_id + 1;
+      }
+    }
+
     region = &regions[num_regions++];   // alloc new RegionEntry
     region->flags = REGION_DENY_FLOOD;     // DENY by default
-    region->id = id == 0 ? next_id++ : id;
-    StrHelper::strncpy(region->name, name, sizeof(region->name));
+    region->id = new_id;
+    StrHelper::strncpy(region->name, norm, sizeof(region->name));
     region->parent = parent_id;
   }
   return region;
 }
 
 int RegionMap::getTransportKeysFor(const RegionEntry& src, TransportKey dest[], int max_num) {
+  if (max_num <= 0) return 0;
   int num;
   if (src.name[0] == '$') {   // private region
     num = _store->loadKeysFor(src.id, dest, max_num);
@@ -180,7 +259,7 @@ int RegionMap::getTransportKeysFor(const RegionEntry& src, TransportKey dest[], 
   } else {   // new: implicit auto hashtag region
     char tmp[sizeof(src.name)+1];
     tmp[0] = '#';
-    strcpy(&tmp[1], src.name);
+    StrHelper::strncpy(&tmp[1], src.name, sizeof(tmp) - 1);
     _store->getAutoKeyFor(src.id, tmp, dest[0]);
     num = 1;
   }
@@ -286,6 +365,8 @@ bool RegionMap::clear() {
 }
 
 void RegionMap::printChildRegions(int indent, const RegionEntry* parent, Stream& out) const {
+  if (indent > MAX_REGION_ENTRIES) return;
+
   for (int i = 0; i < indent; i++) {
     out.print(' ');
   }
@@ -298,6 +379,7 @@ void RegionMap::printChildRegions(int indent, const RegionEntry* parent, Stream&
 
   for (int i = 0; i < num_regions; i++) {
     auto r = &regions[i];
+    if (r->id == 0) continue;
     if (r->parent == parent->id) {
       printChildRegions(indent + 1, r, out);
     }
@@ -317,16 +399,21 @@ size_t RegionMap::exportTo(char *dest, size_t max_len) const {
 }
 
 int RegionMap::exportNamesTo(char *dest, int max_len, uint8_t mask, bool invert) {
+  if (dest == NULL || max_len <= 0) return 0;
   char *dp = dest;
   
   // Check wildcard region
   bool wildcard_matches = invert ? (wildcard.flags & mask) : !(wildcard.flags & mask);
   if (wildcard_matches) {
-    *dp++ = '*';
-    *dp++ = ',';
+    if (max_len >= 3) {
+      *dp++ = '*';
+      *dp++ = ',';
+    } else if (max_len == 2) {
+      *dp++ = '*';
+    }
   }
 
-    for (int i = 0; i < num_regions; i++) {
+  for (int i = 0; i < num_regions; i++) {
     auto region = &regions[i];
     
     // Check if region matches the filter criteria
@@ -342,7 +429,7 @@ int RegionMap::exportNamesTo(char *dest, int max_len, uint8_t mask, bool invert)
     }
   }
 
-  if (dp > dest) { dp--; }   // don't include trailing comma
+  if (dp > dest && *(dp - 1) == ',') { dp--; }   // don't include trailing comma
 
   *dp = 0;  // set null terminator
   return dp - dest;   // return length
