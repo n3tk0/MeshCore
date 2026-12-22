@@ -96,10 +96,14 @@ bool RegionMap::load(FILESYSTEM* _fs, const char* path) {
       bool success = file.read(pad, 3) == 3;  // reserved header
       success = success && file.read((uint8_t *) &default_id, sizeof(default_id)) == sizeof(default_id);
       success = success && file.read((uint8_t *) &home_id, sizeof(home_id)) == sizeof(home_id);
-      success = success && file.read((uint8_t *) &wildcard.flags, sizeof(wildcard.flags)) == sizeof(wildcard.flags);
+      uint8_t wildcard_flags = 0;
+      static_assert(sizeof(wildcard_flags) == sizeof(wildcard.flags), "wildcard flags size");
+      success = success && file.read((uint8_t *) &wildcard_flags, sizeof(wildcard_flags)) == sizeof(wildcard_flags);
       success = success && file.read((uint8_t *) &next_id, sizeof(next_id)) == sizeof(next_id);
 
       if (success) {
+        // header read: these flags stay even if a region entry below is damaged (do not open up flooding)
+        wildcard.flags = wildcard_flags;
         while (num_regions < MAX_REGION_ENTRIES) {
           auto r = &regions[num_regions];
 
@@ -127,7 +131,6 @@ bool RegionMap::load(FILESYSTEM* _fs, const char* path) {
         next_id = 1;
         home_id = 0;
         default_id = 0;
-        wildcard.flags = 0;
       }
       return success;
     }
