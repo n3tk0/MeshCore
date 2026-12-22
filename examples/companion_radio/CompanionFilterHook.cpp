@@ -59,8 +59,7 @@ bool MyMesh::saveFilter() {
   if (!fs->rename(CFILTER_PREFS_FILE ".tmp", CFILTER_PREFS_FILE)) {
     fs->remove(CFILTER_PREFS_FILE);
     if (!fs->rename(CFILTER_PREFS_FILE ".tmp", CFILTER_PREFS_FILE)) {
-      fs->remove(CFILTER_PREFS_FILE ".tmp");
-      return false;
+      return false;   // keep the .tmp: it is the only copy now, loadCFilter() takes it back
     }
   }
 #endif
