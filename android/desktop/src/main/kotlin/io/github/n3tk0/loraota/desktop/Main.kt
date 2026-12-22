@@ -94,6 +94,7 @@ import javax.swing.SwingUtilities
 fun main() = application {
     val initialBounds = remember {
         SavedWindowBounds.parse(FileKeyValue(File(AppDirs.base, "settings.json")).get("window"))
+            ?.let { if (titleBarOnScreen(it)) it else it.copy(x = null, y = null) }
     }
     val state = rememberWindowState(
         position = if (initialBounds?.x != null && initialBounds.y != null) WindowPosition(initialBounds.x.dp, initialBounds.y.dp)
@@ -139,6 +140,20 @@ fun main() = application {
         }
         AppTheme(m.theme) { App(m) }
     }
+}
+
+/**
+ * True when the top of a saved window is on a screen that is there now: a window saved on an
+ * external monitor that is unplugged would otherwise open where it cannot be seen or dragged.
+ */
+private fun titleBarOnScreen(b: SavedWindowBounds): Boolean {
+    val x = b.x ?: return false
+    val y = b.y ?: return false
+    val bar = java.awt.Rectangle(x.toInt() + 40, y.toInt(), (b.width.toInt() - 80).coerceAtLeast(40), 30)
+    return runCatching {
+        java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
+            .any { it.defaultConfiguration.bounds.intersects(bar) }
+    }.getOrDefault(false)
 }
 
 private val Green = Color(0xFF2E7D32)
