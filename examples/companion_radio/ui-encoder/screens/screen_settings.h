@@ -152,10 +152,18 @@ static int getOpt(UITask* task, uint8_t id) {
     case ST_DELCONF: return p->ui_delconf ? 0 : 1;
     case ST_CSORT: return p->ui_csort ? 1 : 0;
     case ST_TX: return the_mesh.isTxAllowed() ? 1 : 0;
-    case ST_TXPOW: return p->tx_power_dbm - TXPOW_MIN;
+    case ST_TXPOW: {
+      int n = optCount(id);
+      int v = p->tx_power_dbm - TXPOW_MIN;
+      return v < 0 ? 0 : v >= n ? n - 1 : v;
+    }
     case ST_ANT: return p->ui_ant % 3;
     case ST_LANG: return p->ui_lang % LANG_COUNT;
-    case ST_TZ: return p->tz_offset - TZ_MIN;
+    case ST_TZ: {
+      int n = optCount(id);
+      int v = (int)lroundf(p->tz_offset) - TZ_MIN;
+      return v < 0 ? 0 : v >= n ? n - 1 : v;
+    }
     case ST_DST: return p->ui_dst ? 1 : 0;
     case ST_REPEAT: return p->isRepeatEn() ? 1 : 0;
     case ST_QUIET: return p->ui_quiet < QUIET_PRESETS ? p->ui_quiet : 0;
@@ -304,10 +312,22 @@ class ValueEditScreen : public UIScreen {
   UITask* _task;
   uint8_t _id = 0;
   int _val = 0, _orig = 0;
+  bool _preview_active = false;
 public:
   ValueEditScreen(UITask* task) : _task(task) { }
   bool wantsAccel() override { return optCount(_id) > 10; }
-  void open(uint8_t id) { _id = id; _val = _orig = getOpt(_task, id); }
+  void cancelPreview() {
+    if (!_preview_active) return;
+    _preview_active = false;
+    if (_id == ST_BRIGHT) {
+      _task->prefs()->ui_bright_lvl = _orig + 1;
+      _task->applyContrast();
+    }
+  }
+  void open(uint8_t id) {
+    cancelPreview();
+    _id = id; _val = _orig = getOpt(_task, id);
+  }
   int render(DisplayDriver& d) override {
     big(d);
     d.setColor(UIColor::title_txt);
@@ -355,7 +375,7 @@ public:
       if (n <= 4) v = (v + n) % n;            // short lists wrap around
       else if (v < 0 || v >= n) return true;  // ranges stop at the ends
       _val = v;
-      if (_id == ST_BRIGHT) { _task->prefs()->ui_bright_lvl = _val + 1; _task->applyContrast(); }   // preview
+      if (_id == ST_BRIGHT) { _preview_active = true; _task->prefs()->ui_bright_lvl = _val + 1; _task->applyContrast(); }   // preview
       return true;
     }
     if (c == KEY_ENTER && _id == ST_TX) {
@@ -373,14 +393,13 @@ public:
         askConfirm(_task, T(S_REPEAT_Q), doRepeatOn);
         return true;
       }
-      saveOpt(_task, _id, _val);
+      _preview_active = false;
+      if (!(_id == ST_TZ && _val == _orig)) saveOpt(_task, _id, _val);
+      else _task->haptic(UI_HAPTIC_ACK_MS);
       _task->pop();
       return true;
     }
-    if (c == KEY_CANCEL && _id == ST_BRIGHT) {
-      _task->prefs()->ui_bright_lvl = _orig + 1;
-      _task->applyContrast();
-    }
+    if (c == KEY_CANCEL) cancelPreview();
     return false;   // Back: the stack pops
   }
 };

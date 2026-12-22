@@ -213,8 +213,12 @@ class StandbyScreen : public UIScreen {
     return scrolling;
   }
 
-  // three rows below the status row
-  int rowY(int r) const { return HOME_TOP + r * (bottomY() - HOME_TOP) / 2; }
+  // rows below the status row (3 at large/medium, more in smaller home fonts)
+  int rowY(int r) const {
+    int rows = contentRows();
+    int div = rows >= 3 ? rows - 1 : 2;
+    return HOME_TOP + r * (bottomY() - HOME_TOP) / div;
+  }
 
   void renderRecent(DisplayDriver& d) {
     int w = cols(d) * CW;
@@ -397,7 +401,12 @@ class StandbyScreen : public UIScreen {
 public:
   StandbyScreen(UITask* task, NodePrefs* prefs) : _task(task), _prefs(prefs) { _since = millis(); }
 
-  void showSummary() { _card = SUMMARY; _since = millis(); }
+  void showSummary() {
+    _card = SUMMARY;
+    _since = millis();
+    prof_pending = -1;
+    if (antenna_screen) antenna_screen->clear();
+  }
 
   int render(DisplayDriver& d) override {
     big(d);

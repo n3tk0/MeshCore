@@ -9,6 +9,7 @@
 #include <helpers/filter/FilterFileIO.h>
 
 void MyMesh::loadCFilter() {
+  _cfilter.reset();
   FILESYSTEM* fs = _store->getPrimaryFS();
   // a reset between the remove and the rename of saveFilter() leaves only the complete .tmp file
   if (fs != nullptr && !fs->exists(CFILTER_PREFS_FILE) && fs->exists(CFILTER_PREFS_FILE ".tmp")) {
@@ -41,8 +42,28 @@ bool MyMesh::saveFilter() {
     fs->remove(CFILTER_PREFS_FILE ".tmp");
     return false;
   }
-  fs->remove(CFILTER_PREFS_FILE);
-  if (!fs->rename(CFILTER_PREFS_FILE ".tmp", CFILTER_PREFS_FILE)) return false;
+  File check = FilterFileIO::openRead(fs, CFILTER_PREFS_FILE ".tmp");
+  bool size_ok = check && check.size() > 0;
+  if (check) check.close();
+  if (!size_ok) {
+    fs->remove(CFILTER_PREFS_FILE ".tmp");
+    return false;
+  }
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM) || defined(RP2040_PLATFORM)
+  // LittleFS rename atomically replaces the destination
+  if (!fs->rename(CFILTER_PREFS_FILE ".tmp", CFILTER_PREFS_FILE)) {
+    fs->remove(CFILTER_PREFS_FILE ".tmp");
+    return false;
+  }
+#else
+  if (!fs->rename(CFILTER_PREFS_FILE ".tmp", CFILTER_PREFS_FILE)) {
+    fs->remove(CFILTER_PREFS_FILE);
+    if (!fs->rename(CFILTER_PREFS_FILE ".tmp", CFILTER_PREFS_FILE)) {
+      fs->remove(CFILTER_PREFS_FILE ".tmp");
+      return false;
+    }
+  }
+#endif
   _cfilter.markSaved();
   return true;
 }
@@ -153,26 +174,33 @@ CBlockResult MyMesh::blockContact(const ContactInfo& contact) {
   memcpy(key, contact.id.pub_key, PUB_KEY_SIZE);
   CBlockResult res = _cfilter.blockKey(key);
   if (res == CBlockResult::FULL) return res;
-  return saveFilter() ? res : CBlockResult::SAVE_FAILED;
+  if (!saveFilter()) {
+    loadCFilter();
+    return CBlockResult::SAVE_FAILED;
+  }
+  return res;
 }
 
 bool MyMesh::unblockSlot(int slot) {
   if (!_cfilter.c.removeBlockSlot(slot)) return false;
-  return saveFilter();
+  if (!saveFilter()) { loadCFilter(); return false; }
+  return true;
 }
 
 bool MyMesh::muteSender(const char* name) {
   // the name is taken literally (a trailing '*' is escaped); true also when the rule is already there
   if (name == nullptr || !_cfilter.c.addSenderName(name)) return false;
   _cfilter.enabled = true;
-  return saveFilter();
+  if (!saveFilter()) { loadCFilter(); return false; }
+  return true;
 }
 
 bool MyMesh::removeSenderSlot(int slot) {
   if (slot < 0 || slot >= FILTER_RULE_COUNT || _cfilter.c.sender_rules[slot].name[0] == '\0') return false;
   memset(&_cfilter.c.sender_rules[slot], 0, sizeof(SenderRule));
   _cfilter.c.sender_last[slot] = 0;
-  return saveFilter();
+  if (!saveFilter()) { loadCFilter(); return false; }
+  return true;
 }
 
 bool MyMesh::hideChannel(int channel_idx) {
@@ -181,12 +209,14 @@ bool MyMesh::hideChannel(int channel_idx) {
   uint32_t key;
   memcpy(&key, ch.channel.secret, sizeof(key));
   if (!_cfilter.hideChannel(key, ch.name)) return false;
-  return saveFilter();
+  if (!saveFilter()) { loadCFilter(); return false; }
+  return true;
 }
 
 bool MyMesh::unhideSlot(int slot) {
   if (!_cfilter.unhideSlot(slot)) return false;
-  return saveFilter();
+  if (!saveFilter()) { loadCFilter(); return false; }
+  return true;
 }
 
 #endif

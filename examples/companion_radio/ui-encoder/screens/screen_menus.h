@@ -93,8 +93,7 @@ static ui::ProfState profCapture(UITask* task) {
            (uint8_t)(the_mesh.isTxAllowed() ? 1 : 0), (uint8_t)(p->isRepeatEn() ? 1 : 0) };
 }
 
-// a profile that turns TX on waits for the antenna answer (UITask::answerAntenna applies it then)
-static int8_t prof_pending = -1;
+// prof_pending is declared in ui_base_screens.h (before turnTransmitOn)
 
 // false = repeat is not allowed on this frequency: nothing was changed
 static bool profApply(UITask* task, uint8_t prof) {
@@ -109,7 +108,7 @@ static bool profApply(UITask* task, uint8_t prof) {
   if (t.tx && !the_mesh.isTxAllowed() && prof_pending < 0) {
     // ask about the antenna first: a "no" must not leave SOS recorded with repeat on and TX off
     prof_pending = prof;
-    turnTransmitOn(task);   // with "never ask" this answers (and applies) at once
+    turnTransmitOn(task, true);   // with "never ask" this answers (and applies) at once
     return true;
   }
   if (t.repeat != (p->isRepeatEn() ? 1 : 0) && !the_mesh.setRepeat(t.repeat != 0)) {   // the one step that can be refused
@@ -141,6 +140,7 @@ static bool profApply(UITask* task, uint8_t prof) {
 // SOS asks first, as Settings > Radio > Repeat does (it adds traffic to the mesh)
 static void doProfileEmergency(UITask* task) {
   task->pop();   // the profile list
+  prof_pending = -1;
   profApply(task, ui::PROF_EMERGENCY);
 }
 
@@ -158,6 +158,7 @@ protected:
       return true;
     }
     _task->pop();
+    prof_pending = -1;
     profApply(_task, i);
     return true;
   }
