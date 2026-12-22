@@ -2765,6 +2765,16 @@ void MyMesh::enterCLIRescue() {
   Serial.println("========= CLI Rescue =========");
 }
 
+#ifdef DISPLAY_CLASS
+static bool isExactCmd(const char* cmd, const char* name) {
+  size_t n = strlen(name);
+  if (strncmp(cmd, name, n) != 0) return false;
+  const char* p = cmd + n;
+  while (*p == ' ') p++;
+  return *p == '\0';
+}
+#endif
+
 bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char* reply) {
   while (*command == ' ') command++; // skip leading spaces
 
@@ -3219,19 +3229,19 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     sprintf(reply, "> now %s", _prefs.ui_gps_action ? "once" : "toggle");
     return true;
   }
-  if (strcmp(command, "get ui.gps_action") == 0) {
+  if (isExactCmd(command, "get ui.gps_action")) {
     sprintf(reply, "> %s", _prefs.ui_gps_action ? "once" : "toggle");
     return true;
   }
-  if (strcmp(command, "get ui.show_clock") == 0) {
+  if (isExactCmd(command, "get ui.show_clock")) {
     sprintf(reply, "> %d", _prefs.ui_show_clock);
     return true;
   }
-  if (strcmp(command, "get ui.auto_off_delay") == 0) {
+  if (isExactCmd(command, "get ui.auto_off_delay")) {
     sprintf(reply, "> %lu seconds", (unsigned long)_prefs.ui_auto_off_delay);
     return true;
   }
-  if (strcmp(command, "get ui.backlight_delay") == 0) {
+  if (isExactCmd(command, "get ui.backlight_delay")) {
     if (_prefs.ui_backlight_delay >= 0)
       sprintf(reply, "> %ld seconds", (long)_prefs.ui_backlight_delay);
     else if (_prefs.ui_backlight_delay == -1)
@@ -3240,27 +3250,27 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
       sprintf(reply, "> disabled (<-1)");
     return true;
   }
-  if (strcmp(command, "get ui.backlight_on_keys") == 0) {
+  if (isExactCmd(command, "get ui.backlight_on_keys")) {
     sprintf(reply, "> %d", _prefs.ui_backlight_on_keys);
     return true;
   }
-  if (strcmp(command, "get ui.backlight_on_msgs") == 0) {
+  if (isExactCmd(command, "get ui.backlight_on_msgs")) {
     sprintf(reply, "> %d", _prefs.ui_backlight_on_msgs);
     return true;
   }
-  if (strcmp(command, "get ui.auto_off_blank") == 0) {
+  if (isExactCmd(command, "get ui.auto_off_blank")) {
     sprintf(reply, "> %d", _prefs.ui_auto_off_blank);
     return true;
   }
-  if (strcmp(command, "get ui.auto_off_keep_msgs") == 0) {
+  if (isExactCmd(command, "get ui.auto_off_keep_msgs")) {
     sprintf(reply, "> %d", _prefs.ui_auto_off_keep_msgs);
     return true;
   }
-  if (strcmp(command, "get ui.max_partial") == 0) {
+  if (isExactCmd(command, "get ui.max_partial")) {
     sprintf(reply, "> %d", _prefs.ui_max_partial);
     return true;
   }
-  if (strcmp(command, "get ui.nd_name") == 0) {
+  if (isExactCmd(command, "get ui.nd_name")) {
     sprintf(reply, "> %d", _prefs.ui_nd_name);
     return true;
   }
