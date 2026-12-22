@@ -619,130 +619,64 @@ void DataStore::checkAdvBlobFile() {
 void DataStore::migrateToSecondaryFS() {
   if (_fsExtra == nullptr) return;
 
-  // migrate old adv_blobs, contacts3 and channels2 files to secondary FS if they don't already exist
-  if (!_fsExtra->exists("/adv_blobs") && _fs->exists("/adv_blobs")) {
-    File oldAdvBlobs = openRead(_fs, "/adv_blobs");
-    if (oldAdvBlobs) {
-      uint32_t src_size = oldAdvBlobs.size();
-      File newAdvBlobs = openWrite(_fsExtra, "/adv_blobs");
-      bool write_ok = false;
-      if (newAdvBlobs) {
-        write_ok = true;
-        BlobRec rec;
-        size_t count = 0;
-
-        // Copy BlobRecs from old to new
-        while (count < MAX_BLOBRECS && oldAdvBlobs.read((uint8_t *)&rec, sizeof(rec)) == sizeof(rec)) {
-          newAdvBlobs.seek(count * sizeof(BlobRec));
-          if (newAdvBlobs.write((uint8_t *)&rec, sizeof(rec)) != sizeof(rec)) {
-            write_ok = false;
-            break;
-          }
-          count++;
-        }
-        newAdvBlobs.close();
-      }
-      oldAdvBlobs.close();
-
-      bool verified = false;
-      if (write_ok && _fsExtra->exists("/adv_blobs")) {
-        File check = openReadRaw(_fsExtra, "/adv_blobs");
-        if (check) {
-          verified = (check.size() == src_size);
-          check.close();
+  // Copy 'name' over through '<name>.tmp', check the size, rename, and only then remove the source.
+  // The final name never holds a partial file; on any failure the source stays.
+  auto moveFile = [this](FILESYSTEM* from, FILESYSTEM* to, const char* name) {
+    File oldFile = openRead(from, name);
+    if (!oldFile) return;
+    uint32_t src_size = oldFile.size();
+    char tmp_name[32];
+    snprintf(tmp_name, sizeof(tmp_name), "%s.tmp", name);
+    File tmpFile = openWrite(to, tmp_name);
+    bool write_ok = false;
+    if (tmpFile) {
+      write_ok = true;
+      uint8_t buf[64];
+      int n;
+      while ((n = oldFile.read(buf, sizeof(buf))) > 0) {
+        if (tmpFile.write(buf, n) != (size_t)n) {
+          write_ok = false;
+          break;
         }
       }
-      if (verified) {
-        _fs->remove("/adv_blobs");
-      } else {
-        _fsExtra->remove("/adv_blobs");
+      if (n < 0) write_ok = false;
+      tmpFile.close();
+    }
+    oldFile.close();
+
+    bool verified = false;
+    if (write_ok && to->exists(tmp_name)) {
+      File check = openReadRaw(to, tmp_name);
+      if (check) {
+        verified = (check.size() == src_size);
+        check.close();
       }
     }
-  }
-
-  auto copyToSecondary = [&](const char* name) {
-    if (!_fsExtra->exists(name) && _fs->exists(name)) {
-      File oldFile = openRead(_fs, name);
-      if (!oldFile) return;
-      uint32_t src_size = oldFile.size();
-      File newFile = openWrite(_fsExtra, name);
-      bool write_ok = false;
-      if (newFile) {
-        write_ok = true;
-        uint8_t buf[64];
-        int n;
-        while ((n = oldFile.read(buf, sizeof(buf))) > 0) {
-          if (newFile.write(buf, n) != (size_t)n) {
-            write_ok = false;
-            break;
-          }
-        }
-        if (n < 0) write_ok = false;
-        newFile.close();
-      }
-      oldFile.close();
-
-      bool verified = false;
-      if (write_ok && _fsExtra->exists(name)) {
-        File check = openReadRaw(_fsExtra, name);
-        if (check) {
-          verified = (check.size() == src_size);
-          check.close();
-        }
-      }
-      if (verified) {
-        _fs->remove(name);
-      } else {
-        _fsExtra->remove(name);
-      }
+    // LittleFS rename atomically replaces the destination
+    if (verified && to->rename(tmp_name, name)) {
+      from->remove(name);
+    } else {
+      to->remove(tmp_name);
     }
   };
 
+  // leftovers of an interrupted migration (before anything opens these files: openRead() would take them back)
+  _fsExtra->remove("/adv_blobs.tmp");
+  _fsExtra->remove("/contacts3.tmp");
+  _fsExtra->remove("/channels2.tmp");
+
+  // migrate old adv_blobs, contacts3 and channels2 files to secondary FS if they don't already exist
+  auto copyToSecondary = [&](const char* name) {
+    if (!_fsExtra->exists(name) && _fs->exists(name)) moveFile(_fs, _fsExtra, name);
+  };
+  copyToSecondary("/adv_blobs");
   copyToSecondary("/contacts3");
   copyToSecondary("/channels2");
 
   // cleanup nodes which have been testing the extra fs, copy _main.id and new_prefs back to primary
   auto copyBackToPrimary = [&](const char* name) {
-    if (_fsExtra->exists(name)) {
-      File oldFile = openRead(_fsExtra, name);
-      if (!oldFile) return;
-      uint32_t src_size = oldFile.size();
-      char tmp_name[32];
-      snprintf(tmp_name, sizeof(tmp_name), "%s.tmp", name);
-      File tmpFile = openWrite(_fs, tmp_name);
-      bool write_ok = false;
-      if (tmpFile) {
-        write_ok = true;
-        uint8_t buf[64];
-        int n;
-        while ((n = oldFile.read(buf, sizeof(buf))) > 0) {
-          if (tmpFile.write(buf, n) != (size_t)n) {
-            write_ok = false;
-            break;
-          }
-        }
-        if (n < 0) write_ok = false;
-        tmpFile.close();
-      }
-      oldFile.close();
-
-      bool verified = false;
-      if (write_ok && _fs->exists(tmp_name)) {
-        File check = openReadRaw(_fs, tmp_name);
-        if (check) {
-          verified = (check.size() == src_size);
-          check.close();
-        }
-      }
-      // LittleFS rename atomically replaces the destination
-      if (verified && _fs->rename(tmp_name, name)) {
-        _fsExtra->remove(name);
-      } else {
-        _fs->remove(tmp_name);
-      }
-    }
+    if (_fsExtra->exists(name)) moveFile(_fsExtra, _fs, name);
   };
-
   copyBackToPrimary("/_main.id");
   copyBackToPrimary("/new_prefs");
 
