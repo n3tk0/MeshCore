@@ -312,6 +312,13 @@ uint8_t CommonCLI::buildAdvertData(uint8_t node_type, uint8_t* app_data) {
 }
 
 void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* reply) {
+    if (command == nullptr) {
+      strcpy(reply, "Unknown command");
+      return;
+    }
+    size_t cmd_len = strlen(command);
+    while (cmd_len > 0 && command[cmd_len - 1] == ' ') command[--cmd_len] = '\0';
+
     if (_prefs->getRadioPrefs()->handleCommand(command, sender_timestamp, reply)) {   // is a radio CLI command?
       if (_prefs->getRadioPrefs()->isDirty()) { savePrefs(); }
       return;
@@ -417,10 +424,10 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       } else {
         strcpy(reply, "Error, invalid params");
       }
-    } else if (strncmp(command, "password ", 9) == 0) {
+    } else if (strcmp(command, "password") == 0 || strncmp(command, "password ", 9) == 0) {
       // change admin password
       char pw[sizeof(_prefs->password)];
-      StrHelper::strncpy(pw, &command[9], sizeof(pw));
+      StrHelper::strncpy(pw, command[8] ? &command[9] : "", sizeof(pw));
       if (pw[0] == 0) {
         strcpy(reply, "Error - password cannot be empty");
       } else if (strcmp(pw, _prefs->guest_password) == 0 || (_prefs->ro_password[0] && strcmp(pw, _prefs->ro_password) == 0)) {
@@ -669,9 +676,9 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     } else {
       strcpy(reply, "Error, invalid policy");
     }
-  } else if (strncmp(config, "guest.password ", 15) == 0) {
+  } else if (strncmp(config, "guest.password", 14) == 0 && (config[14] == 0 || config[14] == ' ')) {
     char pw[sizeof(_prefs->guest_password)];
-    StrHelper::strncpy(pw, &config[15], sizeof(pw));
+    StrHelper::strncpy(pw, config[14] ? &config[15] : "", sizeof(pw));   // no value clears it
     if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->ro_password) == 0)) {
       strcpy(reply, "Error, must differ from admin and ro passwords");
     } else {
@@ -761,8 +768,8 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     } else {
       strcpy(reply, "Error, max 64");
     }
-  } else if (strncmp(config, "owner.info ", 11) == 0) {
-    config += 11;
+  } else if (strncmp(config, "owner.info", 10) == 0 && (config[10] == 0 || config[10] == ' ')) {
+    config = config[10] ? &config[11] : "";
     char *dp = _prefs->owner_info;
     while (*config && dp - _prefs->owner_info < sizeof(_prefs->owner_info)-1) {
       *dp++ = (*config == '|') ? '\n' : *config;    // translate '|' to newline chars

@@ -3328,7 +3328,7 @@ void MyMesh::applyPowerStage(uint8_t old_stage) {
     if (mailbox_save_at) { mailbox_save_at = 0; saveMailbox(); }
 #endif
 #ifdef WITH_TELEMETRY_HISTORY
-    if (history.takeDirty()) saveHistory();
+    if (history.takeDirty() && !saveHistory()) history.markDirty();
 #endif
 #if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
     qspi.off();
@@ -4217,19 +4217,32 @@ void MyMesh::loadHistory() {
   f.close();
 }
 
-void MyMesh::saveHistory() {
+bool MyMesh::saveHistory() {
   _fs->remove(HISTORY_TMP);
   File f = openForWrite(_fs, HISTORY_TMP);
-  if (!f) return;
+  if (!f) return false;
   FsWriter w(f);
   history.save(w);
   f.close();
-  if (w.ok) {
-    _fs->remove(HISTORY_FILE);
-    _fs->rename(HISTORY_TMP, HISTORY_FILE);
-  } else {
-    _fs->remove(HISTORY_TMP);   // flash full: do not leave a partial file taking room
+  bool ok = w.ok;
+  if (ok) {
+    File check = openForRead(_fs, HISTORY_TMP);
+    ok = check && check.size() > 0;
+    if (check) check.close();
   }
+  if (ok) {
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM) || defined(RP2040_PLATFORM)
+    ok = _fs->rename(HISTORY_TMP, HISTORY_FILE);
+#else
+    ok = _fs->rename(HISTORY_TMP, HISTORY_FILE);
+    if (!ok) {
+      _fs->remove(HISTORY_FILE);
+      ok = _fs->rename(HISTORY_TMP, HISTORY_FILE);
+    }
+#endif
+  }
+  if (!ok) _fs->remove(HISTORY_TMP);   // flash full: do not leave a partial file taking room
+  return ok;
 }
 
 void MyMesh::historyLoop() {
@@ -4272,7 +4285,7 @@ void MyMesh::historyLoop() {
   }
   if (millisHasNowPassed(history_save_at)) {
     history_save_at = futureMillis(HISTORY_SAVE_EVERY);
-    if (history.takeDirty()) saveHistory();
+    if (history.takeDirty() && !saveHistory()) history.markDirty();
   }
 }
 #endif

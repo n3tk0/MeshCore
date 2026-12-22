@@ -289,7 +289,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   uint32_t history_rx, history_tx, history_air;   // counters at the last sample
   void historyLoop();
   void loadHistory();
-  void saveHistory();
+  bool saveHistory();
 #endif
 #if defined(WITH_RS232_BRIDGE)
   RS232Bridge bridge;

@@ -48,6 +48,23 @@ bool parseLongStrict(const char* s, long& out) {
   return true;
 }
 
+bool parseOnOffStrict(const char* s, bool& out) {
+  while (*s == ' ') s++;
+  size_t len = 0;
+  if (strncmp(s, "on", 2) == 0) {
+    out = true;
+    len = 2;
+  } else if (strncmp(s, "off", 3) == 0) {
+    out = false;
+    len = 3;
+  } else {
+    return false;
+  }
+  s += len;
+  while (*s == ' ') s++;
+  return *s == '\0';
+}
+
 #ifndef NO_RX_POWERSAVE
 // "<level>, listen 41.5% (rx 46 ms, sleep 65 ms)" for the live radio settings
 void formatRxPowerSave(char* dest, uint8_t level) {
@@ -118,7 +135,7 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
         parseFloatStrict(parts[0], freq) && parseFloatStrict(parts[1], bw) &&
         parseLongStrict(parts[2], sf_l) && parseLongStrict(parts[3], cr_l) &&
         freq >= 150.0f && freq <= 2500.0f && sf_l >= 5 && sf_l <= 12 &&
-        cr_l >= 5 && cr_l <= 8 && bw >= 7.0f && bw <= 500.0f) {
+        cr_l >= 5 && cr_l <= 8 && bw >= 7.8f && bw <= 500.0f) {
       setSpreadFactor((uint8_t)sf_l);
       setCodingRate((uint8_t)cr_l);
       setFreq(freq);
@@ -191,8 +208,13 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (strncmp(command, "set cad ", 8) == 0) {
-    setCadEnabled(strcmp(&command[8], "on") == 0);
-    strcpy(reply, "OK");
+    bool enabled = false;
+    if (!parseOnOffStrict(&command[8], enabled)) {
+      strcpy(reply, "Error, must be on or off");
+    } else {
+      setCadEnabled(enabled);
+      strcpy(reply, "OK");
+    }
     return true;
   }
 
@@ -201,12 +223,16 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (strncmp(command, "set radio.rxgain ", 17) == 0) {
-    bool enabled = strcmp(&command[17], "on") == 0;
-    setRxGain(enabled);
-    if (radio_driver.setRxBoostedGainMode(enabled)) {
-      strcpy(reply, "OK");
+    bool enabled = false;
+    if (!parseOnOffStrict(&command[17], enabled)) {
+      strcpy(reply, "Error, must be on or off");
     } else {
-      strcpy(reply, "Error: unsupported");
+      setRxGain(enabled);
+      if (radio_driver.setRxBoostedGainMode(enabled)) {
+        strcpy(reply, "OK");
+      } else {
+        strcpy(reply, "Error: unsupported");
+      }
     }
     return true;
   }
