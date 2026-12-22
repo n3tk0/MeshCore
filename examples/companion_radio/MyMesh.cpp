@@ -2778,6 +2778,16 @@ static bool isExactCmd(const char* cmd, const char* name) {
 bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char* reply) {
   while (*command == ' ') command++; // skip leading spaces
 
+  // trailing spaces / line ends are dropped, as CommonCLI does: the GPS and radio commands match exactly
+  char trimmed[MAX_FRAME_SIZE + 1];
+  size_t cmd_len = strlen(command), len = cmd_len;
+  while (len > 0 && (command[len - 1] == ' ' || command[len - 1] == '\r' || command[len - 1] == '\n')) len--;
+  if (len != cmd_len && len < sizeof(trimmed)) {
+    memcpy(trimmed, command, len);
+    trimmed[len] = 0;
+    command = trimmed;
+  }
+
   if (strlen(command) > 4 && command[2] == '|') { // optional prefix (for companion radio CLI)
     memcpy(reply, command, 3);                    // reflect the prefix back
     reply += 3;
