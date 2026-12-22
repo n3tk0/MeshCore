@@ -293,6 +293,7 @@ static void otaShaSave(void* ctx, uint32_t img_size, const uint8_t* sha) {
 
 static void otaShaDrop(void* ctx) {
   FILESYSTEM* fs = (FILESYSTEM*)ctx;
+  fs->remove(OTA_SHA_TMP);   // first: recoverSmallFile() would bring a stale copy back from it
   fs->remove(OTA_SHA_FILE);
 }
 #endif
@@ -3188,6 +3189,7 @@ void MyMesh::handleSolarBoardCommand(char* args, char* reply) {
   uint8_t found = sensors.solarBoardDetected();
   const char* note = "";
   if (strcmp(args, "auto") == 0) {
+    if (found == SOLAR_BOARD_NONE) _fs->remove(SOLAR_BOARD_FILE ".tmp");   // or recoverSmallFile() brings the old board back
     bool ok = found == SOLAR_BOARD_NONE ? (!_fs->exists(SOLAR_BOARD_FILE) || _fs->remove(SOLAR_BOARD_FILE))
                                         : writeSmallFile(_fs, SOLAR_BOARD_FILE, &found, 1);
     if (!ok) {
