@@ -129,7 +129,11 @@ public:
     if (!isEnabled() || !isMessage(payload_type, len)) return false;
     int owner = -1;
     for (int i = 0; i < _cfg.num_owners; i++) {
-      if (!_blocked[i] && _cfg.owners[i][0] == payload[0] && !isPresent(i, now)) { owner = i; break; }   // a blocked or present owner must not shadow another with the same first byte
+      if (_blocked[i] || _cfg.owners[i][0] != payload[0]) continue;   // a blocked owner must not shadow another with the same first byte
+      // only the first byte is known: if any owner it may be for is here, it gets the packet itself
+      // (an away owner sharing the byte could not decrypt it anyway)
+      if (isPresent(i, now)) return false;
+      if (owner < 0) owner = i;
     }
     if (owner < 0) return false;
 

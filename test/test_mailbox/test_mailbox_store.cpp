@@ -73,6 +73,21 @@ TEST(MailboxStore, BlockedOwnerDoesNotShadowSameFirstByte) {
   EXPECT_FALSE(m.onPacket(0x02, p, msg(p, OWNER, SENDER, 20, 2), h, 1000));   // both blocked: nothing kept
 }
 
+TEST(MailboxStore, PresentOwnerWithSameFirstByteKeepsNothing) {
+  MailboxStore& m = *makeStore();
+  uint8_t key2[MAILBOX_KEY_SIZE];
+  memset(key2, 0x44, sizeof(key2));
+  key2[0] = OWNER;                                                            // same first byte as owner 0
+  m.addOwner(key2);
+  uint8_t p[40], h[MAILBOX_HASH_SIZE];
+  m.markHeard(1, 1000);                                                       // owner 1 here, owner 0 away
+  hashOf(h, 1);
+  EXPECT_FALSE(m.onPacket(0x02, p, msg(p, OWNER, SENDER, 20, 1), h, 1000 + 60));
+  EXPECT_EQ(0, m.count());
+  hashOf(h, 2);
+  EXPECT_TRUE(m.onPacket(0x02, p, msg(p, OWNER, SENDER, 20, 2), h, 1000 + 11 * 60));   // both away
+}
+
 TEST(MailboxStore, NothingKeptWhileOwnerIsHere) {
   MailboxStore& m = *makeStore();
   uint8_t p[40], h[MAILBOX_HASH_SIZE];
