@@ -44,6 +44,13 @@ import io.github.n3tk0.loraota.ota.OtaQueueState
 import io.github.n3tk0.loraota.ota.QueueEntry
 import io.github.n3tk0.loraota.ota.QueueResult
 import io.github.n3tk0.loraota.ui.QueueUi
+import io.github.n3tk0.loraota.ui.FilterUi
+import io.github.n3tk0.loraota.ui.MailboxUi
+import io.github.n3tk0.loraota.tools.FilterConfig
+import io.github.n3tk0.loraota.tools.MailboxOwner
+import io.github.n3tk0.loraota.tools.MailboxStatus
+import io.github.n3tk0.loraota.tools.MailboxSummary
+import io.github.n3tk0.loraota.tools.RepeaterMailbox
 import io.github.n3tk0.loraota.ui.SideChannelUi
 import io.github.n3tk0.loraota.ui.ProfileBatchUi
 import io.github.n3tk0.loraota.ble.NoAnswerError
@@ -146,7 +153,7 @@ class DfuImage(val name: String, val zip: ByteArray, val env: String?) {
  * The program's state and what it does: the companion over Bluetooth, its repeaters, LoRa OTA (the same session
  * as the phone, :core), Bluetooth DFU (LegacyDfu over the helper), backups before every update.
  */
-class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi, DiagHost, SideChannelUi, ProfileBatchUi {
+class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi, DiagHost, SideChannelUi, ProfileBatchUi, FilterUi, MailboxUi {
     val central = HelperCentral { addLog(it) }
     private val settings = FileKeyValue(File(AppDirs.base, "settings.json"))
     private val passwords = PasswordStore(settings)
@@ -359,7 +366,12 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     private suspend fun loadRepeaters() {
         val c = companion ?: return
         working = tr("Чета контактите...", "Reading the contacts...")
-        val raw = c.contacts().filter { it.isRepeater }.sortedBy { it.name.lowercase() }
+        val all = c.contacts()
+        contactNames = all.filter { it.name.isNotBlank() }.associate { hex(it.publicKey) to it.name }
+        peopleContacts.clear()
+        peopleContacts.addAll(all.filter { it.type == 1 }.map { hex(it.publicKey) to it.name.ifBlank { hex(it.publicKey).take(8) } }
+            .sortedBy { it.second.lowercase() })
+        val raw = all.filter { it.isRepeater }.sortedBy { it.name.lowercase() }
         val list = enforceLockedRoutes(c, raw)
         repeaters.clear()
         repeaters.addAll(list)
@@ -404,6 +416,8 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         status = null
         info = null
         otaChecked = false
+        filterState = null
+        mailboxState = null
         oldImage = null
         newImage = null
         runningUnknown = false
@@ -1471,6 +1485,152 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     private suspend fun restoreRoute(c: CompanionRadio, contact: Contact) {
         val locked = savedRoute(contact)?.takeIf { it.locked }
         if (locked != null && contact.frame.size >= 100) c.addContact(ManualRoutes.applyTo(contact.frame, locked)) else c.restorePath(contact)
+    }
+
+    // ---- the repeater's packet filter and mailbox cards (shared, as on the phone) ----
+
+    /** What was read, and of which repeater: a queue or a batch moving on to another one must not show it. */
+    private data class FilterState(
+        val key: String, val config: FilterConfig = FilterConfig(), val unsupported: Boolean = false,
+        val statsStatus: String? = null, val statsAir: String? = null, val loaded: Boolean = false,
+    )
+    private data class MailboxState(
+        val key: String, val status: MailboxStatus? = null, val owners: List<MailboxOwner> = emptyList(), val unsupported: Boolean = false,
+    )
+
+    private var filterState by mutableStateOf<FilterState?>(null)
+    private var mailboxState by mutableStateOf<MailboxState?>(null)
+    private val filterNow get() = filterState?.takeIf { it.key == repeaterKey }
+    private val mailboxNow get() = mailboxState?.takeIf { it.key == repeaterKey }
+
+    override val filterConfig get() = filterNow?.config ?: FilterConfig()
+    override val filterLoaded get() = filterNow?.loaded == true
+    override val filterUnsupported get() = filterNow?.unsupported == true
+    override val filterStatsStatus get() = filterNow?.statsStatus
+    override val filterStatsAir get() = filterNow?.statsAir
+
+    /** Runs [block] with one-command asks to the repeater, the console capture switched off after it. */
+    private suspend fun repeaterConsole(probe: Boolean, block: suspend (Contact, suspend (String) -> String?) -> Unit) {
+        val c = companion ?: return
+        val r = repeater ?: return
+        if (probe && canReadRepeater == null) canReadRepeater = runCatching { RepeaterBackup.supported(c) }.getOrDefault(false)
+        if (canReadRepeater != true) throw Exception(Texts.app("health_no_capture"))
+        try {
+            block(r) { RepeaterBackup.ask(c, r, it) }
+        } finally {
+            withContext(NonCancellable) { runCatching { c.captureCli(0) } }
+        }
+    }
+
+    override fun loadFilter() = work {
+        repeaterConsole(probe = true) { r, ask ->
+            val key = hex(r.publicKey)
+            when (val res = RepeaterFilter.load({ i, n -> working = "${Texts.app("filter_working_read")} ($i/$n)" }, ask)) {
+                is RepeaterFilter.Load.Read -> {
+                    filterState = (filterNow ?: FilterState(key)).copy(config = res.config, unsupported = false, loaded = true)
+                    message = Texts.app("filter_loaded")
+                }
+                RepeaterFilter.Load.NoAnswer -> throw Exception(Texts.app("health_no_answer"))
+                RepeaterFilter.Load.Unsupported -> filterState = FilterState(key, unsupported = true, loaded = true)
+            }
+        }
+    }
+
+    override fun filterCommand(cmd: String, refresh: List<String>) = work {
+        repeaterConsole(probe = false) { _, ask ->
+            working = cmd
+            val reply = ask(cmd) ?: throw Exception(Texts.app("health_no_answer"))
+            val state = filterNow ?: return@repeaterConsole
+            if (!RepeaterFilter.isOk(reply)) {
+                if (RepeaterFilter.isUnsupported(reply)) filterState = state.copy(unsupported = true)
+                error = Texts.app("filter_failed", RepeaterFilter.errorText(reply))
+                return@repeaterConsole
+            }
+            val cfg = RepeaterFilter.reread(state.config, refresh, { working = it }, ask)
+            filterState = state.copy(config = cfg)
+            message = Texts.app("filter_saved")
+        }
+    }
+
+    override fun loadFilterStats() = work {
+        repeaterConsole(probe = false) { _, ask ->
+            working = RepeaterFilter.STATUS
+            val status = ask(RepeaterFilter.STATUS) ?: throw Exception(Texts.app("health_no_answer"))
+            working = RepeaterFilter.STATS_AIR
+            val air = ask(RepeaterFilter.STATS_AIR)
+            filterState = filterNow?.copy(
+                statsStatus = RepeaterFilter.clean(status).ifEmpty { status.trim() },
+                statsAir = air?.let { RepeaterFilter.clean(it).ifEmpty { it.trim() } },
+            )
+        }
+    }
+
+    private val mailboxStore = FileKeyValue(File(AppDirs.base, "mailbox_owners.json"))
+    /** Every repeater's recipients from its last read, by key (hex): the ✉ marks in the repeater list. */
+    var mailboxSummaries by mutableStateOf<Map<String, MailboxSummary>>(
+        mailboxStore.keys().mapNotNull { k -> RepeaterMailbox.fromJson(mailboxStore.get(k))?.let { k to it } }.toMap())
+        private set
+    private var contactNames by mutableStateOf<Map<String, String>>(emptyMap())
+    override val peopleContacts = mutableStateListOf<Pair<String, String>>()
+
+    override val mailboxStatus get() = mailboxNow?.status
+    override val mailboxLoaded get() = mailboxNow != null
+    override val mailboxUnsupported get() = mailboxNow?.unsupported == true
+    override val selfKeyHex get() = healthKey(DeviceKind.COMPANION)
+    override val mailboxRecipients get() = RepeaterMailbox.recipients(mailboxNow?.owners.orEmpty(), contactNames, selfKeyHex)
+    override val mailboxDirect get() = repeater?.hops == 0
+    override fun isMailboxOwner(keyHex: String) = RepeaterMailbox.isOwner(mailboxNow?.owners.orEmpty(), keyHex)
+
+    private fun keepSummary(key: String, s: MailboxSummary?) {
+        if (s == null || (!s.enabled && s.recipients.isEmpty())) {
+            mailboxStore.remove(key)
+            mailboxSummaries = mailboxSummaries - key
+        } else {
+            mailboxStore.put(key, RepeaterMailbox.toJson(s))
+            mailboxSummaries = mailboxSummaries + (key to s)
+        }
+    }
+
+    /** The mailbox into the card; false: the firmware has none. Remembers the recipients on the computer. */
+    private suspend fun readMailbox(r: Contact, ask: suspend (String) -> String?): Boolean {
+        val key = hex(r.publicKey)
+        return when (val res = RepeaterMailbox.read({ working = it }, ask)) {
+            RepeaterMailbox.Read.Unsupported -> {
+                mailboxState = MailboxState(key, unsupported = true)
+                keepSummary(key, null)   // flashed without a mailbox: no ✉ from an older read
+                false
+            }
+            RepeaterMailbox.Read.NoAnswer -> throw Exception(Texts.app("health_no_answer"))
+            is RepeaterMailbox.Read.BadReply -> throw Exception(Texts.app("mailbox_bad_reply", res.text))
+            is RepeaterMailbox.Read.Ok -> {
+                mailboxState = MailboxState(key, res.status, res.owners)
+                keepSummary(key, MailboxSummary(res.status.enabled,
+                    RepeaterMailbox.recipients(res.owners, contactNames, selfKeyHex), System.currentTimeMillis()))
+                true
+            }
+        }
+    }
+
+    override fun loadMailbox() = work {
+        repeaterConsole(probe = true) { r, ask -> if (readMailbox(r, ask)) message = Texts.app("mailbox_loaded") }
+    }
+
+    /** The commands in turn (stopping at the first that does not take), then the mailbox is read back. */
+    override fun mailboxCommand(vararg cmds: String) = work {
+        repeaterConsole(probe = false) { r, ask ->
+            for (cmd in cmds) {
+                working = cmd
+                val reply = ask(cmd) ?: throw Exception(Texts.app("health_no_answer"))
+                if (!RepeaterMailbox.isOk(reply)) {
+                    if (RepeaterMailbox.isUnsupported(reply)) mailboxState = mailboxNow?.copy(unsupported = true)
+                    error = Texts.app("mailbox_failed", RepeaterMailbox.errorText(reply))
+                    runCatching { readMailbox(r, ask) }
+                    return@repeaterConsole
+                }
+            }
+            readMailbox(r, ask)
+            message = Texts.app("mailbox_saved")
+        }
     }
 
     // ---- Bluetooth DFU ----

@@ -51,6 +51,10 @@ import io.github.n3tk0.loraota.ui.CliConsole
 import io.github.n3tk0.loraota.ui.HealthScreen
 import io.github.n3tk0.loraota.ui.SideChannelSuggestion
 import io.github.n3tk0.loraota.ui.SideChannelChips
+import io.github.n3tk0.loraota.ui.RepeaterFilterCard
+import io.github.n3tk0.loraota.ui.RepeaterMailboxCard
+import io.github.n3tk0.loraota.ui.MailboxBadge
+import io.github.n3tk0.loraota.ota.hex
 import io.github.n3tk0.loraota.ui.DiagnoseCard
 import io.github.n3tk0.loraota.backup.DeviceKind
 import androidx.compose.material3.FilterChip
@@ -401,6 +405,7 @@ private fun RepeatersScreen(m: DesktopModel) {
                                 }
                                 Text(desktopRouteChain(m, c, ManualRoutes.routeOf(c.frame)?.hops),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                m.mailboxSummaries[hex(c.publicKey)]?.let { MailboxBadge(it, m.selfKeyHex) }
                             }
                             Text(when (val h = c.hops) {
                                 null -> tr("без път", "no route")
@@ -493,6 +498,8 @@ private fun RepeaterScreen(m: DesktopModel) {
                     }
                 }
                 item { FirmwareCard(m) }
+                item { RepeaterFilterCard(m) }
+                item { RepeaterMailboxCard(m) }
                 item {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp)) {

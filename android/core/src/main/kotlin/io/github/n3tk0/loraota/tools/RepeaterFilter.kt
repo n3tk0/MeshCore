@@ -256,6 +256,60 @@ object RepeaterFilter {
         return all to incomplete
     }
 
+    /** How the card's full read went. */
+    sealed class Load {
+        object Unsupported : Load()
+        object NoAnswer : Load()
+        class Read(val config: FilterConfig) : Load()
+    }
+
+    /**
+     * The whole filter for the card: `filter` first (no filter in the firmware: stop), then each setting and list.
+     * [progress] gets the query's number and their count; three lost replies in a row (or the first) give up.
+     */
+    suspend fun load(progress: (Int, Int) -> Unit, ask: suspend (String) -> String?): Load {
+        val queries = LOAD_QUERIES
+        var cfg = FilterConfig()
+        var missed = 0
+        for ((i, q) in queries.withIndex()) {
+            progress(i + 1, queries.size)
+            val list = listOfQuery(q)
+            if (list != null) {
+                // all pages (a reply holds only as many entries as fit the repeater's buffer)
+                val read = readList(list, full = false, ask = ask)
+                if (read == null) { if (++missed >= 3) return Load.NoAnswer; continue }
+                missed = 0
+                cfg = withList(cfg, list, read)
+                continue
+            }
+            val reply = ask(q)
+            if (reply == null) {
+                if (i == 0 || ++missed >= 3) return Load.NoAnswer
+                continue
+            }
+            missed = 0
+            if (i == 0 && isUnsupported(reply)) return Load.Unsupported
+            cfg = apply(cfg, q, reply)
+        }
+        return Load.Read(cfg)
+    }
+
+    /** [cfg] with what [refresh] (the commands that show a changed setting) says now; a lost reply keeps the old value. */
+    suspend fun reread(cfg: FilterConfig, refresh: List<String>, progress: (String) -> Unit, ask: suspend (String) -> String?): FilterConfig {
+        var out = cfg
+        for (q in refresh) {
+            progress(q)
+            val list = listOfQuery(q)
+            if (list != null) {
+                readList(list, full = false, ask = ask)?.let { out = withList(out, list, it) }
+                continue
+            }
+            val back = ask(q) ?: continue
+            out = apply(out, q, back)
+        }
+        return out
+    }
+
     suspend fun readBlock(full: Boolean, maxPages: Int = 40, ask: suspend (String) -> String?) = readList(FilterList.BLOCK, full, maxPages, ask)
 
     /** [cfg] with the list of a [readList] result. */

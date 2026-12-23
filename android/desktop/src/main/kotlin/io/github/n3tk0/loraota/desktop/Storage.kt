@@ -41,6 +41,7 @@ class FileKeyValue(private val file: File) : KeyValue {
     }.getOrDefault(LinkedHashMap())
 
     @Synchronized override fun get(key: String): String? = map[key]
+    @Synchronized fun keys(): Set<String> = map.keys.toSet()
     @Synchronized override fun put(key: String, value: String, now: Boolean) { map[key] = value; save() }
     @Synchronized override fun remove(key: String, now: Boolean) { if (map.remove(key) != null) save() }
 

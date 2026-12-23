@@ -32,11 +32,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import io.github.n3tk0.loraota.R
 import io.github.n3tk0.loraota.tools.FilterConfig
 import io.github.n3tk0.loraota.tools.FilterIngress
 import io.github.n3tk0.loraota.tools.FilterList
@@ -44,21 +42,34 @@ import io.github.n3tk0.loraota.tools.FilterNewKey
 import io.github.n3tk0.loraota.tools.RepeaterFilter
 import io.github.n3tk0.loraota.tools.RepeaterFilter.Err
 
+/** What the Filter card shows and does: the app's AppViewModel and the Windows program's model. */
+interface FilterUi {
+    val busy: Boolean
+    val filterConfig: FilterConfig
+    val filterLoaded: Boolean
+    val filterUnsupported: Boolean
+    val filterStatsStatus: String?
+    val filterStatsAir: String?
+    fun loadFilter()
+    fun filterCommand(cmd: String, refresh: List<String>)
+    fun loadFilterStats()
+}
+
 @Composable
-private fun filterErrText(e: Err): String = stringResource(
+private fun filterErrText(e: Err): String = str(
     when (e) {
-        Err.EMPTY, Err.RANGE -> R.string.filter_err_range
-        Err.HEX -> R.string.filter_err_hex
-        Err.BLOCK_LEN -> R.string.filter_err_block_len
-        Err.PATH_LEN -> R.string.filter_err_path_len
-        Err.ODD -> R.string.filter_err_odd
-        Err.NAME_HASH -> R.string.filter_err_hash
-        Err.NAME_SPACE -> R.string.filter_err_space
-        Err.NAME_LONG -> R.string.filter_err_name_long
-        Err.SENDER_LONG -> R.string.filter_err_sender
-        Err.TEXT_LONG -> R.string.filter_err_text
-        Err.SECS -> R.string.filter_err_secs
-        Err.PROB -> R.string.filter_err_prob
+        Err.EMPTY, Err.RANGE -> "filter_err_range"
+        Err.HEX -> "filter_err_hex"
+        Err.BLOCK_LEN -> "filter_err_block_len"
+        Err.PATH_LEN -> "filter_err_path_len"
+        Err.ODD -> "filter_err_odd"
+        Err.NAME_HASH -> "filter_err_hash"
+        Err.NAME_SPACE -> "filter_err_space"
+        Err.NAME_LONG -> "filter_err_name_long"
+        Err.SENDER_LONG -> "filter_err_sender"
+        Err.TEXT_LONG -> "filter_err_text"
+        Err.SECS -> "filter_err_secs"
+        Err.PROB -> "filter_err_prob"
     },
 )
 
@@ -67,31 +78,31 @@ private fun filterErrText(e: Err): String = stringResource(
  * (each read is a LoRa message); each change is one command and a read back of that setting.
  */
 @Composable
-fun RepeaterFilterCard(vm: AppViewModel) {
+fun RepeaterFilterCard(vm: FilterUi) {
     val cfg = vm.filterConfig
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.filter_title), style = MaterialTheme.typography.titleMedium)
+                    Text(str("filter_title"), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        stringResource(R.string.filter_subtitle),
+                        str("filter_subtitle"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 OutlinedButton(onClick = { vm.loadFilter() }, enabled = !vm.busy) {
-                    Text(stringResource(if (vm.filterLoaded) R.string.refresh else R.string.rset_load))
+                    Text(str(if (vm.filterLoaded) "refresh" else "rset_load"))
                 }
             }
             when {
                 !vm.filterLoaded -> Text(
-                    stringResource(R.string.filter_hint_load),
+                    str("filter_hint_load"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 vm.filterUnsupported -> Text(
-                    stringResource(R.string.filter_unsupported),
+                    str("filter_unsupported"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -102,25 +113,25 @@ fun RepeaterFilterCard(vm: AppViewModel) {
 }
 
 @Composable
-private fun FilterBody(vm: AppViewModel, cfg: FilterConfig) {
+private fun FilterBody(vm: FilterUi, cfg: FilterConfig) {
     val busy = vm.busy
-    SwitchRow(stringResource(R.string.filter_enabled), null, cfg.enabled, !busy) {
+    SwitchRow(str("filter_enabled"), null, cfg.enabled, !busy) {
         vm.filterCommand(RepeaterFilter.cmdEnable(it), listOf(RepeaterFilter.STATUS, RepeaterFilter.DRYRUN))
     }
-    SwitchRow(stringResource(R.string.filter_dryrun), stringResource(R.string.filter_dryrun_hint), cfg.dryRun, !busy) {
+    SwitchRow(str("filter_dryrun"), str("filter_dryrun_hint"), cfg.dryRun, !busy) {
         vm.filterCommand(RepeaterFilter.cmdOnOff(RepeaterFilter.DRYRUN, it), listOf(RepeaterFilter.DRYRUN))
     }
-    SwitchRow(stringResource(R.string.filter_malformed), null, cfg.malformed, !busy) {
+    SwitchRow(str("filter_malformed"), null, cfg.malformed, !busy) {
         vm.filterCommand(RepeaterFilter.cmdOnOff(RepeaterFilter.MALFORMED, it), listOf(RepeaterFilter.MALFORMED))
     }
     HorizontalDivider()
 
     // hash
     var hash by remember(cfg.hash) { mutableStateOf(cfg.hash.toString()) }
-    SettingBlock(stringResource(R.string.filter_hash), stringResource(R.string.filter_now, cfg.hash.toString())) {
-        if ((hash.trim().toIntOrNull() ?: 0) >= 2 || cfg.hash >= 2) WarnText(stringResource(R.string.filter_hash_warn))
+    SettingBlock(str("filter_hash"), str("filter_now", cfg.hash.toString())) {
+        if ((hash.trim().toIntOrNull() ?: 0) >= 2 || cfg.hash >= 2) WarnText(str("filter_hash_warn"))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-            NumField(hash, { hash = it }, stringResource(R.string.filter_hash), RepeaterFilter.validateHash(hash), Modifier.weight(1f))
+            NumField(hash, { hash = it }, str("filter_hash"), RepeaterFilter.validateHash(hash), Modifier.weight(1f))
             SetButton(!busy && RepeaterFilter.validateHash(hash) == null) {
                 vm.filterCommand(RepeaterFilter.cmdHash(hash.trim().toInt()), listOf(RepeaterFilter.HASH))
             }
@@ -130,11 +141,11 @@ private fun FilterBody(vm: AppViewModel, cfg: FilterConfig) {
     // advert window
     var advert by remember(cfg.advertHours) { mutableStateOf(cfg.advertHours.toString()) }
     SettingBlock(
-        stringResource(R.string.filter_advert),
-        stringResource(R.string.filter_now, if (cfg.advertHours == 0) stringResource(R.string.filter_value_off) else stringResource(R.string.filter_value_hours, cfg.advertHours)),
+        str("filter_advert"),
+        str("filter_now", if (cfg.advertHours == 0) str("filter_value_off") else str("filter_value_hours", cfg.advertHours)),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-            NumField(advert, { advert = it }, stringResource(R.string.filter_advert), RepeaterFilter.validateAdvert(advert), Modifier.weight(1f))
+            NumField(advert, { advert = it }, str("filter_advert"), RepeaterFilter.validateAdvert(advert), Modifier.weight(1f))
             SetButton(!busy && RepeaterFilter.validateAdvert(advert) == null) {
                 vm.filterCommand(RepeaterFilter.cmdAdvert(advert.trim().toInt()), listOf(RepeaterFilter.ADVERT))
             }
@@ -144,18 +155,18 @@ private fun FilterBody(vm: AppViewModel, cfg: FilterConfig) {
     // age
     var age by remember(cfg.ageMin) { mutableStateOf(if (cfg.ageMin > 0) cfg.ageMin.toString() else "") }
     SettingBlock(
-        stringResource(R.string.filter_age),
-        stringResource(R.string.filter_now, if (cfg.ageMin <= 0) stringResource(R.string.filter_value_off) else stringResource(R.string.filter_value_mins, cfg.ageMin)),
+        str("filter_age"),
+        str("filter_now", if (cfg.ageMin <= 0) str("filter_value_off") else str("filter_value_mins", cfg.ageMin)),
     ) {
-        WarnText(stringResource(R.string.filter_age_warn))
-        if (cfg.ageMin > 0 && cfg.ageInactive) WarnText(stringResource(R.string.filter_age_inactive))
+        WarnText(str("filter_age_warn"))
+        if (cfg.ageMin > 0 && cfg.ageInactive) WarnText(str("filter_age_inactive"))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-            NumField(age, { age = it }, stringResource(R.string.filter_age), if (age.isBlank()) null else RepeaterFilter.validateAge(age), Modifier.weight(1f))
+            NumField(age, { age = it }, str("filter_age"), if (age.isBlank()) null else RepeaterFilter.validateAge(age), Modifier.weight(1f))
             SetButton(!busy && RepeaterFilter.validateAge(age) == null) {
                 vm.filterCommand(RepeaterFilter.cmdAge(age.trim().toInt()), listOf(RepeaterFilter.AGE))
             }
             TextButton(onClick = { vm.filterCommand(RepeaterFilter.cmdAge(null), listOf(RepeaterFilter.AGE)) }, enabled = !busy && cfg.ageMin > 0) {
-                Text(stringResource(R.string.filter_turn_off))
+                Text(str("filter_turn_off"))
             }
         }
     }
@@ -166,13 +177,13 @@ private fun FilterBody(vm: AppViewModel, cfg: FilterConfig) {
         var secs by remember(ing) { mutableStateOf(if (ing.off || ing.secs <= 0) "60" else ing.secs.toString()) }
         var soft by remember(ing) { mutableStateOf(if (ing.soft > 0) ing.soft.toString() else "") }
         val err = if (n.isBlank()) null else RepeaterFilter.validateIngress(n, secs, soft)
-        val now = if (ing.off) stringResource(R.string.filter_value_off)
-        else stringResource(R.string.filter_value_ingress, ing.n, ing.secs) + if (ing.soft > 0) stringResource(R.string.filter_value_soft, ing.soft) else ""
-        SettingBlock(stringResource(R.string.filter_ingress), stringResource(R.string.filter_now, now)) {
+        val now = if (ing.off) str("filter_value_off")
+        else str("filter_value_ingress", ing.n, ing.secs) + if (ing.soft > 0) str("filter_value_soft", ing.soft) else ""
+        SettingBlock(str("filter_ingress"), str("filter_now", now)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NumField(n, { n = it }, stringResource(R.string.filter_ingress_n), err, Modifier.weight(1f))
-                NumField(secs, { secs = it }, stringResource(R.string.filter_ingress_secs), err, Modifier.weight(1f))
-                NumField(soft, { soft = it }, stringResource(R.string.filter_ingress_soft), err, Modifier.weight(1f))
+                NumField(n, { n = it }, str("filter_ingress_n"), err, Modifier.weight(1f))
+                NumField(secs, { secs = it }, str("filter_ingress_secs"), err, Modifier.weight(1f))
+                NumField(soft, { soft = it }, str("filter_ingress_soft"), err, Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 SetButton(!busy && RepeaterFilter.validateIngress(n, secs, soft) == null) {
@@ -180,7 +191,7 @@ private fun FilterBody(vm: AppViewModel, cfg: FilterConfig) {
                     vm.filterCommand(cmd, listOf(RepeaterFilter.INGRESS))
                 }
                 TextButton(onClick = { vm.filterCommand(RepeaterFilter.cmdIngress(null), listOf(RepeaterFilter.INGRESS)) }, enabled = !busy && !ing.off) {
-                    Text(stringResource(R.string.filter_turn_off))
+                    Text(str("filter_turn_off"))
                 }
                 if (err != null) Text(filterErrText(err), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
@@ -192,11 +203,11 @@ private fun FilterBody(vm: AppViewModel, cfg: FilterConfig) {
         var hours by remember(nk) { mutableStateOf(if (nk.off) "" else nk.hours.toString()) }
         var mins by remember(nk) { mutableStateOf(if (nk.off || nk.mins <= 0) "60" else nk.mins.toString()) }
         val err = if (hours.isBlank()) null else RepeaterFilter.validateNewKey(hours, mins)
-        val now = if (nk.off) stringResource(R.string.filter_value_off) else stringResource(R.string.filter_value_newkey, nk.hours, nk.mins)
-        SettingBlock(stringResource(R.string.filter_newkey), stringResource(R.string.filter_now, now)) {
+        val now = if (nk.off) str("filter_value_off") else str("filter_value_newkey", nk.hours, nk.mins)
+        SettingBlock(str("filter_newkey"), str("filter_now", now)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NumField(hours, { hours = it }, stringResource(R.string.filter_newkey_hours), err, Modifier.weight(1f))
-                NumField(mins, { mins = it }, stringResource(R.string.filter_newkey_mins), err, Modifier.weight(1f))
+                NumField(hours, { hours = it }, str("filter_newkey_hours"), err, Modifier.weight(1f))
+                NumField(mins, { mins = it }, str("filter_newkey_mins"), err, Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 SetButton(!busy && RepeaterFilter.validateNewKey(hours, mins) == null) {
@@ -204,7 +215,7 @@ private fun FilterBody(vm: AppViewModel, cfg: FilterConfig) {
                     vm.filterCommand(cmd, listOf(RepeaterFilter.NEWKEY))
                 }
                 TextButton(onClick = { vm.filterCommand(RepeaterFilter.cmdNewKey(null), listOf(RepeaterFilter.NEWKEY)) }, enabled = !busy && !nk.off) {
-                    Text(stringResource(R.string.filter_turn_off))
+                    Text(str("filter_turn_off"))
                 }
                 if (err != null) Text(filterErrText(err), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
@@ -260,25 +271,25 @@ private fun NumField(value: String, onChange: (String) -> Unit, label: String, e
 
 @Composable
 private fun SetButton(enabled: Boolean, onClick: () -> Unit) {
-    Button(onClick = onClick, enabled = enabled, modifier = Modifier.padding(top = 6.dp)) { Text(stringResource(R.string.filter_set)) }
+    Button(onClick = onClick, enabled = enabled, modifier = Modifier.padding(top = 6.dp)) { Text(str("filter_set")) }
 }
 
 private fun listTitle(l: FilterList) = when (l) {
-    FilterList.BLOCK -> R.string.filter_list_block
-    FilterList.PATH -> R.string.filter_list_path
-    FilterList.CHANNEL -> R.string.filter_list_channel
-    FilterList.WATCH -> R.string.filter_list_watch
-    FilterList.SENDER -> R.string.filter_list_sender
-    FilterList.TEXT -> R.string.filter_list_text
+    FilterList.BLOCK -> "filter_list_block"
+    FilterList.PATH -> "filter_list_path"
+    FilterList.CHANNEL -> "filter_list_channel"
+    FilterList.WATCH -> "filter_list_watch"
+    FilterList.SENDER -> "filter_list_sender"
+    FilterList.TEXT -> "filter_list_text"
 }
 
 private fun listHint(l: FilterList) = when (l) {
-    FilterList.BLOCK -> R.string.filter_hint_block
-    FilterList.PATH -> R.string.filter_hint_path
-    FilterList.CHANNEL -> R.string.filter_hint_channel
-    FilterList.WATCH -> R.string.filter_hint_watch
-    FilterList.SENDER -> R.string.filter_hint_sender
-    FilterList.TEXT -> R.string.filter_hint_text
+    FilterList.BLOCK -> "filter_hint_block"
+    FilterList.PATH -> "filter_hint_path"
+    FilterList.CHANNEL -> "filter_hint_channel"
+    FilterList.WATCH -> "filter_hint_watch"
+    FilterList.SENDER -> "filter_hint_sender"
+    FilterList.TEXT -> "filter_hint_text"
 }
 
 private fun validateEntry(l: FilterList, v: String): Err? = when (l) {
@@ -292,7 +303,7 @@ private fun validateEntry(l: FilterList, v: String): Err? = when (l) {
 
 /** One list (block, path, channel, watch, sender, text): expandable, entries with remove, and an add row. */
 @Composable
-private fun FilterListSection(vm: AppViewModel, cfg: FilterConfig, l: FilterList) {
+private fun FilterListSection(vm: FilterUi, cfg: FilterConfig, l: FilterList) {
     var open by rememberSaveable(l.name) { mutableStateOf(false) }
     var input by rememberSaveable(l.name + "_in") { mutableStateOf("") }
     var secs by rememberSaveable(l.name + "_secs") { mutableStateOf("") }
@@ -310,7 +321,7 @@ private fun FilterListSection(vm: AppViewModel, cfg: FilterConfig, l: FilterList
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                stringResource(listTitle(l)) + " (${entries.size})",
+                str(listTitle(l)) + " (${entries.size})",
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.weight(1f).padding(vertical = 6.dp),
             )
@@ -322,7 +333,7 @@ private fun FilterListSection(vm: AppViewModel, cfg: FilterConfig, l: FilterList
         }
         if (open) {
             if (entries.isEmpty()) {
-                Text(stringResource(R.string.filter_list_empty), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(str("filter_list_empty"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             for (e in entries) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -333,16 +344,16 @@ private fun FilterListSection(vm: AppViewModel, cfg: FilterConfig, l: FilterList
                             enabled = !vm.busy,
                             modifier = Modifier.size(36.dp),
                         ) {
-                            Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.filter_list_remove), modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Delete, contentDescription = str("filter_list_remove"), modifier = Modifier.size(18.dp))
                         }
                     }
                 }
             }
-            if (l in cfg.truncated) WarnText(stringResource(R.string.filter_list_truncated))
+            if (l in cfg.truncated) WarnText(str("filter_list_truncated"))
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it.replace('\n', ' ').take(64) },
-                label = { Text(stringResource(listHint(l)), maxLines = 1) },
+                label = { Text(str(listHint(l)), maxLines = 1) },
                 isError = entryErr != null,
                 supportingText = entryErr?.let { e -> { Text(filterErrText(e)) } },
                 singleLine = true,
@@ -353,14 +364,14 @@ private fun FilterListSection(vm: AppViewModel, cfg: FilterConfig, l: FilterList
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = secs, onValueChange = { secs = it.filter(Char::isDigit).take(5) },
-                        label = { Text(stringResource(R.string.filter_hint_secs), maxLines = 1) },
+                        label = { Text(str("filter_hint_secs"), maxLines = 1) },
                         isError = numErr == Err.SECS,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true, enabled = !vm.busy, modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
                         value = prob, onValueChange = { prob = it.filter(Char::isDigit).take(3) },
-                        label = { Text(stringResource(R.string.filter_hint_prob), maxLines = 1) },
+                        label = { Text(str("filter_hint_prob"), maxLines = 1) },
                         isError = numErr == Err.PROB,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true, enabled = !vm.busy, modifier = Modifier.weight(1f),
@@ -375,7 +386,7 @@ private fun FilterListSection(vm: AppViewModel, cfg: FilterConfig, l: FilterList
                     input = ""; secs = ""; prob = ""
                 },
                 enabled = canAdd,
-            ) { Text(stringResource(R.string.filter_list_add)) }
+            ) { Text(str("filter_list_add")) }
         }
     }
 }
@@ -392,11 +403,11 @@ private fun airText(ms: Long): String {
 
 /** The totals of the status line and the airtime the drops saved: both read on demand. */
 @Composable
-private fun FilterStats(vm: AppViewModel) {
+private fun FilterStats(vm: FilterUi) {
     var open by rememberSaveable("filter_stats") { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.filter_stats), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+            Text(str("filter_stats"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
             Icon(
                 if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                 contentDescription = null,
@@ -405,7 +416,7 @@ private fun FilterStats(vm: AppViewModel) {
         }
         if (open) {
             OutlinedButton(onClick = { vm.loadFilterStats() }, enabled = !vm.busy) {
-                Text(stringResource(if (vm.filterStatsStatus != null) R.string.refresh else R.string.filter_stats_load))
+                Text(str(if (vm.filterStatsStatus != null) "refresh" else "filter_stats_load"))
             }
             vm.filterStatsStatus?.let {
                 Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
@@ -416,8 +427,8 @@ private fun FilterStats(vm: AppViewModel) {
                 val air = RepeaterFilter.parseAir(raw)
                 val text = when {
                     air == null -> raw
-                    air.ms == null -> stringResource(R.string.filter_stats_air_none)
-                    else -> stringResource(if (air.dry) R.string.filter_stats_air_dry else R.string.filter_stats_air, airText(air.ms ?: 0L))
+                    air.ms == null -> str("filter_stats_air_none")
+                    else -> str(if (air.dry) "filter_stats_air_dry" else "filter_stats_air", airText(air.ms ?: 0L))
                 }
                 Text(text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
             }

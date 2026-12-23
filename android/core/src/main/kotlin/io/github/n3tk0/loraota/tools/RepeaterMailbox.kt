@@ -100,6 +100,26 @@ object RepeaterMailbox {
         return found.ifEmpty { null }
     }
 
+    /** How a read of the mailbox went. */
+    sealed class Read {
+        object Unsupported : Read()
+        object NoAnswer : Read()
+        class BadReply(val text: String) : Read()
+        class Ok(val status: MailboxStatus, val owners: List<MailboxOwner>) : Read()
+    }
+
+    /** `mailbox`, then `mailbox list` when it has owners. [progress] gets each command before it goes. */
+    suspend fun read(progress: (String) -> Unit, ask: suspend (String) -> String?): Read {
+        progress(STATUS)
+        val reply = ask(STATUS) ?: return Read.NoAnswer
+        if (isUnsupported(reply)) return Read.Unsupported
+        val status = parseStatus(reply) ?: return Read.BadReply(reply.trim().take(80))
+        progress(LIST)
+        if (status.owners == 0) return Read.Ok(status, emptyList())
+        val l = ask(LIST) ?: return Read.NoAnswer
+        return Read.Ok(status, parseList(l) ?: return Read.BadReply(l.trim().take(80)))
+    }
+
     /**
      * The owners with names: [contacts] by full key (hex) -> name, [selfKey] the connected companion's key (hex, may be "").
      * A prefix matching more than one contact takes none of the names (4 bytes rarely collide, but never guess).

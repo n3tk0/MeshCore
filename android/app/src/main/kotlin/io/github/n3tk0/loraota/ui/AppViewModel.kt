@@ -194,7 +194,7 @@ private const val OTA_CHECK_MS = 15_000L
 const val GROUP_HIDDEN = "release"
 
 @SuppressLint("MissingPermission")
-class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, HealthUi, DiagHost, SideChannelUi, ProfileBatchUi {
+class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, HealthUi, DiagHost, SideChannelUi, ProfileBatchUi, FilterUi, MailboxUi {
     private val ctx: Context get() = getApplication()
     private fun str(res: Int, vararg args: Any): String = Lang.wrap(ctx).getString(res, *args)
     private val link = CompanionLink(app)
@@ -5922,11 +5922,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     // ---- the repeater's packet filter (Filter card in Settings) ----
 
     /** The filter shown in the card; read with [loadFilter], changed with [filterCommand]. */
-    val filterConfig get() = toolsState.filter
-    val filterLoaded get() = toolsState.filterLoaded
-    val filterUnsupported get() = toolsState.filterUnsupported
-    val filterStatsStatus get() = toolsState.filterStatsStatus
-    val filterStatsAir get() = toolsState.filterStatsAir
+    override val filterConfig get() = toolsState.filter
+    override val filterLoaded get() = toolsState.filterLoaded
+    override val filterUnsupported get() = toolsState.filterUnsupported
+    override val filterStatsStatus get() = toolsState.filterStatsStatus
+    override val filterStatsAir get() = toolsState.filterStatsAir
 
     /** One CLI command to the repeater and its reply (null: none came); the capture is switched off again by the caller. */
     private suspend fun filterAsk(r: Contact, cmd: String): String? = RepeaterBackup.ask(companion, r, cmd)
@@ -5934,41 +5934,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     private suspend fun filterCaptureOff() = withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
 
     /** Reads the filter: `filter` first (no filter in the firmware: stop), then each setting and list. */
-    fun loadFilter() = work {
+    override fun loadFilter() = work {
         val r = repeater ?: return@work
         if (canReadRepeater == null) canReadRepeater = probeCanReadRepeater()
         if (canReadRepeater != true) throw Exception(str(R.string.health_no_capture))
-        val queries = RepeaterFilter.LOAD_QUERIES
-        var cfg = FilterConfig()
-        var missed = 0
-        try {
-            for ((i, q) in queries.withIndex()) {
-                working = "${str(R.string.filter_working_read)} (${i + 1}/${queries.size})"
-                val list = RepeaterFilter.listOfQuery(q)
-                if (list != null) {
-                    // all pages (a reply holds only as many entries as fit the repeater's buffer)
-                    val read = RepeaterFilter.readList(list, full = false) { filterAsk(r, it) }
-                    if (read == null) { if (++missed >= 3) throw Exception(str(R.string.health_no_answer)); continue }
-                    missed = 0
-                    cfg = RepeaterFilter.withList(cfg, list, read)
-                    continue
-                }
-                val reply = filterAsk(r, q)
-                if (reply == null) {
-                    if (i == 0 || ++missed >= 3) throw Exception(str(R.string.health_no_answer))
-                    continue
-                }
-                missed = 0
-                if (i == 0 && RepeaterFilter.isUnsupported(reply)) {
-                    toolsState.clearFilter()
-                    toolsState.filterUnsupported = true
-                    toolsState.filterLoaded = true
-                    return@work
-                }
-                cfg = RepeaterFilter.apply(cfg, q, reply)
-            }
+        val res = try {
+            RepeaterFilter.load({ i, n -> working = "${str(R.string.filter_working_read)} ($i/$n)" }) { filterAsk(r, it) }
         } finally {
             filterCaptureOff()
+        }
+        val cfg = when (res) {
+            is RepeaterFilter.Load.Read -> res.config
+            RepeaterFilter.Load.NoAnswer -> throw Exception(str(R.string.health_no_answer))
+            RepeaterFilter.Load.Unsupported -> {
+                toolsState.clearFilter()
+                toolsState.filterUnsupported = true
+                toolsState.filterLoaded = true
+                return@work
+            }
         }
         toolsState.filter = cfg
         toolsState.filterUnsupported = false
@@ -5980,7 +5963,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
      * Sends one changing command (`filter hash 2`, `filter block add ...`); when it took (`> Filter: OK`), reads
      * back [refresh] (the commands that show the changed setting) so the card shows what the repeater has now.
      */
-    fun filterCommand(cmd: String, refresh: List<String>) = work {
+    override fun filterCommand(cmd: String, refresh: List<String>) = work {
         val r = repeater ?: return@work
         if (canReadRepeater != true) throw Exception(str(R.string.health_no_capture))
         working = cmd
@@ -5993,18 +5976,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
                 messageIsError = true
                 return@work
             }
-            var cfg = toolsState.filter
-            for (q in refresh) {
-                working = q
-                val list = RepeaterFilter.listOfQuery(q)
-                if (list != null) {
-                    RepeaterFilter.readList(list, full = false) { filterAsk(r, it) }?.let { cfg = RepeaterFilter.withList(cfg, list, it) }
-                    continue
-                }
-                val back = filterAsk(r, q) ?: continue
-                cfg = RepeaterFilter.apply(cfg, q, back)
-            }
-            toolsState.filter = cfg
+            toolsState.filter = RepeaterFilter.reread(toolsState.filter, refresh, { working = it }) { filterAsk(r, it) }
             message = str(R.string.filter_saved)
         } finally {
             filterCaptureOff()
@@ -6012,7 +5984,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     }
 
     /** The statistics: the status line with its drop totals and the airtime the drops saved. */
-    fun loadFilterStats() = work {
+    override fun loadFilterStats() = work {
         val r = repeater ?: return@work
         if (canReadRepeater != true) throw Exception(str(R.string.health_no_capture))
         try {
@@ -6036,25 +6008,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         private set
 
     /** The companion's contacts that are people (type 1): key (hex) to name, for the recipient picker. */
-    val peopleContacts = mutableStateListOf<Pair<String, String>>()
+    override val peopleContacts = mutableStateListOf<Pair<String, String>>()
 
-    val mailboxStatus get() = toolsState.mailboxStatus
-    val mailboxLoaded get() = toolsState.mailboxLoaded
-    val mailboxUnsupported get() = toolsState.mailboxUnsupported
+    override val mailboxStatus get() = toolsState.mailboxStatus
+    override val mailboxLoaded get() = toolsState.mailboxLoaded
+    override val mailboxUnsupported get() = toolsState.mailboxUnsupported
 
     /** The connected companion's own public key (hex), "" when it did not say. */
-    val selfKeyHex get() = deviceKey(DeviceKind.COMPANION)
+    override val selfKeyHex get() = deviceKey(DeviceKind.COMPANION)
 
     /** The companion's key for the ✉ marks: "" when none is connected (the start screen then shows what was read). */
     val badgeSelfKey get() = if (hasCompanionConnection) selfKeyHex else ""
 
     /** The owners with the companion's contact names and "you". */
-    val mailboxRecipients get() = io.github.n3tk0.loraota.tools.RepeaterMailbox.recipients(toolsState.mailboxOwners, allContactsByKey, selfKeyHex)
+    override val mailboxRecipients get() = io.github.n3tk0.loraota.tools.RepeaterMailbox.recipients(toolsState.mailboxOwners, allContactsByKey, selfKeyHex)
 
-    fun isMailboxOwner(keyHex: String) = io.github.n3tk0.loraota.tools.RepeaterMailbox.isOwner(toolsState.mailboxOwners, keyHex)
+    override fun isMailboxOwner(keyHex: String) = io.github.n3tk0.loraota.tools.RepeaterMailbox.isOwner(toolsState.mailboxOwners, keyHex)
 
     /** The mail is handed over only to an owner heard with no hop: false when the companion has no direct route to this repeater. */
-    val mailboxDirect get() = repeater?.hops == 0
+    override val mailboxDirect get() = repeater?.hops == 0
 
     fun refreshMailboxSummaries() {
         viewModelScope.launch { mailboxSummaries = withContext(Dispatchers.IO) { mailboxCache.all() } }
@@ -6062,9 +6034,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
 
     /** `mailbox` and `mailbox list` into the card; false: the firmware has no mailbox. Remembers the recipients on the phone. */
     private suspend fun readMailbox(r: Contact): Boolean {
-        working = io.github.n3tk0.loraota.tools.RepeaterMailbox.STATUS
-        val reply = filterAsk(r, io.github.n3tk0.loraota.tools.RepeaterMailbox.STATUS) ?: throw Exception(str(R.string.health_no_answer))
-        if (io.github.n3tk0.loraota.tools.RepeaterMailbox.isUnsupported(reply)) {
+        val res = io.github.n3tk0.loraota.tools.RepeaterMailbox.read({ working = it }) { filterAsk(r, it) }
+        if (res == io.github.n3tk0.loraota.tools.RepeaterMailbox.Read.Unsupported) {
             toolsState.clearMailbox()
             toolsState.mailboxUnsupported = true
             toolsState.mailboxLoaded = true
@@ -6074,13 +6045,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             mailboxSummaries = mailboxSummaries - key
             return false
         }
-        val status = io.github.n3tk0.loraota.tools.RepeaterMailbox.parseStatus(reply)
-            ?: throw Exception(str(R.string.mailbox_bad_reply, reply.trim().take(80)))
-        working = io.github.n3tk0.loraota.tools.RepeaterMailbox.LIST
-        val owners = if (status.owners == 0) emptyList() else {
-            val l = filterAsk(r, io.github.n3tk0.loraota.tools.RepeaterMailbox.LIST) ?: throw Exception(str(R.string.health_no_answer))
-            io.github.n3tk0.loraota.tools.RepeaterMailbox.parseList(l) ?: throw Exception(str(R.string.mailbox_bad_reply, l.trim().take(80)))
-        }
+        if (res is io.github.n3tk0.loraota.tools.RepeaterMailbox.Read.BadReply) throw Exception(str(R.string.mailbox_bad_reply, res.text))
+        if (res !is io.github.n3tk0.loraota.tools.RepeaterMailbox.Read.Ok) throw Exception(str(R.string.health_no_answer))
+        val status = res.status
+        val owners = res.owners
         toolsState.mailboxStatus = status
         toolsState.mailboxOwners = owners
         toolsState.mailboxUnsupported = false
@@ -6092,7 +6060,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         return true
     }
 
-    fun loadMailbox() = work {
+    override fun loadMailbox() = work {
         val r = repeater ?: return@work
         if (canReadRepeater == null) canReadRepeater = probeCanReadRepeater()
         if (canReadRepeater != true) throw Exception(str(R.string.health_no_capture))
@@ -6107,7 +6075,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
      * Sends [cmds] in turn (stopping at the first that does not take, whose error is shown), then reads the mailbox back
      * so the card shows what the repeater has now.
      */
-    fun mailboxCommand(vararg cmds: String) = work {
+    override fun mailboxCommand(vararg cmds: String) = work {
         val r = repeater ?: return@work
         if (canReadRepeater != true) throw Exception(str(R.string.health_no_capture))
         try {
