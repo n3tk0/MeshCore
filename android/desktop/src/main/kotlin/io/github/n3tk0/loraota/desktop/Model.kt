@@ -160,6 +160,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     private val savedRadios = SavedRadios(FileKeyValue(File(AppDirs.base, "stock_side_radio.json")))
     val backupFiles = BackupFiles()
     private val repo = Releases.DEFAULT_REPO
+    val updater = UpdateController(scope, settings)
 
     var lang by mutableStateOf(settings.get("lang") ?: "bg")
         private set

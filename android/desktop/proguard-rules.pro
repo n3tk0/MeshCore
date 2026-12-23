@@ -14,6 +14,9 @@
 -keep class io.github.n3tk0.loraota.desktop.PowerKeeper** { *; }
 -dontwarn com.sun.jna.**
 
+# msi.dll (is this the installed or the portable copy?)
+-keep class io.github.n3tk0.loraota.desktop.InstallKind** { *; }
+
 # Dispatchers.Main on Swing comes through ServiceLoader
 -keep class kotlinx.coroutines.swing.SwingDispatcherFactory { *; }
 -keep class kotlinx.coroutines.internal.MainDispatcherFactory { *; }

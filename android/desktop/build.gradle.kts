@@ -47,6 +47,7 @@ tasks.test { useJUnitPlatform() }
 compose.desktop {
     application {
         mainClass = "io.github.n3tk0.loraota.desktop.MainKt"
+        jvmArgs += "-Dmeshcore.version=$appVersion"   // what the update check compares with
         // release build (packageReleaseMsi / createReleaseDistributable): ProGuard drops unused classes
         buildTypes.release.proguard {
             configurationFiles.from(project.file("proguard-rules.pro"))

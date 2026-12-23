@@ -108,24 +108,26 @@ fun main() = application {
         else WindowPosition.PlatformDefault,
         size = if (initialBounds != null) DpSize(initialBounds.width.dp, initialBounds.height.dp) else DpSize(1150.dp, 780.dp),
     )
-    var model: DesktopModel? = null
+    val scope = rememberCoroutineScope()
+    val m = remember { DesktopModel(scope) }
+    fun saveBounds() {
+        val pos = state.position
+        val x = if (pos.isSpecified) pos.x.value else null
+        val y = if (pos.isSpecified) pos.y.value else null
+        runCatching { m.saveWindowBounds(SavedWindowBounds(x, y, state.size.width.value, state.size.height.value)) }
+    }
+    fun quit() {
+        saveBounds()
+        m.shutdown()
+        exitApplication()
+    }
+    LaunchedEffect(Unit) { m.checkHelper() }
+    LaunchedEffect(Unit) { m.updater.check(manual = false) }
     Window(
-        onCloseRequest = {
-            model?.let { m ->
-                val pos = state.position
-                val x = if (pos.isSpecified) pos.x.value else null
-                val y = if (pos.isSpecified) pos.y.value else null
-                runCatching { m.saveWindowBounds(SavedWindowBounds(x, y, state.size.width.value, state.size.height.value)) }
-                m.shutdown()
-            }
-            exitApplication()
-        },
+        onCloseRequest = ::quit,
         state = state,
         title = "MeshCore Сервиз",
     ) {
-        val scope = rememberCoroutineScope()
-        val m = remember { DesktopModel(scope).also { model = it } }
-        LaunchedEffect(Unit) { m.checkHelper() }
         // Drag-and-drop of .zip / .uf2 / .bin / .json / .mcbackup files onto the window
         DisposableEffect(window, m) {
             val prev = window.dropTarget
@@ -145,7 +147,7 @@ fun main() = application {
             })
             onDispose { window.dropTarget = prev }
         }
-        AppTheme(m.theme) { App(m) }
+        AppTheme(m.theme) { App(m, ::quit) }
     }
 }
 
@@ -180,8 +182,9 @@ private fun AppTheme(theme: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun App(m: DesktopModel) {
+private fun App(m: DesktopModel, quit: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
+        UpdateBanner(m, quit)
         Row(Modifier.weight(1f)) {
             NavigationRail {
                 NavigationRailItem(m.screen == Screen.COMPANION || m.screen == Screen.REPEATERS || m.screen == Screen.REPEATER,
@@ -200,6 +203,7 @@ private fun App(m: DesktopModel) {
                 NavigationRailItem(m.screen == Screen.BACKUPS, { m.openBackups() },
                     icon = { Icon(AppIcons.Inventory, null) }, label = { Text("Backup") })
                 Spacer(Modifier.weight(1f))
+                SettingsButton(m)
                 TextButton({ m.cycleTheme() }) {
                     Text(when (m.theme) {
                         "light" -> tr("Светла", "Light")
