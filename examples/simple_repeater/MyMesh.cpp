@@ -3252,7 +3252,7 @@ void MyMesh::handleMpptCommand(char* args, char* reply) {
     if (st == SolarMppt::ST_FIXED) n += sprintf(reply + n, " %d.%02dV", MPPT_X100(m->fixedVolts()));
     if (m->scanning()) n += sprintf(reply + n, " (scan)");
     if (m->driven()) n += sprintf(reply + n, ", duty %d%%", (int)lroundf(m->duty() * 100.0f));
-    else n += sprintf(reply + n, ", pin hi-Z");
+    else n += sprintf(reply + n, ", pin low");
     n += sprintf(reply + n, ", set %d.%02dV", MPPT_X100(m->setpoint()));
     if (m->hasPanel()) n += sprintf(reply + n, ", panel %d.%02dV %dmA %d.%02dW", MPPT_X100(m->panelV()), (int)lroundf(m->panelA() * 1000.0f), MPPT_X100(m->panelW()));
     else n += sprintf(reply + n, ", panel n/a");
@@ -3949,9 +3949,10 @@ void MyMesh::handleChargerCommand(char* args, char* reply) {
 // set-point (SolarMppt: the PWM on D0) and the battery steps; the charge voltage (4.20 V) and the most current
 // (SOLAR_MPPT_ICHG_HW_MA) are set by the parts.
 // charger                       "sun 5.62V 210mA, batt 3.950V +180mA charging, vin mppt 5.40V tracking, ichg 400/600mA limiting, 4.20V liion, cutoff 3000mV"
-// charger vin mppt|off|<mV>     P&O on the panel power / the pin hi-Z (the divider: ~5.2 V) / a fixed point 4600..6900
+// charger vin mppt|off|<mV>     P&O on the panel power / the pin low (the lowest point, 4.82 V) / a fixed point 4850..6600
 // charger ichg <mA>             100..600: under 600 the set-point goes up while the battery takes more (~10 s, +-20 mA)
-// charger scan [last]           the set-point from 6.9 V down to 4.7 V (~24 s), the power at each; P&O from the best
+// charger scan [last]           the set-point from 6.6 V down to 4.85 V (~22 s), the power at each; P&O from the best.
+//                               In `vin mppt` it also runs by itself: at the first sun, then hourly (SolarMppt.h)
 // charger chem liion            the only cell it charges (4.20 V)
 // charger cutoff <mV>|off       the `battsave` off step (System OFF; there is no ship FET)
 void MyMesh::handleCn3791Charger(const char* args, const char* val, char* reply) {
@@ -4034,14 +4035,14 @@ void MyMesh::handleCn3791Charger(const char* args, const char* val, char* reply)
   }
   if (m == NULL) { strcpy(reply, "Err - held: the kept board differs (see `solar`)"); return; }
   if (strcmp(args, "scan") == 0) {
-    if (strcmp(val, "last") == 0 || m->scanning()) { m->formatScan(reply, 155); return; }
+    if (strcmp(val, "last") == 0 || m->scanning()) { m->formatScan(reply, 155, millis()); return; }
     if (*val) { strcpy(reply, "Err - charger scan [last]"); return; }
     if (!m->scanStart(millis())) {
       strcpy(reply, m->mode() != SOLAR_MPPT_MODE_AUTO ? "Err - scan needs vin mppt" : "Err - scan needs sun: mppt tracking (see `mppt`)");
       return;
     }
     sprintf(reply, "OK - scan started, ~%d s; `charger scan last` for the result",
-            (int)(SOLAR_MPPT_SCAN_POINTS * SOLAR_MPPT_SCAN_MS / 1000));
+            (int)((SOLAR_MPPT_SCAN_POINTS + 1) * SOLAR_MPPT_SCAN_MS / 1000));
     return;
   }
   const char* note = "";
@@ -4059,7 +4060,7 @@ void MyMesh::handleCn3791Charger(const char* args, const char* val, char* reply)
       m->setAuto();
     } else if (strcmp(val, "off") == 0) {
       m->setOff();
-      note = ", pin hi-Z (~5.18V)";
+      note = ", pin low (4.82V)";
     } else if (strncmp(val, "mppt ", 5) == 0) {
       strcpy(reply, "Err - charger vin mppt: no share on CN3791 (P&O on the panel power)");
       return;
