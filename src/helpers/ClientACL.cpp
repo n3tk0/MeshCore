@@ -54,8 +54,12 @@ void ClientACL::load(FILESYSTEM* fs, const mesh::LocalIdentity& self_id) {
 void ClientACL::save(FILESYSTEM* fs, bool (*filter)(ClientInfo*)) {
   _fs = fs;
   if (!_fs) return;
+  // 1st try: temp file + rename (a power cut keeps the old file). 2nd try, when the FS has no room
+  // for two copies: write over /s_contacts directly, like CommonCLI::savePrefs().
+  for (int attempt = 0; attempt < 2; attempt++) {
+  const char* wpath = attempt == 0 ? "/s_contacts.tmp" : "/s_contacts";
   _fs->remove("/s_contacts.tmp");
-  File file = openWrite(_fs, "/s_contacts.tmp");
+  File file = openWrite(_fs, wpath);
   if (file) {
     uint8_t unused[2];
     memset(unused, 0, sizeof(unused));
@@ -84,14 +88,14 @@ void ClientACL::save(FILESYSTEM* fs, bool (*filter)(ClientInfo*)) {
 
     if (success) {
     #if defined(RP2040_PLATFORM)
-      File check = _fs->open("/s_contacts.tmp", "r");
+      File check = _fs->open(wpath, "r");
     #else
-      File check = _fs->open("/s_contacts.tmp");
+      File check = _fs->open(wpath);
     #endif
       success = check && ((uint32_t)check.size() == expected);
       if (check) check.close();
     }
-    if (success) {
+    if (success && attempt == 0) {
     #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM) || defined(RP2040_PLATFORM)
       success = _fs->rename("/s_contacts.tmp", "/s_contacts");
     #else
@@ -102,9 +106,9 @@ void ClientACL::save(FILESYSTEM* fs, bool (*filter)(ClientInfo*)) {
       }
     #endif
     }
-    if (!success) {
-      _fs->remove("/s_contacts.tmp");
-    }
+    if (success) return;
+    _fs->remove("/s_contacts.tmp");
+  }
   }
 }
 

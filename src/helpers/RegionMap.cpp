@@ -145,8 +145,12 @@ bool RegionMap::save(FILESYSTEM* _fs, const char* path) {
   int tn = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", target);
   if (tn < 0 || (size_t)tn >= sizeof(tmp_path)) return false;
 
+  // 1st try: temp file + rename (a power cut keeps the old file). 2nd try, when the FS has no room
+  // for two copies: write over the target directly, like CommonCLI::savePrefs().
+  for (int attempt = 0; attempt < 2; attempt++) {
+  const char* wpath = attempt == 0 ? tmp_path : target;
   _fs->remove(tmp_path);
-  File file = openWrite(_fs, tmp_path);
+  File file = openWrite(_fs, wpath);
   if (file) {
     uint8_t pad[128];
     memset(pad, 0, sizeof(pad));
@@ -175,14 +179,14 @@ bool RegionMap::save(FILESYSTEM* _fs, const char* path) {
 
     if (success) {
     #if defined(RP2040_PLATFORM)
-      File check = _fs->open(tmp_path, "r");
+      File check = _fs->open(wpath, "r");
     #else
-      File check = _fs->open(tmp_path);
+      File check = _fs->open(wpath);
     #endif
       success = check && ((uint32_t)check.size() == expected);
       if (check) check.close();
     }
-    if (success) {
+    if (success && attempt == 0) {
     #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM) || defined(RP2040_PLATFORM)
       success = _fs->rename(tmp_path, target);
     #else
@@ -193,10 +197,9 @@ bool RegionMap::save(FILESYSTEM* _fs, const char* path) {
       }
     #endif
     }
-    if (!success) {
-      _fs->remove(tmp_path);
-    }
-    return success;
+    if (success) return true;
+    _fs->remove(tmp_path);
+  }
   }
   return false;  // failed
 }
