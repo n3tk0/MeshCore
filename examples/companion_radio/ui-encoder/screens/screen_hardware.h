@@ -151,7 +151,7 @@ protected:
     DiagnoseRunner& dg = the_mesh.diagnose();
     if (_view == 0) {
       if (i == 0) snprintf(buf, n, T(S_DIAG_STEP_FMT), dg.stepNo(), dg.stepCount(), dg.stepName());
-      else if (i == 1) snprintf(buf, n, T(S_DIAG_LEFT_FMT), dg.stepSecsLeft());
+      else if (i == 1) snprintf(buf, n, T(S_DIAG_LEFT_FMT), (int)dg.progressPercent(), (int)dg.stepSecsLeft());
       else snprintf(buf, n, "%s", T(S_STOP));
     } else if (i < 3) {
       snprintf(buf, n, "%s", T(i == 0 ? S_DIAG_QUICK : (i == 1 ? S_DIAG_FULL : S_DIAG_TRACE)));
