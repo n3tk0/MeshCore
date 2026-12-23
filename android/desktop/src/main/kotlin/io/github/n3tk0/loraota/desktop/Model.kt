@@ -44,6 +44,15 @@ import io.github.n3tk0.loraota.ota.OtaQueueState
 import io.github.n3tk0.loraota.ota.QueueEntry
 import io.github.n3tk0.loraota.ota.QueueResult
 import io.github.n3tk0.loraota.ui.QueueUi
+import io.github.n3tk0.loraota.ui.DiagBudgetException
+import io.github.n3tk0.loraota.ui.DiagController
+import io.github.n3tk0.loraota.ui.DiagHost
+import io.github.n3tk0.loraota.ui.DiagPhone
+import io.github.n3tk0.loraota.ui.DiagPhoneState
+import io.github.n3tk0.loraota.ble.TxOffError
+import io.github.n3tk0.loraota.ota.DiagRules
+import io.github.n3tk0.loraota.ota.DiagStore
+import io.github.n3tk0.loraota.tools.RescueCheck
 import io.github.n3tk0.loraota.ui.HealthUi
 import io.github.n3tk0.loraota.ui.BatteryChem
 import io.github.n3tk0.loraota.ota.HealthStore
@@ -128,7 +137,7 @@ class DfuImage(val name: String, val zip: ByteArray, val env: String?) {
  * The program's state and what it does: the companion over Bluetooth, its repeaters, LoRa OTA (the same session
  * as the phone, :core), Bluetooth DFU (LegacyDfu over the helper), backups before every update.
  */
-class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi {
+class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi, DiagHost {
     val central = HelperCentral { addLog(it) }
     private val settings = FileKeyValue(File(AppDirs.base, "settings.json"))
     private val passwords = PasswordStore(settings)
@@ -180,6 +189,8 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     /** One action at a time; an error shows in the bottom bar. */
     private fun work(block: suspend () -> Unit) {
         if (job != null) return
+        // a console exchange of the diagnose card is on the air: say so, not nothing
+        if (diag.diagIo) { message = Texts.app("busy_try_again"); return }
         error = null
         message = null
         busy = true
@@ -699,6 +710,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     }
 
     override fun closeHealth() {
+        diag.diagLeave()
         screen = if (repeater != null) Screen.REPEATER else Screen.REPEATERS
     }
 
@@ -954,7 +966,165 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
             q.count(QueueResult.SKIPPED), q.count(QueueResult.FAILED))
     }
 
-    /** One repeater: log in, check, back up, update (as the phone, without the rescue firmware). */
+    // ---- the rescue firmware (nRF52 repeaters without QSPI flash, our bootloader mcota3 or newer), as on the phone ----
+
+    private class RescuePlan(val file: FirmwareFile, val data: ByteArray, val patch: ByteArray)
+
+    private suspend fun prepareRescue(f: FirmwareFile): RescuePlan {
+        val data = withContext(Dispatchers.IO) { Releases.downloadRescue(f, AppDirs.cache) }
+        return RescuePlan(f, data, withContext(Dispatchers.Default) { DeltaGenerator.create(ByteArray(0), data) })
+    }
+
+    /** Sends the rescue firmware (to its own place, the repeater runs on); returns the repeater's INFO after. */
+    private suspend fun installRescue(r: Contact, plan: RescuePlan): OtaProtocol.Info {
+        addLog("rescue firmware first: ${plan.file.rescue} (${plan.data.size} B, ${plan.patch.size} B on air)")
+        return session(r).run(ByteArray(0), plan.data, plan.patch, rescue = true)
+    }
+
+    /**
+     * A plan to replace the rescue firmware on the repeater when it differs from the release's one or is damaged
+     * (`rescue info` over the CLI, charged to the LoRa airtime budget); any failure leaves the old one alone.
+     */
+    private suspend fun rescueRefreshPlan(r: Contact, all: List<FirmwareFile>, i: OtaProtocol.Info, env: String?, newSha: String?): RescuePlan? {
+        val c = companion ?: return null
+        val rf = RescueCheck.file(all, i, env, newSha, refresh = true) ?: return null
+        val data = try {
+            withContext(Dispatchers.IO) { Releases.downloadRescue(rf, AppDirs.cache) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            addLog("rescue firmware check skipped: ${e.message ?: e}")
+            return null
+        }
+        val secs = requestAirtime(r)
+        if (!fitsLoRaBudget(secs)) {
+            addLog("rescue firmware check skipped: LoRa airtime budget")
+            return null
+        }
+        var txOff = false
+        val raw = try {
+            RepeaterBackup.ask(c, r, "rescue info")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TxOffError) {
+            txOff = true
+            null
+        } catch (e: Exception) {
+            null
+        } finally {
+            if (!txOff) chargeLoRaBudget(secs)
+            withContext(NonCancellable) { runCatching { c.captureCli(0) } }
+        }
+        if (!RescueCheck.needsRefresh(RescueCheck.parse(raw), RescueCheck.isNotInstalled(raw), data)) return null
+        addLog("rescue firmware on the repeater differs from ${rf.rescue}: replacing it")
+        return RescuePlan(rf, data, withContext(Dispatchers.Default) { DeltaGenerator.create(ByteArray(0), data) })
+    }
+
+    // ---- airtime of single requests (the limit the OTA session keeps) ----
+
+    private fun duty() = if (ignoreAirLimit) 1.0 else 0.1
+
+    /** Airtime in seconds of one CLI/binary request and its reply to [r]. */
+    private fun requestAirtime(r: Contact): Double {
+        val main = companion?.mainRadio() ?: SideRadio.DEFAULT
+        return main.airtime(64 + (r.outPath?.size ?: 0)) + main.airtime(64)
+    }
+
+    private fun fitsLoRaBudget(secs: Double): Boolean {
+        budget.duty = duty()
+        return ignoreAirLimit || LinkTrace.fitsBudget(budget, secs)
+    }
+
+    private fun chargeLoRaBudget(secs: Double) {
+        budget.duty = duty()
+        budget.add(secs)
+    }
+
+    // ---- diagnose: the device's own test run; the run and the card are the phone's (:ui) ----
+
+    override val diagScope: CoroutineScope get() = scope
+    override val diagStore = DiagStore(AppDirs.base)
+    val diag = DiagController(this)
+    private var phoneTest by mutableStateOf(DiagPhone(DiagPhoneState.NONE, null, null))
+    private var phoneTestKey by mutableStateOf("")
+
+    override val diagPhone: DiagPhone?
+        get() = repeaterKey?.let { if (it == phoneTestKey) phoneTest else DiagPhone(DiagPhoneState.NONE, null, null) }
+
+    /** 'Check direct': a one-hop trace whatever the route says, to see if the repeater hears us straight. */
+    override fun diagPhoneTest() = work {
+        val c = companion ?: return@work
+        val r = repeater ?: return@work
+        working = Texts.app("working_link")
+        val plan = LinkTrace.plan(r.publicKey, 0, null, 1, c.traceHashSize()) ?: return@work
+        val secs = (c.mainRadio() ?: SideRadio.DEFAULT).airtime(LinkTrace.packetBytes(plan.path.size))
+        if (!fitsLoRaBudget(secs)) return@work
+        val before = diagPhone ?: return@work
+        phoneTestKey = hex(r.publicKey)
+        phoneTest = DiagPhone(DiagPhoneState.MEASURING, null, null)
+        try {
+            val data = c.tracePath(plan.path, plan.hashSize)
+            chargeLoRaBudget(secs)
+            val route = data?.let { LinkTrace.route(it, plan) }
+            phoneTest = if (route == null) DiagPhone(DiagPhoneState.NO_REPLY, null, null)
+            else DiagPhone(DiagPhoneState.OK, route.weakestOut, route.weakestIn)
+        } finally {
+            if (phoneTest.state == DiagPhoneState.MEASURING) phoneTest = before   // stopped or failed
+        }
+    }
+
+    override fun diagDeviceKey(kind: DeviceKind) = healthKey(kind)
+    override fun diagText(name: String, vararg args: Any) = Texts.app(name, *args)
+    override fun diagAgo(ms: Long): String {
+        val age = (System.currentTimeMillis() - ms).coerceAtLeast(0L)
+        return when {
+            age < 60_000L -> Texts.app("ago_just_now")
+            age < 3_600_000L -> Texts.app("ago_mins", (age / 60_000L).toInt())
+            age < 86_400_000L -> Texts.app("ago_hours", (age / 3_600_000L).toInt())
+            else -> Texts.app("ago_days", (age / 86_400_000L).toInt())
+        }
+    }
+
+    override suspend fun diagCanRead(): Boolean {
+        val c = companion ?: return false
+        if (canReadRepeater == null) canReadRepeater = runCatching { RepeaterBackup.supported(c) }.getOrDefault(false)
+        return canReadRepeater != false
+    }
+
+    override suspend fun diagLoadSeries(ring: Int, field: Int) = loadSeries(ring, field)
+    override fun diagStoreFailed(e: Throwable) = addLog("diagnose result not saved: ${e.message ?: e}")
+
+    /** One console command of the diagnose card: the companion answers at once, a repeater over the air. */
+    override suspend fun diagExchange(kind: DeviceKind, cmd: String, gate: Boolean): String? {
+        val c = companion ?: return null
+        if (kind == DeviceKind.COMPANION && cmd == DiagRules.CMD_CLOCK) {
+            // the companion's console has no `clock sync`: its clock is set by its own command
+            return try {
+                c.setDeviceTime(System.currentTimeMillis() / 1000L)
+                "OK - clock set"
+            } catch (e: CompanionError) {
+                if (e.errCode == null || e is TxOffError) throw e
+                "Err - cannot go backwards"
+            }
+        }
+        if (kind == DeviceKind.COMPANION) return c.cli(cmd).removePrefix("> ").trim()
+        val r = repeater ?: return null
+        val sent = if (cmd == DiagRules.CMD_CLOCK) "time ${System.currentTimeMillis() / 1000L}" else cmd
+        val secs = requestAirtime(r)
+        if (gate && !fitsLoRaBudget(secs)) throw DiagBudgetException()
+        var txOff = false
+        try {
+            return RepeaterBackup.ask(c, r, sent)?.removePrefix("> ")?.trim()
+        } catch (e: TxOffError) {
+            txOff = true
+            throw e
+        } finally {
+            if (!txOff) chargeLoRaBudget(secs)
+            withContext(NonCancellable) { runCatching { c.captureCli(0) } }
+        }
+    }
+
+    /** One repeater: log in, check, back up, update (with the rescue firmware first, as the phone). */
     private suspend fun queueOne(q: OtaQueueState, e: QueueEntry): Pair<QueueResult, String> {
         val c = companion ?: throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
         val r0 = repeaters.firstOrNull { hex(it.publicKey) == e.key } ?: return QueueResult.SKIPPED to Texts.app("q_not_found")
@@ -1011,10 +1181,28 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
             if (i.inPlace(new.size)) return QueueResult.SKIPPED to Texts.app("q_in_place")
             oldImage = Img(running.file, old, running.env)
             newImage = Img(target.file, new, target.env)
+            val all = releases + running
             working = tr("Изчислявам делтата...", "Computing the delta...")
             val p = withContext(Dispatchers.Default) { DeltaGenerator.create(old, new) }
             val noBackup = backupRepeater(r)
             val after = try {
+                try {
+                    val f = RescueCheck.file(all, i, target.env, target.sha256)
+                    val plan = if (f != null) prepareRescue(f) else rescueRefreshPlan(r, all, i, target.env, target.sha256)
+                    if (plan != null) info = installRescue(r, plan)
+                } catch (x: CancellationException) {
+                    throw x
+                } catch (x: CompanionError) {
+                    throw x
+                } catch (x: OtaFailed) {
+                    // stopped half way (link lost, low battery...): the repeater is paused with a part of the rescue
+                    // image, so no new BEGIN for the update now; it is resumed like any paused update
+                    if (x.resumable) throw x
+                    addLog(Texts.app("rescue_skipped_log", Texts.txt(x.res, x.args)))
+                } catch (x: Exception) {
+                    // no one to ask: the update goes on without the rescue firmware, and the log says so
+                    addLog(Texts.app("rescue_skipped_log", x.message ?: x.toString()))
+                }
                 session(r).run(old, new, p, false)
             } catch (x: OtaFailed) {
                 val why = Texts.txt(x.res, x.args)

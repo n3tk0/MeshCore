@@ -49,6 +49,7 @@ import io.github.n3tk0.loraota.ui.LocalUiText
 import io.github.n3tk0.loraota.ui.QueueScreen
 import io.github.n3tk0.loraota.ui.CliConsole
 import io.github.n3tk0.loraota.ui.HealthScreen
+import io.github.n3tk0.loraota.ui.DiagnoseCard
 import io.github.n3tk0.loraota.backup.DeviceKind
 import androidx.compose.material3.FilterChip
 import io.github.n3tk0.loraota.ui.str
@@ -255,7 +256,7 @@ private fun App(m: DesktopModel) {
                                         enabled = !m.busy && m.repeater != null, label = { Text(m.repeater?.name ?: "Repeater") })
                                 }
                                 if (m.companion == null) Text(tr("Свържи companion.", "Connect a companion."))
-                                else HealthScreen(m, exportCsv = { s, label, unit, name ->
+                                else HealthScreen(m, diagnose = { DiagnoseCard(m.diag) }, exportCsv = { s, label, unit, name ->
                                     saveFile(tr("Запази CSV", "Save CSV"), name)?.let { m.exportCsv(s, label, unit, it) }
                                 })
                             }

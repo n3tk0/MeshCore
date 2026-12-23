@@ -383,7 +383,7 @@ class DiagnoseTest {
         assertEquals("diagnose start trace", DiagStatus.start(DiagMode.TRACE))
         assertTrue(DiagStatus.started("OK - trace ~2 min"))
         val rows = DiagCompare.rows(r("v=1 m=q nb=3 sm=-24"), r("v=1 m=t nb=3 sm=-24 tr=1a:-20:-12,1b:-8:-4"))
-        val tr = rows.first { it.label == io.github.n3tk0.loraota.R.string.diag_c_trace }
+        val tr = rows.first { it.label == "diag_c_trace" }
         assertEquals("-", tr.before); assertEquals("-2.0", tr.after)
     }
 
@@ -433,17 +433,17 @@ class DiagnoseTest {
     @Test
     fun beforeAfterRows() {
         val rows = DiagCompare.rows(r("nfa=-90 rx=50 ce=50 sag=350 nb=1 agc=0"), r("nfa=-105 rx=90 ce=10 sag=100 nb=3 agc=8"))
-        val noise = rows.first { it.label == io.github.n3tk0.loraota.R.string.diag_c_noise }
+        val noise = rows.first { it.label == "diag_c_noise" }
         assertEquals("-90", noise.before); assertEquals("-105", noise.after); assertEquals(true, noise.better)
-        val crc = rows.first { it.label == io.github.n3tk0.loraota.R.string.diag_c_crc }
+        val crc = rows.first { it.label == "diag_c_crc" }
         assertEquals("50", crc.before); assertEquals("10", crc.after); assertEquals(true, crc.better)
-        assertEquals(true, rows.first { it.label == io.github.n3tk0.loraota.R.string.diag_c_nb }.better)
-        assertNull(rows.first { it.label == io.github.n3tk0.loraota.R.string.diag_c_agc }.better)
+        assertEquals(true, rows.first { it.label == "diag_c_nb" }.better)
+        assertNull(rows.first { it.label == "diag_c_agc" }.better)
         // a number only one run has: shown with "-", no verdict; none in both: no row
         val half = DiagCompare.rows(r("nfa=-90"), r("nfa=-90 sag=10"))
-        assertEquals("-", half.first { it.label == io.github.n3tk0.loraota.R.string.diag_c_sag }.before)
-        assertNull(half.first { it.label == io.github.n3tk0.loraota.R.string.diag_c_sag }.better)
-        assertTrue(half.none { it.label == io.github.n3tk0.loraota.R.string.diag_c_nb })
+        assertEquals("-", half.first { it.label == "diag_c_sag" }.before)
+        assertNull(half.first { it.label == "diag_c_sag" }.better)
+        assertTrue(half.none { it.label == "diag_c_nb" })
         // worse
         assertEquals(false, DiagCompare.rows(r("nfa=-100"), r("nfa=-90")).first().better)
     }

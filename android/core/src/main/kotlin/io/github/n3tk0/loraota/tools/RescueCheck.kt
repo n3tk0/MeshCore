@@ -1,5 +1,7 @@
 package io.github.n3tk0.loraota.tools
 
+import io.github.n3tk0.loraota.ota.FirmwareFile
+import io.github.n3tk0.loraota.ota.OtaProtocol
 import java.util.zip.CRC32
 
 /**
@@ -41,5 +43,16 @@ object RescueCheck {
         if (notInstalled) return true
         if (info == null) return false
         return info.damaged || info.size != release.size.toLong() || info.crc != crc32(release)
+    }
+
+    /**
+     * The rescue firmware to send before an update to [env]: the repeater ([i]) takes one (bootloader mcota3 or newer, no
+     * QSPI flash) and has none ([refresh]: has one, to compare). The one of the release with the new image ([newSha]),
+     * else the newest for the board of [all].
+     */
+    fun file(all: List<FirmwareFile>, i: OtaProtocol.Info?, env: String?, newSha: String?, refresh: Boolean = false): FirmwareFile? {
+        if (i == null || i.rescue || !i.rescueCan || i.rescueOk != refresh || env == null) return null
+        val mine = all.filter { it.env == env && it.hasRescue }
+        return mine.firstOrNull { it.sha256 == newSha } ?: mine.maxByOrNull { it.publishedMillis }
     }
 }

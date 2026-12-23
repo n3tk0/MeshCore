@@ -1,6 +1,5 @@
 package io.github.n3tk0.loraota.ota
 
-import io.github.n3tk0.loraota.R
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -235,14 +234,14 @@ enum class DiagGroup { POWER, RADIO, ANTENNA, INTERFERENCE, HARDWARE }
 /** OK: fine (or "not enough data"); WARN: worth a look; BAD: the device cannot do its job well like this. */
 enum class DiagSeverity { BAD, WARN, OK }
 
-class DiagRecommendation(val command: String, val label: Int)
+class DiagRecommendation(val command: String, val label: String)
 
 class DiagFinding(
     val code: String,
     val group: DiagGroup,
     val severity: DiagSeverity,
-    val title: Int,
-    val text: Int,
+    val title: String,
+    val text: String,
     val args: List<Any> = emptyList(),
     val recommendation: DiagRecommendation? = null,
 )
@@ -299,22 +298,22 @@ object DiagRules {
         val sag = r.sagMv
         if (sag != null && sag > SAG_MV) {
             bad = true
-            out += DiagFinding("sag", DiagGroup.POWER, DiagSeverity.BAD, R.string.diag_f_sag_t, R.string.diag_f_sag_x,
+            out += DiagFinding("sag", DiagGroup.POWER, DiagSeverity.BAD, "diag_f_sag_t", "diag_f_sag_x",
                 listOf(sag, r.battIdleMv ?: 0, r.battTxMv ?: 0))
         }
         if (r.resetReason?.contains("brown", ignoreCase = true) == true) {
             bad = true
-            out += DiagFinding("brownout", DiagGroup.POWER, DiagSeverity.BAD, R.string.diag_f_brownout_t, R.string.diag_f_brownout_x)
+            out += DiagFinding("brownout", DiagGroup.POWER, DiagSeverity.BAD, "diag_f_brownout_t", "diag_f_brownout_x")
         }
         val txr = r.txRepairs
         if (txr != null && txr > 0) {
             bad = true
-            out += DiagFinding("txr", DiagGroup.POWER, DiagSeverity.WARN, R.string.diag_f_txr_t, R.string.diag_f_txr_x, listOf(txr))
+            out += DiagFinding("txr", DiagGroup.POWER, DiagSeverity.WARN, "diag_f_txr_t", "diag_f_txr_x", listOf(txr))
         }
         if ("batt" in r.flags) {
-            out += DiagFinding("batt", DiagGroup.POWER, DiagSeverity.WARN, R.string.diag_f_batt_t, R.string.diag_f_batt_x)
+            out += DiagFinding("batt", DiagGroup.POWER, DiagSeverity.WARN, "diag_f_batt_t", "diag_f_batt_x")
         } else if (!bad && sag != null) {
-            out += DiagFinding("power_ok", DiagGroup.POWER, DiagSeverity.OK, R.string.diag_f_power_ok_t, R.string.diag_f_power_ok_x, listOf(maxOf(sag, 0)))
+            out += DiagFinding("power_ok", DiagGroup.POWER, DiagSeverity.OK, "diag_f_power_ok_t", "diag_f_power_ok_x", listOf(maxOf(sag, 0)))
         }
     }
 
@@ -337,40 +336,40 @@ object DiagRules {
         // AGC: the A/B test says it best, the history's trend is the second best, the firmware's own flag the last
         val agcOff = r.agcSecs == 0
         val test = ab(r.agcA, r.agcB) { it > 0 }
-        val agcRec = DiagRecommendation(CMD_AGC, R.string.diag_rec_agc)
+        val agcRec = DiagRecommendation(CMD_AGC, "diag_rec_agc")
         when {
             test != null && !test.enoughData ->
-                out += DiagFinding("agc_nodata", DiagGroup.RADIO, DiagSeverity.OK, R.string.diag_f_agc_nodata_t, R.string.diag_f_nodata_x)
+                out += DiagFinding("agc_nodata", DiagGroup.RADIO, DiagSeverity.OK, "diag_f_agc_nodata_t", "diag_f_nodata_x")
             test != null && test.gives && agcOff ->
-                out += DiagFinding("agc", DiagGroup.RADIO, DiagSeverity.WARN, R.string.diag_f_agc_t, R.string.diag_f_agc_x,
+                out += DiagFinding("agc", DiagGroup.RADIO, DiagSeverity.WARN, "diag_f_agc_t", "diag_f_agc_x",
                     listOf(test.off.rx ?: 0, test.on.rx ?: 0, test.on.setting ?: 8), agcRec)
             test != null && test.gives ->
-                out += DiagFinding("agc_on", DiagGroup.RADIO, DiagSeverity.OK, R.string.diag_f_agc_on_t, R.string.diag_f_agc_on_x)
+                out += DiagFinding("agc_on", DiagGroup.RADIO, DiagSeverity.OK, "diag_f_agc_on_t", "diag_f_agc_on_x")
             test != null ->
-                out += DiagFinding("agc_ok", DiagGroup.RADIO, DiagSeverity.OK, R.string.diag_f_agc_ok_t, R.string.diag_f_agc_ok_x)
+                out += DiagFinding("agc_ok", DiagGroup.RADIO, DiagSeverity.OK, "diag_f_agc_ok_t", "diag_f_agc_ok_x")
             "agc" in r.flags && agcOff ->
-                out += DiagFinding("agc", DiagGroup.RADIO, DiagSeverity.WARN, R.string.diag_f_agc_flag_t, R.string.diag_f_agc_flag_x, emptyList(), agcRec)
+                out += DiagFinding("agc", DiagGroup.RADIO, DiagSeverity.WARN, "diag_f_agc_flag_t", "diag_f_agc_flag_x", emptyList(), agcRec)
             agcOff && ctx.agcTrend == AgcTrend.FALLING_RECOVERED ->
-                out += DiagFinding("agc_trend", DiagGroup.RADIO, DiagSeverity.WARN, R.string.diag_f_agc_trend_t, R.string.diag_f_agc_trend_x, emptyList(), agcRec)
+                out += DiagFinding("agc_trend", DiagGroup.RADIO, DiagSeverity.WARN, "diag_f_agc_trend_t", "diag_f_agc_trend_x", emptyList(), agcRec)
             agcOff && ctx.agcTrend == AgcTrend.FALLING ->
-                out += DiagFinding("agc_trend_weak", DiagGroup.RADIO, DiagSeverity.WARN, R.string.diag_f_agc_trend_weak_t, R.string.diag_f_agc_trend_weak_x, emptyList(), agcRec)
+                out += DiagFinding("agc_trend_weak", DiagGroup.RADIO, DiagSeverity.WARN, "diag_f_agc_trend_weak_t", "diag_f_agc_trend_weak_x", emptyList(), agcRec)
         }
         // receiver gain: boosted vs normal (only a board that has it runs the test)
         val gTest = ab(r.gainA, r.gainB) { it != 0 }
-        val gainRec = DiagRecommendation(CMD_RXGAIN, R.string.diag_rec_rxgain)
+        val gainRec = DiagRecommendation(CMD_RXGAIN, "diag_rec_rxgain")
         val gainOff = r.rxGain == false || (r.rxGain == null && gTest?.let { r.gainA?.setting == 0 } == true)
         when {
             gTest != null && !gTest.enoughData ->
-                out += DiagFinding("rxgain_nodata", DiagGroup.RADIO, DiagSeverity.OK, R.string.diag_f_rxgain_nodata_t, R.string.diag_f_nodata_x)
+                out += DiagFinding("rxgain_nodata", DiagGroup.RADIO, DiagSeverity.OK, "diag_f_rxgain_nodata_t", "diag_f_nodata_x")
             gTest != null && gTest.gives && gainOff ->
-                out += DiagFinding("rxgain", DiagGroup.RADIO, DiagSeverity.WARN, R.string.diag_f_rxgain_t, R.string.diag_f_rxgain_x,
+                out += DiagFinding("rxgain", DiagGroup.RADIO, DiagSeverity.WARN, "diag_f_rxgain_t", "diag_f_rxgain_x",
                     listOf(gTest.off.rx ?: 0, gTest.on.rx ?: 0), gainRec)
             gTest != null && gTest.gives ->
-                out += DiagFinding("rxgain_on", DiagGroup.RADIO, DiagSeverity.OK, R.string.diag_f_rxgain_on_t, R.string.diag_f_rxgain_on_x)
+                out += DiagFinding("rxgain_on", DiagGroup.RADIO, DiagSeverity.OK, "diag_f_rxgain_on_t", "diag_f_rxgain_on_x")
             gTest != null ->
-                out += DiagFinding("rxgain_ok", DiagGroup.RADIO, DiagSeverity.OK, R.string.diag_f_rxgain_ok_t, R.string.diag_f_rxgain_ok_x)
+                out += DiagFinding("rxgain_ok", DiagGroup.RADIO, DiagSeverity.OK, "diag_f_rxgain_ok_t", "diag_f_rxgain_ok_x")
             "rxgain" in r.flags && gainOff ->
-                out += DiagFinding("rxgain", DiagGroup.RADIO, DiagSeverity.WARN, R.string.diag_f_rxgain_flag_t, R.string.diag_f_rxgain_flag_x, emptyList(), gainRec)
+                out += DiagFinding("rxgain", DiagGroup.RADIO, DiagSeverity.WARN, "diag_f_rxgain_flag_t", "diag_f_rxgain_flag_x", emptyList(), gainRec)
         }
     }
 
@@ -389,7 +388,7 @@ object DiagRules {
             val worse = pairs.count { (there, back) -> there - back <= -ASYMMETRY_X4 }
             if (worse * 2 > pairs.size) {
                 problem = true
-                out += DiagFinding("txlink", DiagGroup.ANTENNA, DiagSeverity.WARN, R.string.diag_f_txlink_t, R.string.diag_f_txlink_x, listOf(worse, pairs.size))
+                out += DiagFinding("txlink", DiagGroup.ANTENNA, DiagSeverity.WARN, "diag_f_txlink_t", "diag_f_txlink_x", listOf(worse, pairs.size))
             }
         }
         val nb = r.neighbours
@@ -397,18 +396,18 @@ object DiagRules {
         val allWeak = pairs.all { (there, back) -> there < WEAK_SNR_X4 && back < WEAK_SNR_X4 }
         if (nb != null && nb <= FEW_NEIGHBOURS) {
             problem = true
-            out += DiagFinding("weak_nb", DiagGroup.ANTENNA, DiagSeverity.WARN, R.string.diag_f_weak_nb_t, R.string.diag_f_weak_nb_x, listOf(nb))
+            out += DiagFinding("weak_nb", DiagGroup.ANTENNA, DiagSeverity.WARN, "diag_f_weak_nb_t", "diag_f_weak_nb_x", listOf(nb))
         } else if (median != null && median < WEAK_SNR_X4 && pairs.isEmpty()) {
             // the median alone (a quick run, no trace answered): a hint, not proof: only WARN, and a trace run to find out
             problem = true
-            out += DiagFinding("weak_snr_maybe", DiagGroup.ANTENNA, DiagSeverity.WARN, R.string.diag_f_weak_snr_maybe_t, R.string.diag_f_weak_snr_maybe_x,
-                listOf(db(median)), if ("tr" in r.values) null else DiagRecommendation(CMD_TRACE, R.string.diag_rec_trace))
+            out += DiagFinding("weak_snr_maybe", DiagGroup.ANTENNA, DiagSeverity.WARN, "diag_f_weak_snr_maybe_t", "diag_f_weak_snr_maybe_x",
+                listOf(db(median)), if ("tr" in r.values) null else DiagRecommendation(CMD_TRACE, "diag_rec_trace"))
         } else if (median != null && median < WEAK_SNR_X4 && allWeak) {
             problem = true
-            out += DiagFinding("weak_snr", DiagGroup.ANTENNA, DiagSeverity.WARN, R.string.diag_f_weak_snr_t, R.string.diag_f_weak_snr_x, listOf(db(median)))
+            out += DiagFinding("weak_snr", DiagGroup.ANTENNA, DiagSeverity.WARN, "diag_f_weak_snr_t", "diag_f_weak_snr_x", listOf(db(median)))
         }
         if (!problem && nb != null) {
-            out += DiagFinding("antenna_ok", DiagGroup.ANTENNA, DiagSeverity.OK, R.string.diag_f_antenna_ok_t, R.string.diag_f_antenna_ok_x,
+            out += DiagFinding("antenna_ok", DiagGroup.ANTENNA, DiagSeverity.OK, "diag_f_antenna_ok_t", "diag_f_antenna_ok_x",
                 listOf(nb, r.bestSnrX4?.let { db(it) } ?: "-"))
         }
     }
@@ -419,7 +418,7 @@ object DiagRules {
         if (nf != null && high) {
             out += DiagFinding(
                 "noise", DiagGroup.INTERFERENCE, if (nf > NOISE_VERY_HIGH_DBM) DiagSeverity.BAD else DiagSeverity.WARN,
-                R.string.diag_f_noise_t, R.string.diag_f_noise_x, listOf(nf),
+                "diag_f_noise_t", "diag_f_noise_x", listOf(nf),
             )
         }
         val crc = r.crcPercent
@@ -428,30 +427,30 @@ object DiagRules {
         // many broken frames with a quiet band: a collision, not noise
         if (crc != null && crc > CRC_PERCENT && frames >= CRC_MIN_FRAMES && !high) {
             crcBad = true
-            out += DiagFinding("crc", DiagGroup.INTERFERENCE, DiagSeverity.WARN, R.string.diag_f_crc_t, R.string.diag_f_crc_x, listOf(crc.roundToInt()))
+            out += DiagFinding("crc", DiagGroup.INTERFERENCE, DiagSeverity.WARN, "diag_f_crc_t", "diag_f_crc_x", listOf(crc.roundToInt()))
         }
         if (nf != null && !high && !crcBad) {
-            out += DiagFinding("noise_ok", DiagGroup.INTERFERENCE, DiagSeverity.OK, R.string.diag_f_noise_ok_t, R.string.diag_f_noise_ok_x, listOf(nf))
+            out += DiagFinding("noise_ok", DiagGroup.INTERFERENCE, DiagSeverity.OK, "diag_f_noise_ok_t", "diag_f_noise_ok_x", listOf(nf))
         }
     }
 
     private fun hardware(r: DiagResult, out: MutableList<DiagFinding>) {
         val de = r.deviceErrors
         if (de != null && de != 0) {
-            out += DiagFinding("chip", DiagGroup.HARDWARE, DiagSeverity.BAD, R.string.diag_f_chip_t, R.string.diag_f_chip_x, listOf(Integer.toHexString(de)))
+            out += DiagFinding("chip", DiagGroup.HARDWARE, DiagSeverity.BAD, "diag_f_chip_t", "diag_f_chip_x", listOf(Integer.toHexString(de)))
         }
         if (r.clockValid == false || "clock" in r.flags) {
-            out += DiagFinding("clock", DiagGroup.HARDWARE, DiagSeverity.WARN, R.string.diag_f_clock_t, R.string.diag_f_clock_x, emptyList(),
-                DiagRecommendation(CMD_CLOCK, R.string.diag_rec_clock))
+            out += DiagFinding("clock", DiagGroup.HARDWARE, DiagSeverity.WARN, "diag_f_clock_t", "diag_f_clock_x", emptyList(),
+                DiagRecommendation(CMD_CLOCK, "diag_rec_clock"))
         }
         val x = r.extra
         val i2c = x["i2c"]
         if ((i2c != null && i2c != "ok" && i2c != "none") || "i2c" in r.flags) {
-            out += DiagFinding("i2c", DiagGroup.HARDWARE, DiagSeverity.WARN, R.string.diag_f_i2c_t, R.string.diag_f_i2c_x)
+            out += DiagFinding("i2c", DiagGroup.HARDWARE, DiagSeverity.WARN, "diag_f_i2c_t", "diag_f_i2c_x")
         }
         val qspi = x["qspi"]
         if ((qspi != null && qspi != "ok" && qspi != "none") || "qspi" in r.flags) {
-            out += DiagFinding("qspi", DiagGroup.HARDWARE, DiagSeverity.WARN, R.string.diag_f_qspi_t, R.string.diag_f_qspi_x)
+            out += DiagFinding("qspi", DiagGroup.HARDWARE, DiagSeverity.WARN, "diag_f_qspi_t", "diag_f_qspi_x")
         }
     }
 }
@@ -492,11 +491,11 @@ object DiagTrend {
     }
 }
 
-/** One line of the before/after table. [better]: true the number got better, false worse, null no verdict. */
-class DiagCompareRow(val label: Int, val before: String, val after: String, val better: Boolean?)
+/** One line of the before/after table ([label]: a strings.xml name, as the findings' texts). [better]: true the number got better, false worse, null no verdict. */
+class DiagCompareRow(val label: String, val before: String, val after: String, val better: Boolean?)
 
 object DiagCompare {
-    private fun cmp(label: Int, b: Number?, a: Number?, higherIsBetter: Boolean?, fmt: (Number) -> String = { it.toString() }): DiagCompareRow? {
+    private fun cmp(label: String, b: Number?, a: Number?, higherIsBetter: Boolean?, fmt: (Number) -> String = { it.toString() }): DiagCompareRow? {
         if (b == null && a == null) return null
         val better = if (b == null || a == null || higherIsBetter == null || a.toDouble() == b.toDouble()) null
         else (a.toDouble() > b.toDouble()) == higherIsBetter
@@ -505,19 +504,19 @@ object DiagCompare {
 
     /** The key numbers of two runs side by side; rows where neither has the number are left out. */
     fun rows(before: DiagResult, after: DiagResult): List<DiagCompareRow> = listOfNotNull(
-        cmp(R.string.diag_c_noise, before.noiseAvg, after.noiseAvg, false),
-        cmp(R.string.diag_c_crc, before.crcPercent?.roundToInt(), after.crcPercent?.roundToInt(), false),
-        cmp(R.string.diag_c_rx, before.rx, after.rx, null),
-        cmp(R.string.diag_c_sag, before.sagMv, after.sagMv, false),
-        cmp(R.string.diag_c_nb, before.neighbours, after.neighbours, true),
-        cmp(R.string.diag_c_snr, before.medianSnrX4?.let { it / 4.0 }, after.medianSnrX4?.let { it / 4.0 }, true) {
+        cmp("diag_c_noise", before.noiseAvg, after.noiseAvg, false),
+        cmp("diag_c_crc", before.crcPercent?.roundToInt(), after.crcPercent?.roundToInt(), false),
+        cmp("diag_c_rx", before.rx, after.rx, null),
+        cmp("diag_c_sag", before.sagMv, after.sagMv, false),
+        cmp("diag_c_nb", before.neighbours, after.neighbours, true),
+        cmp("diag_c_snr", before.medianSnrX4?.let { it / 4.0 }, after.medianSnrX4?.let { it / 4.0 }, true) {
             String.format(Locale.ROOT, "%.1f", it.toDouble())
         },
-        cmp(R.string.diag_c_trace, before.bestTraceX4?.let { it / 4.0 }, after.bestTraceX4?.let { it / 4.0 }, true) {
+        cmp("diag_c_trace", before.bestTraceX4?.let { it / 4.0 }, after.bestTraceX4?.let { it / 4.0 }, true) {
             String.format(Locale.ROOT, "%.1f", it.toDouble())
         },
-        cmp(R.string.diag_c_agc, before.agcSecs, after.agcSecs, null),
-        cmp(R.string.diag_c_rxgain, before.rxGain?.let { if (it) 1 else 0 }, after.rxGain?.let { if (it) 1 else 0 }, null) { if (it.toInt() != 0) "on" else "off" },
+        cmp("diag_c_agc", before.agcSecs, after.agcSecs, null),
+        cmp("diag_c_rxgain", before.rxGain?.let { if (it) 1 else 0 }, after.rxGain?.let { if (it) 1 else 0 }, null) { if (it.toInt() != 0) "on" else "off" },
     )
 }
 

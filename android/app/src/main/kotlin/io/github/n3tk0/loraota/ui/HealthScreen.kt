@@ -15,7 +15,7 @@ fun HealthScreen(vm: AppViewModel) {
             vm.exportHistoryCsv(s, label, unit, uri)
         }
     }
-    HealthScreen(vm as HealthUi, diagnose = { DiagnoseCard(vm) }, exportCsv = { s, label, unit, name ->
+    HealthScreen(vm as HealthUi, diagnose = { DiagnoseCard(vm.diag) }, exportCsv = { s, label, unit, name ->
         vm.pendingCsvExport = Triple(s, label, unit)
         createCsv.launch(name)
     })
