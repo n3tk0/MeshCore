@@ -98,9 +98,16 @@ import java.awt.dnd.DropTarget
 import java.awt.dnd.DropTargetAdapter
 import java.awt.dnd.DropTargetDropEvent
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.swing.SwingUtilities
 
-fun main() = application {
+fun main() {
+    if (!SingleInstance.acquire()) return
+    runApp()
+}
+
+private fun runApp() = application {
     val initialBounds = remember {
         SavedWindowBounds.parse(FileKeyValue(File(AppDirs.base, "settings.json")).get("window"))
             ?.let { if (titleBarOnScreen(it)) it else it.copy(x = null, y = null) }
@@ -133,6 +140,12 @@ fun main() = application {
     }
     LaunchedEffect(Unit) { m.checkHelper() }
     LaunchedEffect(Unit) { m.updater.check(manual = false) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(1000)
+            if (withContext(Dispatchers.IO) { SingleInstance.takeShowRequest() }) open()
+        }
+    }
     AppTray(tray, ::open, ::quit)
     Window(
         onCloseRequest = {
