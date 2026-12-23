@@ -458,11 +458,6 @@ TEST(Diagnose, DeafAgcOffStillFlagsAgcWhenOnHearsMore) {
   EXPECT_TRUE(r.hasFlag("agc")) << h.saved;
 }
 
-int main(int argc, char** argv) {
-  ::testing::InitGoogleTest(&argc, argv);
-  return RUN_ALL_TESTS();
-}
-
 // "Err - running (progress N%)" and the % at the end of the status line: it only grows, stays below
 // 100 while running, and a quick run is about half way after the power step and half the noise window
 static int pctOf(const std::string& s) {
@@ -510,4 +505,17 @@ TEST(Diagnose, FullRunProgressCoversTheArms) {
     last = p;
   }
   EXPECT_GE(last, 95);   // the last arm ends close to the end
+}
+
+TEST(Diagnose, ProgressIs100ForAStoredResultAfterRestart) {
+  MockHost h;
+  h.have_saved = true;
+  h.saved = "v=1 m=q t=0 w=-";
+  DiagnoseRunner r(h);   // fresh, as after a restart: the stored result is not read yet
+  EXPECT_EQ(r.progressPercent(), 100);
+}
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
 }

@@ -584,8 +584,9 @@ uint16_t DiagnoseRunner::stepSecsLeft() const {
 // in a few seconds, a trace waits up to 10 s, a noise window and an A/B arm run their full time)
 #define DIAG_POWER_BUDGET_MS  5000UL
 
-uint8_t DiagnoseRunner::progressPercent() const {
-  if (_state != DIAG_RUN) return _state == DIAG_DONE ? 100 : 0;
+uint8_t DiagnoseRunner::progressPercent() {
+  DiagState st = state();   // reads the stored result first, so a finished run is 100 after a restart too
+  if (st != DIAG_RUN) return st == DIAG_DONE ? 100 : 0;
   uint32_t now = _h.nowMs();
   uint32_t trace_ms = (_full || _trace) ? DIAG_TRACES * DIAG_TRACE_MS : 0;
   uint8_t arms = _full ? (_h.rxGainSupported() ? 4 : 2) : 0;
@@ -617,7 +618,7 @@ uint8_t DiagnoseRunner::progressPercent() const {
   }
   default: done = total; break;
   }
-  uint32_t pct = (uint32_t)((uint64_t)done * 100 / total);
+  uint32_t pct = done * 100UL / total;   // done <= 815 s in ms: x100 fits 32 bits, no 64-bit division
   return pct > 99 ? 99 : (uint8_t)pct;   // 100 only once the result is in
 }
 
