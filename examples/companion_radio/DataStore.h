@@ -18,6 +18,7 @@ class DataStore {
   FILESYSTEM* _fsExtra;
   mesh::RTCClock* _clock;
   IdentityStore identity_store;
+  bool _no_blobs = false;
 
   void loadPrefsInt(const char *filename, NodePrefs& prefs);
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
@@ -31,7 +32,9 @@ public:
   bool formatFileSystem();
   FILESYSTEM* getPrimaryFS() const { return _fs; }
   FILESYSTEM* getSecondaryFS() const { return _fsExtra; }
-  void disableSecondaryFS() { _fsExtra = nullptr; }
+  // the secondary FS failed to start: contacts fall back to InternalFS, without the advert blob store
+  // (it would preallocate ~18 KB of the 28 KB InternalFS)
+  void disableSecondaryFS() { _fsExtra = nullptr; _no_blobs = true; }
   bool loadMainIdentity(mesh::LocalIdentity &identity);
   bool saveMainIdentity(const mesh::LocalIdentity &identity);
   void loadPrefs(NodePrefs& prefs);

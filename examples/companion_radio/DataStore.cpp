@@ -225,7 +225,7 @@ void DataStore::begin() {
   }
     #endif
   #endif
-  if (!_blobs_disabled) {
+  if (!_blobs_disabled && !_no_blobs) {
     BLOB_BUSY(1);
     if (_blob_recreate) {
       _getContactsChannelsFS()->remove("/adv_blobs");
@@ -693,7 +693,7 @@ void DataStore::migrateToSecondaryFS() {
 }
 
 uint8_t DataStore::getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_buf[]) {
-  if (_blobs_disabled) return 0;
+  if (_blobs_disabled || _no_blobs) return 0;
   BLOB_BUSY(1);
   File file = openRead(_getContactsChannelsFS(), "/adv_blobs");
   uint8_t len = 0;  // 0 = not found
@@ -714,7 +714,7 @@ uint8_t DataStore::getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_b
 
 bool DataStore::putBlobByKey(const uint8_t key[], int key_len, const uint8_t src_buf[], uint8_t len) {
   if (len < PUB_KEY_SIZE+4+SIGNATURE_SIZE || len > MAX_ADVERT_PKT_LEN) return false;
-  if (_blobs_disabled) return false;
+  if (_blobs_disabled || _no_blobs) return false;
   BLOB_BUSY(1);
   checkAdvBlobFile();
   File file = _getContactsChannelsFS()->open("/adv_blobs", FILE_O_WRITE);
