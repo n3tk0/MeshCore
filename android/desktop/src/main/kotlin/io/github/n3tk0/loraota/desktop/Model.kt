@@ -217,7 +217,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
      * One action at a time; an error shows in the bottom bar. With [failTitle], or after [LONG_WORK_MS], a
      * failure is also a notification.
      */
-    private fun work(failTitle: String? = null, block: suspend () -> Unit) {
+    internal fun work(failTitle: String? = null, block: suspend () -> Unit) {
         if (job != null) return
         // a console exchange of the diagnose card is on the air: say so, not nothing
         if (diag.diagIo) { message = Texts.app("busy_try_again"); return }
@@ -1666,6 +1666,8 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     var dfuPrn by mutableStateOf(settings.get("dfu.prn")?.toIntOrNull() ?: LegacyDfu.PRN)
     /** The companion itself is the target (it disconnects; its pairing is removed for the bootloader). */
     var dfuCompanion by mutableStateOf(false)
+    /** The other way to flash on the DFU screen (Uf2Flash.kt). */
+    val uf2 = Uf2State()
 
     fun openDfu() {
         if (screen != Screen.DFU && !busy) {
@@ -1716,6 +1718,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         backupRepeater(r)?.let { addLog(it) }
         dfuDevices.clear()
         screen = Screen.DFU
+        uf2.selected = false
         dfuCompanion = false
         for (attempt in 1..2) {
             working = Texts.app("working_start_ota")
@@ -1735,6 +1738,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     fun chooseCompanionForDfu() {
         val addr = companionAddress.ifEmpty { lastCompanion ?: return }
         dfuCompanion = true
+        uf2.selected = false
         dfuTarget = BleAdvert(addr, companionName.ifEmpty { addr }, 0)
         screen = Screen.DFU
         if (releases.isEmpty()) loadReleases()
@@ -2220,8 +2224,11 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
             screen == Screen.REPEATER && (lower.endsWith(".bin") || lower.endsWith(".uf2") || lower.endsWith(".zip")) -> {
                 pickFile(f, isOld = oldImage == null)
             }
+            screen == Screen.DFU && uf2.selected && (lower.endsWith(".bin") || lower.endsWith(".uf2") || lower.endsWith(".zip")) ->
+                pickUf2File(f)
             lower.endsWith(".zip") || lower.endsWith(".uf2") -> {
                 openDfu()
+                uf2.selected = false
                 pickDfuFile(f)
             }
             else -> error = tr("Неподдържан файл: ${f.name}", "Unsupported file: ${f.name}")

@@ -217,7 +217,7 @@ private fun App(m: DesktopModel, quit: () -> Unit) {
                 NavigationRailItem(m.screen == Screen.HEALTH, { m.openHealth(if (m.repeater != null) DeviceKind.REPEATER else DeviceKind.COMPANION) },
                     icon = { Icon(AppIcons.Health, null) }, label = { Text("Health") })
                 NavigationRailItem(m.screen == Screen.DFU, { m.openDfu() },
-                    icon = { Icon(AppIcons.Bluetooth, null) }, label = { Text("Bluetooth DFU") })
+                    icon = { Icon(AppIcons.Bluetooth, null) }, label = { Text("DFU") })
                 NavigationRailItem(m.screen == Screen.BACKUPS, { m.openBackups() },
                     icon = { Icon(AppIcons.Inventory, null) }, label = { Text("Backup") })
                 Spacer(Modifier.weight(1f))
@@ -482,7 +482,7 @@ private fun phaseText(p: Phase) = when (p) {
     Phase.RESTART -> tr("Рестарт и проверка", "Restart and check")
 }
 
-private fun pickFile(title: String, vararg ext: String): File? {
+internal fun pickFile(title: String, vararg ext: String): File? {
     val d = FileDialog(null as Frame?, title, FileDialog.LOAD)
     if (ext.isNotEmpty()) d.setFilenameFilter { _, n -> ext.any { n.endsWith(it, true) } }
     d.isVisible = true
@@ -629,7 +629,7 @@ private fun ConfirmDialog(m: DesktopModel, plan: DesktopModel.UpdatePlan) {
 }
 
 @Composable
-private fun LogPanel(m: DesktopModel, modifier: Modifier) {
+internal fun LogPanel(m: DesktopModel, modifier: Modifier) {
     Card(modifier.fillMaxHeight()) {
         Column(Modifier.padding(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -656,7 +656,7 @@ private fun LogPanel(m: DesktopModel, modifier: Modifier) {
 // ---- Bluetooth DFU ----
 
 @Composable
-private fun DfuScreen(m: DesktopModel) {
+internal fun BleDfuScreen(m: DesktopModel) {
     val listState = rememberLazyListState()
     Row(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1.4f).fillMaxHeight()) {
