@@ -91,6 +91,8 @@ void setup() {
   }
 #endif
 
+  watchdogStart();
+
   if (!radio_init()) {
     MESH_DEBUG_PRINTLN("Radio init failed!");
     halt();
@@ -100,15 +102,27 @@ void setup() {
 
   FILESYSTEM* fs;
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
-  InternalFS.begin();
+  if (!InternalFS.begin()) {
+    Serial.println("InternalFS mount failed, formatting");
+    if (!InternalFS.format() || !InternalFS.begin()) {
+      Serial.println("InternalFS format/mount failed!");
+    }
+  }
   fs = &InternalFS;
   IdentityStore store(InternalFS, "");
 #elif defined(ESP32)
-  SPIFFS.begin(true);
+  if (!SPIFFS.begin(true)) {
+    Serial.println("SPIFFS mount failed!");
+  }
   fs = &SPIFFS;
   IdentityStore store(SPIFFS, "/identity");
 #elif defined(RP2040_PLATFORM)
-  LittleFS.begin();
+  if (!LittleFS.begin()) {
+    Serial.println("LittleFS mount failed, formatting");
+    if (!LittleFS.format() || !LittleFS.begin()) {
+      Serial.println("LittleFS format/mount failed!");
+    }
+  }
   fs = &LittleFS;
   IdentityStore store(LittleFS, "/identity");
   store.begin();
@@ -155,7 +169,7 @@ void setup() {
 #endif
 
   board.onBootComplete();
-  watchdogStart();
+  watchdogFeed();
 }
 
 void loop() {
@@ -205,7 +219,7 @@ void loop() {
   if (len > 0 && command[len - 1] == '\r') {  // received complete line
     Serial.print('\n');
     command[len - 1] = 0;  // replace newline with C string null terminator
-    char reply[160];
+    char reply[164];
     reply[0] = 0;
 #ifdef ETHERNET_ENABLED
     if (!ethernet_handle_command(command, reply)) {
@@ -230,7 +244,7 @@ void loop() {
 #ifdef ETHERNET_ENABLED
   ethernet_loop_maintain();
   if (ethernet_read_line(ethernet_command, sizeof(ethernet_command))) {
-    char reply[160];
+    char reply[164];
     reply[0] = 0;
     if (!ethernet_handle_command(ethernet_command, reply)) {
       the_mesh.handleCommand(0, ethernet_command, reply);

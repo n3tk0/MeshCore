@@ -280,7 +280,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
     uint32_t uptimeS() override;
   };
   DiagHost diag_host{*this};
-  DiagnoseRunner diag{diag_host};
+  mutable DiagnoseRunner diag{diag_host};
 #endif
 #ifdef WITH_TELEMETRY_HISTORY
   TelemetryHistory history;
@@ -289,7 +289,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   uint32_t history_rx, history_tx, history_air;   // counters at the last sample
   void historyLoop();
   void loadHistory();
-  void saveHistory();
+  bool saveHistory();
 #endif
 #if defined(WITH_RS232_BRIDGE)
   RS232Bridge bridge;
@@ -302,7 +302,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   uint8_t handleAnonRegionsReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data);
   uint8_t handleAnonOwnerReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data);
   uint8_t handleAnonClockReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data);
-  int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
+  int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len, int max_reply);
   int handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t req_type, uint8_t *payload, size_t payload_len);
   mesh::Packet* createSelfAdvert();
 

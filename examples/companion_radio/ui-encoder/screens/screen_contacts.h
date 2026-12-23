@@ -139,7 +139,7 @@ public:
     memcpy(_prefix, pub_key, sizeof(_prefix));
     _n = 0;
     ContactInfo* c = the_mesh.lookupContactByPubKey(_prefix, sizeof(_prefix));
-    if (!c) return;
+    if (!c) { _name[0] = 0; reset(); return; }
     StrHelper::strncpy(_name, c->name, sizeof(_name));
     snprintf(_lines[_n++], 40, "%s", contactTypeName(c->type));
     if (c->out_path_len == OUT_PATH_UNKNOWN) snprintf(_lines[_n++], 40, "%s", T(S_FLOOD));
@@ -239,10 +239,15 @@ public:
       size_t l = nl ? (size_t)(nl - p) : strlen(p);
       while (l > 0 && (p[l - 1] == '\r' || p[l - 1] == ' ')) l--;
       if (l > 0) {
-        if (l >= 40) l = 39;
-        memcpy(_lines[_n], p, l);
-        _lines[_n][l] = 0;
-        _n++;
+        if (l >= 40) {
+          l = 39;
+          while (l > 0 && ((uint8_t)p[l] & 0xC0) == 0x80) l--;
+        }
+        if (l > 0) {
+          memcpy(_lines[_n], p, l);
+          _lines[_n][l] = 0;
+          _n++;
+        }
       }
       if (!nl) break;
       p = nl + 1;
@@ -341,6 +346,11 @@ protected:
 public:
   RepeaterAdminScreen(UITask* task) : ListScreen(task) { }
   void open(const ContactInfo& c) {
+    if (memcmp(ui_admin_key, c.id.pub_key, PUB_KEY_SIZE) != 0) {
+      ui_admin_login_pending = false;
+      ui_admin_cli_pending = false;
+      ui_admin_status_tag = 0;
+    }
     memcpy(ui_admin_key, c.id.pub_key, PUB_KEY_SIZE);
     StrHelper::strncpy(ui_admin_name, c.name, sizeof(ui_admin_name));
     reset();
@@ -403,7 +413,7 @@ protected:
     switch (_acts[i]) {
       case ACT_WRITE: {
         ComposeTarget t;
-        targetForContact(*c, t);
+        if (!targetForContact(*c, t)) { _task->showAlert(T(S_NO_TARGET), 1200); break; }
         openReplyPick(_task, t);
         break;
       }
@@ -617,7 +627,7 @@ protected:
       return true;
     }
     ComposeTarget t;
-    targetForContact(*c, t);
+    if (!targetForContact(*c, t)) { _task->showAlert(T(S_NO_TARGET), 1200); return true; }
     openReplyPick(_task, t);
     return true;
   }
@@ -673,6 +683,7 @@ public:
   __attribute__((noinline)) void open() {   // noinline: else GCC also copies it into MainMenuScreen::onEnter (+1.3 KB flash)
     _num_contacts = 0;
     if (_contacts == NULL) _contacts = new Entry[MAX_CONTACTS];   // kept once the list was used
+    if (_contacts == NULL) { _num_groups = 0; _num_favs = 0; _any_icon = false; _bar = BAR_OFF; reset(); return; }
     ContactInfo c;
     int total = the_mesh.getNumContacts() + MAX_ANON_CONTACTS;   // indices include the anonymous slots
     for (int i = MAX_ANON_CONTACTS; i < total && _num_contacts < MAX_CONTACTS; i++) {
@@ -774,8 +785,12 @@ static void doDeleteChannel(UITask* task) {
   ChannelDetails empty;
   memset(&empty, 0, sizeof(empty));
   int idx = confirm_channel;
-  task->setChannelMuted(idx, false);
-  if (idx >= 0 && the_mesh.setChannelAndSave(idx, empty)) {
+  // unmute first: the mute entry is keyed on the channel secret, which is gone once the slot is cleared
+  bool was_muted = idx >= 0 && task->isChannelMuted(idx);
+  if (was_muted) task->setChannelMuted(idx, false);
+  bool deleted = idx >= 0 && the_mesh.setChannelAndSave(idx, empty);
+  if (!deleted && was_muted) task->setChannelMuted(idx, true);   // no-op if the slot was cleared anyway
+  if (deleted) {
     task->haptic(UI_HAPTIC_ACK_MS);
     task->showAlert(T(S_DELETED), 800);
   } else {

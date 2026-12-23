@@ -73,7 +73,7 @@ public:
 private:
   struct Frame {
     uint16_t len;
-    uint8_t gen;
+    uint32_t gen;
     uint8_t data[RBLE_MAX_FRAME];
   };
   Frame _queue[RBLE_QUEUE];
@@ -81,15 +81,16 @@ private:
   uint8_t _part[RBLE_MAX_FRAME];           // a frame being reassembled (Bluetooth task only)
   uint16_t _part_len = 0;
   bool _part_bad = false;
-  volatile uint8_t _gen = 0;               // +1 on each connect / disconnect: frames of an old link are dropped
+  volatile uint32_t _gen = 0;              // +1 on each connect / disconnect: frames of an old link are dropped
   volatile uint16_t _conn = 0xFFFF;
   unsigned long _kick_at = 0;              // disconnect then (the DFU service was just added)
+  bool _kick_pending = false;
 
   bool _started = false;
   bool _dfu = false;
   bool _open = false;
   bool _authed = false;
-  uint8_t _auth_gen = 0xFF;
+  uint32_t _auth_gen = 0xFFFFFFFFu;
   uint8_t _tries = 0;
   char _code[RBLE_CODE_LEN + 1];
   unsigned long _last = 0;
@@ -97,8 +98,8 @@ private:
 
   bool start(const char* name);
   void advertise();
-  void send(uint8_t type, uint8_t status, const uint8_t* data, size_t len);
-  void run(RepeaterBleHandler& handler, const uint8_t* frame, size_t len, uint8_t gen);
+  void send(uint8_t type, uint8_t status, const uint8_t* data, size_t len, uint32_t gen);
+  void run(RepeaterBleHandler& handler, const uint8_t* frame, size_t len, uint32_t gen);
 };
 
 extern RepeaterBle repeater_ble;

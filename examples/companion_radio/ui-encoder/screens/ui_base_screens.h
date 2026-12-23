@@ -326,8 +326,15 @@ public:
 
 static AntennaScreen* antenna_screen;
 
-static void turnTransmitOn(UITask* task) {
+// a profile that turns TX on waits for the antenna answer (UITask::answerAntenna applies it then)
+static int8_t prof_pending = -1;
+
+static void turnTransmitOn(UITask* task, bool from_profile = false) {
+  if (!from_profile) prof_pending = -1;
   if (task->prefs()->ui_ant % 3 == ANT_NEVER) task->answerAntenna(true);
-  else task->push(antenna_screen);   // turning it on asks about the antenna again
+  else {
+    antenna_screen->clear();
+    task->push(antenna_screen);   // turning it on asks about the antenna again
+  }
 }
 

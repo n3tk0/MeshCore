@@ -390,7 +390,8 @@ private:
         _state = OTA_STATE_IDLE;
       }
     }
-    if (patch_size == 0 || chunk < OTA_MIN_CHUNK || chunk > OTA_MAX_CHUNK || new_size == 0) {
+    if (patch_size == 0 || chunk < OTA_MIN_CHUNK || chunk > OTA_MAX_CHUNK || new_size == 0
+        || ((uint64_t)patch_size + chunk - 1) / chunk > 65535) {
       return reply(out, OTA_OP_BEGIN, OTA_ERR_BAD_ARG);
     }
     bool lora = bw_hz >= 7000 && bw_hz <= 500000 && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8;
@@ -625,7 +626,7 @@ public:
     const uint8_t* args = &req[2];
     size_t args_len = len - 2;
 
-    if (_target == NULL || _target->platform() == OTA_PLATFORM_NONE) return reply(out, op, OTA_ERR_UNSUPPORTED);
+    if (_target == NULL || _target->platform() == OTA_PLATFORM_NONE) return op == OTA_OP_DATA ? 0 : reply(out, op, OTA_ERR_UNSUPPORTED);
     if (!is_zero_hop) return op == OTA_OP_DATA ? 0 : reply(out, op, OTA_ERR_NOT_DIRECT);
 
     bool owner = memcmp(_owner, sender_key, sizeof(_owner)) == 0;

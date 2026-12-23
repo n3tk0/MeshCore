@@ -75,7 +75,7 @@ static UIMsgEntry* sendNow(UITask* task, const ComposeTarget& t, const char* tex
   if (t.is_channel) {
 #ifdef MAX_GROUP_CHANNELS
     ChannelDetails ch;
-    if (the_mesh.getChannel(t.channel_idx, ch) && ch.name[0] &&
+    if (the_mesh.getChannel(t.channel_idx, ch) && ch.name[0] && strcmp(ch.name, t.name) == 0 &&
         the_mesh.sendGroupMessage(ts, ch.channel, task->prefs()->node_name, text, len)) {
       return task->addSent(t.name, MSG_SRC_CHANNEL, t.channel_idx, NULL, text, ts, 0, 0);
     }
@@ -134,7 +134,7 @@ public:
     unsigned long el = millis() - _started;
     if (el > SEND_UNDO_MILLIS) el = SEND_UNDO_MILLIS;
     int full = d.width() - x;
-    if (full > 0) {
+    if (full > 4) {
       d.drawRect(x, y + 4, full, 8);
       d.fillRect(x + 2, y + 6, (int)((SEND_UNDO_MILLIS - el) * (unsigned long)(full - 4) / SEND_UNDO_MILLIS), 4);
     }
@@ -394,6 +394,8 @@ private:
       int i = _len - 1;
       while (i > 0 && _text[i - 1] == ' ') i--;
       _shift = i > 0 && strchr(".!?", _text[i - 1]) != NULL;
+    } else {
+      _shift = false;
     }
   }
 

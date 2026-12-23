@@ -17,7 +17,7 @@
     size_t write(uint8_t) override { return 1; }
     size_t write(const uint8_t*, size_t n) override { return n; }
     using Print::write;
-    operator bool() { return false; }
+    operator bool() const { return false; }
   };
 
   extern RescueNullSerial RescueSerial;

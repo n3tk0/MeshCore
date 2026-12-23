@@ -355,7 +355,7 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "fix", "fix" },
   { "без fix", "no fix" },
   { "%d сат.", "%d sat" },
-  { "%.0f м", "%.0f m" },
+  { "%d м", "%d m" },
   { "Изключване", "Power off" },
   { "Батерията е изтощена", "Battery empty" },
   { "Батерия под 10%", "Battery below 10%" },

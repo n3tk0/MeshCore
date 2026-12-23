@@ -53,7 +53,7 @@ class ClientACL {
   int num_clients;
 
 public:
-  ClientACL() { 
+  ClientACL() : _fs(NULL) {
     memset(clients, 0, sizeof(clients));
     num_clients = 0;
   }
@@ -66,5 +66,8 @@ public:
   bool applyPermissions(const mesh::LocalIdentity& self_id, const uint8_t* pubkey, int key_len, uint8_t perms);
 
   int getNumClients() const { return num_clients; }
-  ClientInfo* getClientByIdx(int idx) { return &clients[idx]; }
+  ClientInfo* getClientByIdx(int idx) {
+    if (idx < 0 || idx >= num_clients) return NULL;
+    return &clients[idx];
+  }
 };

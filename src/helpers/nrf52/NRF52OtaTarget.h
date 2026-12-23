@@ -398,6 +398,8 @@ public:
   }
 
   bool readImage(uint32_t offset, uint8_t* dest, size_t len) override {
+    uint32_t img = imageSize();
+    if (offset > img || len > img - offset) return false;
     memcpy(dest, (const void*) (appStart() + offset), len);
     return true;
   }
@@ -440,9 +442,12 @@ public:
   bool beginInPlace(uint32_t size, uint32_t patch_size) override {
     stopInPlace();
     if (onQspi() || size > maxInPlaceSize()) return false;
-    uint32_t tail = staging() + pageUp(patch_size);
-    if (tail >= flashEnd()) return false;
-    uint32_t head = size > flashEnd() - tail ? pageUp(size - (flashEnd() - tail)) : 0;
+    uint32_t st = staging();
+    uint32_t fe = flashEnd();
+    if (st >= fe || patch_size == 0 || patch_size > fe - st) return false;
+    uint32_t tail = st + pageUp(patch_size);
+    if (tail < st || tail >= fe) return false;
+    uint32_t head = size > fe - tail ? pageUp(size - (fe - tail)) : 0;
     if (head == 0) head = NRF52_OTA_PAGE;   // all of it fits after the delta: still keep one page in RAM (_head 0 = not in place)
     if ( head > NRF52_OTA_MAX_HEAD || head >= size) return false;
     if (tail < appStart() + head + NRF52_OTA_PAGE) return false;   // the copy down would erase what it reads
@@ -467,24 +472,25 @@ public:
     while (len > 0) {
       uint32_t used = _patch_len % NRF52_OTA_PAGE;
       size_t n = NRF52_OTA_PAGE - used < len ? NRF52_OTA_PAGE - used : len;
-      if (_patch_page == NULL || staging() + _patch_len + n > _tail) return false;
+      uint32_t st = staging();
+      if (_patch_page == NULL || _tail < st || _patch_len > _tail - st || n > _tail - st - _patch_len) return false;
       memcpy(&_patch_page[used], src, n);
       _patch_len += n;
       src += n; len -= n;
       if (_patch_len % NRF52_OTA_PAGE == 0
-          && flash_nrf5x_write(staging() + _patch_len - NRF52_OTA_PAGE, _patch_page, NRF52_OTA_PAGE) < 0) return false;
+          && flash_nrf5x_write(st + _patch_len - NRF52_OTA_PAGE, _patch_page, NRF52_OTA_PAGE) < 0) return false;
     }
     return true;
   }
 
   bool readPatch(uint32_t offset, uint8_t* dest, size_t len) override {
-    if (offset + len > _patch_len) return false;
+    if (offset > _patch_len || len > _patch_len - offset) return false;
     memcpy(dest, (const void*) (staging() + offset), len);
     return true;
   }
 
   bool writeNew(const uint8_t* src, size_t len) override {
-    if (_pos + len > _new_size) return false;
+    if (_pos > _new_size || len > _new_size - _pos) return false;
     if (_head > 0) {
       while (len > 0 && _pos < _head) {   // the start: only the vector table's first words are kept
         if (_pos < 8) ((uint8_t*)_vec)[_pos] = *src;
@@ -533,6 +539,7 @@ public:
   }
 
   bool readNew(uint32_t offset, uint8_t* dest, size_t len) override {
+    if (offset > _new_size || len > _new_size - offset) return false;
     if (_head > 0) {
       if (offset < _head) return false;
       memcpy(dest, (const void*) (_tail + offset - _head), len);
