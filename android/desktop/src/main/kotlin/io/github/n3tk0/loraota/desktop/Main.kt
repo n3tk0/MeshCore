@@ -81,6 +81,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.isTraySupported
+import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
 import io.github.n3tk0.loraota.ble.BleAdvert
 import io.github.n3tk0.loraota.ble.Contact
@@ -109,7 +111,10 @@ fun main() = application {
         size = if (initialBounds != null) DpSize(initialBounds.width.dp, initialBounds.height.dp) else DpSize(1150.dp, 780.dp),
     )
     val scope = rememberCoroutineScope()
-    val m = remember { DesktopModel(scope) }
+    val tray = rememberTrayState()
+    val m = remember { DesktopModel(scope).also { it.notify = tray::show } }
+    var visible by remember { mutableStateOf(true) }
+    var opened by remember { mutableStateOf(0) }   // "Open" in the tray brings the window forward
     fun saveBounds() {
         val pos = state.position
         val x = if (pos.isSpecified) pos.x.value else null
@@ -121,13 +126,26 @@ fun main() = application {
         m.shutdown()
         exitApplication()
     }
+    fun open() {
+        visible = true
+        state.isMinimized = false
+        opened++
+    }
     LaunchedEffect(Unit) { m.checkHelper() }
     LaunchedEffect(Unit) { m.updater.check(manual = false) }
+    AppTray(tray, ::open, ::quit)
     Window(
-        onCloseRequest = ::quit,
+        onCloseRequest = {
+            if (m.minimizeToTray && isTraySupported) {
+                saveBounds()
+                visible = false
+            } else quit()
+        },
         state = state,
+        visible = visible,
         title = "MeshCore Сервиз",
     ) {
+        LaunchedEffect(opened) { if (opened > 0) window.toFront() }
         // Drag-and-drop of .zip / .uf2 / .bin / .json / .mcbackup files onto the window
         DisposableEffect(window, m) {
             val prev = window.dropTarget

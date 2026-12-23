@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -32,6 +33,11 @@ internal fun SettingsButton(m: DesktopModel) {
         title = { Text(tr("Настройки", "Settings")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(m.minimizeToTray, { m.changeMinimizeToTray(it) })
+                    Text(tr("При затваряне скривай в системния трей (опашката и DFU продължават)",
+                        "Closing hides to the system tray (the queue and DFU keep running)"))
+                }
                 Text(tr("Версия: ", "Version: ") + (Update.runningVersion ?: "?"))
                 val s = m.updater.state
                 OutlinedButton({ m.updater.check(manual = true) }, enabled = s !is UpdateState.Checking) {

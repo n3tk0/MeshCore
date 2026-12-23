@@ -203,19 +203,34 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         }
     }
 
-    /** One action at a time; an error shows in the bottom bar. */
-    private fun work(block: suspend () -> Unit) {
+    /** Set by the window: shows a [Notice] outside of it. */
+    var notify: (Notice) -> Unit = {}
+    var minimizeToTray by mutableStateOf(settings.get("tray.minimize") == "true")
+        private set
+
+    fun changeMinimizeToTray(on: Boolean) {
+        minimizeToTray = on
+        settings.put("tray.minimize", on.toString())
+    }
+
+    /**
+     * One action at a time; an error shows in the bottom bar. With [failTitle], or after [LONG_WORK_MS], a
+     * failure is also a notification.
+     */
+    private fun work(failTitle: String? = null, block: suspend () -> Unit) {
         if (job != null) return
         // a console exchange of the diagnose card is on the air: say so, not nothing
         if (diag.diagIo) { message = Texts.app("busy_try_again"); return }
         error = null
         message = null
         busy = true
+        val started = System.currentTimeMillis()
         job = scope.launch {
+            var stopped = false
             try {
                 block()
             } catch (e: CancellationException) {
-                // Stop
+                stopped = true   // Stop
             } catch (e: OtaFailed) {
                 error = Texts.txt(e.res, e.args)
             } catch (e: Exception) {
@@ -224,6 +239,10 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
                 working = null
                 job = null
                 busy = false
+                val why = error
+                if (!stopped && why != null && (failTitle != null || System.currentTimeMillis() - started >= LONG_WORK_MS)) {
+                    notify(Notice(failTitle ?: tr("Неуспешно действие", "The action failed"), why, failed = true))
+                }
             }
         }
     }
@@ -345,6 +364,8 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         if (leavingOnPurpose) return
         if (screen != Screen.DFU && screen != Screen.BACKUPS) screen = Screen.COMPANION
         error = tr("Връзката с companion-а прекъсна.", "The connection to the companion was lost.")
+        // the action is cancelled, not failed: without this an update running unattended would end in silence
+        if (job != null) notify(Notice(tr("Прекъснато действие", "Action interrupted"), error!!, failed = true))
         job?.cancel()
     }
 
@@ -986,7 +1007,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         saveQueue()
     }
 
-    override fun runQueue() = work {
+    override fun runQueue() = work(tr("Опашката спря", "The queue stopped")) {
         val q = queue ?: return@work
         if (companion == null) throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
         if (!companionOta) throw Exception(Texts.app("q_stock_companion"))
@@ -1009,6 +1030,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         }
         message = Texts.app("q_report", q.count(QueueResult.DONE), q.count(QueueResult.CURRENT),
             q.count(QueueResult.SKIPPED), q.count(QueueResult.FAILED))
+        notify(Notice(tr("Опашката приключи", "The queue finished"), message!!, q.count(QueueResult.FAILED) > 0))
     }
 
     // ---- the rescue firmware (nRF52 repeaters without QSPI flash, our bootloader mcota3 or newer), as on the phone ----
@@ -1744,7 +1766,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         dfuImage = DfuImage(f.name, zip, null)
     }
 
-    fun flashDfu() = work {
+    fun flashDfu() = work(tr("Bluetooth DFU: неуспешно", "Bluetooth DFU failed")) {
         val t = dfuTarget ?: return@work
         val img = dfuImage ?: return@work
         val pkg = DfuPackage.read(img.zip)
@@ -1784,6 +1806,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
             "Done: ${t.name} copies the new bootloader and restarts. The firmware was erased: the board waits in DFU. Pick firmware now and press Flash.") else
             tr("Готово: ${t.name} стартира новия firmware.", "Done: ${t.name} starts the new firmware.") +
             if (dfuCompanion) tr(" Сдвоете companion-а отново при следващото свързване.", " Pair the companion again at the next connection.") else ""
+        notify(Notice(tr("Bluetooth DFU: готово", "Bluetooth DFU done"), message!!, failed = false))
     }
 
     // ---- backups (with restore & diff) ----
