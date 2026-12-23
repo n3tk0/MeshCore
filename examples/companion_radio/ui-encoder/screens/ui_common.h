@@ -588,7 +588,7 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Пълна ~15 мин", "Full ~15 min" },
   { "Trace ~2 мин", "Trace ~2 min" },
   { "Стъпка %d/%d %s", "Step %d/%d %s" },
-  { "Остават %d с", "%d s left" },
+  { "%d%%, още %d с", "%d%%, %d s left" },
   { "Резултат: %d", "Result: %d" },
   { "Не сега", "Not now" },
   { "Пълна проверка? Приемът е лош ~6 мин", "Full run? Receive is poor ~6 min" },
