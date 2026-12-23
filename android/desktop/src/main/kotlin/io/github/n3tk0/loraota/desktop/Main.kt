@@ -49,6 +49,8 @@ import io.github.n3tk0.loraota.ui.LocalUiText
 import io.github.n3tk0.loraota.ui.QueueScreen
 import io.github.n3tk0.loraota.ui.CliConsole
 import io.github.n3tk0.loraota.ui.HealthScreen
+import io.github.n3tk0.loraota.ui.SideChannelSuggestion
+import io.github.n3tk0.loraota.ui.SideChannelChips
 import io.github.n3tk0.loraota.ui.DiagnoseCard
 import io.github.n3tk0.loraota.backup.DeviceKind
 import androidx.compose.material3.FilterChip
@@ -183,6 +185,8 @@ private fun App(m: DesktopModel) {
                     icon = { Icon(AppIcons.Router, null) }, label = { Text(tr("Repeater-и", "Repeaters")) })
                 NavigationRailItem(m.screen == Screen.QUEUE, { m.openQueue() },
                     icon = { Icon(AppIcons.Queue, null) }, label = { Text(tr("Опашка", "Queue")) })
+                NavigationRailItem(m.screen == Screen.PROFILES, { m.openProfiles() },
+                    icon = { Icon(AppIcons.Tune, null) }, label = { Text(tr("Профили", "Profiles")) })
                 NavigationRailItem(m.screen == Screen.CLI, { m.openCli() },
                     icon = { Icon(AppIcons.Terminal, null) }, label = { Text("CLI") })
                 NavigationRailItem(m.screen == Screen.HEALTH, { m.openHealth(if (m.repeater != null) DeviceKind.REPEATER else DeviceKind.COMPANION) },
@@ -222,6 +226,7 @@ private fun App(m: DesktopModel) {
                         Spacer(Modifier.width(12.dp))
                         LogPanel(m, Modifier.weight(1f))
                     }
+                    Screen.PROFILES -> DesktopProfilesScreen(m)
                     Screen.CLI -> {
                         val scroll = rememberScrollState()
                         Box(Modifier.fillMaxSize()) {
@@ -548,15 +553,8 @@ private fun FirmwareCard(m: DesktopModel) {
             }
             HorizontalDivider()
             Text(tr("Страничен канал:", "Side channel:"), style = MaterialTheme.typography.labelLarge)
-            for (o in m.sideOptions) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable(enabled = o.available && !m.busy) { m.sideRadio = o.profile.radio }) {
-                    RadioButton(m.sideRadio == o.profile.radio, { m.sideRadio = o.profile.radio }, enabled = o.available && !m.busy)
-                    Text(o.profile.radio.label() + " · %.1f KB/s".format(o.bytesPerSec / 1024) +
-                        (o.marginDb?.let { " · " + tr("резерв %.0f dB".format(it), "margin %.0f dB".format(it)) } ?: "") +
-                        (if (!o.available) tr(" · няма поддръжка", " · not supported") else ""),
-                        style = MaterialTheme.typography.bodyMedium)
-                }
-            }
+            if (m.newImage != null && !m.busy) SideChannelSuggestion(m)
+            SideChannelChips(m)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(m.ignoreAirLimit, { m.ignoreAirLimit = it }, enabled = !m.busy)
                 Text(tr("Без лимит за ефирно време (10 %/час)", "No airtime limit (10 %/hour)"))

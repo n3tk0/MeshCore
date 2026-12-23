@@ -32,34 +32,10 @@ import org.json.JSONObject
 class ConfigProfileStore(ctx: Context) {
     private val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun load(): List<ConfigProfile> {
-        val raw = prefs.getString(KEY, null) ?: return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            val out = ArrayList<ConfigProfile>(arr.length())
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val name = o.optString("name").trim()
-                val sObj = o.optJSONObject("settings")
-                if (name.isNotEmpty() && sObj != null) {
-                    val map = LinkedHashMap<String, String>()
-                    for (k in sObj.keys()) map[k] = sObj.optString(k)
-                    val clean = ConfigProfileLogic.extractTemplateSettings(map)
-                    if (clean.isNotEmpty()) out.add(ConfigProfile(name, clean))
-                }
-            }
-            out
-        }.getOrDefault(emptyList())
-    }
+    fun load(): List<ConfigProfile> = ConfigProfileLogic.fromJson(prefs.getString(KEY, null))
 
     fun save(list: List<ConfigProfile>) {
-        val arr = JSONArray()
-        for (p in list) {
-            val sObj = JSONObject()
-            for ((k, v) in ConfigProfileLogic.extractTemplateSettings(p.settings)) sObj.put(k, v)
-            arr.put(JSONObject().put("name", p.name).put("settings", sObj))
-        }
-        prefs.edit().putString(KEY, arr.toString()).apply()
+        prefs.edit().putString(KEY, ConfigProfileLogic.toJson(list)).apply()
     }
 
     private companion object {
@@ -193,13 +169,7 @@ class RepeaterToolsState(ctx: Context) : CliState(
     }
 
     fun saveProfile(rawName: String, sourceSettings: Map<String, String>): Boolean {
-        val name = rawName.trim()
-        val clean = ConfigProfileLogic.extractTemplateSettings(sourceSettings)
-        if (name.isEmpty() || clean.isEmpty()) return false
-        val idx = configProfiles.indexOfFirst { it.name.equals(name, ignoreCase = true) }
-        val profile = ConfigProfile(name, clean)
-        if (idx >= 0) configProfiles[idx] = profile else configProfiles.add(profile)
-        while (configProfiles.size > 20) configProfiles.removeAt(0)
+        if (!ConfigProfileLogic.upsert(configProfiles, rawName, sourceSettings)) return false
         profileStore.save(configProfiles)
         return true
     }

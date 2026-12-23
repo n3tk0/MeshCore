@@ -44,6 +44,15 @@ import io.github.n3tk0.loraota.ota.OtaQueueState
 import io.github.n3tk0.loraota.ota.QueueEntry
 import io.github.n3tk0.loraota.ota.QueueResult
 import io.github.n3tk0.loraota.ui.QueueUi
+import io.github.n3tk0.loraota.ui.SideChannelUi
+import io.github.n3tk0.loraota.ui.ProfileBatchUi
+import io.github.n3tk0.loraota.ble.NoAnswerError
+import io.github.n3tk0.loraota.tools.BatchEntry
+import io.github.n3tk0.loraota.tools.BatchResult
+import io.github.n3tk0.loraota.tools.ConfigProfile
+import io.github.n3tk0.loraota.tools.ConfigProfileLogic
+import io.github.n3tk0.loraota.tools.ProfileBatchState
+import io.github.n3tk0.loraota.tools.ProfilePlanner
 import io.github.n3tk0.loraota.ui.DiagBudgetException
 import io.github.n3tk0.loraota.ui.DiagController
 import io.github.n3tk0.loraota.ui.DiagHost
@@ -96,7 +105,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
-enum class Screen { COMPANION, REPEATERS, REPEATER, QUEUE, CLI, HEALTH, DFU, BACKUPS }
+enum class Screen { COMPANION, REPEATERS, REPEATER, QUEUE, PROFILES, CLI, HEALTH, DFU, BACKUPS }
 
 enum class DesktopTraceState { MEASURING, OK, NO_REPLY, FAILED, NO_BUDGET, NOT_DIRECT }
 
@@ -137,7 +146,7 @@ class DfuImage(val name: String, val zip: ByteArray, val env: String?) {
  * The program's state and what it does: the companion over Bluetooth, its repeaters, LoRa OTA (the same session
  * as the phone, :core), Bluetooth DFU (LegacyDfu over the helper), backups before every update.
  */
-class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi, DiagHost {
+class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi, DiagHost, SideChannelUi, ProfileBatchUi {
     val central = HelperCentral { addLog(it) }
     private val settings = FileKeyValue(File(AppDirs.base, "settings.json"))
     private val passwords = PasswordStore(settings)
@@ -211,7 +220,9 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         }
     }
 
-    fun stop() { job?.cancel() }
+    override fun stop() { job?.cancel() }
+    override val canStop get() = busy
+    override val hasCompanionConnection get() = companion != null
 
     // ---- companion ----
 
@@ -480,16 +491,30 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         }
     }
 
-    private fun updateSideOptions() {
+    /** The choices for this network with their margin on the measured link (the login's RSSI, the direct test). */
+    private fun refreshSideOptions() {
         val c = companion ?: return
-        val main = c.mainRadio()
-        val canFast = info?.fsk == true && companionOta && companionFsk
-        val dbm = SideProfiles.linkDbm(status?.lastRssi?.takeIf { it < 0 }, null, null, main?.bwHz)
-        val opts = SideProfiles.options(SideProfiles.profiles(main?.freqKhz, sideRadio.freqKhz), dbm, canFast)
-        sideOptions = opts
+        sideOptions = SideProfiles.options(SideProfiles.profiles(c.mainRadio()?.freqKhz, sideRadio.freqKhz), sideLinkDbm(), canFastSide)
+    }
+
+    private fun updateSideOptions() {
+        refreshSideOptions()
         // the fastest that fits the measured link with its margin; with nothing measured the safe narrow one
+        val opts = sideOptions
         sideRadio = opts.firstOrNull { it.fits }?.profile?.radio ?: SideProfiles.fallback(opts) ?: sideRadio
     }
+
+    override val companionCanOta get() = companion != null
+    override val canFastSide get() = info?.fsk == true && companionOta && companionFsk
+    override fun sideRadio(): SideRadio = sideRadio
+    override fun sideOptions(): List<SideProfiles.Option> = sideOptions
+    override fun sideLinkDbm(): Double? {
+        val direct = diagPhone?.takeIf { it.state == DiagPhoneState.OK }
+        return SideProfiles.linkDbm(status?.lastRssi?.takeIf { it < 0 }, direct?.outDb, direct?.inDb, companion?.mainRadio()?.bwHz)
+    }
+    override fun applySideRadio(r: SideRadio) { sideRadio = r }
+    override val sideMeasureHint get() = tr("Няма измерване на сигнала: влезте пак в repeater-а, за да предложа най-бързия страничен канал.",
+        "The signal is not measured: log in to the repeater again for a side channel suggestion.")
 
     private fun sideSwitch(): SideSwitch {
         val c = companion!!
@@ -550,21 +575,26 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         }
     }
 
+    /** Reads the repeater's settings and keeps them (with the password logged in with). */
+    private suspend fun makeRepeaterBackup(c: CompanionRadio, r: Contact, withOta: Boolean): Backup {
+        if (!RepeaterBackup.supported(c)) throw Exception(Texts.app("backup_no_capture"))
+        val items = RepeaterBackup.read(c, r, withOta = withOta, withFilter = true) { i, n ->
+            working = Texts.app("working_backup_repeater", i, n)
+        }.toMutableList()
+        passwords.get(hex(r.publicKey))?.let {
+            items.add(BackupItem(BackupItem.GROUP_SETTING, RepeaterBackup.PASSWORD, RepeaterBackup.PASSWORD, it))
+        }
+        val fw = info?.ident?.replace('|', ' ').orEmpty()
+        val b = Backup(DeviceKind.REPEATER, hex(r.publicKey), r.name, System.currentTimeMillis(), true, fw, items)
+        withContext(Dispatchers.IO) { backupFiles.save(b) }
+        return b
+    }
+
     /** A backup of the repeater's settings before a change; the warning text when it could not be made. */
     private suspend fun backupRepeater(r: Contact): String? {
         val c = companion ?: return null
         return try {
-            if (!RepeaterBackup.supported(c)) throw Exception(Texts.app("backup_no_capture"))
-            val items = RepeaterBackup.read(c, r, withOta = true, withFilter = true) { i, n ->
-                working = Texts.app("working_backup_repeater", i, n)
-            }.toMutableList()
-            passwords.get(hex(r.publicKey))?.let {
-                items.add(BackupItem(BackupItem.GROUP_SETTING, RepeaterBackup.PASSWORD, RepeaterBackup.PASSWORD, it))
-            }
-            val fw = info?.ident?.replace('|', ' ').orEmpty()
-            withContext(Dispatchers.IO) {
-                backupFiles.save(Backup(DeviceKind.REPEATER, hex(r.publicKey), r.name, System.currentTimeMillis(), true, fw, items))
-            }
+            makeRepeaterBackup(c, r, withOta = true)
             null
         } catch (e: CancellationException) {
             throw e
@@ -1068,6 +1098,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
             val route = data?.let { LinkTrace.route(it, plan) }
             phoneTest = if (route == null) DiagPhone(DiagPhoneState.NO_REPLY, null, null)
             else DiagPhone(DiagPhoneState.OK, route.weakestOut, route.weakestIn)
+            refreshSideOptions()
         } finally {
             if (phoneTest.state == DiagPhoneState.MEASURING) phoneTest = before   // stopped or failed
         }
@@ -1142,6 +1173,8 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
             c.contact(r0.publicKey) ?: r0
         } catch (x: CancellationException) {
             throw x
+        } catch (x: NoAnswerError) {
+            return QueueResult.FAILED to (x.message ?: x.toString())
         } catch (x: CompanionError) {
             throw x
         } catch (x: Exception) {
@@ -1222,6 +1255,222 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
             oldImage = null
             newImage = null
         }
+    }
+
+    // ---- settings profiles: one applied to several repeaters, one after another (as on the phone) ----
+
+    private val profileStore = FileKeyValue(File(AppDirs.base, "config_profiles.json"))
+    override val configProfiles = mutableStateListOf<ConfigProfile>().apply { addAll(ConfigProfileLogic.fromJson(profileStore.get("items"))) }
+    override var profileBatchProfile by mutableStateOf<ConfigProfile?>(null)
+    override val profileBatchPicked = mutableStateMapOf<String, Boolean>()
+    override var profileBatchAsk by mutableStateOf(false)
+    override var profileBatch by mutableStateOf<ProfileBatchState?>(null)
+        private set
+    override var profileBatchCurrent by mutableStateOf<BatchEntry?>(null)
+        private set
+    override val batchWorking get() = working.orEmpty()
+
+    private fun saveProfiles() = profileStore.put("items", ConfigProfileLogic.toJson(configProfiles), now = true)
+
+    /** A profile from the settings of a saved backup (without name, GPS and passwords). */
+    fun saveBackupAsProfile(name: String, b: Backup) {
+        val map = b.items.filter { it.group == BackupItem.GROUP_SETTING }.associate { it.id to it.value }
+        if (!ConfigProfileLogic.upsert(configProfiles, name, map)) return
+        saveProfiles()
+        profileBatchProfile = configProfiles.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+        message = Texts.app("profile_saved", name.trim())
+    }
+
+    fun deleteProfile(name: String) {
+        if (!configProfiles.removeAll { it.name == name }) return
+        saveProfiles()
+        if (profileBatchProfile?.name == name) profileBatchProfile = configProfiles.firstOrNull()
+    }
+
+    fun openProfiles() {
+        screen = Screen.PROFILES
+        if (busy) return
+        if (profileBatch?.finished != false) profileBatch = null
+        pickProfileBatch(profileBatchProfile)
+    }
+
+    private fun pickProfileBatch(profile: ConfigProfile?) {
+        profileBatchProfile = profile ?: configProfiles.firstOrNull()
+        profileBatchAsk = false
+        // only the ones next to us ticked at first
+        profileBatchPicked.clear()
+        for (c in repeaters) if (savedPassword(c).isNotEmpty()) profileBatchPicked[hex(c.publicKey)] = c.hops == 0
+    }
+
+    override fun profileBatchCandidates(): List<Contact> = queueCandidates()
+    override fun profileBatchNoPassword(): List<String> = repeaters.filter { savedPassword(it).isEmpty() }.map { it.name }
+
+    override fun newProfileBatch() {
+        if (busy) return
+        profileBatch = null
+        pickProfileBatch(profileBatchProfile)
+    }
+
+    override fun startProfileBatch() {
+        profileBatchAsk = false
+        if (busy || companion == null) return
+        val p = profileBatchProfile ?: return
+        val picked = profileBatchCandidates().filter { profileBatchPicked[hex(it.publicKey)] == true }
+        if (picked.isEmpty()) return
+        profileBatch = ProfileBatchState(p.name, picked.map { BatchEntry(hex(it.publicKey), it.name) })
+        runProfileBatch()
+    }
+
+    /** The ones that failed or were left (stopped) go once more. */
+    override fun retryProfileBatch() {
+        if (busy || companion == null) return
+        val b = profileBatch ?: return
+        b.retryFailed()
+        profileBatch = b.refreshed()
+        runProfileBatch()
+    }
+
+    private fun runProfileBatch() = work {
+        val b0 = profileBatch ?: return@work
+        val c = companion ?: throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
+        val profile = configProfiles.firstOrNull { it.name == b0.profileName }
+            ?: throw Exception(Texts.app("pbatch_profile_gone", b0.profileName))
+        if (canReadRepeater == null) canReadRepeater = runCatching { RepeaterBackup.supported(c) }.getOrDefault(false)
+        if (canReadRepeater != true) throw Exception(Texts.app("health_no_capture"))
+        // the repeater logged in to (if any) is the user's: it is put back after the batch
+        val prevRepeater = repeater
+        val prevInfo = info
+        val prevOtaChecked = otaChecked
+        PowerKeeper.awake {
+            try {
+                while (true) {
+                    val e = b0.next ?: break
+                    profileBatchCurrent = e
+                    working = e.name
+                    try {
+                        profileApplyOne(c, profile, e)   // a Stop leaves e pending: nothing half-done is recorded
+                    } finally {
+                        profileBatch = b0.refreshed()
+                    }
+                }
+            } finally {
+                profileBatchCurrent = null
+                repeater = prevRepeater
+                info = prevInfo
+                otaChecked = prevOtaChecked
+            }
+        }
+        val report = Texts.app("pbatch_report", b0.count(BatchResult.APPLIED), b0.count(BatchResult.UNCHANGED),
+            b0.count(BatchResult.SKIPPED), b0.count(BatchResult.FAILED))
+        if (b0.count(BatchResult.FAILED) > 0) error = report else message = report
+    }
+
+    /** One repeater: log in, back up, read what it has now, write only what the profile changes. */
+    private suspend fun profileApplyOne(c: CompanionRadio, profile: ConfigProfile, e: BatchEntry) {
+        fun finish(r: BatchResult, note: String, keys: Int = 0) {
+            e.result = r
+            e.note = note
+            e.keys = keys
+        }
+        val contact = repeaters.firstOrNull { hex(it.publicKey) == e.key } ?: return finish(BatchResult.SKIPPED, Texts.app("q_not_found"))
+        val pw = savedPassword(contact).ifEmpty { return finish(BatchResult.SKIPPED, Texts.app("q_no_password")) }
+        repeater = contact
+        info = null
+        otaChecked = true
+        val r = try {
+            signIn(c, contact, pw)
+        } catch (x: CancellationException) {
+            throw x
+        } catch (x: NoAnswerError) {
+            return finish(BatchResult.FAILED, x.message ?: x.toString())
+        } catch (x: CompanionError) {
+            throw x
+        } catch (x: Exception) {
+            return finish(BatchResult.FAILED, x.message ?: x.toString())
+        }
+        repeater = r
+        try {
+            // the automatic backup first; it is also what the repeater has now
+            val backup = try {
+                makeRepeaterBackup(c, r, withOta = false)
+            } catch (x: CancellationException) {
+                throw x
+            } catch (x: CompanionError) {
+                throw x
+            } catch (x: Exception) {
+                return finish(BatchResult.FAILED, Texts.app("warn_no_backup", x.message ?: ""))
+            }
+            val current = backup.items.filter { it.group == BackupItem.GROUP_SETTING && it.id != RepeaterBackup.PASSWORD }
+                .associate { it.id to it.value }
+            val plan = ProfilePlanner.plan(profile.settings, current)
+            val skippedNote = buildList {
+                if (plan.invalid.isNotEmpty()) add(Texts.app("pbatch_invalid", plan.invalid.joinToString(", ") { it.first }))
+                if (plan.unsupported.isNotEmpty()) add(Texts.app("pbatch_unsupported", plan.unsupported.size))
+            }.joinToString(" · ")
+            if (plan.changes.isEmpty()) {
+                return finish(if (plan.invalid.isNotEmpty()) BatchResult.FAILED else BatchResult.UNCHANGED, skippedNote)
+            }
+            val items = plan.changes.map { (k, v) -> BackupItem(BackupItem.GROUP_SETTING, k, k, v) }
+            val res = try {
+                RepeaterBackup.apply(c, r, items) { i, n -> working = "${e.name}: ${Texts.app("working_save_settings")} ($i/$n)" }
+            } finally {
+                withContext(NonCancellable) { runCatching { c.captureCli(0) } }
+            }
+            if (res.failed.isNotEmpty()) {
+                val first = res.failed.first()
+                finish(BatchResult.FAILED, Texts.app("rset_partial", res.done, res.failed.size,
+                    "${first.first.id}: ${first.second.ifEmpty { Texts.app("health_no_answer") }}"), res.done)
+            } else {
+                val note = listOfNotNull(
+                    Texts.app("pbatch_applied_keys", res.done, plan.changes.keys.joinToString(", ")),
+                    if (ProfilePlanner.needsRestart(plan)) Texts.app("pbatch_restart") else null,
+                    skippedNote.ifEmpty { null },
+                ).joinToString(" · ")
+                finish(BatchResult.APPLIED, note, res.done)
+            }
+        } catch (x: CancellationException) {
+            throw x
+        } catch (x: CompanionError) {
+            throw x
+        } catch (x: Exception) {
+            finish(BatchResult.FAILED, x.message ?: x.toString())
+        } finally {
+            withContext(NonCancellable) { runCatching { restoreRoute(c, r) } }
+        }
+    }
+
+    /** Admin login as the phone's: along a route set by hand (a locked one never floods), else by flood. */
+    private suspend fun signIn(c: CompanionRadio, contact: Contact, password: String): Contact {
+        working = Texts.app("working_login")
+        val saved = savedRoute(contact)
+        if (saved != null) {
+            var cur = c.contact(contact.publicKey) ?: contact
+            if (saved.locked && ManualRoutes.differs(cur.frame, saved)) cur = applyRouteNow(cur, saved)
+            if (!ManualRoutes.differs(cur.frame, saved)) {
+                try {
+                    if (!c.login(cur, password)) throw Exception(Texts.app("msg_not_admin"))
+                    val now = c.contact(cur.publicKey) ?: cur
+                    return if (saved.locked && ManualRoutes.differs(now.frame, saved)) applyRouteNow(now, saved) else now
+                } catch (e: NoAnswerError) {
+                    if (saved.locked) throw Exception(Texts.app("route_locked_no_answer"))
+                }
+            }
+        }
+        c.resetPath(contact)
+        return try {
+            if (!c.login(contact, password)) throw Exception(Texts.app("msg_not_admin"))
+            delay(4_000)   // the companion sends its route back to the repeater
+            c.contact(contact.publicKey) ?: contact
+        } catch (e: Exception) {
+            withContext(NonCancellable) { runCatching { restoreRoute(c, contact) } }
+            throw e
+        }
+    }
+
+    /** The path [contact] had before, but a locked path stays. */
+    private suspend fun restoreRoute(c: CompanionRadio, contact: Contact) {
+        val locked = savedRoute(contact)?.takeIf { it.locked }
+        if (locked != null && contact.frame.size >= 100) c.addContact(ManualRoutes.applyTo(contact.frame, locked)) else c.restorePath(contact)
     }
 
     // ---- Bluetooth DFU ----

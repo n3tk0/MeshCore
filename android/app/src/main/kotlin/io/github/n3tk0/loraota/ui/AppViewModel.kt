@@ -194,7 +194,7 @@ private const val OTA_CHECK_MS = 15_000L
 const val GROUP_HIDDEN = "release"
 
 @SuppressLint("MissingPermission")
-class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, HealthUi, DiagHost {
+class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, HealthUi, DiagHost, SideChannelUi, ProfileBatchUi {
     private val ctx: Context get() = getApplication()
     private fun str(res: Int, vararg args: Any): String = Lang.wrap(ctx).getString(res, *args)
     private val link = CompanionLink(app)
@@ -224,7 +224,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     // stock companion firmware: the app moves it to the side channel with the standard radio command (no auto return)
     override var companionStockSide by mutableStateOf(false)
     /** The companion can take part in a LoRa update (ours with `tempradio`, or stock with [companionStockSide]). */
-    val companionCanOta get() = companionOta || companionStockSide
+    override val companionCanOta get() = companionOta || companionStockSide
     private val savedRadios by lazy { SavedRadios(ctx.getSharedPreferences("stock_side_radio", Context.MODE_PRIVATE).asKeyValue()) }
     var radioRestored by mutableStateOf(false)   // a stock companion left on the side channel was put back at connect
 
@@ -241,7 +241,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     // ---- the repeater over Bluetooth, when the phone is next to it (`start ble`, our firmware) ----
 
     /** The repeater's requests, console and update go over Bluetooth now. */
-    var bleActive by mutableStateOf(false)
+    override var bleActive by mutableStateOf(false)
     /** Why the last try did not give a link (shown small under the link card); null: none tried / it worked. */
     var bleNote by mutableStateOf<String?>(null)
 
@@ -514,7 +514,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     var companionModel by mutableStateOf("")
     var companionVersion by mutableStateOf("")
     private var companionDevice: BluetoothDevice? = null
-    val hasCompanionConnection: Boolean get() = companionDevice != null
+    override val hasCompanionConnection: Boolean get() = companionDevice != null
     /** Offline flash of another device while a companion stays connected: flashCheck/flashBle ignore the companion. */
     private var flashStandalone by mutableStateOf(false)
     val isStandaloneFlash: Boolean get() = flashStandalone
@@ -599,7 +599,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     val repeaterSettingsDraft get() = toolsState.settingsDraft
     val repeaterSettingsLoaded get() = toolsState.settingsLoaded
     val repeaterSettingsProgress get() = toolsState.settingsProgress
-    val configProfiles get() = toolsState.configProfiles
+    override val configProfiles get() = toolsState.configProfiles
     val pingSamples get() = toolsState.pingSamples
     val pingRunning get() = toolsState.pingRunning
 
@@ -908,14 +908,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         }
     }
 
-    fun stop() {
+    override fun stop() {
         stopFollow()
         cancelMapDirectorySync()
         job?.cancel()
     }
 
     /** A job that Stop (or Back) can end; a disconnect's own clean-up is not one. */
-    val canStop get() = busy && job != null
+    override val canStop get() = busy && job != null
 
     // ---- companion ----
 
@@ -3005,7 +3005,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
 
     /** The side channel as set; SF 0 is GFSK, with the BW field its bit rate in kbps. */
-    fun sideRadio(): SideRadio {
+    override fun sideRadio(): SideRadio {
         val fsk = sf.trim() == "0"
         return SideRadio(
             ((freqMhz.replace(',', '.').toDoubleOrNull() ?: 869.47) * 1000).toInt().coerceIn(137_000, 1_020_000),
@@ -3016,16 +3016,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     }
 
     /** Both ends can run the side channel in GFSK / SF5-6: the repeater (INFO) and our companion (`tempradio caps`). */
-    val canFastSide get() = info?.fsk == true && companionOta && companionFsk
+    override val canFastSide get() = info?.fsk == true && companionOta && companionFsk
 
     /** The weaker direction of the measured link, in dBm (null: not measured yet), see [SideProfiles.linkDbm]. */
-    fun sideLinkDbm(): Double? = SideProfiles.linkDbm(status?.lastRssi?.takeIf { it < 0 }, linkOut, linkIn, companion.mainRadio()?.bwHz)
+    override fun sideLinkDbm(): Double? = SideProfiles.linkDbm(status?.lastRssi?.takeIf { it < 0 }, linkOut, linkIn, companion.mainRadio()?.bwHz)
 
     /** The side channel choices for this network, each with its margin on the measured link. */
-    fun sideOptions(): List<SideProfiles.Option> =
+    override fun sideOptions(): List<SideProfiles.Option> =
         SideProfiles.options(SideProfiles.profiles(companion.mainRadio()?.freqKhz, sideRadio().freqKhz), sideLinkDbm(), canFastSide)
 
-    fun applySideRadio(r: SideRadio) {
+    override fun applySideRadio(r: SideRadio) {
         freqMhz = "%.3f".format(java.util.Locale.ROOT, r.freqMhz)
         bwKhz = java.math.BigDecimal(r.bwHz).movePointLeft(3).stripTrailingZeros().toPlainString()
         sf = r.sf.toString()
@@ -7156,16 +7156,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     // ---- one settings profile applied to several repeaters, one after another ----
 
     var profileBatchOpen by mutableStateOf(false)
-    var profileBatchProfile by mutableStateOf<io.github.n3tk0.loraota.tools.ConfigProfile?>(null)
-    val profileBatchPicked = mutableStateMapOf<String, Boolean>()
-    var profileBatchAsk by mutableStateOf(false)
-    var profileBatch by mutableStateOf<io.github.n3tk0.loraota.tools.ProfileBatchState?>(null)
+    override var profileBatchProfile by mutableStateOf<io.github.n3tk0.loraota.tools.ConfigProfile?>(null)
+    override val profileBatchPicked = mutableStateMapOf<String, Boolean>()
+    override var profileBatchAsk by mutableStateOf(false)
+    override var profileBatch by mutableStateOf<io.github.n3tk0.loraota.tools.ProfileBatchState?>(null)
         private set
-    var profileBatchCurrent by mutableStateOf<io.github.n3tk0.loraota.tools.BatchEntry?>(null)
+    override var profileBatchCurrent by mutableStateOf<io.github.n3tk0.loraota.tools.BatchEntry?>(null)
         private set
 
+    override val batchWorking get() = working
+    override fun profileBatchNoPassword() = repeaters.filter { !hasSavedPassword(it) }.map { it.name }
+
     /** Repeaters it can take: those with a kept password, nearest first. */
-    fun profileBatchCandidates(): List<Contact> =
+    override fun profileBatchCandidates(): List<Contact> =
         OtaQueueState.order(repeaters.filter { hasSavedPassword(it) }, { it.hops }, { it.name })
 
     fun openProfileBatch(profile: io.github.n3tk0.loraota.tools.ConfigProfile?) {
@@ -7184,13 +7187,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         profileBatchAsk = false
     }
 
-    fun newProfileBatch() {
+    override fun newProfileBatch() {
         if (busy) return
         profileBatch = null
         openProfileBatch(profileBatchProfile)
     }
 
-    fun startProfileBatch() {
+    override fun startProfileBatch() {
         profileBatchAsk = false
         if (busy || reconnecting || !hasCompanionConnection) return
         val p = profileBatchProfile ?: return
@@ -7203,7 +7206,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     }
 
     /** The ones that failed or were left (stopped) go once more. */
-    fun retryProfileBatch() {
+    override fun retryProfileBatch() {
         if (busy || reconnecting || !hasCompanionConnection) return
         val b = profileBatch ?: return
         b.retryFailed()

@@ -123,6 +123,50 @@ data class ConfigProfile(
 )
 
 object ConfigProfileLogic {
+    const val MAX_PROFILES = 20
+
+    fun toJson(list: List<ConfigProfile>): String {
+        val arr = JSONArray()
+        for (p in list) {
+            val sObj = JSONObject()
+            for ((k, v) in extractTemplateSettings(p.settings)) sObj.put(k, v)
+            arr.put(JSONObject().put("name", p.name).put("settings", sObj))
+        }
+        return arr.toString()
+    }
+
+    fun fromJson(raw: String?): List<ConfigProfile> {
+        if (raw == null) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = ArrayList<ConfigProfile>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val name = o.optString("name").trim()
+                val sObj = o.optJSONObject("settings")
+                if (name.isNotEmpty() && sObj != null) {
+                    val map = LinkedHashMap<String, String>()
+                    for (k in sObj.keys()) map[k] = sObj.optString(k)
+                    val clean = extractTemplateSettings(map)
+                    if (clean.isNotEmpty()) out.add(ConfigProfile(name, clean))
+                }
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    /** Puts [rawName] with the reusable keys of [settings] into [list] (same name: replaced); false: nothing to save. */
+    fun upsert(list: MutableList<ConfigProfile>, rawName: String, settings: Map<String, String>): Boolean {
+        val name = rawName.trim()
+        val clean = extractTemplateSettings(settings)
+        if (name.isEmpty() || clean.isEmpty()) return false
+        val idx = list.indexOfFirst { it.name.equals(name, ignoreCase = true) }
+        val profile = ConfigProfile(name, clean)
+        if (idx >= 0) list[idx] = profile else list.add(profile)
+        while (list.size > MAX_PROFILES) list.removeAt(0)
+        return true
+    }
+
     /** Keys that belong to a specific node's identity/location/secrets and must NEVER be overwritten by a profile. */
     val EXCLUDED_KEYS = setOf(
         "name",
