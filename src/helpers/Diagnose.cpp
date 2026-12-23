@@ -580,6 +580,47 @@ uint16_t DiagnoseRunner::stepSecsLeft() const {
   return (uint16_t)((ms + 999) / 1000);
 }
 
+// how far the run is, 0..99 while running: each timed step has a budget (the power step usually ends
+// in a few seconds, a trace waits up to 10 s, a noise window and an A/B arm run their full time)
+#define DIAG_POWER_BUDGET_MS  5000UL
+
+uint8_t DiagnoseRunner::progressPercent() const {
+  if (_state != DIAG_RUN) return _state == DIAG_DONE ? 100 : 0;
+  uint32_t now = _h.nowMs();
+  uint32_t trace_ms = (_full || _trace) ? DIAG_TRACES * DIAG_TRACE_MS : 0;
+  uint8_t arms = _full ? (_h.rxGainSupported() ? 4 : 2) : 0;
+  uint32_t total = DIAG_POWER_BUDGET_MS + DIAG_NOISE_MS + trace_ms + arms * DIAG_ARM_MS;
+  uint32_t left = (int32_t)(_end - now) > 0 ? _end - now : 0;
+  uint32_t done = 0;
+  switch (_step) {
+  case S_SNAP: case S_POWER: {
+    uint32_t in = now - _t0;
+    done = in < DIAG_POWER_BUDGET_MS ? in : DIAG_POWER_BUDGET_MS;
+    break;
+  }
+  case S_CHIP: done = DIAG_POWER_BUDGET_MS; break;
+  case S_NOISE:
+    done = DIAG_POWER_BUDGET_MS + (left < DIAG_NOISE_MS ? DIAG_NOISE_MS - left : 0);
+    break;
+  case S_NBR: case S_EXTRA: done = DIAG_POWER_BUDGET_MS + DIAG_NOISE_MS; break;
+  case S_TRACE: {
+    uint32_t t = (uint32_t)_tr_i * DIAG_TRACE_MS;
+    if (_tr_wait && left < DIAG_TRACE_MS) t += DIAG_TRACE_MS - left;
+    done = DIAG_POWER_BUDGET_MS + DIAG_NOISE_MS + (t < trace_ms ? t : trace_ms);
+    break;
+  }
+  case S_AB_A: case S_AB_B: {
+    uint32_t arm_i = (uint32_t)_kind * 2 + (_step == S_AB_B ? 1 : 0);
+    done = DIAG_POWER_BUDGET_MS + DIAG_NOISE_MS + trace_ms + arm_i * DIAG_ARM_MS +
+           (left < DIAG_ARM_MS ? DIAG_ARM_MS - left : 0);
+    break;
+  }
+  default: done = total; break;
+  }
+  uint32_t pct = (uint32_t)((uint64_t)done * 100 / total);
+  return pct > 99 ? 99 : (uint8_t)pct;   // 100 only once the result is in
+}
+
 void DiagnoseRunner::ageText(char* out, int max) {
   out[0] = 0;
   long t = keyInt("t", 0);
@@ -594,8 +635,8 @@ void DiagnoseRunner::ageText(char* out, int max) {
 bool DiagnoseRunner::statusReply(char* reply) {
   switch (state()) {
   case DIAG_RUN:
-    sprintf(reply, "run %s %u/%u %s %us", modeName(), (unsigned)stepNo(), (unsigned)stepCount(),
-            stepName(), (unsigned)stepSecsLeft());
+    sprintf(reply, "run %s %u/%u %s %us %u%%", modeName(), (unsigned)stepNo(), (unsigned)stepCount(),
+            stepName(), (unsigned)stepSecsLeft(), (unsigned)progressPercent());
     break;
   case DIAG_DONE: {
     char m[4], age[12];
@@ -631,7 +672,7 @@ bool DiagnoseRunner::handleCli(const char* cmd, char* reply) {
     if (!full && !trace && strcmp(m, "quick") != 0) {
       strcpy(reply, "Err - usage: diagnose start quick|full|trace");
     } else if (_state == DIAG_RUN) {
-      strcpy(reply, "Err - running");
+      sprintf(reply, "Err - running (progress %u%%)", (unsigned)progressPercent());
     } else if (full && !confirmed) {   // the A/B arms put a test value on the radio: ask first
       strcpy(reply, "Warn - full run degrades receive for ~6 min (A/B arms); send `diagnose start full confirm`");
     } else if (!start(full, trace)) {
@@ -657,7 +698,7 @@ bool DiagnoseRunner::handleCli(const char* cmd, char* reply) {
       if (*end || v < 1 || v > 99) { strcpy(reply, "Err - bad page"); return true; }
       n = (int)v;
     }
-    if (_state == DIAG_RUN) strcpy(reply, "Err - running");
+    if (_state == DIAG_RUN) sprintf(reply, "Err - running (progress %u%%)", (unsigned)progressPercent());
     else if (!hasResult()) strcpy(reply, "Err - no result");
     else if (!page(n, reply, DIAG_PAGE_MAX + 1)) strcpy(reply, "Err - bad page");
     return true;

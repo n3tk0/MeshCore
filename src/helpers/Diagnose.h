@@ -100,6 +100,7 @@ public:
   uint8_t stepCount() const { return _full ? 8 : (_trace ? 7 : 6); }
   const char* stepName() const;
   uint16_t stepSecsLeft() const;
+  uint8_t progressPercent() const;      // 0..99 while running, 100 when done
   // the result (the last stored one when no run is under way)
   bool hasResult();
   bool getKey(const char* key, char* out, int max);

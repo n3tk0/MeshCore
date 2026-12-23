@@ -1403,6 +1403,7 @@
     <string name="diag_starting">Стартирам проверката…</string>
     <string name="diag_fetching">Взимам резултата от устройството…</string>
     <string name="diag_step_of">Стъпка %1$d от %2$d</string>
+    <string name="diag_step_of_pct">Стъпка %1$d от %2$d · %3$d%%</string>
     <string name="diag_last_none">Последна проверка: %1$s · всичко е наред</string>
     <string name="diag_unsupported_short">Не се поддържа от този firmware</string>
     <string name="diag_unsupported">Това устройство още не знае командата diagnose. Обнови firmware-а му, за да ползваш диагностиката.</string>

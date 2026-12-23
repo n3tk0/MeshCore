@@ -1403,6 +1403,7 @@
     <string name="diag_starting">Starting the check…</string>
     <string name="diag_fetching">Reading the result from the device…</string>
     <string name="diag_step_of">Step %1$d of %2$d</string>
+    <string name="diag_step_of_pct">Step %1$d of %2$d · %3$d%%</string>
     <string name="diag_last_none">Last check: %1$s · all fine</string>
     <string name="diag_unsupported_short">Not supported by this firmware</string>
     <string name="diag_unsupported">This device does not know the diagnose command yet. Update its firmware to use diagnostics.</string>

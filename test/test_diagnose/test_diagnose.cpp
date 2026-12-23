@@ -87,8 +87,8 @@ TEST(Diagnose, QuickRunFillsTheResultAndSavesIt) {
   EXPECT_EQ(cmd(r, "diagnose"), "idle");
   EXPECT_EQ(cmd(r, "diagnose result"), "Err - no result");
   EXPECT_EQ(cmd(r, "diagnose start quick"), "OK - quick ~80 s");
-  EXPECT_EQ(cmd(r, "diagnose start quick"), "Err - running");
-  EXPECT_EQ(cmd(r, "diagnose start full"), "Err - running");
+  EXPECT_EQ(cmd(r, "diagnose start quick"), "Err - running (progress 0%)");
+  EXPECT_EQ(cmd(r, "diagnose start full"), "Err - running (progress 0%)");
   h.run(r, 100);
   h.tx_now = true;
   h.tx_mv_drop = 250;
@@ -356,8 +356,8 @@ TEST(Diagnose, UsageAndOtherCommands) {
   EXPECT_EQ(cmd(r, "diagnose start full").substr(0, 7), "Warn - ");   // asks first, starts nothing
   EXPECT_EQ(cmd(r, "diagnose"), "idle");
   EXPECT_EQ(cmd(r, "diagnose start full confirm"), "OK - full ~15 min");
-  EXPECT_EQ(cmd(r, "diagnose start full confirm"), "Err - running");
-  EXPECT_EQ(cmd(r, "diagnose result"), "Err - running");
+  EXPECT_EQ(cmd(r, "diagnose start full confirm").substr(0, 23), "Err - running (progress");
+  EXPECT_EQ(cmd(r, "diagnose result").substr(0, 23), "Err - running (progress");
   EXPECT_EQ(cmd(r, "diagnose").substr(0, 9), "run full ");
 }
 
@@ -368,7 +368,7 @@ TEST(Diagnose, TraceModeIsQuickPlusTraceWithoutAB) {
   h.nb[1] = { 0x32, -8, 10 };
   DiagnoseRunner r(h);
   EXPECT_EQ(cmd(r, "diagnose start trace"), "OK - trace ~2 min");
-  EXPECT_EQ(cmd(r, "diagnose start trace"), "Err - running");
+  EXPECT_EQ(cmd(r, "diagnose start trace"), "Err - running (progress 0%)");
   EXPECT_EQ(r.stepCount(), 7);
   while (r.state() == DIAG_RUN && h.traces == 0) h.run(r, 50);
   EXPECT_EQ(cmd(r, "diagnose").substr(0, 15), "run trace 7/7 t");
@@ -461,4 +461,53 @@ TEST(Diagnose, DeafAgcOffStillFlagsAgcWhenOnHearsMore) {
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+// "Err - running (progress N%)" and the % at the end of the status line: it only grows, stays below
+// 100 while running, and a quick run is about half way after the power step and half the noise window
+static int pctOf(const std::string& s) {
+  size_t p = s.rfind('%');
+  if (p == std::string::npos) return -1;
+  size_t b = s.find_last_of(" (", p);
+  return atoi(s.substr(b + 1, p - b - 1).c_str());
+}
+
+TEST(Diagnose, ProgressGrowsAndIsShownWhileRunning) {
+  MockHost h;
+  DiagnoseRunner r(h);
+  EXPECT_EQ(r.progressPercent(), 0);
+  cmd(r, "diagnose start quick");
+  int last = 0;
+  bool saw_mid = false;
+  while (r.state() == DIAG_RUN) {
+    h.run(r, 1000);
+    if (r.state() != DIAG_RUN) break;
+    std::string res = cmd(r, "diagnose result"), st = cmd(r, "diagnose");
+    int p = pctOf(res);
+    EXPECT_EQ(res.substr(0, 24), "Err - running (progress ") << res;
+    EXPECT_EQ(pctOf(st), p) << st;
+    EXPECT_GE(p, last);
+    EXPECT_LE(p, 99);
+    if (p >= 40 && p <= 70) saw_mid = true;
+    last = p;
+  }
+  EXPECT_TRUE(saw_mid);
+  EXPECT_EQ(r.state(), DIAG_DONE);
+  EXPECT_EQ(r.progressPercent(), 100);
+}
+
+TEST(Diagnose, FullRunProgressCoversTheArms) {
+  MockHost h;
+  DiagnoseRunner r(h);
+  cmd(r, "diagnose start full confirm");
+  int last = 0;
+  while (r.state() == DIAG_RUN) {
+    h.run(r, 5000);
+    if (r.state() != DIAG_RUN) break;
+    int p = r.progressPercent();
+    EXPECT_GE(p, last);
+    EXPECT_LE(p, 99);
+    last = p;
+  }
+  EXPECT_GE(last, 95);   // the last arm ends close to the end
 }

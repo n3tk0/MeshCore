@@ -25,7 +25,7 @@ sealed class DiagStatus {
     object Idle : DiagStatus()
     object Stopped : DiagStatus()
     /** [step] of [steps] is going, [stepName] is the firmware's word for it, [secsLeft] of that step (null: not told). */
-    data class Run(val mode: DiagMode?, val step: Int, val steps: Int, val stepName: String, val secsLeft: Int?) : DiagStatus()
+    data class Run(val mode: DiagMode?, val step: Int, val steps: Int, val stepName: String, val secsLeft: Int?, val percent: Int? = null) : DiagStatus()
     /** [warnings] it found (null: not told), finished [ageSecs] ago (null: not told) with the rounding of [ageUnitSecs]. */
     data class Done(val mode: DiagMode?, val warnings: Int?, val ageSecs: Long?, val ageUnitSecs: Long) : DiagStatus()
     object Unsupported : DiagStatus()
@@ -70,8 +70,10 @@ sealed class DiagStatus {
                 w[0] == "run" -> {
                     val frac = w.getOrNull(2)?.split('/')
                     val secs = w.getOrNull(4)?.let { duration(it)?.first?.toInt() }
+                    // newer firmware ends the line with how far the whole run is: "run quick 4/6 noise 25s 42%"
+                    val pct = w.getOrNull(5)?.takeIf { it.endsWith('%') }?.dropLast(1)?.toIntOrNull()?.coerceIn(0, 100)
                     Run(DiagMode.fromWord(w.getOrNull(1)), frac?.getOrNull(0)?.toIntOrNull() ?: 0, frac?.getOrNull(1)?.toIntOrNull() ?: 0,
-                        w.getOrNull(3) ?: "", secs)
+                        w.getOrNull(3) ?: "", secs, pct)
                 }
                 w[0] == "done" -> {
                     val warn = w.firstOrNull { it.length > 1 && it.last() == 'w' && it.dropLast(1).toIntOrNull() != null }?.dropLast(1)?.toInt()
