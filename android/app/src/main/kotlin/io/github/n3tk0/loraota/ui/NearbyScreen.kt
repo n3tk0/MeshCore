@@ -236,8 +236,9 @@ private fun NearbyRepeaterCard(vm: AppViewModel, item: NodeDiscover.DiscoveredRe
                         shape = MaterialTheme.shapes.small,
                     ) {
                         Text(
-                            if (item.contactHops != null && item.contactHops > 0) {
-                                pluralStringResource(R.plurals.nearby_in_contacts_hops, item.contactHops, item.contactHops)
+                            if ((item.contactHops ?: 0) > 0) {
+                                val hops = item.contactHops ?: 0
+                                pluralStringResource(R.plurals.nearby_in_contacts_hops, hops, hops)
                             } else {
                                 stringResource(R.string.nearby_in_contacts)
                             },

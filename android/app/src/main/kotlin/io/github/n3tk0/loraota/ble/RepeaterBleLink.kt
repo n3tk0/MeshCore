@@ -79,7 +79,7 @@ class RepeaterBleFailed(msg: String) : io.github.n3tk0.loraota.ota.OtaLinkLost(m
  * the requests an admin sends over LoRa and the LoRa OTA packets, without the LoRa round trips.
  */
 @SuppressLint("MissingPermission")
-class RepeaterBleLink(private val context: Context, val address: String, val publicKey: ByteArray) : io.github.n3tk0.loraota.ota.OtaLink {
+class RepeaterBleLink(private val context: Context, val address: String, override val publicKey: ByteArray) : RepeaterBleRoute {
     companion object {
         val SERVICE: UUID = UUID.fromString("6d630001-b5a3-f393-e0a9-e50e24dcca9e")
         val RX: UUID = UUID.fromString("6d630002-b5a3-f393-e0a9-e50e24dcca9e")
@@ -94,7 +94,7 @@ class RepeaterBleLink(private val context: Context, val address: String, val pub
     @Volatile private var authed = false
 
     /** Connected and the code taken: requests may go this way. */
-    val alive: Boolean get() = authed && link.isConnected
+    override val alive: Boolean get() = authed && link.isConnected
 
     /** Closed by [closeAfterUpdate]: the repeater restarts with the new firmware, nothing was lost. */
     @Volatile var updated = false
@@ -184,14 +184,14 @@ class RepeaterBleLink(private val context: Context, val address: String, val pub
     }
 
     /** A console command and its reply text; null when none came. */
-    suspend fun cli(command: String, timeoutMs: Long = 10_000): String? {
+    override suspend fun cli(command: String, timeoutMs: Long): String? {
         val r = exchange(RepeaterBleFrames.CLI, command.toByteArray(), timeoutMs) ?: return null
         if (r.status != RepeaterBleFrames.OK) return null
         return String(r.data, Charsets.UTF_8)
     }
 
     /** A request as sent over LoRa ([data]: type byte + payload); its reply without the timestamp, as the companion gives it. */
-    suspend fun request(data: ByteArray, timeoutMs: Long = 8_000): ByteArray? {
+    override suspend fun request(data: ByteArray, timeoutMs: Long): ByteArray? {
         val r = exchange(RepeaterBleFrames.REQ, data, timeoutMs) ?: return null
         return if (r.status == RepeaterBleFrames.OK) r.data else null
     }

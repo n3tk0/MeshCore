@@ -22,6 +22,8 @@ import androidx.lifecycle.viewModelScope
 import io.github.n3tk0.loraota.AppPrefs
 import io.github.n3tk0.loraota.BuildConfig
 import io.github.n3tk0.loraota.Lang
+import io.github.n3tk0.loraota.asKeyValue
+import io.github.n3tk0.loraota.bindTxt
 import io.github.n3tk0.loraota.OtaService
 import io.github.n3tk0.loraota.R
 import io.github.n3tk0.loraota.ota.AirtimeBudget
@@ -86,15 +88,8 @@ import io.github.n3tk0.loraota.ota.SideRadio
 import io.github.n3tk0.loraota.ota.hex
 import io.github.n3tk0.loraota.ota.BattCapacity
 import io.github.n3tk0.loraota.ota.BattSave
-import io.github.n3tk0.loraota.ota.AgcTrend
-import io.github.n3tk0.loraota.ota.DiagContext
-import io.github.n3tk0.loraota.ota.DiagMode
-import io.github.n3tk0.loraota.ota.DiagPage
-import io.github.n3tk0.loraota.ota.DiagResult
 import io.github.n3tk0.loraota.ota.DiagRules
-import io.github.n3tk0.loraota.ota.DiagStatus
 import io.github.n3tk0.loraota.ota.DiagStore
-import io.github.n3tk0.loraota.ota.DiagTrend
 import io.github.n3tk0.loraota.ota.HealthCheck
 import io.github.n3tk0.loraota.ota.OtaQueueState
 import io.github.n3tk0.loraota.ota.QueueEntry
@@ -121,6 +116,7 @@ import io.github.n3tk0.loraota.tools.RepeaterFilter
 import io.github.n3tk0.loraota.tools.NeighborsParser
 import io.github.n3tk0.loraota.ota.RepeaterNeighbors
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -152,9 +148,6 @@ class RouteTraceView(val state: LinkState, val names: List<String>, val route: L
 /** A known repeater that can be a hop: its name and full public key (hex). */
 class HopChoice(val name: String, val keyHex: String)
 
-/** One line in the interactive CLI console transcript (durationMs set on replies to show link RTT). */
-enum class CliLineKind { COMMAND, REPLY, INFO, ERROR, SESSION }
-data class CliLine(val timeMs: Long, val text: String, val kind: CliLineKind, val durationMs: Long? = null)
 
 /** Status of one repeater inside a batch Health Sweep. */
 enum class SweepStatus { PENDING, RUNNING, OK, WARN, DANGER, FAILED }
@@ -201,14 +194,14 @@ private const val OTA_CHECK_MS = 15_000L
 const val GROUP_HIDDEN = "release"
 
 @SuppressLint("MissingPermission")
-class AppViewModel(app: Application) : AndroidViewModel(app) {
+class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, HealthUi, DiagHost, SideChannelUi, ProfileBatchUi, FilterUi, MailboxUi {
     private val ctx: Context get() = getApplication()
     private fun str(res: Int, vararg args: Any): String = Lang.wrap(ctx).getString(res, *args)
     private val link = CompanionLink(app)
     private val companion = CompanionRadio(link)
 
     var step by mutableStateOf(Step.COMPANION)
-    var busy by mutableStateOf(false)
+    override var busy by mutableStateOf(false)
     var message by mutableStateOf("")
     var messageIsError by mutableStateOf(false)
     var working by mutableStateOf("")   // what a long step does now, under the progress bar
@@ -229,10 +222,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var companionOta by mutableStateOf(true)   // our companion firmware: it can go to the side channel
     var companionFsk by mutableStateOf(false)  // and its radio can run it in GFSK / SF5-6 (`tempradio caps`)
     // stock companion firmware: the app moves it to the side channel with the standard radio command (no auto return)
-    var companionStockSide by mutableStateOf(false)
+    override var companionStockSide by mutableStateOf(false)
     /** The companion can take part in a LoRa update (ours with `tempradio`, or stock with [companionStockSide]). */
-    val companionCanOta get() = companionOta || companionStockSide
-    private val savedRadios by lazy { SavedRadios(ctx.getSharedPreferences("stock_side_radio", Context.MODE_PRIVATE)) }
+    override val companionCanOta get() = companionOta || companionStockSide
+    private val savedRadios by lazy { SavedRadios(ctx.getSharedPreferences("stock_side_radio", Context.MODE_PRIVATE).asKeyValue()) }
     var radioRestored by mutableStateOf(false)   // a stock companion left on the side channel was put back at connect
 
     // repeater
@@ -248,7 +241,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---- the repeater over Bluetooth, when the phone is next to it (`start ble`, our firmware) ----
 
     /** The repeater's requests, console and update go over Bluetooth now. */
-    var bleActive by mutableStateOf(false)
+    override var bleActive by mutableStateOf(false)
     /** Why the last try did not give a link (shown small under the link card); null: none tried / it worked. */
     var bleNote by mutableStateOf<String?>(null)
 
@@ -521,7 +514,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var companionModel by mutableStateOf("")
     var companionVersion by mutableStateOf("")
     private var companionDevice: BluetoothDevice? = null
-    val hasCompanionConnection: Boolean get() = companionDevice != null
+    override val hasCompanionConnection: Boolean get() = companionDevice != null
     /** Offline flash of another device while a companion stays connected: flashCheck/flashBle ignore the companion. */
     private var flashStandalone by mutableStateOf(false)
     val isStandaloneFlash: Boolean get() = flashStandalone
@@ -543,7 +536,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var settingsCachedMin by mutableStateOf<Int?>(null)
     var backupKind by mutableStateOf(DeviceKind.COMPANION)   // whose backups the backup screen shows
     var backups by mutableStateOf<List<Backup>>(emptyList())
-    var canReadRepeater by mutableStateOf<Boolean?>(null)   // false: a stock companion cannot read its console
+    override var canReadRepeater by mutableStateOf<Boolean?>(null)   // false: a stock companion cannot read its console
     var restoreFrom by mutableStateOf<Backup?>(null)        // the backup whose differences are shown
     var restoreRows by mutableStateOf<List<DiffRow>>(emptyList())
     val restoreChecked = mutableStateMapOf<String, Boolean>()
@@ -589,6 +582,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val fleetState = FleetToolsState(app)
 
     val repeaterCliLog get() = toolsState.repeaterCliLog
+    override val cli: CliState get() = toolsState
+    override val repeaterKey: String? get() = repeater?.publicKey?.let { hex(it) }
     val companionCliLog get() = toolsState.companionCliLog
     fun cliHistory(isCompanion: Boolean) = toolsState.cliHistory(isCompanion)
     val customCliSnippets get() = toolsState.customCliSnippets
@@ -604,7 +599,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val repeaterSettingsDraft get() = toolsState.settingsDraft
     val repeaterSettingsLoaded get() = toolsState.settingsLoaded
     val repeaterSettingsProgress get() = toolsState.settingsProgress
-    val configProfiles get() = toolsState.configProfiles
+    override val configProfiles get() = toolsState.configProfiles
     val pingSamples get() = toolsState.pingSamples
     val pingRunning get() = toolsState.pingRunning
 
@@ -654,7 +649,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Survives configuration changes while the system CSV file picker is open. */
-    var pendingCsvExport: Pair<HistorySeries, String>? = null
+    var pendingCsvExport: Triple<HistorySeries, String, String>? = null
 
     /** Guards against concurrent onDisconnect coroutines during job.join() / cancelAndJoin(). */
     private var handlingDisconnect = false
@@ -736,6 +731,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        bindTxt()   // also when only the update service brought the process back
         loadRetry()
         // transcripts of repeaters unused for 90 days, and the unused global "repeater" history key
         viewModelScope.launch(Dispatchers.IO) { runCatching { toolsState.cleanupOldCli() } }
@@ -874,13 +870,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun work(block: suspend () -> Unit) {
-        if (diagIo && !busy && !reconnecting) {
+        if (diag.diagIo && !busy && !reconnecting) {
             // a console exchange of the diagnose card is on the air: say so, not nothing
             message = str(R.string.busy_try_again)
             messageIsError = false
             return
         }
-        if (busy || reconnecting || diagIo) return
+        if (busy || reconnecting || diag.diagIo) return
         stopFollow()   // a trace is not run beside other work
         busy = true
         message = ""
@@ -912,14 +908,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun stop() {
+    override fun stop() {
         stopFollow()
         cancelMapDirectorySync()
         job?.cancel()
     }
 
     /** A job that Stop (or Back) can end; a disconnect's own clean-up is not one. */
-    val canStop get() = busy && job != null
+    override val canStop get() = busy && job != null
 
     // ---- companion ----
 
@@ -1253,7 +1249,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- routes set by hand (Route sheet): the companion keeps the path, the phone remembers which ones are ours ----
 
-    private val routeStore by lazy { ManualRoutes.Store(ctx.getSharedPreferences("manual_routes", Context.MODE_PRIVATE)) }
+    private val routeStore by lazy { ManualRoutes.Store(ctx.getSharedPreferences("manual_routes", Context.MODE_PRIVATE).asKeyValue()) }
 
     /** The saved routes by key (hex). */
     var savedRoutes by mutableStateOf(routeStore.keys().associateWith { routeStore.get(it)!! })
@@ -2818,7 +2814,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var upstreamJob: Job? = null
 
     /** Loads our releases; a load that is already running (double Refresh, tab switch) is not started twice: its Job is returned. */
-    fun loadReleases(): Job {
+    override fun loadReleases(): Job {
         releasesJob?.takeIf { it.isActive }?.let { return it }
         return doLoadReleases().also { releasesJob = it }
     }
@@ -3009,7 +3005,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
 
     /** The side channel as set; SF 0 is GFSK, with the BW field its bit rate in kbps. */
-    fun sideRadio(): SideRadio {
+    override fun sideRadio(): SideRadio {
         val fsk = sf.trim() == "0"
         return SideRadio(
             ((freqMhz.replace(',', '.').toDoubleOrNull() ?: 869.47) * 1000).toInt().coerceIn(137_000, 1_020_000),
@@ -3020,16 +3016,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Both ends can run the side channel in GFSK / SF5-6: the repeater (INFO) and our companion (`tempradio caps`). */
-    val canFastSide get() = info?.fsk == true && companionOta && companionFsk
+    override val canFastSide get() = info?.fsk == true && companionOta && companionFsk
 
     /** The weaker direction of the measured link, in dBm (null: not measured yet), see [SideProfiles.linkDbm]. */
-    fun sideLinkDbm(): Double? = SideProfiles.linkDbm(status?.lastRssi?.takeIf { it < 0 }, linkOut, linkIn, companion.mainRadio()?.bwHz)
+    override fun sideLinkDbm(): Double? = SideProfiles.linkDbm(status?.lastRssi?.takeIf { it < 0 }, linkOut, linkIn, companion.mainRadio()?.bwHz)
 
     /** The side channel choices for this network, each with its margin on the measured link. */
-    fun sideOptions(): List<SideProfiles.Option> =
+    override fun sideOptions(): List<SideProfiles.Option> =
         SideProfiles.options(SideProfiles.profiles(companion.mainRadio()?.freqKhz, sideRadio().freqKhz), sideLinkDbm(), canFastSide)
 
-    fun applySideRadio(r: SideRadio) {
+    override fun applySideRadio(r: SideRadio) {
         freqMhz = "%.3f".format(java.util.Locale.ROOT, r.freqMhz)
         bwKhz = java.math.BigDecimal(r.bwHz).movePointLeft(3).stripTrailingZeros().toPlainString()
         sf = r.sf.toString()
@@ -3102,12 +3098,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * The rescue firmware to send before an update to [env]: the repeater ([i]) takes one (bootloader mcota3 or newer, no QSPI
      * flash) and has none. The one of the release with the new image ([newSha]), else the newest for the board.
      */
-    fun rescueFile(i: OtaProtocol.Info?, env: String?, newSha: String?, refresh: Boolean = false): FirmwareFile? {
-        // refresh: the repeater has a rescue firmware (flag OK) and the release offers one: is it the same?
-        if (i == null || i.rescue || !i.rescueCan || i.rescueOk != refresh || env == null) return null
-        val all = allFirmware.filter { it.env == env && it.hasRescue }
-        return all.firstOrNull { it.sha256 == newSha } ?: all.maxByOrNull { it.publishedMillis }
-    }
+    fun rescueFile(i: OtaProtocol.Info?, env: String?, newSha: String?, refresh: Boolean = false): FirmwareFile? =
+        RescueCheck.file(allFirmware, i, env, newSha, refresh)
 
     private suspend fun prepareRescue(f: FirmwareFile): RescuePlan {
         val data = withContext(Dispatchers.IO) { Releases.downloadRescue(f, ctx.filesDir) }
@@ -4014,10 +4006,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val queuePrefs get() = ctx.getSharedPreferences("ota_queue", Context.MODE_PRIVATE)
     /** The queue being run or cut short (kept on the phone), or the last one finished (its report). */
-    var queue by mutableStateOf(OtaQueueState.fromJson(queuePrefs.getString("state", null)))
-    val queuePicked = mutableStateMapOf<String, Boolean>()   // repeaters ticked for a new queue, by key
-    var queueRelease by mutableStateOf<String?>(null)
-    var queueCurrent by mutableStateOf<QueueEntry?>(null)
+    override var queue by mutableStateOf(OtaQueueState.fromJson(queuePrefs.getString("state", null)))
+    override val queuePicked = mutableStateMapOf<String, Boolean>()   // repeaters ticked for a new queue, by key
+    override var queueRelease by mutableStateOf<String?>(null)
+    override var queueCurrent by mutableStateOf<QueueEntry?>(null)
     private var queueReturn = Step.REPEATER
 
     private fun saveQueue() {
@@ -4039,18 +4031,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The queue's choices: releases with LoRa OTA files, (release, label). */
-    fun queueReleases() = OtaQueueState.releases(allFirmware)
+    override fun queueReleases() = OtaQueueState.releases(allFirmware)
 
     /** Repeaters the queue can take: those with a password kept from an earlier login, nearest first. */
-    fun queueCandidates(): List<Contact> = OtaQueueState.order(repeaters.filter { hasSavedPassword(it) }, { it.hops }, { it.name })
+    override fun queueCandidates(): List<Contact> = OtaQueueState.order(repeaters.filter { hasSavedPassword(it) }, { it.hops }, { it.name })
 
     /** Repeaters it cannot take yet (no kept password): shown greyed, with how to fix it. */
-    fun queueNoPassword(): List<Contact> = repeaters.filter { !hasSavedPassword(it) }.sortedBy { it.name.lowercase() }
+    override fun queueNoPassword(): List<Contact> = repeaters.filter { !hasSavedPassword(it) }.sortedBy { it.name.lowercase() }
 
     /** The confirmation before a new queue starts (the list, the release, that it takes hours). */
-    var queueAsk by mutableStateOf(false)
+    override var queueAsk by mutableStateOf(false)
 
-    fun startQueue() {
+    override fun startQueue() {
         queueAsk = false
         val rel = queueRelease ?: return
         val label = queueReleases().firstOrNull { it.first == rel }?.second ?: rel
@@ -4061,7 +4053,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runQueue()
     }
 
-    fun retryQueue() {
+    override fun retryQueue() {
         val q = queue ?: return
         q.retryFailed()
         queue = OtaQueueState(q.release, q.label, q.entries)
@@ -4070,12 +4062,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A finished (or unwanted) queue: gone, the screen is back to picking. */
-    fun clearQueue() {
+    override fun clearQueue() {
         queue = null
         saveQueue()
     }
 
-    fun runQueue() = work {
+    override fun runQueue() = work {
         val q = queue ?: return@work
         if (!companionCanOta) throw Exception(str(R.string.q_stock_companion))
         if (releases.isEmpty()) loadReleases().join()
@@ -4210,32 +4202,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---- health: the repeater's self test, and the telemetry history of either device ----
 
     private val healthStore by lazy { HealthStore(ctx.filesDir) }
-    var healthKind by mutableStateOf(DeviceKind.REPEATER)
-    var selfTest by mutableStateOf<SelfTest?>(null)
-    var selfTestMissing by mutableStateOf(false)   // the repeater's firmware has no `selftest`
-    var bootloaderInfo by mutableStateOf<BootloaderInfo?>(null)   // `bootloader`: null when the firmware has no such command
-    var healthWarnings by mutableStateOf<List<HealthWarning>>(emptyList())
-    var healthRecords by mutableStateOf<List<HealthStore.Record>>(emptyList())
+    override var healthKind by mutableStateOf(DeviceKind.REPEATER)
+    override var selfTest by mutableStateOf<SelfTest?>(null)
+    override var selfTestMissing by mutableStateOf(false)   // the repeater's firmware has no `selftest`
+    override var bootloaderInfo by mutableStateOf<BootloaderInfo?>(null)   // `bootloader`: null when the firmware has no such command
+    override var healthWarnings by mutableStateOf<List<HealthWarning>>(emptyList())
+    override var healthRecords by mutableStateOf<List<HealthStore.Record>>(emptyList())
     var historyField by mutableStateOf(HistorySeries.F_BATT_PCT)
-    var historyRing by mutableStateOf(HistorySeries.RING_DAY)
+    override var historyRing by mutableStateOf(HistorySeries.RING_DAY)
     /** Series read since the page opened, by (ring, field); a field the node does not measure has only nulls. */
-    val historyCache = mutableStateMapOf<Pair<Int, Int>, HistorySeries>()
+    override val historyCache = mutableStateMapOf<Pair<Int, Int>, HistorySeries>()
     /** Currently loading (ring, field) pair, null when idle. */
-    var loadingHistoryKey by mutableStateOf<Pair<Int, Int>?>(null)
+    override var loadingHistoryKey by mutableStateOf<Pair<Int, Int>?>(null)
     /** Pending (ring, field) pairs queued while another chart is loading. */
-    val queuedHistoryKeys = mutableStateListOf<Pair<Int, Int>>()
+    override val queuedHistoryKeys = mutableStateListOf<Pair<Int, Int>>()
     /** Series the device did not answer: not asked again until an explicit refresh. */
     private val failedHistoryKeys = HashSet<Pair<Int, Int>>()
     /** Incremented on openHealth/refreshHealth so UI resets expanded chart cards. */
-    var healthGeneration by mutableStateOf(0)
-    var historyMissing by mutableStateOf(false)    // the node keeps no history (stock or older firmware)
-    var battSave by mutableStateOf<BattSave?>(null)        // the repeater's `battsave` (null: not read / older firmware)
-    var battCapacity by mutableStateOf<BattCapacity?>(null)
-    var battGauge by mutableStateOf(false)                  // an INA219 counts the charge: capacity matters, voltage is exact
-    var battChecked by mutableStateOf(false)                // the person says the voltage reading was checked
+    override var healthGeneration by mutableStateOf(0)
+    override var historyMissing by mutableStateOf(false)    // the node keeps no history (stock or older firmware)
+    override var battSave by mutableStateOf<BattSave?>(null)        // the repeater's `battsave` (null: not read / older firmware)
+    override var battCapacity by mutableStateOf<BattCapacity?>(null)
+    override var battGauge by mutableStateOf(false)                  // an INA219 counts the charge: capacity matters, voltage is exact
+    override var battChecked by mutableStateOf(false)                // the person says the voltage reading was checked
     private var healthReturn = Step.UPDATE
 
-    val healthDeviceName get() = if (healthKind == DeviceKind.COMPANION) companionName else repeater?.name ?: ""
+    override val healthDeviceName get() = if (healthKind == DeviceKind.COMPANION) companionName else repeater?.name ?: ""
 
     private fun resetHealthState(kind: DeviceKind) {
         healthKind = kind
@@ -4266,7 +4258,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshHealth()
     }
 
-    fun closeHealth() {
+    override fun closeHealth() {
         job?.cancel()
         diagLeave()
         queuedHistoryKeys.clear()
@@ -4279,7 +4271,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The self test and battery config (for a repeater); telemetry charts are fetched on demand when opened. */
-    fun refreshHealth() = work {
+    override fun refreshHealth() = work {
         val kind = healthKind
         val dev = deviceKey(kind)
         healthRecords = withContext(Dispatchers.IO) { healthStore.records(dev) }
@@ -4386,12 +4378,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         message = str(R.string.batt_saved)
     }
 
-    fun applyBattSave() {
+    override fun applyBattSave() {
         val set = BattSave.command(BattSave.recommended(battChecked))
         if (battSave?.enabled == true) battCommands(set) else battCommands(set, "${BattSave.COMMAND} on")
     }
-    fun setBattSave(on: Boolean) = battCommands("${BattSave.COMMAND} ${if (on) "on" else "off"}")
-    fun setBattCapacity(mah: Int) = battCommands("${BattCapacity.COMMAND} $mah", capacity = mah)
+    override fun setBattSave(on: Boolean) = battCommands("${BattSave.COMMAND} ${if (on) "on" else "off"}")
+    override fun setBattCapacity(mah: Int) = battCommands("${BattCapacity.COMMAND} $mah", capacity = mah)
 
     fun showHistory(ring: Int, field: Int) {
         historyRing = ring
@@ -4401,7 +4393,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Enqueues a chart series to be fetched from the device; runs sequentially if another chart is already loading. */
-    fun loadHistoryField(ring: Int, field: Int) {
+    override fun loadHistoryField(ring: Int, field: Int) {
         val key = ring to field
         if (historyMissing || historyCache.containsKey(key) || loadingHistoryKey == key || key in failedHistoryKeys) return
         if (busy && loadingHistoryKey == null) return
@@ -4420,7 +4412,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Switches 24h / week ring and fetches any currently expanded charts that are not yet cached. */
-    fun setHistoryRing(ring: Int, openFields: Collection<Int>) {
+    override fun setHistoryRing(ring: Int, openFields: Collection<Int>) {
         historyRing = ring
         if (historyMissing) return
         queuedHistoryKeys.removeAll { it.first != ring }
@@ -4482,349 +4474,84 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
 
-    // ---- diagnose: the device's own test run (`diagnose`), polled while the card is on screen ----
+    // ---- diagnose: the device's own test run (`diagnose`); the run itself is shared with the Windows program ----
 
-    private val diagStore by lazy { DiagStore(ctx.filesDir) }
-    var diagPhase by mutableStateOf(DiagPhase.IDLE)
-    var diagMode by mutableStateOf(DiagMode.QUICK)
-    var diagStatus by mutableStateOf<DiagStatus.Run?>(null)
-    var diagResult by mutableStateOf<DiagResult?>(null)
-    var diagResultTime by mutableStateOf(0L)
-    var diagRuns by mutableStateOf<List<DiagStore.Run>>(emptyList())
-    /** The run to compare the next result with (set by "Check again"); null: no comparison. */
-    var diagBefore by mutableStateOf<DiagResult?>(null)
-    var diagNote by mutableStateOf("")
-    var diagNoteError by mutableStateOf(false)
-    var diagUnsupported by mutableStateOf(false)
-    var diagTrend by mutableStateOf(AgcTrend.NONE)
-    var diagApplying by mutableStateOf(false)
-    /** A console exchange of the diagnose card is on the air: other work waits (and this waits for other work). */
-    private var diagIo by mutableStateOf(false)
-    /** Set when a gated diagnose request was not sent because the LoRa airtime budget is used up. */
-    private var diagBudgetHit = false
-    /** The full run waits for the person's yes (its A/B tests degrade receiving); the value is "compare" of the start. */
-    var diagConfirmFull by mutableStateOf<Boolean?>(null)
-    private var diagJob: Job? = null
-    private var diagKey = ""
+    override val diagScope: CoroutineScope get() = viewModelScope
+    override val diagStore by lazy { DiagStore(ctx.filesDir) }
+    val diag = DiagController(this)
+    var diagConfirmFull
+        get() = diag.diagConfirmFull
+        set(v) { diag.diagConfirmFull = v }
+    fun diagLeave() = diag.diagLeave()
 
-    enum class DiagPhase { IDLE, STARTING, RUNNING, FETCHING, DONE }
+    override val diagBusy get() = busy || reconnecting
+    override val diagPhone: DiagPhone? get() = repeater?.let {
+        val state = when (directState) {
+            LinkState.OK -> DiagPhoneState.OK
+            LinkState.NO_REPLY -> DiagPhoneState.NO_REPLY
+            LinkState.MEASURING -> DiagPhoneState.MEASURING
+            else -> DiagPhoneState.NONE
+        }
+        DiagPhone(state, directOut, directIn)
+    }
+    override fun diagPhoneTest() { checkDirectNow() }
+    override fun diagDeviceKey(kind: DeviceKind) = deviceKey(kind)
 
-    /** The phone's companion's own test of the repeater (the link card's one-hop trace) in a form the rules take. */
-    val diagContext get() = DiagContext(
-        appOutDb = directOut.takeIf { directState == LinkState.OK && healthKind == DeviceKind.REPEATER },
-        appInDb = directIn.takeIf { directState == LinkState.OK && healthKind == DeviceKind.REPEATER },
-        agcTrend = diagTrend,
-    )
-
-    private fun setDiagNote(text: String, error: Boolean = false) {
-        diagNote = text
-        diagNoteError = error
+    @android.annotation.SuppressLint("DiscouragedApi")   // names are literals of the shared code
+    override fun diagText(name: String, vararg args: Any): String {
+        val id = ctx.resources.getIdentifier(name, "string", ctx.packageName)
+        return if (id == 0) name else str(id, *args)
     }
 
-    /** Waits for other work, then one exclusive piece of talking to the device; null when it never got its turn. */
-    private suspend fun <T> diagExclusive(block: suspend () -> T): T? {
-        var waited = 0
-        while (busy || reconnecting || diagIo) {
-            if (waited++ > 60) return null
-            delay(250)
-        }
-        diagIo = true
-        try {
-            return block()
-        } finally {
-            diagIo = false
-        }
+    override fun diagAgo(ms: Long): String =
+        android.text.format.DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString()
+
+    override suspend fun diagCanRead(): Boolean {
+        if (canReadRepeater == null) canReadRepeater = probeCanReadRepeater()
+        return canReadRepeater != false
     }
+
+    override suspend fun diagLoadSeries(ring: Int, field: Int) = loadSeries(ring, field)
+    override fun diagBeforeStart() = stopFollow()
+    override fun diagStoreFailed(e: Throwable) { android.util.Log.w("AppViewModel", "diagStore.add failed", e) }
 
     /**
      * One console command to the device of the Health page and its reply (without the "> "); null: no answer.
      * The local companion answers at once over Bluetooth, a repeater over the air.
      */
-    private suspend fun diagAsk(kind: DeviceKind, cmd: String, gate: Boolean = false): String? = diagExclusive {
-        try {
-            if (kind == DeviceKind.COMPANION && cmd == DiagRules.CMD_CLOCK) {
-                // the companion's console has no `clock sync`: its clock is set by its own command, from the phone
-                try {
-                    companion.setDeviceTime(System.currentTimeMillis() / 1000L)
-                    "OK - clock set"
-                } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
-                    // the firmware's own refusal (an error code): a time behind its clock; same text as a repeater.
-                    // No reply, a short one, TX off...: not that, so "no answer" as before
-                    if (e.errCode == null || e is io.github.n3tk0.loraota.ble.TxOffError) throw e
-                    "Err - cannot go backwards"
-                }
-            } else if (kind == DeviceKind.COMPANION) {
-                companion.cli(cmd).removePrefix("> ").trim()
-            } else {
-                val r = repeater ?: return@diagExclusive null
-                // a remote node gets the phone's own time as the Tools page's clock button sends it (`time <epoch>`, syncRepeaterClock)
-                val sent = if (cmd == DiagRules.CMD_CLOCK) "time ${System.currentTimeMillis() / 1000L}" else cmd
-                // over the air every exchange costs airtime: charged like the neighbours code does; [gate]: refused when it does not fit
-                val overLora = companion.bleLink(r) == null
-                val secs = if (overLora) requestAirtime(r) else 0.0
-                if (gate && overLora && !fitsLoRaBudget(secs)) {
-                    diagBudgetHit = true
-                    return@diagExclusive null
-                }
-                var txOff = false
-                try {
-                    RepeaterBackup.ask(companion, r, sent)?.removePrefix("> ")?.trim()?.also { noteCliCommand(r, sent) }
-                } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
-                    txOff = true
-                    throw e
-                } finally {
-                    if (overLora && !txOff) chargeLoRaBudget(secs)
-                    withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null   // a failed exchange (Bluetooth, radio) is no answer: not a firmware "Err" reply
-        }
-    }
-
-    /** The card came on screen (or the device changed): what is stored, then what the device says. */
-    fun diagEnter() {
-        val kind = healthKind
-        val key = deviceKey(kind)
-        if (key.isEmpty()) return
-        diagJob?.cancel()
-        if (key != diagKey) {
-            diagKey = key
-            diagPhase = DiagPhase.IDLE
-            diagStatus = null
-            diagResult = null
-            diagResultTime = 0
-            diagBefore = null
-            diagTrend = AgcTrend.NONE
-            diagUnsupported = false
-            setDiagNote("")
-        }
-        diagJob = viewModelScope.launch {
-            diagRuns = withContext(Dispatchers.IO) { diagStore.runs(key) }
-            if (diagResult == null) diagRuns.lastOrNull()?.let { diagResult = it.result; diagResultTime = it.time }
-            if (kind == DeviceKind.REPEATER) {
-                if (canReadRepeater == null) canReadRepeater = probeCanReadRepeater()
-                if (canReadRepeater == false) { diagUnsupported = true; return@launch }
-            }
-            diagBudgetHit = false
-            val st = diagAsk(kind, DiagStatus.COMMAND, gate = true)?.let { DiagStatus.parse(it) }
-            when (st) {
-                // no answer now (a transport failure, retryable): the stored result stays, not "unsupported"
-                null -> {
-                    diagResult?.let { diagLoadTrend(kind, it) }
-                    setDiagNote(if (diagBudgetHit) str(R.string.diag_budget) else str(R.string.health_no_answer), true)
-                }
-                is DiagStatus.Unsupported, is DiagStatus.Error -> diagUnsupported = true
-                is DiagStatus.Run -> { diagUnsupported = false; diagPoll(kind, key, st) }
-                is DiagStatus.Done -> {
-                    diagUnsupported = false
-                    val stored = diagRuns.lastOrNull()?.time
-                    if (diagResult == null || DiagStatus.isStale(stored, st, System.currentTimeMillis())) diagFetch(kind, key)
-                    else { diagPhase = DiagPhase.DONE; diagResult?.let { diagLoadTrend(kind, it) } }   // a current stored result: the trend too
-                }
-                else -> { diagUnsupported = false; if (diagResult != null) { diagPhase = DiagPhase.DONE; diagLoadTrend(kind, diagResult!!) } }
-            }
-        }
-    }
-
-    /** The card left the screen (or Health closed): polling ends, the run goes on in the device, the result stays there. */
-    fun diagLeave() {
-        diagJob?.cancel()
-        diagJob = null
-        if (diagPhase != DiagPhase.DONE) diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
-        diagStatus = null
-    }
-
-    /** [compare]: "Check again" - the shown result is what the new one is set against. */
-    fun diagStart(mode: DiagMode, compare: Boolean = false, confirmed: Boolean = false) {
-        if (diagPhase == DiagPhase.STARTING || diagPhase == DiagPhase.RUNNING || diagPhase == DiagPhase.FETCHING) return
-        val kind = healthKind
-        val key = deviceKey(kind)
-        if (key.isEmpty()) return
-        if (busy || reconnecting || diagApplying) { setDiagNote(str(R.string.busy_try_again)); return }
-        // the full run's A/B tests degrade receiving for minutes: only after the person said yes
-        if (mode == DiagMode.FULL && !confirmed) { diagConfirmFull = compare; return }
-        diagJob?.cancel()
-        stopFollow()
-        diagMode = mode
-        diagBefore = if (compare) diagResult else null
-        setDiagNote("")
-        diagPhase = DiagPhase.STARTING
-        diagJob = viewModelScope.launch {
-            diagBudgetHit = false
-            var reply = diagAsk(kind, DiagStatus.start(mode, confirm = confirmed), gate = true)
-            // a firmware from before `confirm`: it takes the plain command (the person has said yes already)
-            if (confirmed && mode == DiagMode.FULL && reply != null && DiagStatus.isUsageError(reply)) {
-                reply = diagAsk(kind, DiagStatus.start(mode), gate = true)
-            }
-            when {
-                reply == null -> {
-                    diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
-                    setDiagNote(if (diagBudgetHit) str(R.string.diag_budget) else str(R.string.health_no_answer), true)
-                }
-                // "Warn - ...": the firmware wants the confirmation: ask, then send `... confirm`
-                DiagStatus.needsConfirm(reply) -> {
-                    diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
-                    if (confirmed) setDiagNote(reply, true) else diagConfirmFull = compare
-                }
-                DiagStatus.started(reply) || DiagStatus.alreadyRunning(reply) -> {
-                    diagUnsupported = false
-                    diagPoll(kind, key, null)
-                }
-                DiagStatus.notNow(reply) -> { diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE; setDiagNote(str(R.string.diag_not_now), true) }
-                else -> { diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE; setDiagNote(reply, true) }
-            }
-        }
-    }
-
-    /** The full run's confirmation dialog: Start. */
-    fun diagConfirmFullStart() {
-        val compare = diagConfirmFull ?: return
-        diagConfirmFull = null
-        diagStart(DiagMode.FULL, compare, confirmed = true)
-    }
-
-    fun diagConfirmFullCancel() {
-        diagConfirmFull = null
-    }
-
-    /** `diagnose` every 3 s from the local companion, every 20 s over the air (45 s in a full run), until it is done; gives up after 3 lost answers. */
-    private suspend fun diagPoll(kind: DeviceKind, key: String, first: DiagStatus.Run?) {
-        diagPhase = DiagPhase.RUNNING
-        diagStatus = first
-        first?.mode?.let { diagMode = it }
-        val t0 = System.currentTimeMillis()
-        var lost = 0
-        while (true) {
-            delay(DiagStatus.pollIntervalMs(kind == DeviceKind.COMPANION, diagMode))
-            diagBudgetHit = false
-            val st = diagAsk(kind, DiagStatus.COMMAND, gate = true)?.let { DiagStatus.parse(it) }
-            if (st == null && diagBudgetHit) {
-                // the airtime limit is used up: polling stops (the run goes on in the device)
-                diagStatus = null
-                diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
-                setDiagNote(str(R.string.diag_budget), true)
-                return
-            }
-            if (st == null || st is DiagStatus.Unsupported) {
-                if (++lost >= 3) {
-                    diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
-                    setDiagNote(str(R.string.diag_lost), true)
-                    return
-                }
-                continue
-            }
-            lost = 0
-            when (st) {
-                is DiagStatus.Run -> { diagStatus = st; st.mode?.let { diagMode = it } }
-                is DiagStatus.Done -> { diagFetch(kind, key); return }
-                is DiagStatus.Stopped, is DiagStatus.Idle -> {
-                    diagStatus = null
-                    diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
-                    setDiagNote(str(R.string.diag_stopped))
-                    return
-                }
-                is DiagStatus.Error -> {
-                    diagStatus = null
-                    diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
-                    setDiagNote(st.text, true)
-                    return
-                }
-                else -> {}
-            }
-            // the mode the device says it runs (an already running full run may be what "Run quick" met)
-            val limit = when (diagMode) { DiagMode.FULL -> 40 * 60_000L; DiagMode.TRACE -> 4 * 60_000L; DiagMode.QUICK -> 6 * 60_000L }
-            if (System.currentTimeMillis() - t0 > limit) {
-                diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
-                setDiagNote(str(R.string.diag_lost), true)
-                return
-            }
-        }
-    }
-
-    /** `diagnose result [page]`, page by page (each asked for twice at most), kept on the phone. */
-    private suspend fun diagFetch(kind: DeviceKind, key: String) {
-        diagPhase = DiagPhase.FETCHING
-        diagStatus = null
-        val pages = ArrayList<DiagPage>()
-        var total = 1
-        var p = 1
-        while (p <= total && p <= DiagResult.MAX_PAGES) {
-            var page: DiagPage? = null
-            for (attempt in 1..2) {
-                val line = diagAsk(kind, DiagStatus.resultPage(p))
-                page = line?.let { DiagResult.parsePage(it) }
-                if (page != null || (line != null && p == 1 && line.startsWith("Err"))) break
-            }
-            if (page == null) break
-            total = page.pages
-            pages += page
-            p++
-        }
-        val res = DiagResult.fromPages(pages)
-        if (res == null) {
-            diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
-            setDiagNote(str(R.string.diag_no_result), true)
-            return
-        }
-        if (pages.size < total) setDiagNote(str(R.string.diag_partial), true) else setDiagNote("")
-        val now = System.currentTimeMillis()
-        diagRuns = withContext(Dispatchers.IO) {
-            // a disk error must not crash the app: the result is still shown
-            runCatching { diagStore.add(key, res.toBody(), now) }
-                .onFailure { android.util.Log.w("AppViewModel", "diagStore.add failed", it) }
-            diagStore.runs(key)
-        }
-        diagResult = res
-        diagResultTime = now
-        res.mode?.let { diagMode = it }
-        diagPhase = DiagPhase.DONE
-        diagLoadTrend(kind, res)
-    }
-
-    /** The week's rx per hour from the telemetry history, only when AGC is off and the device has been up for a day. */
-    private suspend fun diagLoadTrend(kind: DeviceKind, res: DiagResult) {
-        diagTrend = AgcTrend.NONE
-        if (res.agcSecs != 0 || (res.uptimeS ?: 0) < DiagTrend.MIN_UPTIME_H * 3600L || historyMissing || healthKind != kind) return
-        val key = HistorySeries.RING_WEEK to HistorySeries.F_RX
-        val s = historyCache[key] ?: diagExclusive {
-            try { loadSeries(key.first, key.second) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-        } ?: return
-        diagTrend = DiagTrend.agc(s.values, res.uptimeS, s.intervalMinutes)
-    }
-
-    /** Stop: the run ends and the device puts back what it tried. */
-    fun diagStop() {
-        val kind = healthKind
-        diagJob?.cancel()
-        diagJob = viewModelScope.launch {
-            val reply = diagAsk(kind, DiagStatus.STOP)
-            diagStatus = null
-            diagPhase = if (diagResult != null) DiagPhase.DONE else DiagPhase.IDLE
-            if (reply == null) setDiagNote(str(R.string.health_no_answer), true) else setDiagNote(str(R.string.diag_stopped))
-        }
-    }
-
-    /** A recommendation's command, after the person confirmed it: the reply is shown, then "Check again" is the next step. */
-    fun diagApply(command: String) {
-        val kind = healthKind
-        if (diagApplying || busy || reconnecting) { setDiagNote(str(R.string.busy_try_again)); return }
-        if (diagPhase != DiagPhase.DONE && diagPhase != DiagPhase.IDLE) return
-        diagApplying = true
-        diagJob?.cancel()
-        diagJob = viewModelScope.launch {
+    override suspend fun diagExchange(kind: DeviceKind, cmd: String, gate: Boolean): String? {
+        return if (kind == DeviceKind.COMPANION && cmd == DiagRules.CMD_CLOCK) {
+            // the companion's console has no `clock sync`: its clock is set by its own command, from the phone
             try {
-                val reply = diagAsk(kind, command)
-                when {
-                    reply == null -> setDiagNote(str(R.string.health_no_answer), true)
-                    reply.contains("cannot go backwards", ignoreCase = true) -> setDiagNote(str(R.string.qa_clock_already_ahead))
-                    reply.startsWith("Err", ignoreCase = true) -> setDiagNote(reply, true)
-                    else -> setDiagNote(str(R.string.diag_applied, command, reply.ifEmpty { "OK" }))
-                }
+                companion.setDeviceTime(System.currentTimeMillis() / 1000L)
+                "OK - clock set"
+            } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
+                // the firmware's own refusal (an error code): a time behind its clock; same text as a repeater.
+                // No reply, a short one, TX off...: not that, so "no answer" as before
+                if (e.errCode == null || e is io.github.n3tk0.loraota.ble.TxOffError) throw e
+                "Err - cannot go backwards"
+            }
+        } else if (kind == DeviceKind.COMPANION) {
+            companion.cli(cmd).removePrefix("> ").trim()
+        } else {
+            val r = repeater ?: return null
+            // a remote node gets the phone's own time as the Tools page's clock button sends it (`time <epoch>`, syncRepeaterClock)
+            val sent = if (cmd == DiagRules.CMD_CLOCK) "time ${System.currentTimeMillis() / 1000L}" else cmd
+            // over the air every exchange costs airtime: charged like the neighbours code does; [gate]: refused when it does not fit
+            val overLora = companion.bleLink(r) == null
+            val secs = if (overLora) requestAirtime(r) else 0.0
+            if (gate && overLora && !fitsLoRaBudget(secs)) {
+                throw DiagBudgetException()
+            }
+            var txOff = false
+            try {
+                RepeaterBackup.ask(companion, r, sent)?.removePrefix("> ")?.trim()?.also { noteCliCommand(r, sent) }
+            } catch (e: io.github.n3tk0.loraota.ble.TxOffError) {
+                txOff = true
+                throw e
             } finally {
-                diagApplying = false
+                if (overLora && !txOff) chargeLoRaBudget(secs)
+                withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
             }
         }
     }
@@ -5480,12 +5207,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearCliLog(isCompanion: Boolean) = toolsState.clearCliLog(isCompanion)
 
     /** Shows the logged-in repeater's saved console transcript and commands (none when no one is logged in). */
-    suspend fun bindRepeaterCli() = toolsState.bindRepeaterCli(repeater?.let { hex(it.publicKey) } ?: "")
+    override suspend fun bindRepeaterCli() = toolsState.bindRepeaterCli(repeater?.let { hex(it.publicKey) } ?: "")
 
     suspend fun loadCompanionCli() = toolsState.loadCompanionCli()
 
     /** The repeater console's lines, only while they are the logged-in repeater's own. */
-    val shownRepeaterCliLog: List<CliLine>
+    override val shownRepeaterCliLog: List<CliLine>
         get() = if (toolsState.repeaterCliShows(repeater?.let { hex(it.publicKey) } ?: "")) repeaterCliLog else emptyList()
 
     fun addCliSnippet(cmd: String) = toolsState.addSnippet(cmd)
@@ -5501,7 +5228,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!CliHelper.keepsSettings(cmd)) settingsCache.invalidate(hex(r.publicKey))
     }
 
-    fun sendCliCommand(rawCommand: String, isCompanion: Boolean) = work {
+    override fun sendCliCommand(rawCommand: String, isCompanion: Boolean) = work {
         val cmd = rawCommand.trim()
         if (cmd.isEmpty()) return@work
         // the repeater the command goes to: its replies are saved for it even if another one is open by then
@@ -6195,11 +5922,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---- the repeater's packet filter (Filter card in Settings) ----
 
     /** The filter shown in the card; read with [loadFilter], changed with [filterCommand]. */
-    val filterConfig get() = toolsState.filter
-    val filterLoaded get() = toolsState.filterLoaded
-    val filterUnsupported get() = toolsState.filterUnsupported
-    val filterStatsStatus get() = toolsState.filterStatsStatus
-    val filterStatsAir get() = toolsState.filterStatsAir
+    override val filterConfig get() = toolsState.filter
+    override val filterLoaded get() = toolsState.filterLoaded
+    override val filterUnsupported get() = toolsState.filterUnsupported
+    override val filterStatsStatus get() = toolsState.filterStatsStatus
+    override val filterStatsAir get() = toolsState.filterStatsAir
 
     /** One CLI command to the repeater and its reply (null: none came); the capture is switched off again by the caller. */
     private suspend fun filterAsk(r: Contact, cmd: String): String? = RepeaterBackup.ask(companion, r, cmd)
@@ -6207,41 +5934,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun filterCaptureOff() = withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
 
     /** Reads the filter: `filter` first (no filter in the firmware: stop), then each setting and list. */
-    fun loadFilter() = work {
+    override fun loadFilter() = work {
         val r = repeater ?: return@work
         if (canReadRepeater == null) canReadRepeater = probeCanReadRepeater()
         if (canReadRepeater != true) throw Exception(str(R.string.health_no_capture))
-        val queries = RepeaterFilter.LOAD_QUERIES
-        var cfg = FilterConfig()
-        var missed = 0
-        try {
-            for ((i, q) in queries.withIndex()) {
-                working = "${str(R.string.filter_working_read)} (${i + 1}/${queries.size})"
-                val list = RepeaterFilter.listOfQuery(q)
-                if (list != null) {
-                    // all pages (a reply holds only as many entries as fit the repeater's buffer)
-                    val read = RepeaterFilter.readList(list, full = false) { filterAsk(r, it) }
-                    if (read == null) { if (++missed >= 3) throw Exception(str(R.string.health_no_answer)); continue }
-                    missed = 0
-                    cfg = RepeaterFilter.withList(cfg, list, read)
-                    continue
-                }
-                val reply = filterAsk(r, q)
-                if (reply == null) {
-                    if (i == 0 || ++missed >= 3) throw Exception(str(R.string.health_no_answer))
-                    continue
-                }
-                missed = 0
-                if (i == 0 && RepeaterFilter.isUnsupported(reply)) {
-                    toolsState.clearFilter()
-                    toolsState.filterUnsupported = true
-                    toolsState.filterLoaded = true
-                    return@work
-                }
-                cfg = RepeaterFilter.apply(cfg, q, reply)
-            }
+        val res = try {
+            RepeaterFilter.load({ i, n -> working = "${str(R.string.filter_working_read)} ($i/$n)" }) { filterAsk(r, it) }
         } finally {
             filterCaptureOff()
+        }
+        val cfg = when (res) {
+            is RepeaterFilter.Load.Read -> res.config
+            RepeaterFilter.Load.NoAnswer -> throw Exception(str(R.string.health_no_answer))
+            RepeaterFilter.Load.Unsupported -> {
+                toolsState.clearFilter()
+                toolsState.filterUnsupported = true
+                toolsState.filterLoaded = true
+                return@work
+            }
         }
         toolsState.filter = cfg
         toolsState.filterUnsupported = false
@@ -6253,7 +5963,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Sends one changing command (`filter hash 2`, `filter block add ...`); when it took (`> Filter: OK`), reads
      * back [refresh] (the commands that show the changed setting) so the card shows what the repeater has now.
      */
-    fun filterCommand(cmd: String, refresh: List<String>) = work {
+    override fun filterCommand(cmd: String, refresh: List<String>) = work {
         val r = repeater ?: return@work
         if (canReadRepeater != true) throw Exception(str(R.string.health_no_capture))
         working = cmd
@@ -6266,18 +5976,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 messageIsError = true
                 return@work
             }
-            var cfg = toolsState.filter
-            for (q in refresh) {
-                working = q
-                val list = RepeaterFilter.listOfQuery(q)
-                if (list != null) {
-                    RepeaterFilter.readList(list, full = false) { filterAsk(r, it) }?.let { cfg = RepeaterFilter.withList(cfg, list, it) }
-                    continue
-                }
-                val back = filterAsk(r, q) ?: continue
-                cfg = RepeaterFilter.apply(cfg, q, back)
-            }
-            toolsState.filter = cfg
+            toolsState.filter = RepeaterFilter.reread(toolsState.filter, refresh, { working = it }) { filterAsk(r, it) }
             message = str(R.string.filter_saved)
         } finally {
             filterCaptureOff()
@@ -6285,7 +5984,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The statistics: the status line with its drop totals and the airtime the drops saved. */
-    fun loadFilterStats() = work {
+    override fun loadFilterStats() = work {
         val r = repeater ?: return@work
         if (canReadRepeater != true) throw Exception(str(R.string.health_no_capture))
         try {
@@ -6309,25 +6008,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** The companion's contacts that are people (type 1): key (hex) to name, for the recipient picker. */
-    val peopleContacts = mutableStateListOf<Pair<String, String>>()
+    override val peopleContacts = mutableStateListOf<Pair<String, String>>()
 
-    val mailboxStatus get() = toolsState.mailboxStatus
-    val mailboxLoaded get() = toolsState.mailboxLoaded
-    val mailboxUnsupported get() = toolsState.mailboxUnsupported
+    override val mailboxStatus get() = toolsState.mailboxStatus
+    override val mailboxLoaded get() = toolsState.mailboxLoaded
+    override val mailboxUnsupported get() = toolsState.mailboxUnsupported
 
     /** The connected companion's own public key (hex), "" when it did not say. */
-    val selfKeyHex get() = deviceKey(DeviceKind.COMPANION)
+    override val selfKeyHex get() = deviceKey(DeviceKind.COMPANION)
 
     /** The companion's key for the ✉ marks: "" when none is connected (the start screen then shows what was read). */
     val badgeSelfKey get() = if (hasCompanionConnection) selfKeyHex else ""
 
     /** The owners with the companion's contact names and "you". */
-    val mailboxRecipients get() = io.github.n3tk0.loraota.tools.RepeaterMailbox.recipients(toolsState.mailboxOwners, allContactsByKey, selfKeyHex)
+    override val mailboxRecipients get() = io.github.n3tk0.loraota.tools.RepeaterMailbox.recipients(toolsState.mailboxOwners, allContactsByKey, selfKeyHex)
 
-    fun isMailboxOwner(keyHex: String) = io.github.n3tk0.loraota.tools.RepeaterMailbox.isOwner(toolsState.mailboxOwners, keyHex)
+    override fun isMailboxOwner(keyHex: String) = io.github.n3tk0.loraota.tools.RepeaterMailbox.isOwner(toolsState.mailboxOwners, keyHex)
 
     /** The mail is handed over only to an owner heard with no hop: false when the companion has no direct route to this repeater. */
-    val mailboxDirect get() = repeater?.hops == 0
+    override val mailboxDirect get() = repeater?.hops == 0
 
     fun refreshMailboxSummaries() {
         viewModelScope.launch { mailboxSummaries = withContext(Dispatchers.IO) { mailboxCache.all() } }
@@ -6335,9 +6034,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** `mailbox` and `mailbox list` into the card; false: the firmware has no mailbox. Remembers the recipients on the phone. */
     private suspend fun readMailbox(r: Contact): Boolean {
-        working = io.github.n3tk0.loraota.tools.RepeaterMailbox.STATUS
-        val reply = filterAsk(r, io.github.n3tk0.loraota.tools.RepeaterMailbox.STATUS) ?: throw Exception(str(R.string.health_no_answer))
-        if (io.github.n3tk0.loraota.tools.RepeaterMailbox.isUnsupported(reply)) {
+        val res = io.github.n3tk0.loraota.tools.RepeaterMailbox.read({ working = it }) { filterAsk(r, it) }
+        if (res == io.github.n3tk0.loraota.tools.RepeaterMailbox.Read.Unsupported) {
             toolsState.clearMailbox()
             toolsState.mailboxUnsupported = true
             toolsState.mailboxLoaded = true
@@ -6347,13 +6045,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             mailboxSummaries = mailboxSummaries - key
             return false
         }
-        val status = io.github.n3tk0.loraota.tools.RepeaterMailbox.parseStatus(reply)
-            ?: throw Exception(str(R.string.mailbox_bad_reply, reply.trim().take(80)))
-        working = io.github.n3tk0.loraota.tools.RepeaterMailbox.LIST
-        val owners = if (status.owners == 0) emptyList() else {
-            val l = filterAsk(r, io.github.n3tk0.loraota.tools.RepeaterMailbox.LIST) ?: throw Exception(str(R.string.health_no_answer))
-            io.github.n3tk0.loraota.tools.RepeaterMailbox.parseList(l) ?: throw Exception(str(R.string.mailbox_bad_reply, l.trim().take(80)))
-        }
+        if (res is io.github.n3tk0.loraota.tools.RepeaterMailbox.Read.BadReply) throw Exception(str(R.string.mailbox_bad_reply, res.text))
+        if (res !is io.github.n3tk0.loraota.tools.RepeaterMailbox.Read.Ok) throw Exception(str(R.string.health_no_answer))
+        val status = res.status
+        val owners = res.owners
         toolsState.mailboxStatus = status
         toolsState.mailboxOwners = owners
         toolsState.mailboxUnsupported = false
@@ -6365,7 +6060,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
-    fun loadMailbox() = work {
+    override fun loadMailbox() = work {
         val r = repeater ?: return@work
         if (canReadRepeater == null) canReadRepeater = probeCanReadRepeater()
         if (canReadRepeater != true) throw Exception(str(R.string.health_no_capture))
@@ -6380,7 +6075,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Sends [cmds] in turn (stopping at the first that does not take, whose error is shown), then reads the mailbox back
      * so the card shows what the repeater has now.
      */
-    fun mailboxCommand(vararg cmds: String) = work {
+    override fun mailboxCommand(vararg cmds: String) = work {
         val r = repeater ?: return@work
         if (canReadRepeater != true) throw Exception(str(R.string.health_no_capture))
         try {
@@ -7119,8 +6814,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             left?.join()
             var waited = 0
-            while ((busy || reconnecting || diagIo) && waited++ < 100) delay(50)
-            if (busy || reconnecting || diagIo) {
+            while ((busy || reconnecting || diag.diagIo) && waited++ < 100) delay(50)
+            if (busy || reconnecting || diag.diagIo) {
                 message = str(R.string.busy_try_again)
                 messageIsError = false
                 return@launch
@@ -7429,16 +7124,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---- one settings profile applied to several repeaters, one after another ----
 
     var profileBatchOpen by mutableStateOf(false)
-    var profileBatchProfile by mutableStateOf<io.github.n3tk0.loraota.tools.ConfigProfile?>(null)
-    val profileBatchPicked = mutableStateMapOf<String, Boolean>()
-    var profileBatchAsk by mutableStateOf(false)
-    var profileBatch by mutableStateOf<io.github.n3tk0.loraota.tools.ProfileBatchState?>(null)
+    override var profileBatchProfile by mutableStateOf<io.github.n3tk0.loraota.tools.ConfigProfile?>(null)
+    override val profileBatchPicked = mutableStateMapOf<String, Boolean>()
+    override var profileBatchAsk by mutableStateOf(false)
+    override var profileBatch by mutableStateOf<io.github.n3tk0.loraota.tools.ProfileBatchState?>(null)
         private set
-    var profileBatchCurrent by mutableStateOf<io.github.n3tk0.loraota.tools.BatchEntry?>(null)
+    override var profileBatchCurrent by mutableStateOf<io.github.n3tk0.loraota.tools.BatchEntry?>(null)
         private set
 
+    override val batchWorking get() = working
+    override fun profileBatchNoPassword() = repeaters.filter { !hasSavedPassword(it) }.map { it.name }
+
     /** Repeaters it can take: those with a kept password, nearest first. */
-    fun profileBatchCandidates(): List<Contact> =
+    override fun profileBatchCandidates(): List<Contact> =
         OtaQueueState.order(repeaters.filter { hasSavedPassword(it) }, { it.hops }, { it.name })
 
     fun openProfileBatch(profile: io.github.n3tk0.loraota.tools.ConfigProfile?) {
@@ -7457,13 +7155,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         profileBatchAsk = false
     }
 
-    fun newProfileBatch() {
+    override fun newProfileBatch() {
         if (busy) return
         profileBatch = null
         openProfileBatch(profileBatchProfile)
     }
 
-    fun startProfileBatch() {
+    override fun startProfileBatch() {
         profileBatchAsk = false
         if (busy || reconnecting || !hasCompanionConnection) return
         val p = profileBatchProfile ?: return
@@ -7476,7 +7174,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The ones that failed or were left (stopped) go once more. */
-    fun retryProfileBatch() {
+    override fun retryProfileBatch() {
         if (busy || reconnecting || !hasCompanionConnection) return
         val b = profileBatch ?: return
         b.retryFailed()
@@ -8100,7 +7798,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- the repeater's battery chemistry, for the status card's bar (kept per repeater) ----
     private val chemPrefs get() = ctx.getSharedPreferences("battery_chem", Context.MODE_PRIVATE)
-    var batteryChem by mutableStateOf(BatteryChem.LI_ION)
+    override var batteryChem by mutableStateOf(BatteryChem.LI_ION)
         private set
 
     fun loadBatteryChem(r: Contact?) {

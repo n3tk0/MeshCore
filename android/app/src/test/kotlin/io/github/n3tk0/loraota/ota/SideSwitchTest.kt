@@ -1,5 +1,6 @@
 package io.github.n3tk0.loraota.ota
 
+import io.github.n3tk0.loraota.asKeyValue
 import io.github.n3tk0.loraota.screens.MemoryPrefs
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -27,7 +28,7 @@ class SideSwitchTest {
 
     @Test
     fun stockSwitchSavesFirstAndPutsBack() = runBlocking<Unit> {
-        val store = SavedRadios(MemoryPrefs())
+        val store = SavedRadios(MemoryPrefs().asKeyValue())
         val sets = mutableListOf<Pair<SideRadio, Int>>()
         var reads = 0
         val sw = StockRadioSwitch(addr, { reads++; SavedRadio(main, 1) }, store) { r, rep -> sets += r to rep }
@@ -49,14 +50,14 @@ class SideSwitchTest {
     @Test
     fun lostConnectionIsRestoredAtNextConnect() = runBlocking<Unit> {
         val prefs = MemoryPrefs()
-        val sw = StockRadioSwitch(addr, { SavedRadio(main, 0) }, SavedRadios(prefs)) { _, _ -> }
+        val sw = StockRadioSwitch(addr, { SavedRadio(main, 0) }, SavedRadios(prefs.asKeyValue())) { _, _ -> }
         sw.enter(side, 2)
         // leave() fails: the link is gone
-        val broken = StockRadioSwitch(addr, { SavedRadio(main, 0) }, SavedRadios(prefs)) { r, _ -> if (r == main) error("gone") }
+        val broken = StockRadioSwitch(addr, { SavedRadio(main, 0) }, SavedRadios(prefs.asKeyValue())) { r, _ -> if (r == main) error("gone") }
         broken.enter(side, 2)
         assertFailsWith<IllegalStateException> { broken.leave() }
         // the app restarts and connects again
-        val store = SavedRadios(prefs)
+        val store = SavedRadios(prefs.asKeyValue())
         val sets = mutableListOf<SideRadio>()
         assertTrue(StockRadioSwitch.restoreSaved(addr, store) { r, _ -> sets += r })
         assertEquals(listOf(main), sets)
@@ -67,7 +68,7 @@ class SideSwitchTest {
 
     @Test
     fun refusedSwitchIsSideSwitchFailedAndLeaveNeverRunsWithoutEnter() = runBlocking<Unit> {
-        val store = SavedRadios(MemoryPrefs())
+        val store = SavedRadios(MemoryPrefs().asKeyValue())
         val sets = mutableListOf<SideRadio>()
         val sw = StockRadioSwitch(addr, { SavedRadio(main, 0) }, store) { r, _ -> sets += r; if (r == side) error("companion error 6") }
         assertFailsWith<SideSwitchFailed> { sw.enter(side, 2) }
@@ -81,7 +82,7 @@ class SideSwitchTest {
 
     @Test
     fun savedSettingsWinOverWhatItRunsNow() = runBlocking<Unit> {
-        val store = SavedRadios(MemoryPrefs())
+        val store = SavedRadios(MemoryPrefs().asKeyValue())
         store.put(addr, SavedRadio(main, 1))   // left on the side channel, restore not done yet
         val sets = mutableListOf<Pair<SideRadio, Int>>()
         val sw = StockRadioSwitch(addr, { SavedRadio(side, 0) }, store) { r, rep -> sets += r to rep }

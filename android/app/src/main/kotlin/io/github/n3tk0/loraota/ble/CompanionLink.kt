@@ -32,7 +32,7 @@ class CompanionLink(
     private val serviceUuid: UUID = SERVICE,
     private val rxUuid: UUID = RX,
     private val txUuid: UUID = TX,
-) {
+) : FrameLink {
     companion object {
         val SERVICE: UUID = UUID.fromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
         val RX: UUID = UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E")   // we write
@@ -42,9 +42,9 @@ class CompanionLink(
         private const val MTU_FALLBACK_MS = 1_500L
     }
 
-    val frames = Channel<ByteArray>(Channel.UNLIMITED)
+    override val frames = Channel<ByteArray>(Channel.UNLIMITED)
     @Volatile var onDisconnect: (() -> Unit)? = null
-    val isConnected: Boolean get() = established && gatt != null
+    override val isConnected: Boolean get() = established && gatt != null
     /** Human-readable reason for the last failed [connect] attempt, empty on success. */
     @Volatile var lastError: String = ""
         private set
@@ -61,7 +61,7 @@ class CompanionLink(
     @Volatile private var written: CompletableDeferred<Boolean>? = null
     @Volatile private var servicesDiscovered = false
     /** The ATT MTU of the link (23 until the exchange): a write carries at most mtu - 3 bytes. */
-    @Volatile var mtu: Int = 23
+    @Volatile override var mtu: Int = 23
         private set
     /** True only after CCCD enable succeeded; prevents firing onDisconnect on failed initial connects. */
     @Volatile private var established = false
@@ -258,7 +258,7 @@ class CompanionLink(
     }
 
     /** [noResponse]: a write without response (the OTA data pieces, many in a row). */
-    suspend fun send(frame: ByteArray, noResponse: Boolean = false) = writeLock.withLock {
+    override suspend fun send(frame: ByteArray, noResponse: Boolean) = writeLock.withLock {
         val g = gatt ?: throw IllegalStateException("not connected")
         val c = rx ?: throw IllegalStateException("not connected")
         val done = CompletableDeferred<Boolean>()
