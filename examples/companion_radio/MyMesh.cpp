@@ -92,6 +92,7 @@
 #define CMD_CAPTURE_CLI_REPLIES       120
 #define CMD_GET_TELEMETRY_HISTORY     121   // our fork: [ring][field][start 2][max] -> RESP_CODE_TELEMETRY_HISTORY
 #define CMD_OTA_REQUEST               122   // our fork: [LoRa OTA request from OTA_REQ_TYPE on] -> RESP_CODE_OTA_REPLY (DATA: none)
+#define CMD_UI_FRAME                  123   // our fork: [data for the device's own interface] -> RESP_CODE_UI_FRAME
 
 // Stats sub-types for CMD_GET_STATS
 #define STATS_TYPE_CORE               0
@@ -130,6 +131,7 @@
 #define RESP_CODE_CLI_REPLY           29  // v14+, a reply to CMD_RUN_CLI_COMMAND
 #define RESP_CODE_TELEMETRY_HISTORY   0xC1  // our fork: the reply of TelemetryHistory::formatReply()
 #define RESP_CODE_OTA_REPLY           0xC2  // our fork: [LoRa OTA reply], to CMD_OTA_REQUEST
+#define RESP_CODE_UI_FRAME            0xC3  // our fork: [what the interface answers], to CMD_UI_FRAME
 
 #define MAX_CHANNEL_DATA_LENGTH       (MAX_FRAME_SIZE - 9)
 
@@ -165,6 +167,7 @@
 #define PUSH_CODE_CONTACT_DELETED       0x8F // used to notify client app of deleted contact when overwriting oldest
 #define PUSH_CODE_CONTACTS_FULL         0x90 // used to notify client app that contacts storage is full
 #define PUSH_CODE_CLI_REPLY_CAPTURED    0xC0 // our fork: [code][sender prefix 6][timestamp 4][text]
+#define PUSH_CODE_UI_FRAME              0xC4 // our fork: [data of the device's own interface] for the app
 
 #define ERR_CODE_UNSUPPORTED_CMD        1
 #define ERR_CODE_NOT_FOUND              2
@@ -571,7 +574,39 @@ bool MyMesh::radioOnSideChannel() {
 #ifdef WITH_COMPANION_OTA
   if (lora_ota.isActive() || ota_commit_at) return true;
 #endif
-  return temp_radio_until != 0 || _deep_sleep;
+  return temp_radio_until != 0 || _ui_side || _deep_sleep;
+}
+
+int MyMesh::uiSendZeroHopRequest(const ContactInfo& contact, const uint8_t* data, uint8_t len, uint32_t& tag, uint32_t& est_timeout) {
+  if (!_tx_allowed) return MSG_SEND_FAILED;
+  ContactInfo c = contact;
+  c.out_path_len = 0;
+  return sendRequest(c, data, len, tag, est_timeout);
+}
+
+bool MyMesh::uiSideChannel(float freq, float bw, uint8_t sf, uint8_t cr) {
+  if (temp_radio_until || _deep_sleep || !radio_driver.paramsSupported(freq, bw, sf, cr)) return false;
+#ifdef WITH_COMPANION_OTA
+  if (lora_ota.isActive() || ota_commit_at) return false;
+#endif
+  _ui_side = true;
+  radio_driver.suspendRxDuty(true);
+  radio_driver.setParams(freq, bw, sf, cr);
+  return true;
+}
+
+void MyMesh::uiMeshChannel() {
+  if (!_ui_side) return;
+  _ui_side = false;
+  radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+  radio_driver.suspendRxDuty(false);
+}
+
+bool MyMesh::uiPushToApp(const uint8_t* data, size_t len) {
+  if (!_serial->isConnected() || len + 1 > MAX_FRAME_SIZE) return false;
+  out_frame[0] = PUSH_CODE_UI_FRAME;
+  memcpy(&out_frame[1], data, len);
+  return _serial->writeFrame(out_frame, 1 + len) > 0;
 }
 
 int MyMesh::uiSendLogin(const ContactInfo& contact, const char* password, uint32_t& est_timeout) {
@@ -1485,6 +1520,10 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
 
 void MyMesh::begin() {
   BaseChatMesh::begin();
+#ifdef OFFLINE_QUEUE_PSRAM
+  if (!offline_queue) offline_queue = (Frame*)ps_calloc(OFFLINE_QUEUE_SIZE, sizeof(Frame));
+  if (!offline_queue) offline_queue = (Frame*)calloc(OFFLINE_QUEUE_SIZE, sizeof(Frame));
+#endif
 
   if (!_store->loadMainIdentity(self_id)) {
     self_id = radio_new_identity(); // create new random identity
@@ -1652,6 +1691,10 @@ void MyMesh::handleCmdFrame(size_t len) {
     if (_listener) _listener->onTransmitRefused();   // the screen shows the antenna question
     return;
   }
+  if (len >= 1 && _ui_side && (isTransmitCmd(cmd_frame[0]) || cmd_frame[0] == CMD_SET_RADIO_PARAMS)) {
+    writeErrFrame(ERR_CODE_BAD_STATE);   // the device's own interface has the radio on another channel
+    return;
+  }
   if (cmd_frame[0] == CMD_DEVICE_QUERY && len >= 2) { // sent when app establishes connection
     app_target_ver = cmd_frame[1];                    // which version of protocol does app understand
     cli_capture_until = 0;                            // a new app: replies to the queue again
@@ -1744,6 +1787,15 @@ void MyMesh::handleCmdFrame(size_t len) {
 #else
     writeDisabledFrame();
 #endif
+  } else if (cmd_frame[0] == CMD_UI_FRAME && len >= 2) {
+    out_frame[0] = RESP_CODE_UI_FRAME;
+    int n = _listener ? _listener->onAppFrame(&cmd_frame[1], len - 1, &out_frame[1]) : 0;
+    if (n > 0) {
+      out_frame[0] = RESP_CODE_UI_FRAME;   // it may have pushed something meanwhile
+      _serial->writeFrame(out_frame, 1 + n);
+    } else {
+      writeErrFrame(ERR_CODE_UNSUPPORTED_CMD);
+    }
   } else if (cmd_frame[0] == CMD_CAPTURE_CLI_REPLIES && len >= 2) {
     // [secs]: console replies come as PUSH_CODE_CLI_REPLY_CAPTURED for that long (at most 2 min); 0 = off
     uint8_t secs = cmd_frame[1] > 120 ? 120 : cmd_frame[1];
@@ -2901,6 +2953,10 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     strcpy(reply, radio_driver.fskSupported() ? "OK lora fsk" : "OK lora");
     return true;
   }
+  if (_ui_side && memcmp(command, "tempradio ", 10) == 0) {
+    strcpy(reply, "Error, the radio is in use by the device");
+    return true;
+  }
   if (strcmp(command, "tempradio off") == 0) {
     temp_radio_until = 0;
     radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
@@ -3884,7 +3940,7 @@ bool MyMesh::DiagHost::busyForDiag() {
 #ifdef WITH_COMPANION_OTA
   if (lora_ota.isActive() || m.ota_commit_at) return true;
 #endif
-  return m.temp_radio_until || m._deep_sleep;
+  return m.temp_radio_until || m._ui_side || m._deep_sleep;
 }
 
 int MyMesh::DiagHost::fsFreeKb() {
