@@ -131,6 +131,9 @@ on:
           - WioTrackerL1_repeater
           - wio_wm1110_repeater
           - Xiao_C3_repeater
+          - Xiao_nrf52_lr2021_repeater
+          - Xiao_nrf52_lr2021_solar_lite_repeater
+          - Xiao_nrf52_lr2021_solar_repeater
           - Xiao_nrf52_repeater
           - Xiao_nrf52_solar_lite_repeater
           - Xiao_nrf52_solar_repeater
@@ -327,6 +330,8 @@ on:
           - Xiao_C3_companion_radio_usb
           - Xiao_nrf52_companion_radio_ble
           - Xiao_nrf52_companion_radio_usb
+          - Xiao_nrf52_lr2021_companion_radio_ble
+          - Xiao_nrf52_lr2021_companion_radio_usb
           - Xiao_rp2040_companion_radio_usb
           - Xiao_S3_companion_radio_ble
           - Xiao_S3_companion_radio_usb
@@ -424,6 +429,7 @@ on:
           - WioTrackerL1_room_server
           - wio_wm1110_room_server
           - Xiao_C3_room_server
+          - Xiao_nrf52_lr2021_room_server
           - Xiao_nrf52_room_server
           - Xiao_rp2040_room_server
           - Xiao_S3_room_server
