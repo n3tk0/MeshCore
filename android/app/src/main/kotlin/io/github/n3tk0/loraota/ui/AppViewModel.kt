@@ -123,6 +123,7 @@ import io.github.n3tk0.loraota.ota.RepeaterNeighbors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -131,6 +132,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.withLock
 
 enum class Step { COMPANION, REPEATER, UPDATE, FLASH, BACKUP, HEALTH, QUEUE, SETTINGS, CLI, SWEEP, NEARBY, OFFLINE, DFU }
 
@@ -659,7 +661,166 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Guards against concurrent onDisconnect coroutines during job.join() / cancelAndJoin(). */
     private var handlingDisconnect = false
 
+    // ---- a Wio Tracker L2 Pro: it updates repeaters by itself, this phone prepares or downloads for it ----
+
+    /** The connected companion is an L2 Pro whose interface takes prepared updates. */
+    var l2pro by mutableStateOf(false)
+        private set
+
+    /** What is under way for it, for the card ("" = nothing), and its thousandths. */
+    var l2Note by mutableStateOf("")
+        private set
+    var l2Progress by mutableStateOf(0)
+        private set
+    var l2SheetOpen by mutableStateOf(false)
+
+    private var l2Wish: io.github.n3tk0.loraota.ota.L2Wish? = null
+    private var l2Job: Job? = null
+    private val l2Upload = kotlinx.coroutines.sync.Mutex()   // the device takes one file at a time
+    // a frame that went is waited for even when the work is stopped: its answer must not reach the next one
+    private val l2Link get() = io.github.n3tk0.loraota.ota.L2Link(companion.uiFrameMax) {
+        kotlin.coroutines.coroutineContext.ensureActive()
+        withContext(kotlinx.coroutines.NonCancellable) { companion.uiFrame(it) }
+    }
+
+    /** After every connection: is it one, and did it want something while the phone was away? */
+    private suspend fun checkL2() {
+        val l2 = l2Link
+        l2pro = try {
+            l2.known()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (l2pro) runCatching { l2.poll() }.onFailure { if (it is CancellationException) throw it }.getOrNull()?.let { serveL2(it) }
+    }
+
+    /** The device asks for a firmware (or, [w] null, does not want it any more). */
+    private fun serveL2(w: io.github.n3tk0.loraota.ota.L2Wish?) {
+        if (w != null && w.same(l2Wish) && l2Job?.isActive == true) return
+        l2Job?.cancel()
+        l2Wish = w
+        if (w == null) return
+        l2Job = viewModelScope.launch {
+            val L = io.github.n3tk0.loraota.ota.L2Link
+            val l2 = l2Link
+            // an update of this app's own has the notification already
+            val own = phase == null && !busy
+            if (own) OtaService.start(ctx, str(R.string.l2_notif), w.name)
+            l2Note = str(R.string.l2_serving, w.name)
+            l2Progress = 0
+            try {
+                kotlinx.coroutines.coroutineScope {
+                    // the device gives up when it hears nothing for a minute
+                    val alive = launch {
+                        while (true) {
+                            if (!l2.progress(l2Progress)) this@coroutineScope.coroutineContext[Job]?.cancel()
+                            delay(4_000)
+                        }
+                    }
+                    val why = try {
+                        answerL2(l2, w) { alive.cancelAndJoin() }
+                    } catch (e: java.io.IOException) {
+                        L.NO_INTERNET
+                    }
+                    alive.cancelAndJoin()
+                    if (why >= 0) l2.fail(why)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                runCatching { l2.fail(L.NO_OTHER) }
+            } finally {
+                if (l2Job === coroutineContext[Job]) l2Note = ""
+                if (own && phase == null && !busy) OtaService.stop(ctx)
+            }
+        }
+    }
+
+    /** -1: it has what it wanted; else why not (L2Link.NO_...). [quiet] ends the reports before the file goes. */
+    private suspend fun answerL2(l2: io.github.n3tk0.loraota.ota.L2Link, w: io.github.n3tk0.loraota.ota.L2Wish, quiet: suspend () -> Unit): Int {
+        val L = io.github.n3tk0.loraota.ota.L2Link
+        if (releases.isEmpty() || Releases.isStale(releasesLoadedAt)) loadReleases().join()
+        val offline = releasesError != null
+        val running = allFirmware.firstOrNull { it.hasLoraOta && it.sha256 == w.sha }
+            ?: (if (offline) return L.NO_INTERNET else findOlderL2(w.sha)) ?: return L.NOT_OURS
+        if (w.list) {
+            val tags = io.github.n3tk0.loraota.ota.L2Choice.versions(running, releases).map { it.release }
+            quiet()
+            l2.versions(tags.take(40))
+            return -1
+        }
+        val target = io.github.n3tk0.loraota.ota.L2Choice.target(w, running, releases) ?: return if (offline) L.NO_INTERNET else L.NO_VERSION
+        if (target.sha256 == running.sha256) return L.NEWEST
+        val file = packageL2(w.key, w.name, running, target) { l2Progress = it }
+        l2Upload.withLock {
+            quiet()
+            l2.upload(file) { l2Progress = (it * 1000L / file.size).toInt() }
+        }
+        return -1
+    }
+
+    /** The file with this checksum in the releases that are not in the list any more. */
+    private suspend fun findOlderL2(sha: String): FirmwareFile? =
+        (withContext(Dispatchers.IO) { Releases.findOlder(repo, sha, ctx.filesDir) } as? Releases.SearchResult.Found)?.file?.also { addOlderFound(it) }
+
+    private suspend fun packageL2(key: ByteArray, name: String, running: FirmwareFile, target: FirmwareFile, at: (Int) -> Unit): ByteArray {
+        at(100)
+        val new = withContext(Dispatchers.IO) { Releases.download(target, ctx.filesDir) }
+        at(450)
+        val old = withContext(Dispatchers.IO) { Releases.download(running, ctx.filesDir) }
+        at(800)
+        val p = withContext(Dispatchers.Default) { DeltaGenerator.create(old, new) }
+        at(1000)
+        val c = io.github.n3tk0.loraota.ota.L2Choice
+        val platform = if (Releases.isEsp32Image(new)) OtaProtocol.PLATFORM_ESP32 else OtaProtocol.PLATFORM_NRF52
+        return io.github.n3tk0.loraota.ota.L2Package.build(key, name, platform, old, new, p, running.env, c.label(running), c.label(target),
+            System.currentTimeMillis() / 1000)
+    }
+
+    /** Prepared for later, with no internet there: the newest version for each of [updates], kept in the device. */
+    fun prepareL2(updates: List<io.github.n3tk0.loraota.tools.RepeaterUpdate>) = work {
+        l2SheetOpen = false
+        val l2 = l2Link
+        var done = 0
+        val left = ArrayList<String>()
+        OtaService.start(ctx, str(R.string.l2_notif), "")
+        try {
+            for (u in updates) {
+                working = str(R.string.l2_preparing, u.name)
+                try {
+                    val run = runningAll()[u.key]
+                    val running = run?.let { io.github.n3tk0.loraota.tools.RepeaterUpdates.fileOf(it, allFirmware) }
+                        ?: run?.sha?.ifEmpty { null }?.let { findOlderL2(it) }
+                    if (running == null) {
+                        left.add(str(R.string.l2_unknown, u.name))
+                        continue
+                    }
+                    val key = ByteArray(6) { u.key.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+                    val file = packageL2(key, u.name, running, u.target) { }
+                    working = str(R.string.l2_sending, u.name, (file.size + 1023) / 1024)
+                    l2Upload.withLock { l2.upload(file) }
+                    done++
+                } catch (e: java.io.IOException) {
+                    left.add(str(R.string.l2_failed, u.name, e.message ?: ""))
+                } catch (e: io.github.n3tk0.loraota.ota.L2Error) {
+                    left.add(str(R.string.l2_failed, u.name, str(if (e.status == io.github.n3tk0.loraota.ota.L2Link.SPACE) R.string.l2_no_space else R.string.l2_refused)))
+                }
+            }
+        } finally {
+            OtaService.stop(ctx)
+        }
+        message = (listOfNotNull(if (done > 0) str(R.string.l2_done, done) else null) + left).joinToString("\n")
+        messageIsError = done == 0
+    }
+
     private fun clearDeviceSession() {
+        l2pro = false
+        l2SheetOpen = false
+        l2Job?.cancel()
+        l2Wish = null
+        l2Note = ""
         stopFollow()
         settingsCache.clear()
         resetLink()
@@ -768,9 +929,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (autoUpdateCheck && System.currentTimeMillis() - AppPrefs.lastUpdateCheck(app) > AppUpdater.AUTO_CHECK_INTERVAL_MS) {
             checkAppUpdate(manual = false)
         }
+        link.onUiPush = { f -> viewModelScope.launch { serveL2(io.github.n3tk0.loraota.ota.L2Wish.parse(f)) } }
         link.onDisconnect = {
             viewModelScope.launch {
                 stopFollow()
+                l2Job?.cancel()
                 fun isActiveConnection() = step != Step.COMPANION &&
                     !(step == Step.OFFLINE && offlineReturn == Step.COMPANION) &&
                     !(step == Step.SETTINGS && settingsReturn == Step.COMPANION)
@@ -2701,6 +2864,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (restored) message = str(R.string.stock_radio_restored)
         // still saved (the restore failed): no update until a connection puts them back
         companionStockSide = !companionOta && fresh && savedRadios.get(address) == null && companion.mainRadio() != null
+        checkL2()
     }
 
     /** How the companion gets to the side channel: `tempradio` on ours, the standard radio command on stock firmware. */
