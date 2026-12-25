@@ -744,6 +744,7 @@ private fun RepeaterStep(vm: AppViewModel) {
         }
     }
     RepeaterUpdateCard(vm)
+    if (vm.l2pro) L2ProCard(vm)
     // the actions on the whole fleet: one row of chips that scrolls sideways
     Row(Modifier.fillMaxWidth().fadingHorizontalScroll(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AssistChip(onClick = { vm.openNearby() }, enabled = !vm.busy, label = { Text(stringResource(R.string.nearby_open)) })

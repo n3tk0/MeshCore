@@ -1,5 +1,7 @@
 #include "SerialBLEInterface.h"
 #include "esp_mac.h"
+#include "esp_bt.h"
+#include "esp_bt_main.h"
 
 // See the following for generating UUIDs:
 // https://www.uuidgenerator.net/
@@ -9,6 +11,10 @@
 #define CHARACTERISTIC_UUID_TX "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
 
 #define ADVERT_RESTART_DELAY  1000   // millis
+#define ADVERT_FAST_MILLIS   60000   // with setCalmAdvertising(): how long it stays fast
+#define ADVERT_FAST_MIN  0x20        // 20 ms, 40 ms: what the library uses (units of 0.625 ms)
+#define ADVERT_FAST_MAX  0x40
+#define ADVERT_CALM      874         // 546.25 ms, one of the intervals Apple recommends
 
 void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code) {
   _pin_code = pin_code;
@@ -20,16 +26,18 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
     sprintf(name, "%02X%02X%02X%02X%02X%02X",    // modify (IN-OUT param)
           addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]);
   }
-  char dev_name[32+16];
-  sprintf(dev_name, "%s%s", prefix, name);
+  snprintf(_dev_name, sizeof(_dev_name), "%s%s", prefix, name);
+  build();
+}
 
+void SerialBLEInterface::build() {
   // Create the BLE Device
-  BLEDevice::init(dev_name);
+  BLEDevice::init(_dev_name);
   BLEDevice::setSecurityCallbacks(this);
   BLEDevice::setMTU(MAX_FRAME_SIZE);
 
   BLESecurity  sec;
-  sec.setStaticPIN(pin_code);
+  sec.setStaticPIN(_pin_code);
   sec.setAuthenticationMode(ESP_LE_AUTH_REQ_SC_MITM_BOND);
 
   //BLEDevice::setPower(ESP_PWR_LVL_N8);
@@ -44,13 +52,77 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
   // Create a BLE Characteristic
   pTxCharacteristic = pService->createCharacteristic(CHARACTERISTIC_UUID_TX, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
   pTxCharacteristic->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM);
-  pTxCharacteristic->addDescriptor(new BLE2902());
+  pTxNotify = new BLE2902();
+  pTxCharacteristic->addDescriptor(pTxNotify);
 
-  BLECharacteristic * pRxCharacteristic = pService->createCharacteristic(CHARACTERISTIC_UUID_RX, BLECharacteristic::PROPERTY_WRITE);
+  pRxCharacteristic = pService->createCharacteristic(CHARACTERISTIC_UUID_RX, BLECharacteristic::PROPERTY_WRITE);
   pRxCharacteristic->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
   pRxCharacteristic->setCallbacks(this);
 
-  pServer->getAdvertising()->addServiceUUID(SERVICE_UUID);
+  if (!_advert_ready) pServer->getAdvertising()->addServiceUUID(SERVICE_UUID);
+  _advert_ready = true;
+}
+
+void SerialBLEInterface::powerDown() {
+  if (pServer == NULL) return;
+  if (_isEnabled) disable();
+  BLEDevice::deinit(false);   // stops the Bluetooth tasks first: from here on nobody calls into the objects below
+  // the library never frees what it created
+  delete pServer; delete pService; delete pTxCharacteristic; delete pRxCharacteristic; delete pTxNotify;
+  pServer = NULL; pService = NULL; pTxCharacteristic = pRxCharacteristic = NULL; pTxNotify = NULL;
+  oldDeviceConnected = deviceConnected = false;
+  adv_restart_time = 0;
+  _calm_at = 0;
+  clearBuffers();
+}
+
+bool SerialBLEInterface::powerUp() {
+  if (pServer != NULL) return true;
+  // BLEDevice::init() waits for ever when the controller gets no memory, so the parts that can fail come first, here.
+  // It then finds them running.
+  if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE) {
+    esp_bt_controller_config_t cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C3
+    if (_modem_sleep) {
+      cfg.sleep_mode = ESP_BT_SLEEP_MODE_1;
+      cfg.sleep_clock = ESP_BT_SLEEP_CLOCK_MAIN_XTAL;   // no 32 kHz crystal needed
+    }
+#endif
+    if (esp_bt_controller_init(&cfg) != ESP_OK) return false;
+  }
+#if CONFIG_IDF_TARGET_ESP32
+  const esp_bt_mode_t mode = ESP_BT_MODE_BTDM;   // as btStart(): it has to be the mode in the configuration
+#else
+  const esp_bt_mode_t mode = ESP_BT_MODE_BLE;
+#endif
+  bool ok = esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED || esp_bt_controller_enable(mode) == ESP_OK;
+  if (ok && esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_UNINITIALIZED) ok = esp_bluedroid_init() == ESP_OK;
+  if (ok && esp_bluedroid_get_status() != ESP_BLUEDROID_STATUS_ENABLED) ok = esp_bluedroid_enable() == ESP_OK;
+  if (!ok) {
+    esp_bluedroid_disable();   // those that did not start only return an error
+    esp_bluedroid_deinit();
+    esp_bt_controller_disable();
+    esp_bt_controller_deinit();
+    return false;
+  }
+  build();
+  return true;
+}
+
+void SerialBLEInterface::startAdvertising(bool fast) {
+  if (_calm) {
+    pServer->getAdvertising()->setMinInterval(fast ? ADVERT_FAST_MIN : ADVERT_CALM);
+    pServer->getAdvertising()->setMaxInterval(fast ? ADVERT_FAST_MAX : ADVERT_CALM);
+    _calm_at = fast ? (millis() + ADVERT_FAST_MILLIS) | 1 : 0;
+  }
+  pServer->getAdvertising()->start();
+}
+
+void SerialBLEInterface::hurry() {
+  if (!_calm || !_isEnabled || pServer == NULL || adv_restart_time || hasPeer()) return;
+  if (_calm_at) { _calm_at = (millis() + ADVERT_FAST_MILLIS) | 1; return; }   // it is fast now
+  pServer->getAdvertising()->stop();
+  adv_restart_time = millis() + 100;   // checkRecvFrame() starts it, fast
 }
 
 // -------- BLESecurityCallbacks methods
@@ -136,7 +208,7 @@ void SerialBLEInterface::clearBuffers() {
 }
 
 void SerialBLEInterface::enable() { 
-  if (_isEnabled) return;
+  if (_isEnabled || pService == NULL) return;   // after a powerDown() powerUp() comes first
 
   _isEnabled = true;
   clearBuffers();
@@ -146,15 +218,13 @@ void SerialBLEInterface::enable() {
 
   // Start advertising
 
-  //pServer->getAdvertising()->setMinInterval(500);
-  //pServer->getAdvertising()->setMaxInterval(1000);
-
-  pServer->getAdvertising()->start();
+  startAdvertising(true);
   adv_restart_time = 0;
 }
 
 void SerialBLEInterface::disable() {
   _isEnabled = false;
+  if (pServer == NULL) return;   // powered down
 
   BLE_DEBUG_PRINTLN("SerialBLEInterface::disable");
 
@@ -163,6 +233,7 @@ void SerialBLEInterface::disable() {
   pService->stop();
   oldDeviceConnected = deviceConnected = false;
   adv_restart_time = 0;
+  _calm_at = 0;
 }
 
 size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
@@ -221,9 +292,6 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
 
       BLE_DEBUG_PRINTLN("SerialBLEInterface -> disconnecting...");
 
-      //pServer->getAdvertising()->setMinInterval(500);
-      //pServer->getAdvertising()->setMaxInterval(1000);
-
       if (_isEnabled) adv_restart_time = millis() + ADVERT_RESTART_DELAY;   // disable() must stay invisible
     } else {
       BLE_DEBUG_PRINTLN("SerialBLEInterface -> stopping advertising");
@@ -232,6 +300,7 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
       // do stuff here on connecting
       pServer->getAdvertising()->stop();
       adv_restart_time = 0;
+      _calm_at = 0;
     }
     oldDeviceConnected = deviceConnected;
   }
@@ -241,12 +310,20 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
       adv_restart_time = 0;
     } else if (pServer->getConnectedCount() == 0) {
       BLE_DEBUG_PRINTLN("SerialBLEInterface -> re-starting advertising");
-      pServer->getAdvertising()->start();  // re-Start advertising
+      startAdvertising(true);  // re-Start advertising
       adv_restart_time = 0;
     } else if (deviceConnected) {
       adv_restart_time = 0;   // a real (authenticated) link: no advertising wanted
     } else {
       adv_restart_time = millis() + ADVERT_RESTART_DELAY;   // a failed-auth peer has not dropped yet: try again
+    }
+  }
+  if (_calm_at && !adv_restart_time && (long)(millis() - _calm_at) >= 0) {   // nobody came for a minute
+    if (hasPeer()) {
+      _calm_at = (millis() + ADVERT_FAST_MILLIS) | 1;   // one is just being let in
+    } else {
+      pServer->getAdvertising()->stop();
+      startAdvertising(false);
     }
   }
   return 0;

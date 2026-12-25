@@ -1298,6 +1298,20 @@
     <string name="upd_sheet_hint">Обнови влиза в рипитъра и отваря Firmware с новата версия избрана. Ъпдейтът започва чак с бутона там.</string>
     <string name="upd_companion_short">Нов firmware: %1$s</string>
     <string name="upd_companion_stock_short">Нашият firmware: %1$s</string>
+    <string name="l2_title">L2 Pro обновява рипитъри сам</string>
+    <string name="l2_text">Подготвям файловете тук и ги пращам в устройството. При рипитъра вече не трябва нито телефон, нито интернет.</string>
+    <string name="l2_none">Няма какво да подготвя: рипитърите, които познавам, са с най-новата версия. Кой с коя работи, научавам, когато влезеш в него оттук.</string>
+    <string name="l2_prepare">Подготви</string>
+    <string name="l2_prepare_n">Подготви %1$d</string>
+    <string name="l2_serving">Устройството иска нова версия за %1$s</string>
+    <string name="l2_notif">Нова версия за L2 Pro</string>
+    <string name="l2_preparing">Подготвям %1$s</string>
+    <string name="l2_sending">Пращам %1$s в устройството, %2$d KB</string>
+    <string name="l2_unknown">%1$s: не знам с коя версия работи, влез веднъж в него</string>
+    <string name="l2_failed">%1$s: %2$s</string>
+    <string name="l2_no_space">няма място в устройството, изтрий от подготвените</string>
+    <string name="l2_refused">устройството не го прие</string>
+    <string name="l2_done">Готови в устройството: %1$d. Отвори рипитъра там и избери Нова версия.</string>
     <!-- the Route sheet: a path set by hand -->
     <string name="route_title">Път</string>
     <string name="route_menu_open">Път…</string>

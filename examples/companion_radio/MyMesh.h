@@ -259,6 +259,12 @@ public:
   int uiSendStatusReq(const ContactInfo& contact, uint32_t& tag, uint32_t& est_timeout);
   int uiSendTelemetryReq(const ContactInfo& contact, uint32_t& tag, uint32_t& est_timeout);
   int uiSendCliCmd(const ContactInfo& contact, const char* cmd, uint32_t& est_timeout);
+  // straight to the contact, whatever path is kept for it; the answer comes to onUnhandledResponse()
+  int uiSendZeroHopRequest(const ContactInfo& contact, const uint8_t* data, uint8_t len, uint32_t& tag, uint32_t& est_timeout);
+  // a temporary radio of the UI's own, until uiMeshChannel(): it does not need the app, and meanwhile the app cannot send
+  bool uiSideChannel(float freq, float bw, uint8_t sf, uint8_t cr);
+  void uiMeshChannel();
+  bool uiPushToApp(const uint8_t* data, size_t len);   // PUSH_CODE_UI_FRAME; false = no app, or its queue is full
   void setTxPower(int8_t dbm);                    // applied at once and saved
   bool setRadioParams(float freq, float bw, uint8_t sf, uint8_t cr);   // checked, applied and saved
   bool setRepeat(bool on);                        // false: not allowed on this frequency
@@ -481,6 +487,7 @@ private:
   uint32_t sign_data_len;
   unsigned long dirty_contacts_expiry;
   unsigned long temp_radio_until;   // millis, 0 = normal radio settings (see 'tempradio')
+  bool _ui_side = false;            // uiSideChannel()
 #ifdef WITH_COMPANION_OTA
   unsigned long ota_commit_at;      // millis, 0 = none: boot the new image then (after the END reply went out)
   char ota_ident[61];
@@ -502,7 +509,11 @@ private:
     bool isChannelMsg() const;
   };
   int offline_queue_len;
+#ifdef OFFLINE_QUEUE_PSRAM
+  Frame* offline_queue = nullptr;    // taken in begin(): the external memory does not work before setup()
+#else
   Frame offline_queue[OFFLINE_QUEUE_SIZE];
+#endif
 
   struct AckTableEntry {
     unsigned long msg_sent;

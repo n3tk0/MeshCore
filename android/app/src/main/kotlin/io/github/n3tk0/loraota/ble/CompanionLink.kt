@@ -38,12 +38,15 @@ class CompanionLink(
         val RX: UUID = UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E")   // we write
         val TX: UUID = UUID.fromString("6E400003-B5A3-F393-E0A9-E50E24DCCA9E")   // it notifies
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+        private const val UI_PUSH = 0xC4.toByte()
         private const val GATT_ERROR_133 = 133
         private const val MTU_FALLBACK_MS = 1_500L
     }
 
     val frames = Channel<ByteArray>(Channel.UNLIMITED)
     @Volatile var onDisconnect: (() -> Unit)? = null
+    /** A push of the device's own interface (code 0xC4, without the code): it comes at any time, not as an answer. */
+    @Volatile var onUiPush: ((ByteArray) -> Unit)? = null
     val isConnected: Boolean get() = established && gatt != null
     /** Human-readable reason for the last failed [connect] attempt, empty on success. */
     @Volatile var lastError: String = ""
@@ -200,14 +203,19 @@ class CompanionLink(
             @Suppress("DEPRECATION")
             if (c.uuid == txUuid) {
                 val v = c.value ?: return
-                frames.trySend(v.copyOf())
+                received(v.copyOf())
             }
         }
 
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
             if (synchronized(gattLock) { g != gatt }) return
-            if (c.uuid == txUuid) frames.trySend(value.copyOf())
+            if (c.uuid == txUuid) received(value.copyOf())
         }
+    }
+
+    private fun received(f: ByteArray) {
+        val push = onUiPush
+        if (push != null && f.size > 1 && f[0] == UI_PUSH) push(f.copyOfRange(1, f.size)) else frames.trySend(f)
     }
 
     suspend fun connect(device: BluetoothDevice): Boolean {

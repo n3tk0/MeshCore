@@ -104,6 +104,8 @@ class CompanionRadio(private val link: CompanionLink) {
         const val CMD_GET_TELEMETRY_HISTORY = 121 // our companion firmware only
         const val CMD_OTA_REQUEST = 122           // our companion firmware: a LoRa OTA request to the companion itself
 
+        const val CMD_UI_FRAME = 123              // our companion firmware: for the device's own interface (see L2Link)
+
         const val TXT_TYPE_CLI_DATA = 1
 
         const val RESP_OK = 0
@@ -133,6 +135,7 @@ class CompanionRadio(private val link: CompanionLink) {
         const val PUSH_CLI_REPLY_CAPTURED = 0xC0   // [code][sender prefix 6][timestamp 4][text]
         const val RESP_TELEMETRY_HISTORY = 0xC1    // [code] + a history piece (see HistorySeries)
         const val RESP_OTA_REPLY = 0xC2            // [code] + a LoRa OTA reply
+        const val RESP_UI_FRAME = 0xC3             // [code] + what the interface answers
     }
 
     var nodeName: String = ""
@@ -625,6 +628,17 @@ class CompanionRadio(private val link: CompanionLink) {
     /** A LoRa OTA DATA to the companion itself: no reply, a write without response (STATUS says what got there). */
     suspend fun ownOtaData(req: ByteArray) = lock.withLock {
         link.send(byteArrayOf(CMD_OTA_REQUEST.toByte()) + req, noResponse = true)
+    }
+
+    /** The most a frame of ours can carry after its code: the firmware's 176 bytes, or less with a small MTU. */
+    val uiFrameMax: Int get() = minOf(175, link.mtu - 4)
+
+    /** To the device's own interface and its answer; null: it has none that knows this. */
+    suspend fun uiFrame(data: ByteArray): ByteArray? = try {
+        command(byteArrayOf(CMD_UI_FRAME.toByte()) + data, 12_000, RESP_UI_FRAME).let { it.copyOfRange(1, it.size) }
+    } catch (e: CompanionError) {
+        if (e.errCode == null) throw e
+        null
     }
 
     // ---- the companion's own settings: backup and restore ----
