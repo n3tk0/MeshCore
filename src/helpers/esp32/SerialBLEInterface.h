@@ -12,6 +12,12 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   BLEServer *pServer;
   BLEService *pService;
   BLECharacteristic * pTxCharacteristic;
+  BLECharacteristic * pRxCharacteristic;
+  BLE2902 * pTxNotify;
+  char _dev_name[32+16];
+  bool _advert_ready;             // the advertising object outlives a powerDown()
+  bool _calm, _modem_sleep;
+  unsigned long _calm_at;         // when the advertising becomes slower, 0 = it does not
   bool deviceConnected;
   bool oldDeviceConnected;
   bool _isEnabled;
@@ -33,6 +39,8 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   Frame send_queue[FRAME_QUEUE_SIZE];
 
   void clearBuffers();
+  void build();
+  void startAdvertising(bool fast);
 
 protected:
   // BLESecurityCallbacks methods
@@ -55,6 +63,11 @@ public:
   SerialBLEInterface() {
     pServer = NULL;
     pService = NULL;
+    pTxCharacteristic = pRxCharacteristic = NULL;
+    pTxNotify = NULL;
+    _dev_name[0] = 0;
+    _advert_ready = _calm = _modem_sleep = false;
+    _calm_at = 0;
     deviceConnected = false;
     oldDeviceConnected = false;
     adv_restart_time = 0;
@@ -74,6 +87,19 @@ public:
    * @param pin_code   the BLE security pin
    */
   void begin(const char* prefix, char* name, uint32_t pin_code);
+
+  // Power, for a UI that wants more than enable() / disable(), which leave the whole stack and its controller running.
+  // powerDown(): both go away and give back their memory; needed before light sleep.
+  // powerUp(): builds them again, enable() comes after it. Takes up to a second and may run in a task of its own.
+  // false = not enough memory, nothing is left half started.
+  void powerDown();
+  bool powerUp();
+  bool hasPeer() const { return pServer != NULL && pServer->getConnectedCount() > 0; }   // also one that has not given the pin yet
+  // advertise fast only for the first minute, then about twice a second
+  void setCalmAdvertising(bool on) { _calm = on; }
+  void hurry();                     // fast for a minute again
+  // the controller switches its radio off between the events; from the next powerUp() on
+  void setModemSleep(bool on) { _modem_sleep = on; }
 
   // BaseSerialInterface methods
   void enable() override;
