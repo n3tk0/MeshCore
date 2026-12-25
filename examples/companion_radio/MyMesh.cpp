@@ -604,9 +604,10 @@ void MyMesh::uiMeshChannel() {
 
 bool MyMesh::uiPushToApp(const uint8_t* data, size_t len) {
   if (!_serial->isConnected() || len + 1 > MAX_FRAME_SIZE) return false;
-  out_frame[0] = PUSH_CODE_UI_FRAME;
-  memcpy(&out_frame[1], data, len);
-  return _serial->writeFrame(out_frame, 1 + len) > 0;
+  uint8_t frame[MAX_FRAME_SIZE];   // not out_frame: onAppFrame() may be writing its answer there
+  frame[0] = PUSH_CODE_UI_FRAME;
+  memcpy(&frame[1], data, len);
+  return _serial->writeFrame(frame, 1 + len) > 0;
 }
 
 int MyMesh::uiSendLogin(const ContactInfo& contact, const char* password, uint32_t& est_timeout) {
@@ -1791,7 +1792,6 @@ void MyMesh::handleCmdFrame(size_t len) {
     out_frame[0] = RESP_CODE_UI_FRAME;
     int n = _listener ? _listener->onAppFrame(&cmd_frame[1], len - 1, &out_frame[1]) : 0;
     if (n > 0) {
-      out_frame[0] = RESP_CODE_UI_FRAME;   // it may have pushed something meanwhile
       _serial->writeFrame(out_frame, 1 + n);
     } else {
       writeErrFrame(ERR_CODE_UNSUPPORTED_CMD);
