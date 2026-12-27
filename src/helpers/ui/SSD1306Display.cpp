@@ -12,6 +12,11 @@ bool SSD1306Display::i2c_probe(TwoWire& wire, uint8_t addr) {
   return (error == 0);
 }
 
+#ifndef SSD1306_RESEND_MILLIS
+  #define SSD1306_RESEND_MILLIS  10000   // an unchanged frame still goes out this often (a panel upset by a glitch heals)
+#endif
+#define SSD1306_REINIT_MILLIS    5000    // after an I2C error: set the panel up again, at most this often
+
 // Color scheme
 ColorVal UIColor::window_bkg = SSD1306_BLACK;
 ColorVal UIColor::title_bkg = SSD1306_BLACK;
@@ -24,6 +29,7 @@ ColorVal UIColor::popup_txt = SSD1306_WHITE;
 ColorVal UIColor::corp_blue = SSD1306_WHITE;
 
 bool SSD1306Display::begin() {
+  _sent_hash = 0;   // the next frame goes out whole
   if (!_isOn) {
     if (_peripher_power) _peripher_power->claim();
     _isOn = true;
@@ -93,9 +99,17 @@ void SSD1306Display::applyDrive() {
 void SSD1306Display::clear() {
   display.clearDisplay();
   display.display();
+  _sent_hash = 0;
 }
 
 void SSD1306Display::startFrame(ColorVal bkg) {
+#if defined(WIRE_MESHCORE_TIMEOUT) && !(defined(PIN_OLED_CS) && defined(PIN_OLED_DC))
+  // here, not in endFrame(): the Adafruit init clears the frame buffer, and this frame is drawn from scratch anyway
+  if (_reinit_at && _isOn && millis() - _reinit_at >= SSD1306_REINIT_MILLIS) {
+    _reinit_at = 0;
+    begin();   // applies the brightness again
+  }
+#endif
   display.clearDisplay();  // TODO: apply 'bkg'
   _color = SSD1306_WHITE;
   display.setTextColor(_color);
@@ -163,6 +177,27 @@ uint16_t SSD1306Display::getTextWidth(const char* str) {
 #endif
 }
 
+
+// A frame equal to the one on the panel is not sent: 1 KB over I2C keeps the CPU busy ~25 ms per frame.
+// An I2C error while sending (a brown-out or ESD reset of the panel, a disturbed bus) can leave the panel
+// blank or unconfigured until a restart: it is set up again (begin()) before the next frame.
 void SSD1306Display::endFrame() {
+  const uint8_t* buf = display.getBuffer();
+  uint32_t h = 2166136261UL;
+  for (int i = 0; i < 128 * 64 / 8; i++) h = (h ^ buf[i]) * 16777619UL;
+  if (h == 0) h = 1;
+  if (h == _sent_hash && millis() - _sent_at < SSD1306_RESEND_MILLIS) return;
+#if defined(WIRE_MESHCORE_TIMEOUT) && !(defined(PIN_OLED_CS) && defined(PIN_OLED_DC))
+  uint32_t errors = Wire.errorCount();
   display.display();
+  if (Wire.errorCount() != errors) {
+    _sent_hash = 0;
+    if (!_reinit_at) _reinit_at = millis() | 1;
+    return;
+  }
+#else
+  display.display();
+#endif
+  _sent_hash = h;
+  _sent_at = millis();
 }

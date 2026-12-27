@@ -719,9 +719,17 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
       strcpy(reply, "Error, bad chars");
     }
   } else if (strncmp(config, "repeat ", 7) == 0) {
-    _prefs->disable_fwd = strcmp(&config[7], "off") == 0;
-    savePrefs();
-    strcpy(reply, _prefs->disable_fwd ? "OK - repeat is now OFF" : "OK - repeat is now ON");
+    // only on/off (or 1/0): a typo such as "of" used to switch repeat ON on a remote node
+    const char* v = &config[7];
+    bool on = strcmp(v, "on") == 0 || strcmp(v, "1") == 0;
+    bool off = strcmp(v, "off") == 0 || strcmp(v, "0") == 0;
+    if (on || off) {
+      _prefs->disable_fwd = off;
+      savePrefs();
+      strcpy(reply, _prefs->disable_fwd ? "OK - repeat is now OFF" : "OK - repeat is now ON");
+    } else {
+      strcpy(reply, "Error, use: set repeat on|off");
+    }
   } else if (strncmp(config, "lat ", 4) == 0) {
     double lat = 0.0;
     if (!parseDoubleStrict(&config[4], lat) || !(lat >= -90.0 && lat <= 90.0)) {

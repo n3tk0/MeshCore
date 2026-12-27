@@ -154,6 +154,13 @@ void TwoWire::begin(void) {
   master = true;
 
   configPins();
+  // A reset in the middle of a read can leave a device holding SDA low (it waits for clocks to
+  // finish its byte): free the bus now, so the first transfers (the display's init) do not fail
+  delayMicroseconds(10);
+  if (!nrf_gpio_pin_read(_uc_pinSDA) || !nrf_gpio_pin_read(_uc_pinSCL)) {
+    freeBus();
+    configPins();
+  }
 
   _p_twim->FREQUENCY = TWIM_FREQUENCY_FREQUENCY_K100;
   _p_twim->PSEL.SCL = _uc_pinSCL;

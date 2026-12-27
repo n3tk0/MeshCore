@@ -36,6 +36,9 @@ class SSD1306Display : public DisplayDriver {
   uint8_t _contrast = 0xCF;   // the Adafruit init values, applied again after a re-init
   uint8_t _dim = 0;
   RefCountedDigitalPin* _peripher_power;
+  uint32_t _sent_hash = 0;        // what the panel shows (0 = not known): an unchanged frame is not sent again
+  unsigned long _sent_at = 0;
+  unsigned long _reinit_at = 0;   // an I2C error while sending: the panel may have lost its setup (0 = no)
 
   bool i2c_probe(TwoWire& wire, uint8_t addr);
   void applyDrive();
