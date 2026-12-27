@@ -17,6 +17,7 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   char _dev_name[32+16];
   bool _advert_ready;             // the advertising object outlives a powerDown()
   bool _calm, _modem_sleep;
+  bool _restart_calm;             // adv_restart_time starts the slow one
   unsigned long _calm_at;         // when the advertising becomes slower, 0 = it does not
   bool deviceConnected;
   bool oldDeviceConnected;
@@ -66,7 +67,7 @@ public:
     pTxCharacteristic = pRxCharacteristic = NULL;
     pTxNotify = NULL;
     _dev_name[0] = 0;
-    _advert_ready = _calm = _modem_sleep = false;
+    _advert_ready = _calm = _modem_sleep = _restart_calm = false;
     _calm_at = 0;
     deviceConnected = false;
     oldDeviceConnected = false;

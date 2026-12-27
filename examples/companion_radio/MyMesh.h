@@ -252,7 +252,7 @@ public:
   void resetContactPath(ContactInfo& contact);   // next message floods and learns a new path
   void setContactFav(ContactInfo& contact, bool fav);   // flags bit 0, as the app sets it; saved lazily
   // a temporary radio (tempradio / LoRa OTA) or deep sleep: the UI must not retune the radio (band scan)
-  bool radioOnSideChannel();
+  bool radioOnSideChannel() const;
   void pushContactToApp(const ContactInfo& contact);   // the app gets the changed contact (flags)
   void setContactTelemTrusted(ContactInfo& contact, bool trusted);   // flags bits 1..3 (base/loc/env telemetry)
   int uiSendLogin(const ContactInfo& contact, const char* password, uint32_t& est_timeout);

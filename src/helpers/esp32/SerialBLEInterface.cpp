@@ -11,6 +11,7 @@
 #define CHARACTERISTIC_UUID_TX "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
 
 #define ADVERT_RESTART_DELAY  1000   // millis
+#define ADVERT_STOP_DELAY      100   // millis from stop() to start(): the stack only queues them
 #define ADVERT_FAST_MILLIS   60000   // with setCalmAdvertising(): how long it stays fast
 #define ADVERT_FAST_MIN  0x20        // 20 ms, 40 ms: what the library uses (units of 0.625 ms)
 #define ADVERT_FAST_MAX  0x40
@@ -42,25 +43,34 @@ void SerialBLEInterface::build() {
 
   //BLEDevice::setPower(ESP_PWR_LVL_N8);
 
+  // powerUp() may run in a task of its own while loop() goes on: the members are set only when all of it is ready,
+  // pServer last, because everybody looks at that one first
   // Create the BLE Server
-  pServer = BLEDevice::createServer();
-  pServer->setCallbacks(this);
+  BLEServer* server = BLEDevice::createServer();
+  server->setCallbacks(this);
 
   // Create the BLE Service
-  pService = pServer->createService(SERVICE_UUID);
+  BLEService* service = server->createService(SERVICE_UUID);
 
   // Create a BLE Characteristic
-  pTxCharacteristic = pService->createCharacteristic(CHARACTERISTIC_UUID_TX, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
-  pTxCharacteristic->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM);
-  pTxNotify = new BLE2902();
-  pTxCharacteristic->addDescriptor(pTxNotify);
+  BLECharacteristic* tx = service->createCharacteristic(CHARACTERISTIC_UUID_TX, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
+  tx->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM);
+  BLE2902* notify = new BLE2902();
+  tx->addDescriptor(notify);
 
-  pRxCharacteristic = pService->createCharacteristic(CHARACTERISTIC_UUID_RX, BLECharacteristic::PROPERTY_WRITE);
-  pRxCharacteristic->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
-  pRxCharacteristic->setCallbacks(this);
+  BLECharacteristic* rx = service->createCharacteristic(CHARACTERISTIC_UUID_RX, BLECharacteristic::PROPERTY_WRITE);
+  rx->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
+  rx->setCallbacks(this);
 
-  if (!_advert_ready) pServer->getAdvertising()->addServiceUUID(SERVICE_UUID);
+  if (!_advert_ready) server->getAdvertising()->addServiceUUID(SERVICE_UUID);
   _advert_ready = true;
+
+  pTxCharacteristic = tx;
+  pRxCharacteristic = rx;
+  pTxNotify = notify;
+  pService = service;
+  __sync_synchronize();
+  pServer = server;
 }
 
 void SerialBLEInterface::powerDown() {
@@ -73,6 +83,7 @@ void SerialBLEInterface::powerDown() {
   oldDeviceConnected = deviceConnected = false;
   adv_restart_time = 0;
   _calm_at = 0;
+  _restart_calm = false;
   clearBuffers();
 }
 
@@ -115,14 +126,17 @@ void SerialBLEInterface::startAdvertising(bool fast) {
     pServer->getAdvertising()->setMaxInterval(fast ? ADVERT_FAST_MAX : ADVERT_CALM);
     _calm_at = fast ? (millis() + ADVERT_FAST_MILLIS) | 1 : 0;
   }
+  _restart_calm = false;
   pServer->getAdvertising()->start();
 }
 
 void SerialBLEInterface::hurry() {
-  if (!_calm || !_isEnabled || pServer == NULL || adv_restart_time || hasPeer()) return;
+  if (!_calm || !_isEnabled || pServer == NULL) return;
+  _restart_calm = false;   // a restart that is already under way becomes a fast one
+  if (adv_restart_time || hasPeer()) return;
   if (_calm_at) { _calm_at = (millis() + ADVERT_FAST_MILLIS) | 1; return; }   // it is fast now
   pServer->getAdvertising()->stop();
-  adv_restart_time = millis() + 100;   // checkRecvFrame() starts it, fast
+  adv_restart_time = (millis() + ADVERT_STOP_DELAY) | 1;   // checkRecvFrame() starts it, fast
 }
 
 // -------- BLESecurityCallbacks methods
@@ -208,7 +222,7 @@ void SerialBLEInterface::clearBuffers() {
 }
 
 void SerialBLEInterface::enable() { 
-  if (_isEnabled || pService == NULL) return;   // after a powerDown() powerUp() comes first
+  if (_isEnabled || pServer == NULL) return;   // after a powerDown() powerUp() comes first
 
   _isEnabled = true;
   clearBuffers();
@@ -234,6 +248,7 @@ void SerialBLEInterface::disable() {
   oldDeviceConnected = deviceConnected = false;
   adv_restart_time = 0;
   _calm_at = 0;
+  _restart_calm = false;
 }
 
 size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
@@ -301,6 +316,7 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
       pServer->getAdvertising()->stop();
       adv_restart_time = 0;
       _calm_at = 0;
+      _restart_calm = false;
     }
     oldDeviceConnected = deviceConnected;
   }
@@ -310,12 +326,13 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
       adv_restart_time = 0;
     } else if (pServer->getConnectedCount() == 0) {
       BLE_DEBUG_PRINTLN("SerialBLEInterface -> re-starting advertising");
-      startAdvertising(true);  // re-Start advertising
+      startAdvertising(!_restart_calm);  // re-Start advertising
       adv_restart_time = 0;
     } else if (deviceConnected) {
       adv_restart_time = 0;   // a real (authenticated) link: no advertising wanted
     } else {
       adv_restart_time = millis() + ADVERT_RESTART_DELAY;   // a failed-auth peer has not dropped yet: try again
+      _restart_calm = false;
     }
   }
   if (_calm_at && !adv_restart_time && (long)(millis() - _calm_at) >= 0) {   // nobody came for a minute
@@ -323,7 +340,8 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
       _calm_at = (millis() + ADVERT_FAST_MILLIS) | 1;   // one is just being let in
     } else {
       pServer->getAdvertising()->stop();
-      startAdvertising(false);
+      _restart_calm = true;
+      adv_restart_time = (millis() + ADVERT_STOP_DELAY) | 1;
     }
   }
   return 0;

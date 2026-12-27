@@ -570,7 +570,7 @@ void MyMesh::setContactTelemTrusted(ContactInfo& contact, bool trusted) {
   pushContactToApp(contact);
 }
 
-bool MyMesh::radioOnSideChannel() {
+bool MyMesh::radioOnSideChannel() const {
 #ifdef WITH_COMPANION_OTA
   if (lora_ota.isActive() || ota_commit_at) return true;
 #endif
@@ -603,7 +603,7 @@ void MyMesh::uiMeshChannel() {
 }
 
 bool MyMesh::uiPushToApp(const uint8_t* data, size_t len) {
-  if (!_serial->isConnected() || len + 1 > MAX_FRAME_SIZE) return false;
+  if (!_serial || !_serial->isConnected() || len + 1 > MAX_FRAME_SIZE) return false;
   uint8_t frame[MAX_FRAME_SIZE];   // not out_frame: onAppFrame() may be writing its answer there
   frame[0] = PUSH_CODE_UI_FRAME;
   memcpy(&frame[1], data, len);
@@ -757,7 +757,7 @@ bool MyMesh::filterRecvFloodPacket(mesh::Packet* packet) {
 }
 
 bool MyMesh::allowPacketForward(const mesh::Packet* packet) {
-  return _prefs.isRepeatEn();
+  return _prefs.isRepeatEn() && !_ui_side && !temp_radio_until;   // nobody to repeat for on a side channel
 }
 
 void MyMesh::sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis) {
@@ -1368,7 +1368,7 @@ bool MyMesh::powerEconomy() const {
 }
 
 bool MyMesh::deepSleepDue() const {
-  return !_deep_sleep && idleFor(_last_activity, PS2_HOURS[_prefs.ui_ps2 % 4]);
+  return !radioOnSideChannel() && idleFor(_last_activity, PS2_HOURS[_prefs.ui_ps2 % 4]);
 }
 
 void MyMesh::setDeepSleep(bool on) {
@@ -1791,7 +1791,7 @@ void MyMesh::handleCmdFrame(size_t len) {
   } else if (cmd_frame[0] == CMD_UI_FRAME && len >= 2) {
     out_frame[0] = RESP_CODE_UI_FRAME;
     int n = _listener ? _listener->onAppFrame(&cmd_frame[1], len - 1, &out_frame[1]) : 0;
-    if (n > 0) {
+    if (n > 0 && n < MAX_FRAME_SIZE) {
       _serial->writeFrame(out_frame, 1 + n);
     } else {
       writeErrFrame(ERR_CODE_UNSUPPORTED_CMD);

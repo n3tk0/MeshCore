@@ -95,7 +95,7 @@ private fun L2ProSheet(vm: AppViewModel) {
                 }
             }
             Button(
-                onClick = { vm.prepareL2(chosen) }, enabled = chosen.isNotEmpty() && !vm.busy,
+                onClick = { vm.prepareL2(chosen) }, enabled = chosen.isNotEmpty() && !vm.busy && vm.l2Note.isEmpty(),
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             ) { Text(stringResource(R.string.l2_prepare_n, chosen.size)) }
         }

@@ -732,8 +732,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (_: Exception) {
                 runCatching { l2.fail(L.NO_OTHER) }
             } finally {
-                if (l2Job === coroutineContext[Job]) l2Note = ""
-                if (own && phase == null && !busy) OtaService.stop(ctx)
+                if (l2Job === coroutineContext[Job]) {   // else a newer wish has them
+                    l2Note = ""
+                    if (own && phase == null && !busy) OtaService.stop(ctx)
+                }
             }
         }
     }
@@ -743,7 +745,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val L = io.github.n3tk0.loraota.ota.L2Link
         if (releases.isEmpty() || Releases.isStale(releasesLoadedAt)) loadReleases().join()
         val offline = releasesError != null
-        val running = allFirmware.firstOrNull { it.hasLoraOta && it.sha256 == w.sha }
+        val running = allFirmware.firstOrNull { it.hasLoraOta && it.sha256.equals(w.sha, ignoreCase = true) }
             ?: (if (offline) return L.NO_INTERNET else findOlderL2(w.sha)) ?: return L.NOT_OURS
         if (w.list) {
             val tags = io.github.n3tk0.loraota.ota.L2Choice.versions(running, releases).map { it.release }
@@ -752,7 +754,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return -1
         }
         val target = io.github.n3tk0.loraota.ota.L2Choice.target(w, running, releases) ?: return if (offline) L.NO_INTERNET else L.NO_VERSION
-        if (target.sha256 == running.sha256) return L.NEWEST
+        if (target.sha256.equals(running.sha256, ignoreCase = true)) return L.NEWEST
         val file = packageL2(w.key, w.name, running, target) { l2Progress = it }
         l2Upload.withLock {
             quiet()

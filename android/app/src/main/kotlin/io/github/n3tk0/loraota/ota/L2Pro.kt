@@ -97,7 +97,7 @@ class L2Link(private val maxFrame: Int, private val exchange: suspend (ByteArray
     }
 
     /** Whether it is an L2 Pro with these frames; tells the device that this app is there. */
-    suspend fun known(): Boolean = exchange(byteArrayOf(CAPS.toByte()))?.let { it.size >= 3 && it[0].toInt() == CAPS && it[2] >= 1 } ?: false
+    suspend fun known(): Boolean = exchange(byteArrayOf(CAPS.toByte()))?.let { it.size >= 3 && it[0].toInt() == CAPS && it[1].toInt() == OK && (it[2].toInt() and 0xff) >= 1 } ?: false
 
     suspend fun poll(): L2Wish? = ask(POLL).let { if (it.size > 2) L2Wish.parse(it.copyOfRange(2, it.size)) else null }
 

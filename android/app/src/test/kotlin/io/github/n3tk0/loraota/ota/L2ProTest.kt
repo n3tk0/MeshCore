@@ -98,6 +98,7 @@ class L2ProTest {
         }
         assertFalse(L2Link(175) { null }.known())
         assertTrue(L2Link(175) { d.frame(it) }.known())
+        assertFalse(L2Link(175) { byteArrayOf(0, 1, 1) }.known())   // it answered, with an error
         assertNull(L2Link(175) { d.frame(it) }.poll())
     }
 
