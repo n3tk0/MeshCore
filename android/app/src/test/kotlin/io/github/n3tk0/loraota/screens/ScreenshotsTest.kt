@@ -650,6 +650,16 @@ class ScreenshotsTest {
         app(vm)
     }
 
+    /** With a Wio Tracker L2 Pro: updates prepared for it to send by itself. */
+    @Test fun repeaterListL2Pro() {
+        phone(3200)
+        val vm = fleetVm(lastCompanion = true, more = running(r1, r2) + companionSeen)
+        vm.step = Step.REPEATER
+        withUpdates(vm)
+        force(vm, "l2pro", true)
+        app(vm)
+    }
+
     @Test fun repeaterListUpdatesDark() {
         phone(2600)
         val vm = fleetVm(lastCompanion = true, more = running(r1, r2) + companionSeen)

@@ -32,6 +32,9 @@ public:
     virtual void onTransmitRefused() { }
     // every RX/TX LoRa packet, for the on-device traffic log
     virtual void onPacketLogged(const mesh::Packet* pkt, bool tx, int8_t rssi, int8_t snr4) { }
+    // CMD_UI_FRAME: something the phone app has for the device's own interface (our fork). A reply goes to out
+    // (at most MAX_FRAME_SIZE - 1 bytes) and its length is returned; 0 = this interface knows nothing of it
+    virtual int onAppFrame(const uint8_t* data, size_t len, uint8_t* out) { return 0; }
     // a flash save (prefs, contacts, channels) failed, e.g. storage full
     virtual void onStorageFull() { }
     virtual ~MeshEventListener() { }

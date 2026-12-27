@@ -1298,6 +1298,20 @@
     <string name="upd_sheet_hint">Update logs in to the repeater and opens Firmware with the new version picked. The update starts only with the button there.</string>
     <string name="upd_companion_short">New firmware: %1$s</string>
     <string name="upd_companion_stock_short">Our firmware: %1$s</string>
+    <string name="l2_title">The L2 Pro updates repeaters by itself</string>
+    <string name="l2_text">The files are prepared here and sent to the device. At the repeater you need neither the phone nor internet.</string>
+    <string name="l2_none">Nothing to prepare: the repeaters I know run the newest version. I learn what each one runs when you log in to it from here.</string>
+    <string name="l2_prepare">Prepare</string>
+    <string name="l2_prepare_n">Prepare %1$d</string>
+    <string name="l2_serving">The device asks for a new version for %1$s</string>
+    <string name="l2_notif">New version for the L2 Pro</string>
+    <string name="l2_preparing">Preparing %1$s</string>
+    <string name="l2_sending">Sending %1$s to the device, %2$d KB</string>
+    <string name="l2_unknown">%1$s: I do not know what it runs, log in to it once</string>
+    <string name="l2_failed">%1$s: %2$s</string>
+    <string name="l2_no_space">no room in the device, delete some prepared ones</string>
+    <string name="l2_refused">the device did not take it</string>
+    <string name="l2_done">Ready in the device: %1$d. Open the repeater there and choose New version.</string>
     <!-- the Route sheet: a path set by hand -->
     <string name="route_title">Path</string>
     <string name="route_menu_open">Path…</string>
