@@ -10,6 +10,7 @@
 #   CFILTER_LITE              the lite packet filter: block list, hidden channels and muted senders
 #                             (src/helpers/filter/CompanionFilter.h)
 #   UI_DICT_SMALL             our UI's word list with the 3000 BG + 2000 EN most frequent words (34 KB, not 71)
+#                             (the Faketec sets UI_DICT_SMALL itself since 2026-12-27: its flash was full)
 import re
 
 Import("env")
