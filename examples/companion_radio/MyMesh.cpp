@@ -613,9 +613,9 @@ bool MyMesh::uiPushToApp(const uint8_t* data, size_t len) {
 void MyMesh::uiSetDefaultScope(const char* name) {
   memset(_prefs.default_scope_name, 0, sizeof(_prefs.default_scope_name));
   memset(_prefs.default_scope_key, 0, sizeof(_prefs.default_scope_key));
-  if (name[0]) {
+  if (name && name[0]) {
     StrHelper::strzcpy(_prefs.default_scope_name, name, sizeof(_prefs.default_scope_name));
-    uiScopeKey(name, _prefs.default_scope_key);
+    uiScopeKey(_prefs.default_scope_name, _prefs.default_scope_key);   // of the name as it is kept
   }
   savePrefs();
 }
@@ -765,7 +765,7 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
   }
 
   if (_listener) {
-    if (txt_type == TXT_TYPE_SIGNED_PLAIN && extra_len == 4) _listener->onRoomPostRecv(pkt, from, extra, sender_timestamp, text);
+    if (txt_type == TXT_TYPE_SIGNED_PLAIN && extra_len == 4 && from.type == ADV_TYPE_ROOM) _listener->onRoomPostRecv(pkt, from, extra, sender_timestamp, text);
     else _listener->onMessageRecv(pkt, from, txt_type, sender_timestamp, text);
     _listener->onQueueSizeChanged(offline_queue_len);
   }
@@ -809,7 +809,7 @@ void MyMesh::sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, ui
   }
 }
 void MyMesh::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis) {
-  TransportKey own;
+  TransportKey own = {};
   uint8_t how = _listener && !send_unscoped && send_scope.isNull() ? _listener->channelScope(channel, own.key) : 0;
   if (how == 1) {
     sendFloodScoped(own, pkt, delay_millis);
