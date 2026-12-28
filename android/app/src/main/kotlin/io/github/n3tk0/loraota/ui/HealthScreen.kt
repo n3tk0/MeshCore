@@ -655,6 +655,7 @@ private fun HistorySection(vm: AppViewModel, defaultExpanded: Boolean) {
                             }
                             else -> {
                                 Chart(series)
+                                if (series.clockUnknown) ClockNote(vm)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                     TextButton(onClick = {
                                         val dev = vm.healthDeviceName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "device" }
@@ -670,6 +671,26 @@ private fun HistorySection(vm: AppViewModel, defaultExpanded: Boolean) {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** The node took these samples without a set clock: the times shown are a guess; a repeater's clock can be set from here. */
+@Composable
+private fun ClockNote(vm: AppViewModel) {
+    val repeater = vm.healthKind == DeviceKind.REPEATER
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                stringResource(R.string.history_clock_unknown),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (repeater) {
+                TextButton(onClick = { vm.syncHistoryClock() }, enabled = !vm.busy) {
+                    Text(stringResource(R.string.history_clock_sync))
                 }
             }
         }
@@ -693,8 +714,12 @@ private fun Chart(s: HistorySeries) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         if (inspectedIdx != null) {
             val v = s.values[inspectedIdx]!!
-            val t = s.timeOf(inspectedIdx)
-            val stamp = if (t != null) inspectFmt.format(Date(t * 1000)) else "#$inspectedIdx"
+            val t = s.estTimeOf(inspectedIdx)
+            val stamp = when {
+                t == null -> "#$inspectedIdx"
+                s.clockUnknown -> "≈ " + inspectFmt.format(Date(t * 1000))
+                else -> inspectFmt.format(Date(t * 1000))
+            }
             Text(
                 "$stamp · ${format(s.field, v)}",
                 style = MaterialTheme.typography.titleSmall,
@@ -794,11 +819,12 @@ private fun Chart(s: HistorySeries) {
             drawCircle(line, 4.5.dp.toPx(), Offset(ix, iy))
         }
     }
-    val first = s.timeOf(0)
+    val first = s.estTimeOf(0)
     val last = s.timeOf(s.values.size - 1)
+    val approx = if (s.clockUnknown) "≈ " else ""
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
-            if (first != null) axisFmt.format(Date(first * 1000))
+            if (first != null) approx + axisFmt.format(Date(first * 1000))
             else stringResource(if (s.ring == HistorySeries.RING_DAY) R.string.health_ago_day else R.string.health_ago_week),
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,

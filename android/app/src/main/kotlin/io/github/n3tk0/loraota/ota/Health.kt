@@ -116,9 +116,21 @@ object HealthCheck {
  */
 class HistorySeries(val ring: Int, val field: Int, val lastTime: Long, val intervalMinutes: Int, val values: List<Int?>,
                     /** Bit f: field f has values somewhere in this ring; null from a node that does not say. */
-                    val fields: Int? = null) {
+                    val fields: Int? = null,
+                    /** Phone time (seconds) when the series was read; 0 = not known. */
+                    val fetchedAt: Long = 0L) {
     /** The time of sample i, in seconds; null when the node had no clock. */
     fun timeOf(i: Int): Long? = if (lastTime == 0L) null else lastTime - (values.size - 1 - i).toLong() * intervalMinutes * 60
+
+    /** The node's clock was not set when it took these samples: times can only be guessed. */
+    val clockUnknown: Boolean get() = lastTime == 0L
+
+    /**
+     * The time of sample i: the node's own when it has one, else a guess from when the phone read it
+     * (the newest sample is at most one interval old; time the node was off is not counted). Null: neither.
+     */
+    fun estTimeOf(i: Int): Long? = timeOf(i)
+        ?: if (fetchedAt <= 0L) null else fetchedAt - (values.size - 1 - i).toLong() * intervalMinutes * 60
 
     companion object {
         const val REQ_TYPE = 0x41     // repeater request type (REQ_TYPE_GET_TELEMETRY_HISTORY)
@@ -176,7 +188,8 @@ class HistorySeries(val ring: Int, val field: Int, val lastTime: Long, val inter
         }
 
         /** All of one ring's values of one field, piece by piece; null when the node does not answer. */
-        suspend fun load(ring: Int, field: Int, fetch: suspend (start: Int, max: Int) -> ByteArray?): HistorySeries? {
+        suspend fun load(ring: Int, field: Int, now: Long = System.currentTimeMillis() / 1000L,
+                         fetch: suspend (start: Int, max: Int) -> ByteArray?): HistorySeries? {
             val out = ArrayList<Int?>()
             var start = 0
             var lastTime = 0L
@@ -185,17 +198,17 @@ class HistorySeries(val ring: Int, val field: Int, val lastTime: Long, val inter
             while (true) {
                 // no answer (or a bad one) later on: what came so far is still worth a graph
                 val p = fetch(start, 64)?.let { parsePiece(it) }
-                    ?: return if (start == 0) null else HistorySeries(ring, field, lastTime, interval, out, fields)
+                    ?: return if (start == 0) null else HistorySeries(ring, field, lastTime, interval, out, fields, now)
                 if (start == 0) { lastTime = p.lastTime; interval = p.interval; fields = p.fields }
                 // the node has nothing for this field (it sends only the header): no more pieces
                 if (start == 0 && p.fields != null && p.fields != 0 && p.fields and (1 shl field) == 0) {
-                    return HistorySeries(ring, field, lastTime, interval, List(p.total) { null }, fields)
+                    return HistorySeries(ring, field, lastTime, interval, List(p.total) { null }, fields, now)
                 }
                 out.addAll(p.values)
                 start += p.values.size
                 if (p.values.isEmpty() || start >= p.total) break
             }
-            return HistorySeries(ring, field, lastTime, interval, out, fields)
+            return HistorySeries(ring, field, lastTime, interval, out, fields, now)
         }
 
         /** The value as shown: e.g. 0.1 degC -> degC, pressure from its 900 hPa offset. */

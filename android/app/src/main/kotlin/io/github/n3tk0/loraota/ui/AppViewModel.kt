@@ -5774,7 +5774,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Sets repeater UTC clock directly from the phone's epoch time (`time <epoch>`), independent of companion RTC drift. */
-    fun syncRepeaterClock() = work {
+    /** From the Health history: the repeater's clock, then a word on when its history gets times. */
+    fun syncHistoryClock() = syncRepeaterClock(forHistory = true)
+
+    fun syncRepeaterClock(forHistory: Boolean = false) = work {
         val r = repeater ?: return@work
         if (canReadRepeater == null) {
             canReadRepeater = probeCanReadRepeater()
@@ -5800,7 +5803,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             reply.startsWith("OK", ignoreCase = true) -> {
                 toolsState.lastClockReply = reply
-                message = reply
+                message = if (forHistory) str(R.string.history_clock_set) else reply
             }
             else -> {
                 toolsState.lastClockReply = reply

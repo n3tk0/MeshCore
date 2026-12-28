@@ -575,6 +575,9 @@
     <string name="q_select_direct">All direct</string>
     <string name="q_select_all">All</string>
     <string name="q_select_none">None</string>
+    <string name="history_clock_unknown">The device clock was not set while it recorded: times are approximate, counted back from when the phone read them (time it was off does not show).</string>
+    <string name="history_clock_sync">Sync clock</string>
+    <string name="history_clock_set">Clock set. Exact times appear after the next sample: up to 10 min for 24 h and up to 1 h for the week. Refresh the page then.</string>
     <string name="chart_touch_hint">Touch the chart to inspect values</string>
     <string name="no_companions_found">No companion devices found. Make sure it is powered on and nearby, then tap “Find companion”.</string>
     <string name="ready_all_ok">Ready for LoRa OTA</string>

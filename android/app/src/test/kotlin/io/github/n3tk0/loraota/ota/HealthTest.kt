@@ -154,6 +154,15 @@ class HealthTest {
         // a node without a clock: no times
         val noClock = HistorySeries.load(0, 0) { _, _ -> piece(0, 2, 0, listOf(1, 2), time = 0) }!!
         assertNull(noClock.timeOf(0))
+        assertTrue(noClock.clockUnknown)
+        // ...but a guess from when the phone read it: the newest is "now", one 10-minute step back each
+        val read = HistorySeries.load(0, 0, now = 1_800_000_000L) { _, _ -> piece(0, 2, 0, listOf(1, 2), time = 0) }!!
+        assertEquals(1_800_000_000L, read.estTimeOf(1))
+        assertEquals(1_800_000_000L - 600, read.estTimeOf(0))
+        // a node with a clock keeps its own times
+        val clocked = HistorySeries.load(0, 0, now = 1_800_000_000L) { _, _ -> piece(0, 2, 0, listOf(1, 2), time = 1_700_000_000) }!!
+        assertEquals(1_700_000_000L, clocked.estTimeOf(1))
+        assertEquals(false, clocked.clockUnknown)
     }
 
     @Test
