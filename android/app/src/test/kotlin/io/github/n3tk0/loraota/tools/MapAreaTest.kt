@@ -99,8 +99,19 @@ class MapAreaTest {
     }
 
     @Test fun somethingElseIsNotAMap() {
-        try { MapArea.cutMap(Mem(ByteArray(5000)), 5000, GeoBox.around(42.0, 23.0, 5.0), File.createTempFile("area", ".x")); fail() } catch (_: MapArea.NotAMap) { }
-        try { MapArea.cutHeights(Mem(ByteArray(5000)), 5000, GeoBox.around(42.0, 23.0, 5.0), File.createTempFile("area", ".x")); fail() } catch (_: MapArea.NotAMap) { }
+        val f = File.createTempFile("area", ".x")
+        val box = GeoBox.around(42.0, 23.0, 5.0)
+        try { MapArea.cutMap(Mem(ByteArray(5000)), 5000, box, f); fail() } catch (_: MapArea.NotAMap) { }
+        try { MapArea.cutHeights(Mem(ByteArray(5000)), 5000, box, f); fail() } catch (_: MapArea.NotAMap) { }
+        f.delete()
+    }
+
+    @Test fun outsideOnlyTheHeadComes() {
+        val f = File.createTempFile("area", ".x")
+        val src = Mem(map())
+        assertFalse(MapArea.cutMap(src, src.b.size.toLong(), GeoBox.around(10.0, 10.0, 5.0), f))
+        assertEquals(1024L, src.asked)
+        f.delete()
     }
 
     @Test fun heights() {
@@ -155,7 +166,7 @@ class MapAreaTest {
             }
         }
         val steps = ArrayList<Long>()
-        L2Files("192.168.4.1", "123456") {
+        L2Files("192.168.4.1", "123456", 10) {
             object : Socket() { override fun connect(e: java.net.SocketAddress?, timeout: Int) { super.connect(srv.localSocketAddress, timeout) } }
         }.send(f, "а b.l2m") { steps.add(it) }
         t.join(5000)
@@ -163,6 +174,77 @@ class MapAreaTest {
         assertEquals(data.size.toLong(), steps.last())
         srv.close()
         f.delete()
+    }
+
+    private fun serve(answer: (String) -> String?): ServerSocket {
+        val srv = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (true) try {
+                srv.accept().use { s ->
+                    val i = s.getInputStream().buffered()
+                    val head = StringBuilder()
+                    while (!head.endsWith("\r\n\r\n")) { val c = i.read(); if (c < 0) return@use; head.append(c.toChar()) }
+                    answer(head.toString())?.let { s.getOutputStream().write(it.toByteArray()) }
+                }
+            } catch (_: java.net.SocketException) {
+                if (srv.isClosed) break
+            }
+        }
+        return srv
+    }
+    private fun to(srv: ServerSocket) = L2Files("192.168.4.1", "123456", 10) {
+        object : Socket() { override fun connect(e: java.net.SocketAddress?, timeout: Int) { super.connect(srv.localSocketAddress, timeout) } }
+    }
+
+    /** It tells how much it has, and every piece fails: this must end. */
+    @Test(timeout = 20_000) fun aWriteThatAlwaysFailsEnds() {
+        val f = File.createTempFile("area", ".l2m").apply { writeBytes(ByteArray(5000)) }
+        for (bad in listOf<String?>(null, "HTTP/1.1 500 L2\r\nContent-Length: 0\r\n\r\n", "HTTP/1.1 200 L2\r\nContent-Length: 13\r\n\r\n{\"have\":1000}", "HTTP/1.1 200 L2\r\nContent-Length: 13\r\n\r\n{\"have\":9999}")) {
+            val puts = java.util.concurrent.atomic.AtomicInteger()
+            val srv = serve { if (it.startsWith("PUT")) { puts.incrementAndGet(); bad } else "HTTP/1.1 200 L2\r\nContent-Length: 13\r\n\r\n{\"have\":1000}" }
+            try { to(srv).send(f, "a.l2m") { }; fail() } catch (_: java.io.IOException) { }
+            assertEquals(6, puts.get())
+            srv.close()
+        }
+        f.delete()
+    }
+
+    /** The answer has a length: nobody waits for the connection to close. */
+    @Test(timeout = 10_000) fun anOpenConnectionDoesNotHoldIt() {
+        val f = File.createTempFile("area", ".l2m").apply { writeBytes(ByteArray(5000)) }
+        val srv = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        val held = ArrayList<Socket>()
+        thread(isDaemon = true) {
+            runCatching {
+                while (true) srv.accept().let { s ->
+                    held.add(s)
+                    val i = s.getInputStream()
+                    val head = StringBuilder()
+                    while (!head.endsWith("\r\n\r\n")) head.append(i.read().toChar())
+                    s.getOutputStream().write("HTTP/1.1 200 L2\r\ncontent-length: 13\r\nConnection: close\r\n\r\n{\"have\":5000}".toByteArray())
+                }
+            }
+        }
+        to(srv).send(f, "a.l2m") { }
+        srv.close(); held.forEach { it.close() }; f.delete()
+    }
+
+    @Test(timeout = 10_000) fun stopEndsAReadThatWaits() {
+        val f = File.createTempFile("area", ".l2m").apply { writeBytes(ByteArray(5000)) }
+        val srv = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))      // takes the connection, never answers
+        val l2 = to(srv)
+        thread { Thread.sleep(300); l2.stop() }
+        try { l2.send(f, "a.l2m") { }; fail() } catch (_: java.io.IOException) { }
+        srv.close(); f.delete()
+    }
+
+    @Test fun whichNetworkItIsIn() {
+        fun ip(vararg v: Int) = ByteArray(4) { v[it].toByte() }
+        assertTrue(L2Files.together(ip(192, 168, 4, 2), 24, "192.168.4.1"))
+        assertFalse(L2Files.together(ip(192, 168, 1, 7), 24, "192.168.4.1"))
+        assertTrue(L2Files.together(ip(172, 20, 10, 2), 28, "172.20.10.14"))
+        assertFalse(L2Files.together(ip(172, 20, 10, 2), 28, "172.20.10.17"))
+        assertFalse(L2Files.together(ByteArray(16), 64, "192.168.4.1"))
     }
 
     @Test fun onlyLocalAddresses() {
@@ -176,7 +258,7 @@ class MapAreaTest {
         for (end in listOf("l2m", "l2h")) RandomAccessFile("$dir/bulgaria.$end", "r").use { r ->
             var asked = 0L
             val src = object : PieceSource { override fun read(from: Long, n: Int) = ByteArray(n).also { r.seek(from); r.readFully(it); asked += n } }
-            val box = GeoBox.around(42.60, 23.28, 25.0)
+            val box = GeoBox.around(42.60, 23.28, System.getenv("L2MAP_KM")?.toDouble() ?: 25.0)
             val out = File("$dir/area.$end")
             assertTrue(if (end == "l2m") MapArea.cutMap(src, r.length(), box, out) else MapArea.cutHeights(src, r.length(), box, out))
             println("$end: brought $asked, made ${out.length()}")

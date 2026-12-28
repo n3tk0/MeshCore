@@ -55,7 +55,7 @@ object MapArea {
     private class Pieces(val s: PieceSource, val step: (Long) -> Unit) {
         var brought = 0L
         fun read(from: Long, n: Long): ByteArray {
-            if (n > Int.MAX_VALUE / 2) throw NotAMap()
+            if (n !in 0..Int.MAX_VALUE / 2) throw NotAMap()
             val out = ByteArray(n.toInt())
             var at = 0
             while (at < out.size) {
@@ -89,7 +89,22 @@ object MapArea {
         val x1 = worldX(box.east)
         val y0 = worldY(box.north)
         val y1 = worldY(box.south)
-        var tiles = 0
+        /** The columns and rows of [s] that the box touches. */
+        fun touched(s: Section): IntArray {
+            if (s.z !in 0..26 || s.nx !in 1..4096 || s.ny !in 1..4096) throw NotAMap()
+            val unit = (WORLD shr s.z).toDouble()
+            return intArrayOf(
+                (floor(x0 / unit).toInt() - s.x).coerceAtLeast(0), (floor(x1 / unit).toInt() - s.x).coerceAtMost(s.nx - 1),
+                (floor(y0 / unit).toInt() - s.y).coerceAtLeast(0), (floor(y1 / unit).toInt() - s.y).coerceAtMost(s.ny - 1),
+            )
+        }
+        fun indexOf(s: Section) = le(p.read(s.index, (s.nx.toLong() * s.ny + 1) * 4))
+        // the detailed tiles tell whether there is anything, before the rest is brought
+        val main = all.firstOrNull { it.kind == "MAP " && it.z == 14 } ?: return false
+        val (m0, m1, n0, n1) = touched(main)
+        if (m0 > m1 || n0 > n1) return false
+        val first = indexOf(main)
+        if ((n0..n1).all { r -> u32(first, (r * main.nx + m0) * 4) == u32(first, (r * main.nx + m1 + 1) * 4) }) return false
         out.delete()
         RandomAccessFile(out, "rw").use { f ->
             f.write(ByteArray(HEAD))
@@ -97,13 +112,8 @@ object MapArea {
             heads.put(head.array(), 0, 16)
             for (s in all) {
                 if (s.kind == "FIND") continue
-                if (s.z !in 0..26 || s.nx !in 1..4096 || s.ny !in 1..4096) throw NotAMap()
-                val index = le(p.read(s.index, (s.nx.toLong() * s.ny + 1) * 4))
-                val unit = (WORLD shr s.z).toDouble()
-                val c0 = (floor(x0 / unit).toInt() - s.x).coerceAtLeast(0)
-                val c1 = (floor(x1 / unit).toInt() - s.x).coerceAtMost(s.nx - 1)
-                val r0 = (floor(y0 / unit).toInt() - s.y).coerceAtLeast(0)
-                val r1 = (floor(y1 / unit).toInt() - s.y).coerceAtMost(s.ny - 1)
+                val (c0, c1, r0, r1) = touched(s)
+                val index = if (s === main) first else indexOf(s)
                 val fresh = ByteBuffer.allocate((s.nx * s.ny + 1) * 4).order(ByteOrder.LITTLE_ENDIAN)
                 var at = f.filePointer
                 // the tiles of a row lie one after another
@@ -114,13 +124,13 @@ object MapArea {
                     if (e < a || e > size) throw NotAMap()
                     rows.add(longArrayOf(a, e))
                 }
+                // written as they come: a big area does not fit in the memory of an old phone
                 var i = 0
-                val data = arrayOfNulls<ByteArray>(rows.size)
                 while (i < rows.size) {
                     var j = i
                     while (j + 1 < rows.size && rows[j + 1][0] >= rows[j][1] && rows[j + 1][0] - rows[j][1] < GAP && rows[j + 1][1] - rows[i][0] < PIECE) j++
                     val b = p.read(rows[i][0], rows[j][1] - rows[i][0])
-                    for (k in i..j) data[k] = b.copyOfRange((rows[k][0] - rows[i][0]).toInt(), (rows[k][1] - rows[i][0]).toInt())
+                    for (k in i..j) f.write(b, (rows[k][0] - rows[i][0]).toInt(), (rows[k][1] - rows[k][0]).toInt())
                     i = j + 1
                 }
                 for (r in 0 until s.ny) for (c in 0 until s.nx) {
@@ -128,11 +138,8 @@ object MapArea {
                     if (r !in r0..r1 || c !in c0..c1) continue
                     val a = u32(index, (r * s.nx + c) * 4)
                     val e = u32(index, (r * s.nx + c + 1) * 4)
-                    val from = rows[r - r0][0]
-                    if (e < a || a < from || e > rows[r - r0][1]) throw NotAMap()
-                    f.write(data[r - r0]!!, (a - from).toInt(), (e - a).toInt())
+                    if (e < a || a < rows[r - r0][0] || e > rows[r - r0][1]) throw NotAMap()
                     at += e - a
-                    if (e > a && s.kind == "MAP " && s.z == 14) tiles++
                 }
                 fresh.putInt(at.toInt())
                 f.write(fresh.array())
@@ -147,7 +154,7 @@ object MapArea {
             f.seek(0)
             f.write(heads.array())
         }
-        return tiles > 0
+        return true
     }
 
     private fun names(p: Pieces, f: RandomAccessFile, heads: ByteBuffer, from: Long, start: Long, blocks: Int, x0: Double, x1: Double, y0: Double, y1: Double) {
@@ -215,13 +222,13 @@ object MapArea {
         val cols = h.getInt(16)
         val rows = h.getInt(20)
         if (unit !in 1..100_000 || cols !in 1..10_000 || rows !in 1..10_000) throw NotAMap()
-        val index = le(p.read(32, cols.toLong() * rows * 4))
         val d = unit.toDouble() * N
         val c0 = floor((box.west * 1e6 - left) / d).toInt().coerceAtLeast(0)
         val c1 = floor((box.east * 1e6 - left) / d).toInt().coerceAtMost(cols - 1)
         val r0 = floor((top - box.north * 1e6) / d).toInt().coerceAtLeast(0)
         val r1 = floor((top - box.south * 1e6) / d).toInt().coerceAtMost(rows - 1)
         if (c0 > c1 || r0 > r1) return false
+        val index = le(p.read(32, cols.toLong() * rows * 4))
         val nc = c1 - c0 + 1
         val nr = r1 - r0 + 1
         fun at(r: Int, c: Int) = u32(index, (r * cols + c) * 4)

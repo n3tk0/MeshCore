@@ -43,7 +43,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,12 +60,15 @@ import io.github.n3tk0.loraota.R
 import io.github.n3tk0.loraota.tools.GeoBox
 import io.github.n3tk0.loraota.tools.L2Files
 import io.github.n3tk0.loraota.tools.MapArea
+import io.github.n3tk0.loraota.tools.Web
 import io.github.n3tk0.loraota.tools.WebPieces
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -79,7 +81,6 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Overlay
 import java.io.File
 import java.net.Socket
-import java.net.URL
 
 /** A small map (and the heights under it) out of the ready ones of a country, prepared here and sent to an L2 Pro over Wi-Fi. */
 class MapAreaController(private val ctx: Context, private val scope: CoroutineScope, private val str: (Int, Array<out Any>) -> String, private val keep: (Boolean, String) -> Unit) {
@@ -101,16 +102,24 @@ class MapAreaController(private val ctx: Context, private val scope: CoroutineSc
         private set
     /** Under which the device lists it. */
     var name by mutableStateOf("")
+    // what was chosen and typed stays when a step fails or is stopped
+    var km by mutableIntStateOf(25)
+    var lat by mutableStateOf(Double.NaN)
+    var lon by mutableStateOf(Double.NaN)
+    var address by mutableStateOf(L2Files.OWN_ADDRESS)
+    var code by mutableStateOf("")
     private var files: List<Pair<File, String>> = emptyList()       // and the end of their names
     private var job: Job? = null
+    @Volatile private var hangUp: () -> Unit = {}                     // an interrupt does not wake a thread that waits for the network
     private val dir get() = File(ctx.cacheDir, "l2area").apply { mkdirs() }
 
     private fun mb(n: Long) = n / 1048576f
 
     private fun work(text: Int, then: Step, block: suspend CoroutineScope.() -> Unit) {
         val back = step
-        job?.cancel()
+        val old = job
         job = scope.launch {
+            old?.cancelAndJoin()                                      // its end must not stop the notification of this one
             error = ""
             progress = 0f
             megabytes = 0f
@@ -121,35 +130,40 @@ class MapAreaController(private val ctx: Context, private val scope: CoroutineSc
             } catch (e: CancellationException) {
                 step = back
                 throw e
-            } catch (e: L2Files.WrongCode) {
-                step = back
-                error = str(if (e.shut) R.string.area_shut else R.string.area_wrong_code, emptyArray())
-            } catch (e: L2Files.Refused) {
-                step = back
-                error = e.message.orEmpty()
-            } catch (e: NothingThere) {
-                step = back
-                error = str(R.string.area_nothing, emptyArray())
             } catch (e: Exception) {
                 step = back
-                error = str(if (back == Step.READY) R.string.area_no_device else R.string.area_no_net, emptyArray())
+                if (isActive) error = why(e, back)                    // else it is the connection that was closed by stop()
             } finally {
+                hangUp = {}
                 keep(false, "")
             }
         }
     }
 
+    private fun why(e: Exception, at: Step): String = when (e) {
+        is L2Files.WrongCode -> str(if (e.shut) R.string.area_shut else R.string.area_wrong_code, emptyArray())
+        is L2Files.Refused -> e.message.orEmpty()
+        is NothingThere -> str(R.string.area_nothing, emptyArray())
+        else -> str(if (at == Step.READY) R.string.area_no_device else R.string.area_no_net, emptyArray())
+    }
+
     private class NothingThere : Exception()
 
-    fun cut(lat: Double, lon: Double, km: Int) {
+    fun cut() {
+        val (lat, lon) = lat to lon
+        val km = km
         name = "%.2f %.2f %d km".format(java.util.Locale.ROOT, lat, lon, km)
         work(R.string.area_cutting, Step.READY) {
             step = Step.CUT
+            val web = Web()
+            hangUp = web::stop
             files = runInterruptible(Dispatchers.IO) {
                 dir.listFiles()?.forEach { it.delete() }
-                val list = JSONObject(URL(BASE + "maps.json").openStream().use { it.readBytes().toString(Charsets.UTF_8) }).getJSONArray("maps")
+                val list = JSONObject(web.get(BASE + "maps.json", null, 1 shl 20).second.toString(Charsets.UTF_8)).getJSONArray("maps")
                 val box = GeoBox.around(lat, lon, km.toDouble())
                 val made = ArrayList<Pair<File, String>>()
+                var before = 0L
+                var now = 0L
                 for (end in listOf(".l2m", ".l2h")) for (i in 0 until list.length()) {
                     val m = list.getJSONObject(i)
                     val file = m.getString("file")
@@ -157,11 +171,14 @@ class MapAreaController(private val ctx: Context, private val scope: CoroutineSc
                     val out = File(dir, "area$end")
                     val hear = { n: Long ->
                         if (Thread.interrupted()) throw InterruptedException()
-                        megabytes = mb(n)
+                        now = n
+                        megabytes = mb(before + n)
                     }
-                    val some = if (end == ".l2m") MapArea.cutMap(WebPieces(BASE + file), m.getLong("size"), box, out, hear)
-                    else MapArea.cutHeights(WebPieces(BASE + file), m.getLong("size"), box, out, hear)
+                    val some = if (end == ".l2m") MapArea.cutMap(WebPieces(web, BASE + file), m.getLong("size"), box, out, hear)
+                    else MapArea.cutHeights(WebPieces(web, BASE + file), m.getLong("size"), box, out, hear)
                     if (some) made.add(out to end) else out.delete()
+                    before += now
+                    now = 0
                 }
                 made
             }
@@ -170,18 +187,22 @@ class MapAreaController(private val ctx: Context, private val scope: CoroutineSc
         }
     }
 
-    fun send(address: String, code: String) {
-        val called = name.trim().trim('.').ifEmpty { "area" }
+    fun send() {
+        val (address, code) = address to code
+        val called = name.trim { it == ' ' || it == '.' }.ifEmpty { "area" }
         val all = files.sumOf { it.first.length() }.coerceAtLeast(1)
         work(R.string.area_sending, Step.DONE) {
             step = Step.SEND
-            val net = wifi()
             withContext(Dispatchers.IO) {
                 var before = 0L
                 // the smaller one first: when the map is in, the device shows it at once
                 for ((f, end) in files.sortedBy { it.first.length() }) {
                     runInterruptible {
-                        L2Files(address, code) { net?.socketFactory?.createSocket() ?: Socket() }.send(f, called + end) {
+                        // asked for at every connection: after a break the network is another one
+                        val to = L2Files(address, code) { wifi(address)?.socketFactory?.createSocket() ?: Socket() }
+                        hangUp = to::stop
+                        ensureActive()
+                        to.send(f, called + end) {
                             ensureActive()
                             progress = (before + it).toFloat() / all
                             megabytes = mb(before + it)
@@ -193,14 +214,24 @@ class MapAreaController(private val ctx: Context, private val scope: CoroutineSc
         }
     }
 
-    /** Its own network has no internet: Android would send everything over the mobile one. */
-    private fun wifi(): android.net.Network? {
+    /**
+     * The Wi-Fi network that [address] is in; null = none (the phone may be the access point itself). It has to be named:
+     * the device's own network has no internet, and Android would send everything over the mobile one.
+     */
+    private fun wifi(address: String): android.net.Network? {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
         @Suppress("DEPRECATION")
-        return cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+        return cm.allNetworks.firstOrNull { n ->
+            cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+                cm.getLinkProperties(n)?.linkAddresses?.any { L2Files.together(it.address.address, it.prefixLength, address) } == true
+        }
     }
 
-    fun stop() { job?.cancel() }
+    fun stop() {
+        job?.cancel()
+        val end = hangUp                                              // of this one, not of what starts next
+        scope.launch(Dispatchers.IO) { end() }                        // closing may touch the network
+    }
 
     fun again() {
         if (step == Step.CUT || step == Step.SEND) return
@@ -253,12 +284,9 @@ private fun AreaError(c: MapAreaController) {
 
 @Composable
 private fun AreaChoose(c: MapAreaController) {
-    var km by rememberSaveable { mutableIntStateOf(25) }
-    var lat by rememberSaveable { mutableStateOf(Double.NaN) }
-    var lon by rememberSaveable { mutableStateOf(Double.NaN) }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            AreaMap(km, lat, lon) { a, o -> lat = a; lon = o }
+            AreaMap(c.km, c.lat, c.lon) { a, o -> c.lat = a; c.lon = o }
             Text(
                 "© OpenStreetMap contributors", style = MaterialTheme.typography.labelSmall, color = Color.Black,
                 modifier = Modifier.align(Alignment.BottomStart).background(Color.White.copy(alpha = 0.78f)).padding(horizontal = 4.dp, vertical = 1.dp),
@@ -267,10 +295,10 @@ private fun AreaChoose(c: MapAreaController) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.area_choose), style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (k in MapAreaController.SIZES) FilterChip(selected = km == k, onClick = { km = k }, label = { Text(stringResource(R.string.area_km, k)) })
+                for (k in MapAreaController.SIZES) FilterChip(selected = c.km == k, onClick = { c.km = k }, label = { Text(stringResource(R.string.area_km, k)) })
             }
             AreaError(c)
-            Button(onClick = { c.cut(lat, lon, km) }, enabled = !lat.isNaN(), modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.area_prepare)) }
+            Button(onClick = { c.cut() }, enabled = !c.lat.isNaN(), modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.area_prepare)) }
         }
     }
 }
@@ -288,8 +316,6 @@ private fun AreaWork(c: MapAreaController) {
 
 @Composable
 private fun AreaSend(c: MapAreaController) {
-    var address by rememberSaveable { mutableStateOf(L2Files.OWN_ADDRESS) }
-    var code by rememberSaveable { mutableStateOf("") }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.area_ready, c.size), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.area_how), style = MaterialTheme.typography.bodyMedium)
@@ -298,15 +324,15 @@ private fun AreaSend(c: MapAreaController) {
             singleLine = true, modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
-            address, { address = it.replace(',', '.').filter { x -> x.isDigit() || x == '.' }.take(15) }, label = { Text(stringResource(R.string.area_address)) },
-            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
+            c.address, { c.address = it.replace(',', '.').filter { x -> x.isDigit() || x == '.' }.take(15) }, label = { Text(stringResource(R.string.area_address)) },
+            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
-            code, { code = it.filter(Char::isDigit).take(6) }, label = { Text(stringResource(R.string.area_code)) },
+            c.code, { c.code = it.filter(Char::isDigit).take(6) }, label = { Text(stringResource(R.string.area_code)) },
             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
         )
         AreaError(c)
-        Button(onClick = { c.send(address, code) }, enabled = code.length == 6 && L2Files.local(address), modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.area_send)) }
+        Button(onClick = { c.send() }, enabled = c.code.length == 6 && L2Files.local(c.address), modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.area_send)) }
     }
 }
 
