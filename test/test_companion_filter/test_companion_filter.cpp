@@ -344,8 +344,9 @@ TEST_F(CompanionFilterTest, MutedSenderNameIsExactEvenWithAStar) {
   ASSERT_TRUE(f.c.addSenderName("Bob"));
   EXPECT_TRUE(FilterRules::matchName(f.c.sender_rules[1].name, "Bob", 3));
   EXPECT_FALSE(FilterRules::matchName(f.c.sender_rules[1].name, "Bobby", 5));
-  // a 15 char name ending in '*' has no room for the escape
-  EXPECT_FALSE(f.c.addSenderName("abcdefghijklmn*"));
+  // a 31 byte name ending in '*' has no room for the escape; 30 bytes do
+  EXPECT_FALSE(f.c.addSenderName("abcdefghijklmnopqrstuvwxyz1234*"));
+  EXPECT_TRUE(f.c.addSenderName("abcdefghijklmnopqrstuvwxyz123*"));
 }
 
 // ---- review fixes ---------------------------------------------------------------------------------

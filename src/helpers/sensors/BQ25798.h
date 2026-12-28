@@ -172,7 +172,7 @@
 #define BQ_COLD_OFF            0xFF
 #define BQ_COLD_ON_DC          50     // 0.1 °C: our reading under +5.0 °C (or the chip says TS_COLD under +7 °C)
 #define BQ_COLD_OFF_DC         70     // ... back to the chip's own TS (JEITA) from +7.0 °C
-#define BQ_COLD_HOLD_MS        1800000UL // no reading while TS_IGNORE is on (the chip may switch the TS bias off): the cold state is kept this long
+#define BQ_COLD_HOLD_MS        300000UL  // no reading while TS_IGNORE is on (the chip may switch the TS bias off): the cold state is kept this long
 #define BQ_COLD_PROBE_MS       35000UL   // ... then TS_IGNORE is off for this long (3 polls) and the next reading decides
 #define BQ_COLD_STOP_DC        (-100) // under -10.0 °C: no charging at all
 #define BQ_COLD_RESUME_DC      (-80)  // ... until -8.0 °C

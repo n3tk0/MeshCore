@@ -158,7 +158,9 @@ class RepeaterFilterTest {
         assertNull(RepeaterFilter.validateChannel("Public", true))
         assertEquals(RepeaterFilter.Err.NAME_SPACE, RepeaterFilter.validateChannel("#a b", false))
         assertNull(RepeaterFilter.validateSender("a".repeat(15)))
-        assertEquals(RepeaterFilter.Err.SENDER_LONG, RepeaterFilter.validateSender("a".repeat(16)))
+        assertEquals(RepeaterFilter.Err.SENDER_LONG, RepeaterFilter.validateSender("a".repeat(32)))
+        assertNull(RepeaterFilter.validateSender("а".repeat(15)))   // Cyrillic: 30 bytes
+        assertEquals(RepeaterFilter.Err.SENDER_LONG, RepeaterFilter.validateSender("а".repeat(16)))
         assertNull(RepeaterFilter.validateText("^BEACON"))
         assertEquals(RepeaterFilter.Err.TEXT_LONG, RepeaterFilter.validateText("a".repeat(24)))
         assertNull(RepeaterFilter.validateRuleNumbers("", ""))

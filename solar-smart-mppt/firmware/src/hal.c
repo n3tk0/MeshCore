@@ -10,6 +10,8 @@ void TIMG0_IRQHandler(void) {
 
 uint32_t hal_ms(void) { return ms_now; }
 
+void hal_wdt_feed(void) { DL_WWDT_restart(WWDT0); }
+
 void hal_idle(void) { __WFI(); }
 
 void hal_delay_ms(uint32_t ms) {
@@ -42,13 +44,60 @@ static void out_pin(uint32_t iomux, uint32_t pin, bool high) {
   DL_GPIO_enableOutput(GPIOA, pin);
 }
 
+static void i2c_pins_peripheral(void) {
+  DL_GPIO_disableOutput(GPIOA, PIN_SCL_I | PIN_SDA_I);
+  DL_GPIO_initPeripheralInputFunctionFeatures(PIN_SDA_I_IOMUX, PIN_SDA_I_FUNC,
+      DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_NONE, DL_GPIO_HYSTERESIS_DISABLE, DL_GPIO_WAKEUP_DISABLE);
+  DL_GPIO_initPeripheralInputFunctionFeatures(PIN_SCL_I_IOMUX, PIN_SCL_I_FUNC,
+      DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_NONE, DL_GPIO_HYSTERESIS_DISABLE, DL_GPIO_WAKEUP_DISABLE);
+  DL_GPIO_enableHiZ(PIN_SDA_I_IOMUX);
+  DL_GPIO_enableHiZ(PIN_SCL_I_IOMUX);
+}
+
+// I2C bus clear on the GPIOs (open drain through Hi-Z): up to 9 SCL pulses until the target lets SDA go,
+// then a STOP. A target reset in the middle of a read keeps SDA low until it has clocked out its byte;
+// the controller alone cannot get it back. ~5 us half periods (100 kHz), waits for a stretched SCL.
+#define I2C_HALF() delay_cycles(MCLK_HZ / 200000u)
+static void i2c_scl_high(void) {
+  DL_GPIO_setPins(GPIOA, PIN_SCL_I);
+  for (uint32_t i = 0; i < 1000u && !DL_GPIO_readPins(GPIOA, PIN_SCL_I); i++) I2C_HALF();   // clock stretching, <= ~5 ms
+}
+static void i2c_bus_clear(void) {
+  DL_GPIO_initDigitalInputFeatures(PIN_SCL_I_IOMUX, DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_NONE,
+      DL_GPIO_HYSTERESIS_DISABLE, DL_GPIO_WAKEUP_DISABLE);
+  DL_GPIO_initDigitalInputFeatures(PIN_SDA_I_IOMUX, DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_NONE,
+      DL_GPIO_HYSTERESIS_DISABLE, DL_GPIO_WAKEUP_DISABLE);
+  DL_GPIO_enableHiZ(PIN_SCL_I_IOMUX);   // after the init (it rewrites PINCM): output high = released
+  DL_GPIO_enableHiZ(PIN_SDA_I_IOMUX);
+  DL_GPIO_setPins(GPIOA, PIN_SCL_I | PIN_SDA_I);
+  DL_GPIO_enableOutput(GPIOA, PIN_SCL_I | PIN_SDA_I);
+  I2C_HALF();
+  for (int i = 0; i < 9 && !DL_GPIO_readPins(GPIOA, PIN_SDA_I); i++) {
+    DL_GPIO_clearPins(GPIOA, PIN_SCL_I);
+    I2C_HALF();
+    i2c_scl_high();
+    I2C_HALF();
+  }
+  // STOP: SDA low -> high while SCL is high
+  DL_GPIO_clearPins(GPIOA, PIN_SCL_I);
+  I2C_HALF();
+  DL_GPIO_clearPins(GPIOA, PIN_SDA_I);
+  I2C_HALF();
+  i2c_scl_high();
+  I2C_HALF();
+  DL_GPIO_setPins(GPIOA, PIN_SDA_I);
+  I2C_HALF();
+}
+
 void hal_init(void) {
   DL_GPIO_reset(GPIOA);
+  DL_WWDT_reset(WWDT0);
   DL_TimerG_reset(TIMG0);
   DL_I2C_reset(I2C1);
   DL_GPIO_enablePower(GPIOA);
   DL_TimerG_enablePower(TIMG0);
   DL_I2C_enablePower(I2C1);
+  DL_WWDT_enablePower(WWDT0);
   delay_cycles(16);
 
   DL_SYSCTL_setBORThreshold(DL_SYSCTL_BOR_THRESHOLD_LEVEL_0);
@@ -75,12 +124,8 @@ void hal_init(void) {
 #endif
 
   // I2C1 controller, 100 kHz from 4 MHz: SCL = clk / (10 * (TPR + 1))
-  DL_GPIO_initPeripheralInputFunctionFeatures(PIN_SDA_I_IOMUX, PIN_SDA_I_FUNC,
-      DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_NONE, DL_GPIO_HYSTERESIS_DISABLE, DL_GPIO_WAKEUP_DISABLE);
-  DL_GPIO_initPeripheralInputFunctionFeatures(PIN_SCL_I_IOMUX, PIN_SCL_I_FUNC,
-      DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_NONE, DL_GPIO_HYSTERESIS_DISABLE, DL_GPIO_WAKEUP_DISABLE);
-  DL_GPIO_enableHiZ(PIN_SDA_I_IOMUX);
-  DL_GPIO_enableHiZ(PIN_SCL_I_IOMUX);
+  i2c_bus_clear();                // a BQ25798 cut off mid-byte by our reset may still hold SDA low
+  i2c_pins_peripheral();
   DL_I2C_setClockConfig(I2C1, (DL_I2C_ClockConfig *)&i2c_clk);
   DL_I2C_disableAnalogGlitchFilter(I2C1);
   DL_I2C_resetControllerTransfer(I2C1);
@@ -89,6 +134,11 @@ void hal_init(void) {
   DL_I2C_setControllerRXFIFOThreshold(I2C1, DL_I2C_RX_FIFO_LEVEL_BYTES_1);
   DL_I2C_enableControllerClockStretching(I2C1);
   DL_I2C_enableController(I2C1);
+
+  // window watchdog: LFCLK 32768 Hz / 8 = 4096 Hz, 2^15 counts = 8 s, no closed window, keeps counting in STOP0.
+  // The main loop wakes every 10 ms (TIMG0) and feeds it each pass; a flash sector erase is a few ms.
+  DL_WWDT_initWatchdogMode(WWDT0, DL_WWDT_CLOCK_DIVIDE_8, DL_WWDT_TIMER_PERIOD_15_BITS,
+      DL_WWDT_RUN_IN_SLEEP, DL_WWDT_WINDOW_PERIOD_0, DL_WWDT_WINDOW_PERIOD_0);
 
   DL_TimerG_setClockConfig(TIMG0, (DL_TimerG_ClockConfig *)&tim_clk);
   DL_TimerG_initTimerMode(TIMG0, (DL_TimerG_TimerConfig *)&tim_cfg);
@@ -191,6 +241,8 @@ static void i2c_recover(void) {
   DL_I2C_flushControllerTXFIFO(I2C1);
   DL_I2C_flushControllerRXFIFO(I2C1);
   DL_I2C_disableController(I2C1);
+  i2c_bus_clear();
+  i2c_pins_peripheral();
   DL_I2C_enableController(I2C1);
 }
 
@@ -220,7 +272,8 @@ static bool bq_read(uint8_t reg, uint8_t *buf, uint8_t n) {
     }
     buf[i] = DL_I2C_receiveControllerData(I2C1);
   }
-  return wait_done();
+  if (!wait_done()) { i2c_recover(); return false; }
+  return true;
 }
 
 const bq_bus_t hal_bq_bus = { bq_read, bq_write };

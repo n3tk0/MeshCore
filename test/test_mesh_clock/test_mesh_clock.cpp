@@ -76,7 +76,7 @@ TEST(MeshClock, RejectsStampsBeforeBuildOrFarInFuture) {
 
 TEST(MeshClock, FutureSpanIsOneYearAndMinEpochKept) {
   MeshClock mc = enabled();
-  EXPECT_EQ(365u * 86400u, MeshClock::FUTURE_SPAN_SECS);
+  EXPECT_EQ(5u * 365u * 86400u, MeshClock::FUTURE_SPAN_SECS);
   EXPECT_EQ(BUILD, mc.getMinEpoch());
   uint8_t k[MESH_CLOCK_KEY_LEN];
   key(k, 1);
