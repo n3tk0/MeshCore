@@ -119,6 +119,41 @@ MyMesh the_mesh(radio_driver, fast_rng, rtc_clock, tables, store);
   #endif
 #endif
 
+#if defined(NRF52_PLATFORM) && defined(QSPIFLASH)
+// A damaged file system in the QSPI flash can hang the start before Bluetooth comes up (a Wio Tracker L1
+// after other firmware had used the flash; Erase Flash leaves the QSPI chip as it is). The watchdog restarts
+// it, and it hangs again. A flag in .noinit RAM (kept across a watchdog or soft reset, lost at power off)
+// marks the file steps of setup(); after QSPI_FS_RESCUE_HANGS resets in a row inside them the QSPI file
+// system is formatted: contacts, channels and stored adverts are lost, the identity and the settings
+// (internal flash) stay.
+  #ifndef QSPI_FS_RESCUE_HANGS
+    #define QSPI_FS_RESCUE_HANGS 3
+  #endif
+  #define QSPI_GUARD_MAGIC 0x51535047UL   // "GPSQ"
+struct QspiStartGuard {
+  uint32_t magic;
+  uint8_t busy;    // set from the QSPI start to the end of the_mesh.begin()
+  uint8_t hangs;   // resets inside that window in a row
+};
+static QspiStartGuard _qspi_guard __attribute__((section(".noinit")));
+
+// true: format the QSPI file system at this start
+static bool qspiGuardStart() {
+  bool wipe = false;
+  if (_qspi_guard.magic != QSPI_GUARD_MAGIC) {   // power-up: random RAM
+    _qspi_guard.magic = QSPI_GUARD_MAGIC;
+    _qspi_guard.hangs = 0;
+  } else if (_qspi_guard.busy) {
+    if (_qspi_guard.hangs < 0xFF) _qspi_guard.hangs++;
+    wipe = _qspi_guard.hangs >= QSPI_FS_RESCUE_HANGS;
+  }
+  if (wipe) _qspi_guard.hangs = 0;   // a new count after the format
+  _qspi_guard.busy = 1;
+  return wipe;
+}
+static void qspiGuardDone() { _qspi_guard.busy = 0; _qspi_guard.hangs = 0; }
+#endif
+
 #ifdef BLOB_GUARD_TEST
 const char* g_blob_guard_test = nullptr;   // DataStore.cpp: the test result
 #endif
@@ -197,7 +232,22 @@ void setup() {
     }
   }
   #if defined(QSPIFLASH)
-    if (!qspiFsBegin(watchdogFeed)) {
+    bool qspi_ok;
+    if (qspiGuardStart()) {
+      MESH_DEBUG_PRINTLN("QSPI FS: the start hung %d times in a row: formatting it", QSPI_FS_RESCUE_HANGS);
+    #ifdef DISPLAY_CLASS
+      if (disp) {
+        disp->startFrame();
+        disp->drawTextCentered(disp->width() / 2, 20, "Storage reset");
+        disp->drawTextCentered(disp->width() / 2, 36, "(start kept hanging)");
+        disp->endFrame();
+      }
+    #endif
+      qspi_ok = qspiFsWipe(watchdogFeed);
+    } else {
+      qspi_ok = qspiFsBegin(watchdogFeed);
+    }
+    if (!qspi_ok) {
       MESH_DEBUG_PRINTLN("CustomLFS_QSPIFlash: failed to initialize, falling back to InternalFS");
       store.disableSecondaryFS();
     } else {
@@ -221,6 +271,9 @@ void setup() {
   #endif
   watchdogFeed();
   the_mesh.begin();
+  #if defined(QSPIFLASH)
+  qspiGuardDone();   // the file steps are through: Bluetooth starts next
+  #endif
   watchdogFeed();
 #elif defined(RP2040_PLATFORM)
   LittleFS.begin();

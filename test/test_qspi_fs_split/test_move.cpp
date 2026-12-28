@@ -457,6 +457,65 @@ TEST(QfsMove, TwoPowerCutsInARow) {
   EXPECT_GT(runs, 20);
 }
 
+// the rescue after hangs at start: an empty small file system, no archive left to restore the old files
+static bool archiveIn(RamFlash& f) {
+  for (uint32_t b = 256; b <= 509; b++) if (((uint32_t*)&f.mem[b * 4096])[0] == QFS_ARCH_MAGIC) return true;
+  return false;
+}
+
+static void checkWiped(RamFlash& f, const std::string& what) {
+  {
+    TestHost h(f);
+    h.deviceBegin();
+    QfsEngine e(h);
+    ASSERT_EQ(QFS_R_SMALL, e.wipe()) << what;
+    EXPECT_TRUE(h.mnt) << what;
+    EXPECT_EQ(256u, h.cfg.block_count) << what;
+    EXPECT_TRUE(writeFile(h, "/after", "x")) << what;
+  }
+  EXPECT_FALSE(archiveIn(f)) << what;
+  EXPECT_TRUE(sigIn(f)) << what;
+  TestHost h(f);                    // the next start: nothing to restore, the new file is there
+  ASSERT_TRUE(h.deviceBegin()) << what;
+  QfsEngine e(h);
+  EXPECT_EQ(QFS_R_SMALL, e.boot()) << what;
+  std::string got;
+  EXPECT_TRUE(readFile(h, "/after", &got)) << what;
+  EXPECT_FALSE(readFile(h, "/contacts3", &got)) << what;
+  EXPECT_EQ(0, f.violations) << what;
+}
+
+TEST(QfsMove, WipeLeavesAnEmptySmallFsAndNoArchive) {
+  RamFlash base;
+  TestHost hb(base);
+  World w;
+  fillSpread(hb, w, 9, 200, 7000, 2500);
+  ASSERT_TRUE(writeFile(hb, "/contacts3", payload(7, 3000)));
+  hb.unmount();
+  long total;
+  {
+    RamFlash probe = base;
+    ASSERT_EQ(QFS_R_MIGRATED, startOnce(probe));
+    total = probe.ops - base.ops;
+  }
+  { RamFlash f = base; checkWiped(f, "whole flash fs"); }
+  { RamFlash f = base; startOnce(f); checkWiped(f, "after a move"); }
+  bool sawArchive = false;
+  for (long k = total / 2; k < total && !sawArchive; k += 5) {   // a cut that leaves the archive
+    RamFlash f = base;
+    f.budget = k;
+    startOnce(f);
+    f.dead = false; f.budget = -1;
+    if (!archiveIn(f)) continue;
+    sawArchive = true;
+    checkWiped(f, "cut at op " + std::to_string(k));
+  }
+  EXPECT_TRUE(sawArchive);
+  RamFlash junk;                    // random bytes everywhere (not a file system)
+  for (size_t i = 0; i < junk.mem.size(); i++) junk.mem[i] = (uint8_t)(i * 2654435761u >> 13);
+  checkWiped(junk, "junk");
+}
+
 #else
 
 TEST(QfsMove, SkippedNoLittlefsPackage) {

@@ -110,10 +110,29 @@ static inline bool qspiFsBegin(void (*feed)()) {
   return qspi_fs.isMounted();
 }
 
+// Instead of qspiFsBegin() when the start hung again and again in the file steps: start the flash and
+// format the file system (QfsEngine::wipe(): small, no archive left). Contacts, channels, stored adverts lost.
+static inline bool qspiFsWipe(void (*feed)()) {
+  qspiFsWake();
+  if (!qspi_fs.begin()) return false;
+  (void) *(const volatile uint32_t*) &mc_ota_qspi_fs1m;
+  if (qspi_fs.getFlashSize() != OTA_STAGE_QSPI_SIZE) return qspi_fs.format() && qspi_fs.begin();
+  QfsDeviceHost* host = new (std::nothrow) QfsDeviceHost(qspi_fs, feed);
+  QfsEngine* eng = host ? new (std::nothrow) QfsEngine(*host) : nullptr;
+  if (eng) {
+    QfsResult r = eng->wipe();
+    QFS_LOG("QSPI FS: wipe result %d (0 ok, 4 error)", (int)r);
+    delete eng;
+  }
+  delete host;
+  return qspi_fs.isMounted();
+}
+
 #else   // QSPI_FS_1MB == 0
 
 #define QSPI_FS QSPIFlash
 static inline bool qspiFsBegin(void (*)()) { return QSPIFlash.begin(); }
+static inline bool qspiFsWipe(void (*)()) { return QSPIFlash.begin() && QSPIFlash.format() && QSPIFlash.begin(); }
 
 #endif
 

@@ -105,6 +105,25 @@ public:
     return QFS_R_MIGRATED;
   }
 
+  // Rescue after the start hung again and again in the file steps (companion main.cpp): an empty small file
+  // system. The files in it are lost (the identity and the settings are in the internal flash). An archive of
+  // a cut move goes too, or the next start would restore the old files over the new file system. The app
+  // backup above it (OTA_DFU_BACKUP_ADDR) stays. Any mount state on entry.
+  QfsResult wipe() {
+    for (uint32_t b = QFS_ARCH_FIRST; b <= QFS_ARCH_LAST; b++) {
+      alignas(4) uint8_t hd[QFS_HDR_SIZE];
+      if (h.rawRead(b * QFS_BLOCK_SIZE, hd, sizeof(hd)) && qfs_get32(hd) == QFS_ARCH_MAGIC) {
+        QFS_LOG("QSPI FS: wipe: archive header at block %u erased", (unsigned)b);
+        h.rawErase(b * QFS_BLOCK_SIZE);
+      }
+      if ((b & 31) == 0) h.feed();
+    }
+    h.feed();
+    if (!h.formatSmall()) return fail("wipe: format failed");
+    if (!ensureSig()) return fail("signature not written");
+    return QFS_R_SMALL;
+  }
+
   // ---- signature: {OTA_QSPI_FREE_MAGIC, ~OTA_QSPI_FREE_MAGIC} at OTA_QSPI_SIG_ADDR ----
   bool sigPresent() {
     alignas(4) uint32_t w[2] = {0, 0};
