@@ -127,7 +127,7 @@ struct FilterCommon {
 
   template <typename Src>
   bool readLists(Src& r, size_t sender_len = FILTER_SENDER_LEN) {
-    if (sender_len > FILTER_SENDER_LEN) return false;
+    if (sender_len == 0 || sender_len > FILTER_SENDER_LEN) return false;
     bool ok = true;
     for (int i = 0; i < FILTER_PATH_COUNT && ok; i++) {
       uint8_t row[1 + FILTER_PATH_MAX_LEN];

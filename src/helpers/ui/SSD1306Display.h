@@ -38,7 +38,8 @@ class SSD1306Display : public DisplayDriver {
   RefCountedDigitalPin* _peripher_power;
   uint32_t _sent_hash = 0;        // what the panel shows (0 = not known): an unchanged frame is not sent again
   unsigned long _sent_at = 0;
-  unsigned long _reinit_at = 0;   // an I2C error while sending: the panel may have lost its setup (0 = no)
+  bool _need_reinit = false;      // an I2C error while sending: the panel may have lost its setup
+  unsigned long _reinit_at = 0;   // when it was last set up again for that (0 = never)
   bool _flipped = false;          // the user's 180 degrees, applied again by begin()
 
   bool i2c_probe(TwoWire& wire, uint8_t addr);

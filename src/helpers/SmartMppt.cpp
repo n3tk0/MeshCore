@@ -226,7 +226,17 @@ bool smpptPowerState(TwoWire& w, uint16_t* vpack_mv, bool* sun) {
   uint16_t st, vp;
   if (!readReg(w, R_STATUS, st) || !readReg(w, R_VPACK, vp)) return false;
   if (vpack_mv) *vpack_mv = vp;
-  if (sun) *sun = (st & 0x0004) != 0;   // ST_SUN (smppt.h): VBUS present
+  if (sun) {
+    // ST_SUN (smppt.h) is only VBUS present: a panel at dusk shows its open voltage and gives nothing. As with a
+    // BQ25798 on the XIAO: power good, not in HIZ, and the battery not discharging (or full) count as powered.
+    bool on = (st & 0x0004) != 0;
+    uint16_t st2, ib;
+    if (on && readReg(w, R_STATUS2, st2) && readReg(w, R_IBAT, ib)) {
+      bool qualified = (st2 & (0x0004 | 0x0008)) == 0;              // ST2_HIZ, ST2_NO_PG
+      on = qualified && ((st & 0x0002) != 0 || (int16_t)ib >= -10);  // ST_FULL, or IBAT >= -10 mA
+    }
+    *sun = on;
+  }
   return true;
 }
 

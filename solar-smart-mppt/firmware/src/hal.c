@@ -54,7 +54,7 @@ static void i2c_pins_peripheral(void) {
   DL_GPIO_enableHiZ(PIN_SCL_I_IOMUX);
 }
 
-// I2C bus clear on the GPIOs (open drain through Hi-Z): up to 9 SCL pulses until the target lets SDA go,
+// I2C bus clear on the GPIOs (open drain through Hi-Z): 9 SCL pulses,
 // then a STOP. A target reset in the middle of a read keeps SDA low until it has clocked out its byte;
 // the controller alone cannot get it back. ~5 us half periods (100 kHz), waits for a stretched SCL.
 #define I2C_HALF() delay_cycles(MCLK_HZ / 200000u)
@@ -72,7 +72,9 @@ static void i2c_bus_clear(void) {
   DL_GPIO_setPins(GPIOA, PIN_SCL_I | PIN_SDA_I);
   DL_GPIO_enableOutput(GPIOA, PIN_SCL_I | PIN_SDA_I);
   I2C_HALF();
-  for (int i = 0; i < 9 && !DL_GPIO_readPins(GPIOA, PIN_SDA_I); i++) {
+  // all 9, not just until SDA goes high: a target sending a 1 bit in the middle of a byte would put out its next
+  // 0 bit during our STOP. After 9 clocks it has finished the byte and sees a NACK (SDA released).
+  for (int i = 0; i < 9; i++) {
     DL_GPIO_clearPins(GPIOA, PIN_SCL_I);
     I2C_HALF();
     i2c_scl_high();

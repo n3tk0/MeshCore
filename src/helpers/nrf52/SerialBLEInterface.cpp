@@ -409,6 +409,11 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
   return 0;
 }
 
+// time since `at`; 0 when a BLE callback stamped `at` after `now` was read (it runs in another task)
+static unsigned long elapsed(unsigned long now, unsigned long at) {
+  return (long)(now - at) < 0 ? 0 : now - at;
+}
+
 // loop() context only
 void SerialBLEInterface::checkStaleConnection(unsigned long) {
   uint16_t handle = _conn_handle;
@@ -420,7 +425,7 @@ void SerialBLEInterface::checkStaleConnection(unsigned long) {
   // watchdog below runs again instead of waiting for a connection that does not exist
   BLEConnection* conn = Bluefruit.Connection(handle);
   if (conn == nullptr || !conn->connected()) {
-    if (now - _conn_started >= BLE_HEALTH_CHECK_INTERVAL) {
+    if (elapsed(now, _conn_started) >= BLE_HEALTH_CHECK_INTERVAL) {
       BLE_DEBUG_PRINTLN("SerialBLEInterface: handle=0x%04X no longer connected, clearing", handle);
       taskENTER_CRITICAL();
       if (_conn_handle == handle) {
@@ -435,10 +440,10 @@ void SerialBLEInterface::checkStaleConnection(unsigned long) {
   }
 
   bool stale;
-  unsigned long age = now - _conn_started;
+  unsigned long age = elapsed(now, _conn_started);
   if (_isDeviceConnected) {
     if (_got_frame) return;   // an app is talking to us, all good
-    stale = (now - _secured_at) >= BLE_IDLE_SECURED_TIMEOUT_MS;
+    stale = elapsed(now, _secured_at) >= BLE_IDLE_SECURED_TIMEOUT_MS;
   } else {
     stale = age >= (_pairing_handle == handle ? BLE_PAIRING_TIMEOUT_MS : BLE_SECURE_TIMEOUT_MS);
   }

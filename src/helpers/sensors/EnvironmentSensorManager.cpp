@@ -1220,7 +1220,9 @@ int EnvironmentSensorManager::externalPower() {
     if (!bqActive()) return 0;   // turned off for I2C errors: not the board's USB detection (always on with SYS on 5V)
     // a panel at dusk shows its open voltage (VBUS present) but gives nothing under load: only a qualified input
     // (PG) that keeps the battery from discharging counts, else battsave would boot the node again and again
-    return bq_charger.vbusPresent() && bq_charger.powerGood() && bq_charger.batteryCurrentMa() >= BQ_EXT_MIN_IBAT_MA ? 1 : 0;
+    // charge done (CHG_STAT 7): full, the panel feeds SYS; an uncalibrated IBAT can read -15..-30 mA there
+    bool not_draining = bq_charger.chargeState() == 7 || bq_charger.batteryCurrentMa() >= BQ_EXT_MIN_IBAT_MA;
+    return bq_charger.vbusPresent() && bq_charger.powerGood() && not_draining ? 1 : 0;
   }
   #endif
   #if SOLAR_BOARD_AUTO

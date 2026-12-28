@@ -34,9 +34,9 @@ bool SSD1306Display::begin() {
     if (_peripher_power) _peripher_power->claim();
     _isOn = true;
   }
-  setFlipped(_flipped);   // DISPLAY_ROTATION, plus the user's 180 degrees (lost on a power-gated panel otherwise)
   #if defined(PIN_OLED_CS) && defined(PIN_OLED_DC)
   bool ok = display.begin(SSD1306_SWITCHCAPVCC, DISPLAY_ADDRESS, true, false);
+  setFlipped(_flipped);   // DISPLAY_ROTATION, plus the user's 180 degrees (lost on a power-gated panel otherwise)
   if (_dim || _contrast != 0xCF) { applyDrive(); setContrast(_contrast); }   // the brightness from before a re-init
   return ok;
   #else
@@ -47,6 +47,7 @@ bool SSD1306Display::begin() {
   if (i2c_probe(Wire, DISPLAY_ADDRESS)) addr = DISPLAY_ADDRESS;
   else if (i2c_probe(Wire, DISPLAY_ADDRESS ^ 1)) addr = DISPLAY_ADDRESS ^ 1;
   bool ok = display.begin(SSD1306_SWITCHCAPVCC, addr ? addr : DISPLAY_ADDRESS, true, false);
+  setFlipped(_flipped);   // as SH1106Display: after the init
   if (_dim || _contrast != 0xCF) { applyDrive(); setContrast(_contrast); }   // the brightness from before a re-init
   return addr != 0 && ok;
   #endif
@@ -103,8 +104,10 @@ void SSD1306Display::clear() {
 void SSD1306Display::startFrame(ColorVal bkg) {
 #if defined(WIRE_MESHCORE_TIMEOUT) && !(defined(PIN_OLED_CS) && defined(PIN_OLED_DC))
   // here, not in endFrame(): the Adafruit init clears the frame buffer, and this frame is drawn from scratch anyway
-  if (_reinit_at && _isOn && millis() - _reinit_at >= SSD1306_REINIT_MILLIS) {
-    _reinit_at = 0;
+  // the first time at once; again only every SSD1306_REINIT_MILLIS while errors go on (a bus that stays disturbed)
+  if (_need_reinit && _isOn && (_reinit_at == 0 || millis() - _reinit_at >= SSD1306_REINIT_MILLIS)) {
+    _need_reinit = false;
+    _reinit_at = millis() | 1;
     begin();   // applies the brightness again
   }
 #endif
@@ -181,6 +184,7 @@ uint16_t SSD1306Display::getTextWidth(const char* str) {
 // blank or unconfigured until a restart: it is set up again (begin()) before the next frame.
 void SSD1306Display::endFrame() {
   const uint8_t* buf = display.getBuffer();
+  if (buf == NULL) return;   // the Adafruit init could not get its frame buffer: nothing to send
   uint32_t h = 2166136261UL;
   for (int i = 0; i < 128 * 64 / 8; i++) h = (h ^ buf[i]) * 16777619UL;
   if (h == 0) h = 1;
@@ -190,7 +194,7 @@ void SSD1306Display::endFrame() {
   display.display();
   if (Wire.errorCount() != errors) {
     _sent_hash = 0;
-    if (!_reinit_at) _reinit_at = millis() | 1;
+    _need_reinit = true;
     return;
   }
 #else

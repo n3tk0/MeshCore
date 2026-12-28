@@ -19,7 +19,8 @@ public:
 class MeshTables {
 public:
   virtual bool wasSeen(const Packet* packet) = 0;
-  virtual bool peekSeen(const Packet* packet) { return wasSeen(packet); }   // as wasSeen(), without counting a dup
+  // as wasSeen(), without adding it or counting a dup. Default 'not seen': wasSeen() itself would add the hash
+  virtual bool peekSeen(const Packet* packet) { return false; }
   virtual void markSeen(const Packet* packet) = 0;
   virtual void clear(const Packet* packet) = 0;    // remove this packet hash from table
 };

@@ -138,14 +138,17 @@ bool RadioLibWrapper::sampleFreqRSSI(float freq, float orig_freq, float bw, uint
   _radio->standby();
   state = STATE_IDLE;   // a failed startReceive() below leaves it so, and recvRaw() tries again
   setParams(freq, bw, sf, cr);
-  if (_radio->startReceive() == RADIOLIB_ERR_NONE) state = STATE_RX;   // continuous: never rx power save on the scanned one
-  delay(2);
-  rssi = getCurrentRSSI();
+  bool ok = _radio->startReceive() == RADIOLIB_ERR_NONE;   // continuous: never rx power save on the scanned one
+  if (ok) {
+    state = STATE_RX;
+    delay(2);
+    rssi = getCurrentRSSI();
+  }
   _radio->standby();
   state = STATE_IDLE;
   setParams(orig_freq, bw, sf, cr);
   startRecv();   // back on the channel; rx power save again where it is on
-  return true;
+  return ok;   // false: no reading on that frequency
 }
 
 void RadioLibWrapper::loop() {

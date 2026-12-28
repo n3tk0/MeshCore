@@ -148,9 +148,11 @@ int main(void) {
     // a short with no sun: the discharge FET is off, so this MCU runs on SYS's capacitors for a few ms only.
     // Ship mode first (one I2C write, ~0.3 ms), before the ADC, the charger poll and the flash write below:
     // reset by a brownout, R18 would turn the FET on into the short again and again
-    if (sc && !bq_vbus_present(&bq) && (bq.r[BQ_REG_CTRL5] & 0x80) && !ship_tried) {
+    if (sc && !bq_vbus_present(&bq) && (bq.r[BQ_REG_CTRL5] & 0x80)
+        && (!ship_tried || (uint32_t)(now - ship_tried_ms) >= 600000u)) {   // the same 10 min as go_ship()
       heater_off();
       hal_charge(false);
+      hal_j7(false);   // a load on J7 must not drain SYS's capacitors during the I2C write
       if (bq_ship(&bq)) { ship_tried = true; ship_tried_ms = now; }   // failed: go_ship() below tries again
     }
 
