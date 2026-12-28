@@ -144,6 +144,14 @@ int main(void) {
     R.now_ms = now;
     bool sc = analog_short_tripped();
     if (sc) hal_od_off(true);
+    // a short with no sun: the discharge FET is off, so this MCU runs on SYS's capacitors for a few ms only.
+    // Ship mode first (one I2C write, ~0.3 ms), before the ADC, the charger poll and the flash write below:
+    // reset by a brownout, R18 would turn the FET on into the short again and again
+    if (sc && !bq_vbus_present(&bq) && (bq.r[BQ_REG_CTRL5] & 0x80) && !ship_tried) {
+      heater_off();
+      hal_charge(false);
+      if (bq_ship(&bq)) { ship_tried = true; ship_tried_ms = now; }   // failed: go_ship() below tries again
+    }
 
     uint8_t cmd = R.pending_cmd;
     if (cmd != CMD_NONE) {
@@ -168,7 +176,9 @@ int main(void) {
       static bool adc_ok;
       static bms_out_t o;          // the BMS output holds between its steps
       {
-        adc_ok = analog_read(&a);
+        bool got = analog_read(&a);
+        if (!got && !adc_ok && a.vbat_mv == 0) continue;   // no reading yet since the start: no BMS step on 0 mV (UV)
+        adc_ok = got;
         last_shunt_uv = a.shunt_uv;
         last_sh_n_mv = a.sh_n_mv;
         ib = (a.shunt_uv - s.zero_uv) * 1000 / (int32_t)s.shunt_uohm;

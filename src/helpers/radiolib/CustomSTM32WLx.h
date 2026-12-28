@@ -12,6 +12,8 @@ class CustomSTM32WLx : public STM32WLx {
     CustomSTM32WLx(STM32WLx_Module *mod) : STM32WLx(mod) { }
 
     int16_t startReceive() override {
+      // forget the previous packet, so a back-to-back packet doesn't inherit its timestamp (upstream PR #3956)
+      _activityAt = 0; _headerSeen = false;
       // include the PREAMBLE_DETECTED irq bit in reported flags
       return STM32WLx::startReceive(RADIOLIB_SX126X_RX_TIMEOUT_INF, RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED) | (1UL << RADIOLIB_IRQ_SYNC_WORD_VALID), RADIOLIB_IRQ_RX_DEFAULT_MASK, 0);
     }

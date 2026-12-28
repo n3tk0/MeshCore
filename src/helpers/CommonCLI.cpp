@@ -222,7 +222,7 @@ void CommonCLI::sanitisePrefs() {
   _prefs->rx_delay_base = constrain(_prefs->rx_delay_base, 0, 20.0f);
   _prefs->tx_delay_factor = constrain(_prefs->tx_delay_factor, 0, 2.0f);
   _prefs->direct_tx_delay_factor = constrain(_prefs->direct_tx_delay_factor, 0, 2.0f);
-  _prefs->airtime_factor = constrain(_prefs->airtime_factor, 0, 9.0f);
+  _prefs->airtime_factor = constrain(_prefs->airtime_factor, 0, 99.0f);
   _prefs->freq = constrain(_prefs->freq, 150.0f, 2500.0f);
   _prefs->bw = constrain(_prefs->bw, 7.8f, 500.0f);
   _prefs->tz_offset = constrain(_prefs->tz_offset, -12.0f, 14.0f);

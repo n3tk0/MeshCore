@@ -390,8 +390,8 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
     return len;
   }
   
+  checkStaleConnection(millis());   // its own millis() after reading the handle (see there)
   unsigned long now = millis();
-  checkStaleConnection(now);
 
   // Advertising watchdog: periodically check if advertising is running, restart if not
   // Only run when truly disconnected (no connection handle), not during connection establishment
@@ -410,9 +410,11 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
 }
 
 // loop() context only
-void SerialBLEInterface::checkStaleConnection(unsigned long now) {
+void SerialBLEInterface::checkStaleConnection(unsigned long) {
   uint16_t handle = _conn_handle;
   if (handle == BLE_CONN_HANDLE_INVALID) return;
+  // the time only now: a connect callback that ran since (it sets _conn_started) must not look 49 days old
+  unsigned long now = millis();
 
   // the link is gone but the disconnect callback was missed: forget it, so the advertising
   // watchdog below runs again instead of waiting for a connection that does not exist

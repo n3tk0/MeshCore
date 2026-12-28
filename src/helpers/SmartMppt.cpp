@@ -170,7 +170,10 @@ void smpptCommand(TwoWire& w, const char* args, char* reply, size_t max) {
     if (!parseReg(p, reg, sg)) { snprintf(reply, max, "Err - unknown name (see: smppt names)"); return; }
     char* end;
     long v = strtol(p, &end, 0);
-    if (end == p || (*end != '\0' && *end != ' ') || v < -32768 || v > 65535) { snprintf(reply, max, "Err - value"); return; }
+    // in the register's own range: a signed one -32768..32767, an unsigned one 0..65535 (-1 was 65535 mAh)
+    if (end == p || (*end != '\0' && *end != ' ') || (sg ? (v < -32768 || v > 32767) : (v < 0 || v > 65535))) {
+      snprintf(reply, max, "Err - value"); return;
+    }
     uint16_t r;
     if (!writeReg(w, reg, (uint16_t)v) || !readReg(w, R_RESULT, r)) { snprintf(reply, max, "Err - no board on 0x42"); return; }
     snprintf(reply, max, r == 0 ? "OK (smppt save keeps it)" : "Err - %s", errText(r));

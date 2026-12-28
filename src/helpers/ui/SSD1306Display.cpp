@@ -34,9 +34,7 @@ bool SSD1306Display::begin() {
     if (_peripher_power) _peripher_power->claim();
     _isOn = true;
   }
-  #ifdef DISPLAY_ROTATION
-  display.setRotation(DISPLAY_ROTATION);
-  #endif
+  setFlipped(_flipped);   // DISPLAY_ROTATION, plus the user's 180 degrees (lost on a power-gated panel otherwise)
   #if defined(PIN_OLED_CS) && defined(PIN_OLED_DC)
   bool ok = display.begin(SSD1306_SWITCHCAPVCC, DISPLAY_ADDRESS, true, false);
   if (_dim || _contrast != 0xCF) { applyDrive(); setContrast(_contrast); }   // the brightness from before a re-init

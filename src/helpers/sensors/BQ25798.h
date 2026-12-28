@@ -259,6 +259,7 @@ class BQ25798 {
   bool     _cold_holding, _cold_probe;   // cold kept without a reading / the probe with TS_IGNORE off
   void     coldTick();
   uint32_t _weak_t, _weak_hold_until;
+  bool _weak_holding = false;          // _weak_hold_until counts (a flag: an old stamp would wrap after 24.8 days)
   uint16_t _weak_poorsrc;      // _poorsrc_count at the last weakTick()
   uint16_t _weak_falls;        // MPPT -> weak changes since boot
   // MPPT scan: state machine (BQ_SC_*), see scanTick()
@@ -272,6 +273,7 @@ class BQ25798 {
   // schedule
   bool     _sc_cond;                // the conditions held at the last poll
   uint32_t _sc_cond_at, _sc_not_before;
+  bool _sc_waiting = false;            // _sc_not_before counts (as _weak_holding)
   bool     _sc_first;               // no scan yet in this sun session
   // last result
   uint32_t _sc_table[BQ_SCAN_N];    // mW per share of the last accepted scan
@@ -352,6 +354,9 @@ public:
   bool chargingEnabled() const { return _ce_on; }
   int8_t ceJumper() const { return _jumper; }
   // JP2 says LiFePO4 but the settings say Li-ion: no charging until `charger chem lifepo4`
+  // no I2C contact for a while (the driver is paused): with LiFePO4 ~CE goes high, since a chip reset meanwhile
+  // would charge to its default 4.2 V unwatched; enforce() turns it on again once VREG reads back right
+  void lostContact() { if (_s.chem == BQ_CHEM_LIFEPO4 && _ce_on) setCE(false); }
   bool chargeHeld() const { return _jumper == 1 && _s.chem != BQ_CHEM_LIFEPO4; }
   bool adcContinuous() const { return _adc_continuous; }
   bool mpptOn() const;

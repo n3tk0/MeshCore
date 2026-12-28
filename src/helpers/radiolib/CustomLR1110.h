@@ -47,6 +47,8 @@ class CustomLR1110 : public LR1110 {
     bool getRxBoostedGainMode() const { return _rx_boosted; }
 
     int16_t startReceive() override {
+      // forget the previous packet, so a back-to-back packet doesn't inherit its timestamp (upstream PR #3956)
+      _activityAt = 0; _headerSeen = false;
       // include the PREAMBLE_DETECTED irq bit in reported flags.
       return LR1110::startReceive(RADIOLIB_LR11X0_RX_TIMEOUT_INF, RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED), RADIOLIB_IRQ_RX_DEFAULT_MASK, 0);
     }
