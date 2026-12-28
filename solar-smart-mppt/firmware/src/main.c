@@ -140,10 +140,21 @@ int main(void) {
   uint32_t last_s = hal_ms(), last_save = hal_ms(), last_wd = 0;
   bool first = true, was_done = false;
   for (;;) {
+    hal_wdt_feed();
     uint32_t now = hal_ms();
     R.now_ms = now;
     bool sc = analog_short_tripped();
     if (sc) hal_od_off(true);
+    // a short with no sun: the discharge FET is off, so this MCU runs on SYS's capacitors for a few ms only.
+    // Ship mode first (one I2C write, ~0.3 ms), before the ADC, the charger poll and the flash write below:
+    // reset by a brownout, R18 would turn the FET on into the short again and again
+    if (sc && !bq_vbus_present(&bq) && (bq.r[BQ_REG_CTRL5] & 0x80)
+        && (!ship_tried || (uint32_t)(now - ship_tried_ms) >= 600000u)) {   // the same 10 min as go_ship()
+      heater_off();
+      hal_charge(false);
+      hal_j7(false);   // a load on J7 must not drain SYS's capacitors during the I2C write
+      if (bq_ship(&bq)) { ship_tried = true; ship_tried_ms = now; }   // failed: go_ship() below tries again
+    }
 
     uint8_t cmd = R.pending_cmd;
     if (cmd != CMD_NONE) {
@@ -168,7 +179,9 @@ int main(void) {
       static bool adc_ok;
       static bms_out_t o;          // the BMS output holds between its steps
       {
-        adc_ok = analog_read(&a);
+        bool got = analog_read(&a);
+        if (!got && !adc_ok && a.vbat_mv == 0) continue;   // no reading yet since the start: no BMS step on 0 mV (UV)
+        adc_ok = got;
         last_shunt_uv = a.shunt_uv;
         last_sh_n_mv = a.sh_n_mv;
         ib = (a.shunt_uv - s.zero_uv) * 1000 / (int32_t)s.shunt_uohm;
@@ -216,7 +229,11 @@ int main(void) {
       hal_oc_off(o.oc_off);
       hal_j7(o.j7_on);
       hal_bal(o.bal1, o.bal2);
-      hal_charge(o.charge_ok && applied && !bq.ship_sent);   // ~CE low only with our settings in the chip
+      // ~CE low only with our settings in the chip. Not while the heater runs (0..+5 degC by default): the panel
+      // then warms the cell first instead of sharing its power between the two, which on a weak panel drains
+      // the battery past HEAT_DSG_MA and blocks the heater for a minute again and again; and a cell this cold
+      // charges badly anyway. SYS still runs from the panel with ~CE high.
+      hal_charge(o.charge_ok && applied && !bq.ship_sent && ho.duty == 0);
       if ((uint32_t)(now - last_wd) >= 10000u) { last_wd = now; bq_kick_watchdog(&bq); }
 
       uint8_t chg_stat = (uint8_t)(bq.r[BQ_REG_STAT1] >> 5);

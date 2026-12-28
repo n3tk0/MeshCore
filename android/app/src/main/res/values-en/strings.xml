@@ -711,7 +711,7 @@
     <string name="filter_err_hash">Starts with #.</string>
     <string name="filter_err_space">No spaces or commas.</string>
     <string name="filter_err_name_long">Too long.</string>
-    <string name="filter_err_sender">Up to 15 characters.</string>
+    <string name="filter_err_sender">Up to 31 bytes (15 Cyrillic letters).</string>
     <string name="filter_err_text">Up to 23 characters.</string>
     <string name="filter_err_secs">Seconds: 0-65535.</string>
     <string name="filter_err_prob">Probability: 1-100.</string>

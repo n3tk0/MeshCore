@@ -19,7 +19,8 @@
 // drops the packet. Header-only and dependency-free so it runs on `native`.
 
 #define FILTER_RULE_COUNT  8    // sender rules, and separately text rules
-#define FILTER_SENDER_LEN  16   // sender pattern incl. NUL
+#define FILTER_SENDER_LEN  32   // sender pattern incl. NUL (31 bytes = 15 Cyrillic letters)
+#define FILTER_SENDER_LEN_V1 16 // ... in files written before 2026-12-28
 #define FILTER_TEXT_LEN    24   // text pattern incl. NUL
 #define FILTER_WATCH_COUNT 4    // extra channels decrypted for the rules (Public is always)
 

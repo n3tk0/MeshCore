@@ -143,7 +143,10 @@ void analog_set_short(uint16_t isc_ma, uint16_t shunt_uohm, uint16_t sh_n_mv) {
   // trip when SH_P < SH_N - Isc*R, seen through the x16 OPA0
   int32_t drop_uv = (int32_t)isc_ma * shunt_uohm / 1000;          // mA * uOhm / 1000 = uV
   int32_t thr_mv = ((int32_t)sh_n_mv * 1000 - drop_uv) * OPA_GAIN / 1000;
-  if (thr_mv < 0) thr_mv = 0;                                      // beyond the bias: can't see it
+  // beyond the bias the short can't be seen: the lowest code then (trips at about the bias), not 0, which
+  // would never trip and leave the board without short protection without a word
+  if (thr_mv < 0) thr_mv = 0;
   uint32_t code = (uint32_t)thr_mv * 256u / VREF_MV;
+  if (code < 1) code = 1;
   DL_COMP_setDACCode0(COMP0, (uint8_t)(code > 255 ? 255 : code));
 }

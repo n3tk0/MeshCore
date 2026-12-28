@@ -78,6 +78,7 @@ public:
 #endif
         }
         _started = false;
+        _pvtSeen = false;   // powered off: the library's last NAV-PVT (fix flag too) is stale until a new reply
     }
 
     bool isActive() const override {

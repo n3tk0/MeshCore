@@ -10,8 +10,12 @@ What the MCU does:
 - charge counter through the 20 mΩ shunt (learns the capacity from a full charge down to the cut-off),
 - shows itself to the repeater as an **INA260 on 0x41** (MeshCore reads it with no change),
 - has its own register map on **0x42** for status and settings; settings are kept in flash,
-- v0.4 boards: battery **heater** (PA11, only with sun, from the battery NTC). The BQ25798 INT pin is not
+- v0.4 boards: battery **heater** (PA11, only with sun, from the battery NTC). Charging waits while the heater
+  runs (the panel warms the cell first). The BQ25798 INT pin is not
   wired (dropped on 2026-11-18: no room to route it); the charger is read every second.
+- a window watchdog (WWDT0, 8 s, also in STOP0) resets the MCU if the loop hangs; R4/R46 then stop charging and
+  the heater. The BQ25798 stops charging by itself when its own I2C watchdog runs out (STOP_WD_CHG).
+- the BQ25798 bus is cleared at start and after every failed transfer (up to 9 SCL pulses + STOP on the GPIOs).
 
 Board versions: the default build is for **v0.4** (J5 on PA0/PA1, heater). `make J5=pa10` is for the
 **v0.3** boards made before 2026-11-13: J5 on PA10/PA11, OC_G on PA0, **no heater** (PA11 is

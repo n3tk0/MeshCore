@@ -524,6 +524,7 @@ void MyMesh::noteRepeaterHeard() {
 
 
 bool MyMesh::sendBackAdvert() {
+  if (radioOnSideChannel()) return false;   // OTA / temp radio / device side channel: not on the mesh now, later
   if (_back_advert_at && millis() - _back_advert_at < BACK_ADVERT_AWAY_MILLIS) return false;   // at most every 10 min
   if (!advert(false)) return false;   // transmit off (antenna not confirmed): tried again later
   _back_advert_at = millis() ? millis() : 1;
@@ -1363,10 +1364,11 @@ void MyMesh::signalLoop() {
   unsigned long every = SIG_MINUTES[_prefs.ui_sig % 4] * 60000UL;
   if (_sig_waiting && millisHasNowPassed(_sig_deadline)) {
     _sig_waiting = false;
+    if (radioOnSideChannel()) return;   // no answer because the radio left the mesh: the neighbour is not gone
     if (++_sig_fails >= 2) _sig_known = false;
     forgetNeighbour(_sig_hash);
   }
-  if (_sig_waiting || !signalShown() || powerEconomy() || _deep_sleep) return;
+  if (_sig_waiting || !signalShown() || powerEconomy() || radioOnSideChannel()) return;   // _deep_sleep is in it
   if (_sig_retry_at) {
     if (!millisHasNowPassed(_sig_retry_at)) return;
   } else {
@@ -1605,7 +1607,7 @@ void MyMesh::begin() {
   _prefs.rx_delay_base = constrain(_prefs.rx_delay_base, 0, 20.0f);
   _prefs.tx_delay_factor = constrain(_prefs.tx_delay_factor, 0, 2.0f);
   _prefs.direct_tx_delay_factor = constrain(_prefs.direct_tx_delay_factor, 0, 2.0f);
-  _prefs.airtime_factor = constrain(_prefs.airtime_factor, 0, 9.0f);
+  _prefs.airtime_factor = constrain(_prefs.airtime_factor, 0, 99.0f);
   _prefs.freq = constrain(_prefs.freq, 150.0f, 2500.0f);
   _prefs.bw = constrain(_prefs.bw, 7.8f, 500.0f);
   _prefs.sf = constrain(_prefs.sf, 5, 12);

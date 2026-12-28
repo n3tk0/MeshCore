@@ -169,10 +169,8 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
   }
 
   if (strcmp(command, "get dutycycle") == 0) {
-    float dc = 100.0f / (getAirtimeFactor() + 1.0f);
-    int dc_int = (int)dc;
-    int dc_frac = (int)((dc - dc_int) * 10.0f + 0.5f);
-    sprintf(reply, "> %d.%d%%", dc_int, dc_frac);
+    int dc10 = (int)lroundf(1000.0f / (getAirtimeFactor() + 1.0f));   // tenths: 9.96 is 10.0, not 9.10
+    sprintf(reply, "> %d.%d%%", dc10 / 10, dc10 % 10);
     return true;
   }
   if (strncmp(command, "set dutycycle ", 14) == 0) {
@@ -181,10 +179,8 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
       strcpy(reply, "ERROR: dutycycle must be 1-100");
     } else {
       setAirtimeFactor((100.0f / dc) - 1.0f);
-      float actual = 100.0f / (getAirtimeFactor() + 1.0f);
-      int a_int = (int)actual;
-      int a_frac = (int)((actual - a_int) * 10.0f + 0.5f);
-      sprintf(reply, "OK - %d.%d%%", a_int, a_frac);
+      int a10 = (int)lroundf(1000.0f / (getAirtimeFactor() + 1.0f));
+      sprintf(reply, "OK - %d.%d%%", a10 / 10, a10 % 10);
     }
     return true;
   }

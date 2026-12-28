@@ -975,6 +975,53 @@ TEST_F(PacketFilterTest, DamagedOrUnknownFilesLeaveDefaults) {
   EXPECT_FALSE(g.readPrefs(d));
 }
 
+// A version 2 file (16-byte sender names) still loads; it is written back as the current version.
+TEST_F(PacketFilterTest, Version2FileWithShortSenderNamesLoads) {
+  PacketFilter f;
+  f.p.enabled = true;
+  cli(f, "filter sender add Bob 60");
+  cli(f, "filter text add spam");
+  cli(f, "filter block add DEADBEEF");
+  MemSink out;
+  f.writePrefs(out);
+
+  // rewrite as version 2: cut every sender name to 16 bytes
+  std::vector<uint8_t> v2(out.v.begin(), out.v.begin() + 4 + 4 + 14 + 8 * 5);
+  v2[3] = 2;
+  size_t at = v2.size();
+  for (int i = 0; i < FILTER_RULE_COUNT; i++) {
+    const uint8_t* row = &out.v[at + i * (FILTER_SENDER_LEN + 3)];
+    v2.insert(v2.end(), row, row + FILTER_SENDER_LEN_V1);
+    v2.insert(v2.end(), row + FILTER_SENDER_LEN, row + FILTER_SENDER_LEN + 3);
+  }
+  v2.insert(v2.end(), out.v.begin() + at + FILTER_RULE_COUNT * (FILTER_SENDER_LEN + 3), out.v.end());
+
+  PacketFilter g;
+  MemSrc src(v2);
+  ASSERT_TRUE(g.readPrefs(src));
+  EXPECT_TRUE(g.p.enabled);
+  EXPECT_STREQ("Bob", g.c.sender_rules[0].name);
+  EXPECT_EQ(60, g.c.sender_rules[0].secs);
+  EXPECT_STREQ("spam", g.c.text_rules[0].text);
+  EXPECT_EQ(1, FilterBlock::count(g.c.block, FILTER_BLOCK_COUNT));
+  MemSink again;
+  g.writePrefs(again);
+  EXPECT_EQ(out.v, again.v);
+}
+
+// A sender name of 15 Cyrillic letters (30 bytes) fits since 2026-12-28.
+TEST_F(PacketFilterTest, LongCyrillicSenderNameFits) {
+  PacketFilter f;
+  cli(f, "filter sender add \xD0\x9F\xD0\xB5\xD1\x82\xD1\x8A\xD1\x80\xD0\x9F\xD0\xB5\xD1\x82\xD1\x8A\xD1\x80\xD0\x9F\xD0\xB5\xD1\x82\xD1\x8A\xD1\x80");
+  EXPECT_EQ(30u, strlen(f.c.sender_rules[0].name));
+  MemSink out;
+  f.writePrefs(out);
+  PacketFilter g;
+  MemSrc src(out.v);
+  ASSERT_TRUE(g.readPrefs(src));
+  EXPECT_STREQ(f.c.sender_rules[0].name, g.c.sender_rules[0].name);
+}
+
 TEST_F(PacketFilterTest, LoadedValuesAreClamped) {
   PacketFilter f;
   f.p.min_hash = 9;

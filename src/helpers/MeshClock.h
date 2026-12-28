@@ -63,9 +63,10 @@ public:
   static constexpr uint16_t TIMEOUT_MAX = 1440;
 
   // Samples stamped more than this after the firmware build time are rejected.
-  // 1 year (Dutch: 5 years): forged far-future adverts cannot push the clock far ahead; a shorter span would
-  // refuse every honest stamp once the firmware is older than it.
-  static constexpr uint32_t FUTURE_SPAN_SECS = 365UL * 86400UL;   // from the build date: shorter would stop an old firmware syncing
+  // 5 years (was 1 until 2026-12-28): a repeater left without updates for over a year still syncs; forged
+  // far-future adverts are still limited by this span and by the batch vote. Shorter would refuse every
+  // honest stamp once the firmware is older than it.
+  static constexpr uint32_t FUTURE_SPAN_SECS = 5UL * 365UL * 86400UL;   // from the build date: shorter would stop an old firmware syncing
 
   static constexpr uint32_t RESYNC_INTERVAL_SECS = 6UL * 3600UL;  // drift check after our own sync
   static constexpr uint32_t RESYNC_MIN_STEP_SECS = 30;     // smaller corrections are left alone

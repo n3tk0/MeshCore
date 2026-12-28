@@ -711,7 +711,7 @@
     <string name="filter_err_hash">Започва с #.</string>
     <string name="filter_err_space">Без интервали и запетаи.</string>
     <string name="filter_err_name_long">Твърде дълго.</string>
-    <string name="filter_err_sender">До 15 знака.</string>
+    <string name="filter_err_sender">До 31 байта (15 букви на кирилица).</string>
     <string name="filter_err_text">До 23 знака.</string>
     <string name="filter_err_secs">Секунди: 0-65535.</string>
     <string name="filter_err_prob">Вероятност: 1-100.</string>

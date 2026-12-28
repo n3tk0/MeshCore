@@ -30,11 +30,11 @@ static inline bool unconfirmed() {
 
 // a state word of the record to 0 (the SoftDevice owns the flash while it runs)
 static inline bool mark(const uint32_t* word) {
-  uint32_t zero = 0;
+  static const uint32_t zero = 0;   // static: sd_flash_write() reads it later, after a timeout this frame is gone
   uint8_t sd_en = 0;
   sd_softdevice_is_enabled(&sd_en);
   if (sd_en) {
-    if (sd_flash_write((uint32_t*) word, &zero, 1) != NRF_SUCCESS) return false;
+    if (sd_flash_write((uint32_t*) word, (uint32_t*) &zero, 1) != NRF_SUCCESS) return false;
     unsigned long start = millis();
     while (*(volatile const uint32_t*) word != 0 && millis() - start < 200) delay(1);
   } else {

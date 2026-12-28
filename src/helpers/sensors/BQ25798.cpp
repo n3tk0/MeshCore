@@ -37,6 +37,7 @@ BQ25798::BQ25798(BQ25798Bus& bus) : _bus(bus), _learnBus(true) {
   _cold_holding = _cold_probe = false;
   _cold_hold_at = _cold_probe_until = 0;
   _weak_t = _weak_hold_until = 0;
+  _weak_holding = false;
   _weak_poorsrc = _weak_falls = 0;
   _sc_state = _sc_idx = _sc_tries = 0;
   _sc_lo = _sc_table_lo = 0;
@@ -48,6 +49,7 @@ BQ25798::BQ25798(BQ25798Bus& bus) : _bus(bus), _learnBus(true) {
   _sc_okcount = 0;
   _sc_cond = false;
   _sc_cond_at = _sc_not_before = 0;
+  _sc_waiting = false;
   _sc_first = true;
   _sc_have = _sc_ran = false;
   _sc_fail = 0;
@@ -234,6 +236,7 @@ void BQ25798::enforce() {
   bool reset_seen = (c[BQ_REG_CTRL1] & 0x07) != 0;
   if (reset_seen) {
     if (_configured) _reconfigs++;
+    _adc_pending = false;   // its one-shot was lost with the reset: VSYS 0 now is no reason for continuous ADC
     write8(BQ_REG_CTRL1, c[BQ_REG_CTRL1] & 0xC0);   // watchdog off, VAC_OVP 26 V, backup bits as they are
   }
 
@@ -549,13 +552,15 @@ bool BQ25798::weakTick(uint32_t now) {
   }
   if (!_r.valid) return false;
   bool cond;
-  if (_weak) cond = powerGood() && !_hiz_seen && _r.ibus_ma >= BQ_WEAK_EXIT_MA && (int32_t)(now - _weak_hold_until) >= 0;
+  if (_weak_holding && (int32_t)(now - _weak_hold_until) >= 0) _weak_holding = false;
+  if (_weak) cond = powerGood() && !_hiz_seen && _r.ibus_ma >= BQ_WEAK_EXIT_MA && !_weak_holding;
   else {
     if (poor) {
       _weak = true;
       _weak_falls++;
       _weak_timing = false;
       _weak_hold_until = now + BQ_WEAK_HOLD_MS;
+      _weak_holding = true;
       return true;
     }
     bool running = mpptOn() && powerGood() && !_hiz_seen;
@@ -571,6 +576,7 @@ bool BQ25798::weakTick(uint32_t now) {
     _weak = true;
     _weak_falls++;
     _weak_hold_until = now + BQ_WEAK_HOLD_MS;
+    _weak_holding = true;
   }
   return true;
 }
@@ -728,7 +734,8 @@ void BQ25798::scanSchedule(uint32_t now) {
   if (!_sc_cond) { _sc_cond = true; _sc_cond_at = now; }
   if (!_s.mppt_auto || _sc_state) return;
   if ((uint32_t)(now - _sc_cond_at) < (_sc_first ? BQ_SCAN_FIRST_MS : BQ_SCAN_HOLD_MS)) return;
-  if (!_sc_first && (int32_t)(now - _sc_not_before) < 0) return;
+  if (_sc_waiting && (int32_t)(now - _sc_not_before) >= 0) _sc_waiting = false;
+  if (!_sc_first && _sc_waiting) return;
   _sc_state = BQ_SC_BEGIN;
   _learn.gap(); _learnBus.gap();   // the ADC pauses during the scan: no pair may join one from before it
   _sc_forced = false;
@@ -769,6 +776,7 @@ void BQ25798::scanFinish(uint32_t now, uint8_t fail) {
   if (fail != BQ_SCF_NOCOND) {   // not started after all: the schedule stays as it was
     _sc_first = false;
     _sc_not_before = now + (fail == BQ_SCF_LOWV ? BQ_SCAN_PERIOD_MS : fail ? BQ_SCAN_RETRY_MS : BQ_SCAN_PERIOD_MS);
+    _sc_waiting = true;
   }
   if (!fail) {
     unsigned best = _sc_lo;

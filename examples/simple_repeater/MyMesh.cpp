@@ -373,6 +373,7 @@ uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secr
       return 0;
     }
 
+    if (sender_timestamp == 0) return 0;   // never newer than a stored one: refused below, so no ACL slot for it
     bool shared_pw = perms != PERM_ACL_ADMIN;
     client = acl.putClient(sender, 0, shared_pw);  // add to contacts (if not already known)
     if (client == NULL) return 0;
@@ -2801,6 +2802,9 @@ void MyMesh::onMailboxPacket(mesh::Packet* pkt) {
   if (type == PAYLOAD_TYPE_TXT_MSG && pkt->isRouteDirect() && pkt->getPathHashCount() == 0) {
     // no hop: from a neighbour of the owner, or another mailbox handing over; keeping it would
     // pass copies back and forth between mailboxes
+  } else if (type == PAYLOAD_TYPE_TXT_MSG && getTables()->peekSeen(pkt)) {
+    // heard before (a late copy from another repeater): kept then, or already handed over and gone; again
+    // it would go to the owner a second time
   } else if (type == PAYLOAD_TYPE_TXT_MSG) {
     uint8_t hash[MAX_HASH_SIZE];
     pkt->calculatePacketHash(hash);

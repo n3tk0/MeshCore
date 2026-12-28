@@ -5,6 +5,7 @@
 #include "settings.h"
 
 void hal_init(void);
+void hal_wdt_feed(void);        // WWDT0, 8 s from LFCLK; a hung loop resets the MCU (R4/R46 then stop charging and the heater)
 uint32_t hal_ms(void);          // 10 ms resolution, from TIMG0 (runs in STOP)
 void hal_idle(void);            // sleep until the next interrupt
 void hal_delay_ms(uint32_t ms);
