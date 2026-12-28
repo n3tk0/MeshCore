@@ -994,7 +994,8 @@ void UITask::loadHistory() {
     if (m->state == MSG_OUT_PENDING) m->state = MSG_OUT_FAILED;   // its timer did not survive
     m->tries_left = 0;
   }
-  _hist_hash = 0;   // the file has the old ids and states: written again at the next check
+  // the file differs only in what every load makes again (ids, pending -> failed): no write until a real change
+  _hist_hash = historyHash();
 }
 
 void UITask::shutdown(bool restart) {

@@ -428,9 +428,13 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
     } else if (strcmp(command, "password") == 0 || strncmp(command, "password ", 9) == 0) {
       // change admin password
       char pw[sizeof(_prefs->password)];
-      StrHelper::strncpy(pw, command[8] ? &command[9] : "", sizeof(pw));
+      const char* want = command[8] ? &command[9] : "";
+      StrHelper::strncpy(pw, want, sizeof(pw));
       if (pw[0] == 0) {
         strcpy(reply, "Error - password cannot be empty");
+      } else if (strlen(want) >= sizeof(pw)) {
+        // cut to 15 bytes it would no longer match what the admin (and the app) logs in with: no reply at all then
+        sprintf(reply, "Error, max %d bytes", (int)sizeof(pw) - 1);
       } else if (strcmp(pw, _prefs->guest_password) == 0 || (_prefs->ro_password[0] && strcmp(pw, _prefs->ro_password) == 0)) {
         strcpy(reply, "Error, must differ from guest and ro passwords");
       } else {
@@ -679,8 +683,11 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     }
   } else if (strncmp(config, "guest.password", 14) == 0 && (config[14] == 0 || config[14] == ' ')) {
     char pw[sizeof(_prefs->guest_password)];
-    StrHelper::strncpy(pw, config[14] ? &config[15] : "", sizeof(pw));   // no value clears it
-    if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->ro_password) == 0)) {
+    const char* want = config[14] ? &config[15] : "";
+    StrHelper::strncpy(pw, want, sizeof(pw));   // no value clears it
+    if (strlen(want) >= sizeof(pw)) {
+      sprintf(reply, "Error, max %d bytes", (int)sizeof(pw) - 1);
+    } else if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->ro_password) == 0)) {
       strcpy(reply, "Error, must differ from admin and ro passwords");
     } else {
       strcpy(_prefs->guest_password, pw);
@@ -689,8 +696,11 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     }
   } else if (strncmp(config, "ro.password", 11) == 0 && (config[11] == 0 || config[11] == ' ')) {
     char pw[sizeof(_prefs->ro_password)];
-    StrHelper::strncpy(pw, config[11] ? &config[12] : "", sizeof(pw));   // no value clears it
-    if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->guest_password) == 0)) {
+    const char* want = config[11] ? &config[12] : "";
+    StrHelper::strncpy(pw, want, sizeof(pw));   // no value clears it
+    if (strlen(want) >= sizeof(pw)) {
+      sprintf(reply, "Error, max %d bytes", (int)sizeof(pw) - 1);
+    } else if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->guest_password) == 0)) {
       strcpy(reply, "Error, must differ from admin and guest passwords");
     } else {
       strcpy(_prefs->ro_password, pw);   // blank disables read-only logins
