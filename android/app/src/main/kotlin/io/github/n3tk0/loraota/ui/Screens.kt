@@ -407,6 +407,7 @@ fun AppScreen(
         }
     }
     vm.pathMapFor?.let { PathMapHost(vm, it) }
+    if (vm.mapArea.open) MapAreaScreen(vm.mapArea)
     }
 }
 

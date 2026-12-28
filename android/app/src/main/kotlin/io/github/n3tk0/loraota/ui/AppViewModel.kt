@@ -663,6 +663,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- a Wio Tracker L2 Pro: it updates repeaters by itself, this phone prepares or downloads for it ----
 
+    /** A small map for it, over Wi-Fi. */
+    val mapArea by lazy {
+        MapAreaController(ctx, viewModelScope, { id, args -> str(id, *args) }) { on, text ->
+            areaText = if (on) text else null
+            if (phase == null && !busy && l2Job?.isActive != true) endService() else serviceLater = true   // whoever works now does it at the end
+        }
+    }
+    private var areaText: String? = null
+    private var serviceLater = false
+
+    /** The notification is not needed by the work that ends: the map area may still need it. */
+    private fun endService() {
+        serviceLater = false
+        val t = areaText
+        if (t != null) OtaService.start(ctx, str(R.string.area_title), t) else OtaService.stop(ctx)
+    }
+
     /** The connected companion is an L2 Pro whose interface takes prepared updates. */
     var l2pro by mutableStateOf(false)
         private set
@@ -734,7 +751,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 if (l2Job === coroutineContext[Job]) {   // else a newer wish has them
                     l2Note = ""
-                    if (own && phase == null && !busy) OtaService.stop(ctx)
+                    if ((own || serviceLater) && phase == null && !busy) endService()
                 }
             }
         }
@@ -811,7 +828,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         } finally {
-            OtaService.stop(ctx)
+            endService()
         }
         message = (listOfNotNull(if (done > 0) str(R.string.l2_done, done) else null) + left).joinToString("\n")
         messageIsError = done == 0
@@ -1071,6 +1088,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 messageIsError = true
             } finally {
                 busy = false
+                if (serviceLater && phase == null && l2Job?.isActive != true) endService()
                 working = ""
                 job = null
             }
@@ -1356,6 +1374,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 clearDeviceSession()
                 busy = false
+                if (serviceLater && phase == null && l2Job?.isActive != true) endService()
                 disconnectingIntentionally = false
             }
             if (step == Step.COMPANION && !scanning && devices.isEmpty()) scan()
@@ -3433,7 +3452,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } finally {
                 phase = null
-                OtaService.stop(ctx)
+                endService()
             }
             resumable = false
             clearPaused(r)
@@ -4263,7 +4282,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             repeater = null
             info = null
             phase = null
-            OtaService.stop(ctx)
+            endService()
         }
         message = str(R.string.q_report, q.count(QueueResult.DONE), q.count(QueueResult.CURRENT),
             q.count(QueueResult.SKIPPED), q.count(QueueResult.FAILED))
@@ -7681,7 +7700,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             info = prevInfo
             otaChecked = prevOtaChecked
             routeHops = prevHops
-            OtaService.stop(ctx)
+            endService()
             if (prevRepeater != null && b0.entries.any { it.key == hex(prevRepeater.publicKey) && it.result == io.github.n3tk0.loraota.tools.BatchResult.APPLIED }) {
                 toolsState.settingsLoaded = false   // what the editor shows is no longer what the repeater has
                 settingsCachedMin = null

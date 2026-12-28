@@ -1621,4 +1621,26 @@ Press \'Check again\' to see the effect.</string>
     <string name="dfu_remove_bond_title">Remove the pairing?</string>
     <string name="dfu_remove_bond_text">The bootloader is read through the phone\'s old Bluetooth cache and clearing it did not help. If I remove the pairing the update goes on; you enter the PIN again afterwards.</string>
     <string name="dfu_remove_bond_yes">Remove it</string>
+    <string name="area_title">A map for the L2 Pro</string>
+    <string name="area_hint">Cuts an area up to 50 by 50 km and sends it to the device over Wi-Fi</string>
+    <string name="area_choose">Move the map until the area is inside the square.</string>
+    <string name="area_km">%1$d km</string>
+    <string name="area_prepare">Prepare the map</string>
+    <string name="area_cutting">Cutting the area</string>
+    <string name="area_sending">Sending to the device</string>
+    <string name="area_mb">%1$.1f MB</string>
+    <string name="area_ready">Ready, %1$.1f MB</string>
+    <string name="area_how">On the device open Menu, Tools, Files over a browser. If it shows a network “L2 Pro”, connect the phone to it. Then type the address and the code from its screen.</string>
+    <string name="area_name">Name</string>
+    <string name="area_address">Address</string>
+    <string name="area_code">Code</string>
+    <string name="area_send">Send</string>
+    <string name="area_done">The map is in the device</string>
+    <string name="area_done_text">The device shows it now. Which map it uses is chosen there in Maps.</string>
+    <string name="area_another">Another area</string>
+    <string name="area_wrong_code">Wrong code</string>
+    <string name="area_shut">Too many wrong codes. Start it again on the device.</string>
+    <string name="area_nothing">There is no ready map for this area</string>
+    <string name="area_no_device">The device does not answer. Is the phone in the same network?</string>
+    <string name="area_no_net">The download failed. Is there internet?</string>
 </resources>

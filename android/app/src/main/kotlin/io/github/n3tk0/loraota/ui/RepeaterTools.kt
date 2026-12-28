@@ -536,7 +536,7 @@ private fun validationMessage(err: SettingValidationError): String = when (err) 
 }
 
 @SuppressLint("MissingPermission")
-private fun readLastKnownLocation(ctx: Context): Location? {
+internal fun readLastKnownLocation(ctx: Context): Location? {
     val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
     val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
     return providers.mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }

@@ -1621,4 +1621,26 @@
     <string name="dfu_remove_bond_title">Да махна ли сдвояването?</string>
     <string name="dfu_remove_bond_text">Bootloader-ът ползва стария Bluetooth кеш на телефона и изчистването му не помогна. Ако махна сдвояването, ъпдейтът продължава, а после ще въведеш PIN-а отново.</string>
     <string name="dfu_remove_bond_yes">Махни го</string>
+    <string name="area_title">Карта за L2 Pro</string>
+    <string name="area_hint">Изрязва район до 50 на 50 км и го праща в устройството по Wi-Fi</string>
+    <string name="area_choose">Премести картата, докато районът влезе в квадрата.</string>
+    <string name="area_km">%1$d км</string>
+    <string name="area_prepare">Подготви картата</string>
+    <string name="area_cutting">Изрязвам района</string>
+    <string name="area_sending">Пращам в устройството</string>
+    <string name="area_mb">%1$.1f MB</string>
+    <string name="area_ready">Готова е, %1$.1f MB</string>
+    <string name="area_how">На устройството отвори Меню, Инструменти, Файлове през браузър. Ако то покаже мрежа „L2 Pro“, свържи телефона с нея. После въведи адреса и кода от екрана му.</string>
+    <string name="area_name">Име</string>
+    <string name="area_address">Адрес</string>
+    <string name="area_code">Код</string>
+    <string name="area_send">Прати</string>
+    <string name="area_done">Картата е в устройството</string>
+    <string name="area_done_text">Устройството вече я показва. Коя карта да ползва, се избира там в Карти.</string>
+    <string name="area_another">Друг район</string>
+    <string name="area_wrong_code">Грешен код</string>
+    <string name="area_shut">Много грешни кодове. Пусни го отново от устройството.</string>
+    <string name="area_nothing">За този район няма готова карта</string>
+    <string name="area_no_device">Устройството не отговаря. Телефонът в същата мрежа ли е?</string>
+    <string name="area_no_net">Свалянето не стана. Има ли интернет?</string>
 </resources>
