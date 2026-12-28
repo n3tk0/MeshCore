@@ -766,8 +766,11 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
   }
 
   if (_listener) {
+#ifndef COMPANION_BASIC_LISTENER
     if (txt_type == TXT_TYPE_SIGNED_PLAIN && extra_len == 4 && from.type == ADV_TYPE_ROOM) _listener->onRoomPostRecv(pkt, from, extra, sender_timestamp, text);
-    else _listener->onMessageRecv(pkt, from, txt_type, sender_timestamp, text);
+    else
+#endif
+    _listener->onMessageRecv(pkt, from, txt_type, sender_timestamp, text);
     _listener->onQueueSizeChanged(offline_queue_len);
   }
 }
@@ -811,7 +814,10 @@ void MyMesh::sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, ui
 }
 void MyMesh::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis) {
   TransportKey own = {};
-  uint8_t how = _listener && !send_unscoped && send_scope.isNull() ? _listener->channelScope(channel, own.key) : 0;
+  uint8_t how = 0;
+#ifndef COMPANION_BASIC_LISTENER
+  if (_listener && !send_unscoped && send_scope.isNull()) how = _listener->channelScope(channel, own.key);
+#endif
   if (how == 1) {
     sendFloodScoped(own, pkt, delay_millis);
   } else if (how == 2 || send_unscoped) {
@@ -1877,7 +1883,9 @@ void MyMesh::handleCmdFrame(size_t len) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
         if (expected_ack) expectAck(expected_ack, recipient);
+#ifndef COMPANION_BASIC_LISTENER
         if (_listener && txt_type == TXT_TYPE_PLAIN) _listener->onAppMessageSent(*recipient, msg_timestamp, text, expected_ack);
+#endif
 
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
@@ -1907,7 +1915,9 @@ void MyMesh::handleCmdFrame(size_t len) {
       ChannelDetails channel;
       bool success = getChannel(channel_idx, channel);
       if (success && sendGroupMessage(msg_timestamp, channel.channel, _prefs.node_name, text, len - i)) {
+#ifndef COMPANION_BASIC_LISTENER
         if (_listener) _listener->onAppChannelMessageSent(channel.channel, msg_timestamp, text, len - i);
+#endif
         writeOKFrame();
       } else {
         writeErrFrame(ERR_CODE_NOT_FOUND); // bad channel_idx
