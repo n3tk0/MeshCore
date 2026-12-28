@@ -437,8 +437,9 @@ namespace FilterStat {
   inline void formatRuleList(char* out, size_t cap, const Rule* rules, int count,
                              const uint32_t* drops, const uint32_t* passes, int page = 0) {
     if (drops == nullptr) {
-      // three a page: a 23 character pattern with its mode is about 44 bytes
-      formatPaged(out, cap, count, 3, page, [&](int i) { return FilterRules::patternOf(rules[i])[0] != '\0'; },
+      // three a page: a 23 byte pattern with its mode is about 44 bytes; two for 31 byte sender names
+      int per_page = (count > 0 && FilterRules::patternMax(rules[0]) > 23) ? 2 : 3;
+      formatPaged(out, cap, count, per_page, page, [&](int i) { return FilterRules::patternOf(rules[i])[0] != '\0'; },
                   [&](Buf& b, int i, bool first) {
                     if (!first) b.add(",");
                     b.add(rules[i].secs > 0 ? "%s throttle %us" : "%s block", FilterRules::patternOf(rules[i]), (unsigned)rules[i].secs);

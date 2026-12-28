@@ -559,7 +559,10 @@ TEST(FilterStatsRules, ListsEveryRuleWithItsMode) {
 
   FilterStat::formatRuleList(out, sizeof(out), rules, FILTER_RULE_COUNT, nullptr, nullptr);
 
-  EXPECT_STREQ("Bot* throttle 60s,Spam block 30%,Alice block", out);
+  // sender names are up to 31 bytes: two a page
+  EXPECT_STREQ("Bot* throttle 60s,Spam block 30% [2/3 p0]", out);
+  FilterStat::formatRuleList(out, sizeof(out), rules, FILTER_RULE_COUNT, nullptr, nullptr, 1);
+  EXPECT_STREQ("Alice block [3/3 p1]", out);
 }
 
 TEST(FilterStatsRules, ListsDropsAndPassesForTheStatsView) {

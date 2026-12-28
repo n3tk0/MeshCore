@@ -19,6 +19,29 @@
   #define QSPI_FS_1MB 1
 #endif
 
+// The flash may be in deep power down (a repeater firmware flashed before leaves it so): wake it by hand on the
+// pins, as QspiStorage::on() and the bootloader do, before the QSPI peripheral is started.
+static inline void qspiFsWake() {
+  uint32_t sck = g_ADigitalPinMap[PIN_QSPI_SCK], cs = g_ADigitalPinMap[PIN_QSPI_CS], io0 = g_ADigitalPinMap[PIN_QSPI_IO0];
+  nrf_gpio_pin_set(cs);
+  nrf_gpio_cfg_output(cs);
+  nrf_gpio_pin_clear(sck);
+  nrf_gpio_cfg_output(sck);
+  nrf_gpio_cfg_output(io0);
+  nrf_gpio_pin_set(g_ADigitalPinMap[PIN_QSPI_IO2]);
+  nrf_gpio_cfg_output(g_ADigitalPinMap[PIN_QSPI_IO2]);
+  nrf_gpio_pin_set(g_ADigitalPinMap[PIN_QSPI_IO3]);
+  nrf_gpio_cfg_output(g_ADigitalPinMap[PIN_QSPI_IO3]);
+  nrf_gpio_pin_clear(cs);
+  for (int b = 7; b >= 0; b--) {
+    nrf_gpio_pin_write(io0, (0xAB >> b) & 1);
+    nrf_gpio_pin_set(sck);
+    nrf_gpio_pin_clear(sck);
+  }
+  nrf_gpio_pin_set(cs);
+  delayMicroseconds(50);   // tRES1
+}
+
 #if QSPI_FS_1MB
 
 #define QFS_LOG(...) MESH_DEBUG_PRINTLN(__VA_ARGS__)
@@ -66,29 +89,6 @@ private:
 QspiFlashFs qspi_fs;
 #define QSPI_FS qspi_fs
 
-// The flash may be in deep power down (a repeater firmware flashed before leaves it so): wake it by hand on the
-// pins, as QspiStorage::on() and the bootloader do, before the QSPI peripheral is started.
-static inline void qspiFsWake() {
-  uint32_t sck = g_ADigitalPinMap[PIN_QSPI_SCK], cs = g_ADigitalPinMap[PIN_QSPI_CS], io0 = g_ADigitalPinMap[PIN_QSPI_IO0];
-  nrf_gpio_pin_set(cs);
-  nrf_gpio_cfg_output(cs);
-  nrf_gpio_pin_clear(sck);
-  nrf_gpio_cfg_output(sck);
-  nrf_gpio_cfg_output(io0);
-  nrf_gpio_pin_set(g_ADigitalPinMap[PIN_QSPI_IO2]);
-  nrf_gpio_cfg_output(g_ADigitalPinMap[PIN_QSPI_IO2]);
-  nrf_gpio_pin_set(g_ADigitalPinMap[PIN_QSPI_IO3]);
-  nrf_gpio_cfg_output(g_ADigitalPinMap[PIN_QSPI_IO3]);
-  nrf_gpio_pin_clear(cs);
-  for (int b = 7; b >= 0; b--) {
-    nrf_gpio_pin_write(io0, (0xAB >> b) & 1);
-    nrf_gpio_pin_set(sck);
-    nrf_gpio_pin_clear(sck);
-  }
-  nrf_gpio_pin_set(cs);
-  delayMicroseconds(50);   // tRES1
-}
-
 // Start the QSPI flash and mount the file system, in the first MB when it can be moved there.
 static inline bool qspiFsBegin(void (*feed)()) {
   qspiFsWake();
@@ -113,7 +113,7 @@ static inline bool qspiFsBegin(void (*feed)()) {
 #else   // QSPI_FS_1MB == 0
 
 #define QSPI_FS QSPIFlash
-static inline bool qspiFsBegin(void (*)()) { return QSPIFlash.begin(); }
+static inline bool qspiFsBegin(void (*)()) { qspiFsWake(); return QSPIFlash.begin(); }   // a rollback leaves it asleep
 
 #endif
 

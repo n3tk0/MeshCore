@@ -136,14 +136,19 @@ bool RadioLibWrapper::sampleFreqRSSI(float freq, float orig_freq, float bw, uint
   if (_rx_duty) return false;
   if (state != STATE_RX || isReceivingPacket()) return false;
   _radio->standby();
+  state = STATE_IDLE;   // a failed startReceive() below leaves it so, and recvRaw() tries again
   setParams(freq, bw, sf, cr);
-  startRecv();
-  delay(2);
-  rssi = getCurrentRSSI();
+  bool ok = _radio->startReceive() == RADIOLIB_ERR_NONE;   // continuous: never rx power save on the scanned one
+  if (ok) {
+    state = STATE_RX;
+    delay(2);
+    rssi = getCurrentRSSI();
+  }
   _radio->standby();
+  state = STATE_IDLE;
   setParams(orig_freq, bw, sf, cr);
-  startRecv();
-  return true;
+  startRecv();   // back on the channel; rx power save again where it is on
+  return ok;   // false: no reading on that frequency
 }
 
 void RadioLibWrapper::loop() {
@@ -215,6 +220,8 @@ void RadioLibWrapper::suspendRxDuty(bool suspend) {
   if (_rx_duty) {   // re-arm: recvRaw() starts the other receive mode
     _rx_duty = false;
     if (state == STATE_RX) state = STATE_IDLE;
+  } else if (!suspend && state == STATE_RX) {
+    _rxps_rearm = true;   // continuous receive since the suspend: back to duty-cycled once nothing is coming in
   }
 #endif
 }
@@ -374,11 +381,11 @@ bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
   _rx_duty = false;    // the transmit ends the receive; recvRaw() re-arms afterwards
   prepareTransmit();   // SPI work in standby, before an external PA/FEM is switched to TX
   _board->onBeforeTransmit();
+  // the state first: a TX_DONE that comes before startTransmit() returns (an interrupt that holds the CPU a few
+  // ms, a short GFSK packet) then still finds its flag; set after, it would wipe it and wait for the timeout
+  state = STATE_TX_WAIT;
   int err = _radio->startTransmit((uint8_t *) bytes, len);
-  if (err == RADIOLIB_ERR_NONE) {
-    state = STATE_TX_WAIT;
-    return true;
-  }
+  if (err == RADIOLIB_ERR_NONE) return true;
   MESH_DEBUG_PRINTLN("RadioLibWrapper: error: startTransmit(%d)", err);
   idle();   // trigger another startRecv()
   _board->onAfterTransmit();

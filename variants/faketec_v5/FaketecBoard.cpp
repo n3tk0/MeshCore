@@ -170,9 +170,13 @@ static void radioSleepRaw() {
   SPI.setPins(P_LORA_MISO, P_LORA_SCLK, P_LORA_MOSI);
   SPI.begin();
   SPI.beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));
+  // a falling NSS wakes a sleeping chip, which takes no command until BUSY is low again: wake, wait, then send
   digitalWrite(P_LORA_NSS, LOW);
+  delayMicroseconds(100);
+  digitalWrite(P_LORA_NSS, HIGH);
   unsigned long t = millis();
   while (digitalRead(P_LORA_BUSY) == HIGH && millis() - t < 10) { }   // wakes from sleep in < 4 ms
+  digitalWrite(P_LORA_NSS, LOW);
   SPI.transfer(0x84);   // SetSleep
   SPI.transfer(0x00);   // cold start, no RTC wake-up
   digitalWrite(P_LORA_NSS, HIGH);

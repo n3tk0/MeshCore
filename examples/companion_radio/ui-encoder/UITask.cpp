@@ -489,7 +489,9 @@ void UITask::storeTelem(const uint8_t* pub_prefix, uint16_t batt_mv, int16_t tem
 
 bool UITask::onUnhandledResponse(const ContactInfo &from, uint32_t tag, const uint8_t* data, uint8_t len) {
   // Repeater / room server login response
-  if (ui_admin_login_pending && memcmp(from.id.pub_key, ui_admin_key, 6) == 0) {
+  // (not the answer to a status or telemetry request of ours: taken for a failed login it would forget the password)
+  bool other_tag = (ui_admin_status_tag != 0 && tag == ui_admin_status_tag) || (ui_telem_tag != 0 && tag == ui_telem_tag);
+  if (ui_admin_login_pending && !other_tag && memcmp(from.id.pub_key, ui_admin_key, 6) == 0) {
     ui_admin_login_pending = false;
     bool ok = (len >= 2 && memcmp(data, "OK", 2) == 0) || (len >= 9 && data[0] == 0x00);
     adminLoginDone(ok);
@@ -992,7 +994,8 @@ void UITask::loadHistory() {
     if (m->state == MSG_OUT_PENDING) m->state = MSG_OUT_FAILED;   // its timer did not survive
     m->tries_left = 0;
   }
-  _hist_hash = 0;   // the file has the old ids and states: written again at the next check
+  // the file differs only in what every load makes again (ids, pending -> failed): no write until a real change
+  _hist_hash = historyHash();
 }
 
 void UITask::shutdown(bool restart) {

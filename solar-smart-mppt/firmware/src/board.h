@@ -25,6 +25,8 @@
 #define PIN_SCL_I_FUNC   IOMUX_PINCM16_PF_I2C1_SCL
 #define PIN_SDA_I_IOMUX  IOMUX_PINCM17     // PA16 (also the OPA1 output pin: keep that off)
 #define PIN_SDA_I_FUNC   IOMUX_PINCM17_PF_I2C1_SDA
+#define PIN_SCL_I        DL_GPIO_PIN_15     // as GPIO, for the bus clear only
+#define PIN_SDA_I        DL_GPIO_PIN_16
 
 // digital
 #if SMPPT_J5_PA10

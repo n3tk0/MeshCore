@@ -94,8 +94,9 @@ struct FilterCommon {
   }
 
   // ---- the stream format of the lists (shared by both filters' files) ----
-  //   8 x path (u8 len + 4) ; 8 x sender (name 16, u16 secs, u8 prob) ; 8 x text (24, u16, u8) ;
+  //   8 x path (u8 len + 4) ; 8 x sender (name 32, u16 secs, u8 prob) ; 8 x text (24, u16, u8) ;
   //   u8 n, n x (u8 len, key[len]) block
+  // Older files have 16-byte sender names: the caller passes `sender_len` by the file's version.
 
   template <typename Sink>
   void writeLists(Sink& w) const {
@@ -125,7 +126,8 @@ struct FilterCommon {
   }
 
   template <typename Src>
-  bool readLists(Src& r) {
+  bool readLists(Src& r, size_t sender_len = FILTER_SENDER_LEN) {
+    if (sender_len == 0 || sender_len > FILTER_SENDER_LEN) return false;
     bool ok = true;
     for (int i = 0; i < FILTER_PATH_COUNT && ok; i++) {
       uint8_t row[1 + FILTER_PATH_MAX_LEN];
@@ -134,7 +136,9 @@ struct FilterCommon {
       memcpy(path_block[i].bytes, &row[1], FILTER_PATH_MAX_LEN);
     }
     for (int i = 0; i < FILTER_RULE_COUNT && ok; i++) {
-      ok = r.get(sender_rules[i].name, FILTER_SENDER_LEN) && get16(r, &sender_rules[i].secs) && r.get(&sender_rules[i].prob, 1);
+      memset(sender_rules[i].name, 0, FILTER_SENDER_LEN);
+      ok = r.get(sender_rules[i].name, sender_len) && get16(r, &sender_rules[i].secs) && r.get(&sender_rules[i].prob, 1);
+      sender_rules[i].name[sender_len - 1] = '\0';
     }
     for (int i = 0; i < FILTER_RULE_COUNT && ok; i++) {
       ok = r.get(text_rules[i].text, FILTER_TEXT_LEN) && get16(r, &text_rules[i].secs) && r.get(&text_rules[i].prob, 1);

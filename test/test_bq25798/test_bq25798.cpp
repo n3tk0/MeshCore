@@ -473,7 +473,7 @@ TEST(BQ25798, ColdCellChargesAtALowCurrentDownToMinus10) {
   EXPECT_EQ(((f.r[0x03] << 8) | f.r[0x04]) & 0x1FF, 25);
 }
 
-TEST(BQ25798, ColdIsHeldWithoutAReadingAndProbedAfter30Min) {
+TEST(BQ25798, ColdIsHeldWithoutAReadingAndProbedAfter5Min) {
   FakeBQ f;
   BQ25798 bq(f);
   uint32_t t = 0;
@@ -490,11 +490,11 @@ TEST(BQ25798, ColdIsHeldWithoutAReadingAndProbedAfter30Min) {
   EXPECT_EQ(f.r[0x18] & 1, 1);
 
   f.put16(0x3F, 0);                     // TS_IGNORE hides the NTC: no reading
-  runFor(bq, t, 600000);                // 10 min
+  runFor(bq, t, 120000);                // 2 min
   EXPECT_TRUE(bq.cold());               // held, not cleared (no on/off swing)
   EXPECT_EQ(f.r[0x18] & 1, 1);
 
-  runFor(bq, t, 1200000);               // past 30 min of holding: the probe has TS_IGNORE off
+  runFor(bq, t, 180000);                // past 5 min of holding: the probe has TS_IGNORE off
   bool probed = false;
   for (int i = 0; i < 6 && !probed; i++) { runFor(bq, t, 10000); probed = !(f.r[0x18] & 1) && bq.cold(); }
   EXPECT_TRUE(probed);

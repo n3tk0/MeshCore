@@ -35,7 +35,7 @@
 // as they are, only not used, and `filter` answers only for on / off / reset / dryrun / block / sender.
 
 #define CFILTER_PREFS_FILE   "/cfilter"
-#define CFILTER_PREFS_VER    1
+#define CFILTER_PREFS_VER    2   // 2: sender names 32 bytes (were 16)
 
 // The tightest reply buffer is remote CLI over the mesh: the reply sits at offset 5 of a 166-byte
 // buffer (161 bytes), after an optional 3-byte "xx|" prefix echoed from the command. 158 fits all.
@@ -407,7 +407,7 @@ public:
     if (!r.get(hdr, 4) || hdr[0] != 'C' || hdr[1] != 'F' || hdr[2] != 'L' || hdr[3] == 0 || hdr[3] > CFILTER_PREFS_VER) return false;
     uint8_t b[4];
     uint16_t age = 0;
-    bool ok = r.get(b, 4) && FilterCommon::get16(r, &age) && c.readLists(r);
+    bool ok = r.get(b, 4) && FilterCommon::get16(r, &age) && c.readLists(r, hdr[3] >= 2 ? FILTER_SENDER_LEN : FILTER_SENDER_LEN_V1);
     uint8_t n = 0;
     ok = ok && r.get(&n, 1) && n <= CFILTER_HIDDEN_COUNT;
     for (int i = 0; i < n && ok; i++) {

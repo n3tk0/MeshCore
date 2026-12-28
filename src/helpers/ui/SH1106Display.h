@@ -27,6 +27,7 @@ class SH1106Display : public DisplayDriver
   Adafruit_SH1106G display;
 #endif
   bool _isOn;
+  bool _flipped = false;   // the user's 180 degrees, applied again by begin()
   uint8_t _color;
   uint8_t _contrast = 0xFF;   // the Adafruit init values, applied again after a re-init
   bool _dim = false;   // night level: SH1106 uses the lowest contrast (no drive change)
@@ -43,6 +44,7 @@ public:
   void setContrast(uint8_t level) override;
   void setDim(uint8_t level) override;
   void setFlipped(bool flip) override {
+    _flipped = flip;   // begin() sets it again after a re-init
 #ifdef DISPLAY_ROTATION
     const uint8_t base = DISPLAY_ROTATION;
 #else

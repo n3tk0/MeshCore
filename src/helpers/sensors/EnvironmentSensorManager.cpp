@@ -278,6 +278,7 @@ static bool ina226Read(INA226& dev, uint8_t idx, Ina226Sample& s) {
 static SolarMppt solar_mppt;
 static void mpptApplyPin();
 static void mpptDisownPin();
+static void mpptReleasePin();
 #elif defined(SOLAR_MPPT_PWM_PIN)
 #error "SOLAR_MPPT_PWM_PIN needs ENV_INCLUDE_INA226 (the panel is measured by the INA226 on 0x45)"
 #endif
@@ -977,6 +978,9 @@ void EnvironmentSensorManager::solarBoardLock(uint8_t stored) {
   s_mppt_ok = s_board_detected == SOLAR_BOARD_CN3791 && (stored == SOLAR_BOARD_NONE || stored == SOLAR_BOARD_CN3791);
   #if ENV_INCLUDE_INA226 && defined(SOLAR_MPPT_PWM_PIN)
   if (s_mppt_ok) mpptApplyPin();   // at once: from here D0 is low (or PWM), no longer floating
+  else if (stored == SOLAR_BOARD_CN3791 && s_board_detected == SOLAR_BOARD_NONE) mpptReleasePin();
+    // the kept CN3791 board, one INA226 missed at this boot: D0 low (4.82 V, a 5 V panel charges) rather than
+    // floating (a pull-up on D0 would hold the set-point at 6.63 V)
   else mpptDisownPin();
   #endif
   #else
@@ -1094,6 +1098,9 @@ void EnvironmentSensorManager::noteRead(void (*query)(uint8_t, uint8_t, CayenneL
     a.fails = failed ? a.fails + 1 : 0;
     if (a.fails >= 3) {
       a.off = true;
+      #if ENV_INCLUDE_BQ25798
+      if (a.query == query_bq25798) bq_charger.lostContact();
+      #endif
       // a day without an error since it came back: a new drop-out starts again from 10 minutes;
       // one that keeps coming and going stays on the long pause
       if (a.retries && (uint32_t)(millis() - a.retry_at) >= SENSOR_GOOD_RESET_MS) a.retries = 0;
@@ -1206,11 +1213,16 @@ BQ25798* EnvironmentSensorManager::getCharger() {
 #endif
 
 #if ENV_INCLUDE_BQ25798 || defined(SOLAR_MPPT_PWM_PIN)
+#define BQ_EXT_MIN_IBAT_MA  (-10)   // the node's own few mA from the battery still count as powered (ADC noise)
 int EnvironmentSensorManager::externalPower() {
   #if ENV_INCLUDE_BQ25798
   if (s_bq_found) {
     if (!bqActive()) return 0;   // turned off for I2C errors: not the board's USB detection (always on with SYS on 5V)
-    return bq_charger.vbusPresent() ? 1 : 0;
+    // a panel at dusk shows its open voltage (VBUS present) but gives nothing under load: only a qualified input
+    // (PG) that keeps the battery from discharging counts, else battsave would boot the node again and again
+    // charge done (CHG_STAT 7): full, the panel feeds SYS; an uncalibrated IBAT can read -15..-30 mA there
+    bool not_draining = bq_charger.chargeState() == 7 || bq_charger.batteryCurrentMa() >= BQ_EXT_MIN_IBAT_MA;
+    return bq_charger.vbusPresent() && bq_charger.powerGood() && not_draining ? 1 : 0;
   }
   #endif
   #if SOLAR_BOARD_AUTO

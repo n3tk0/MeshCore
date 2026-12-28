@@ -164,7 +164,14 @@ class MicroNMEALocationProvider : public LocationProvider {
             _time_sync_needed = false;
             _last_time_sync = millis();
         }
+#ifdef GPS_GUARD
+        // count only seconds with a current trusted fix (what acceptTime() needs): else the 3 seconds pass while
+        // the guard still refuses fixes 1..4 of a window, timeSyncSettled() says done, and the window closes on
+        // the 5th before any sync. "Current", not "ever": the same would happen in every later window.
+        if (isValid() && _guard.trustedFixIsCurrent()) time_valid++;
+#else
         if (isValid()) time_valid++;
+#endif
     }
 
     // the time sync has had its chance: done, not needed, or refused by GPS_GUARD.
@@ -319,7 +326,12 @@ public:
     long satellitesCount() override {
         return _lastFix.valid ? _lastFix.satellites : nmea.getNumSatellites();
     }
+#ifdef GPS_GUARD
+    // the position getters give the last trusted fix: before the first one there is none to show (not 0,0)
+    bool isValid() override { return nmea.isValid() && _lastFix.valid; }
+#else
     bool isValid() override { return nmea.isValid(); }
+#endif
 
     long getTimestamp() override {
         if (!nmea.isValid()) return _lastFix.timestamp;
@@ -420,6 +432,7 @@ public:
                                 (nmea.getNumSatellites() >= GPS_MIN_SATS_FOR_FIX ||
                                  (uint32_t)(millis() - _firstFixInWindow) >= GPS_FIX_SETTLE_MS)) {
                                 finishPeriodicAcquisition();
+                                break;   // the GPS is off: the rest of its bytes are of no use
                             }
                         }
                     }

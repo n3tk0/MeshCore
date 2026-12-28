@@ -90,9 +90,6 @@ class GpsGuard {
     return 2 * R * atan2(sqrt(a), sqrt(1 - a));
   }
 
-  bool trustedFixIsCurrent() const {
-    return _have_trusted && (uint32_t)(millis() - _last_trusted_ms) <= GPS_GUARD_TRUSTED_MS;
-  }
 
   void trackTimeDisagreement(long offset) {
     const unsigned long now = millis();
@@ -137,6 +134,10 @@ public:
   void setFence(uint32_t metres) { _fence_m = metres; }
   uint32_t getFence() const { return _fence_m; }
   bool hasTrustedFix() const { return _have_trusted; }
+  // a trusted fix from the last few seconds (acceptTime() needs one)
+  bool trustedFixIsCurrent() const {
+    return _have_trusted && (uint32_t)(millis() - _last_trusted_ms) <= GPS_GUARD_TRUSTED_MS;
+  }
   bool isEnabled() const { return _enabled; }
   void setEnabled(bool enabled) {
     if (enabled == _enabled) return;

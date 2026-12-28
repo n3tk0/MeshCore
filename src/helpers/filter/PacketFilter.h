@@ -27,7 +27,7 @@
 
 #define FILTER_PREFS_FILE    "/filter_prefs"
 #define FILTER_SEEN_FILE     "/filter_seen"
-#define FILTER_PREFS_VER     2   // 2: + snr_min
+#define FILTER_PREFS_VER     3   // 2: + snr_min; 3: sender names 32 bytes (were 16)
 #define FILTER_CHAN_NAME_LEN 24
 
 // Room the filter may use in the `reply` buffer. Over the mesh the reply is temp[166] starting at
@@ -753,7 +753,7 @@ public:
     ok = ok && r.get(b, 4);
     uint16_t v[7] = {};
     for (int i = 0; i < 7 && ok; i++) ok = FilterCommon::get16(r, &v[i]);
-    ok = ok && c.readLists(r);
+    ok = ok && c.readLists(r, hdr[3] >= 3 ? FILTER_SENDER_LEN : FILTER_SENDER_LEN_V1);
     ok = ok && getChannels(r, p.blocked_ch, FILTER_CHANNEL_COUNT) && getChannels(r, p.watch_ch, FILTER_WATCH_COUNT);
     uint8_t snr = (uint8_t)FILTER_SNR_OFF;
     if (ok && hdr[3] >= 2) ok = r.get(&snr, 1);
