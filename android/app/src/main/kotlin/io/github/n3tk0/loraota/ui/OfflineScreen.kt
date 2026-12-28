@@ -1148,6 +1148,18 @@ private fun OfflineAuditAndMeshTab(
         }
     }
 
+    // a small map for the L2 Pro; the device need not be connected over Bluetooth for it
+    Card(Modifier.fillMaxWidth().clickable { vm.mapArea.open = true }) {
+        Column(Modifier.padding(12.dp)) {
+            Text(stringResource(R.string.area_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(R.string.area_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+
     // Network map (osmdroid) as a full-screen dialog
     var showMap by rememberSaveable { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().clickable { showMap = true }) {

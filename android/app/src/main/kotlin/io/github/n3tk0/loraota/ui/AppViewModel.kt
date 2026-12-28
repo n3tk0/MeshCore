@@ -663,6 +663,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- a Wio Tracker L2 Pro: it updates repeaters by itself, this phone prepares or downloads for it ----
 
+    /** A small map for it, over Wi-Fi. */
+    val mapArea by lazy {
+        var kept = false
+        MapAreaController(ctx, viewModelScope, { id, args -> str(id, *args) }) { on, text ->
+            if (on && phase == null && !busy) { OtaService.start(ctx, str(R.string.area_title), text); kept = true }
+            if (!on && kept) { kept = false; if (phase == null && !busy) OtaService.stop(ctx) }
+        }
+    }
+
     /** The connected companion is an L2 Pro whose interface takes prepared updates. */
     var l2pro by mutableStateOf(false)
         private set

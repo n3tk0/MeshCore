@@ -52,6 +52,7 @@ fun L2ProCard(vm: AppViewModel) {
                     }
                 }
             }
+            FilledTonalButton(onClick = { vm.mapArea.open = true }, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.area_title)) }
         }
     }
     if (vm.l2SheetOpen && updates.isNotEmpty()) L2ProSheet(vm)
