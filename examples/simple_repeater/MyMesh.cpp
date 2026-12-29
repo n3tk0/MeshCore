@@ -4197,7 +4197,7 @@ static int fsListRoot(FILESYSTEM* fs, FsEntry* out, int max) {
 struct FsRepairFile { char path[40]; uint32_t size; uint8_t* data; bool dir; };
 
 static void fsRepairCollect(FILESYSTEM* fs, const char* dir, int depth, FsRepairFile* out, int* n, uint8_t* buf, uint32_t* used) {
-#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+#if defined(NRF52_PLATFORM)   // not STM32: its 224 KB flash has no room
   File d = fs->open(dir);
   if (!d) return;
   for (File f = d.openNextFile(); f && *n < FS_REPAIR_MAX_FILES; f = d.openNextFile()) {
@@ -4239,7 +4239,7 @@ static void fsRepairCollect(FILESYSTEM* fs, const char* dir, int depth, FsRepair
 }
 
 void MyMesh::fsRepair(bool confirmed, char* reply) {
-#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+#if defined(NRF52_PLATFORM)   // not STM32: its 224 KB flash has no room
 #ifdef WITH_LORA_OTA
   if (lora_ota.isActive()) { strcpy(reply, "Err - OTA in progress"); return; }
 #endif
