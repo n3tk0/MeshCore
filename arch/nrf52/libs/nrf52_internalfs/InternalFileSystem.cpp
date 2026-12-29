@@ -154,6 +154,8 @@ bool InternalFileSystem::begin(void)
 
 bool InternalFileSystem::format(void)
 {
+  _lockFS();   // the Bluetooth task may be writing a bond
   flash_nrf5x_discard(LFS_FLASH_ADDR, LFS_FLASH_ADDR + LFS_FLASH_TOTAL_SIZE);
+  _unlockFS();
   return Adafruit_LittleFS::format();
 }

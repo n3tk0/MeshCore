@@ -32,7 +32,7 @@ public:
   // the newest whole record: true when there is one (then length() and seq() say which)
   bool scan() {
     _found = false;
-    _scanned = true;
+    _read_err = false;
     for (uint32_t i = 0; i < _slots; i++) {
       uint32_t seq, len, crc;
       if (valid(i, &seq, &len, &crc) && (!_found || (int32_t)(seq - _seq) > 0)) {
@@ -40,6 +40,7 @@ public:
         _seq = seq; _cur = i; _len = len; _crc = crc;
       }
     }
+    _scanned = !_read_err;   // a read that failed may have hidden the newest slot: a writer scans again
     return _found;
   }
   bool found() const { return _found; }
@@ -73,6 +74,7 @@ public:
     bool ok = true;
     Writer(QspiRingT& ring) : r(ring) {
       if (!r._scanned) r.scan();   // a seq lower than one already there would look older
+      if (!r._scanned) ok = false;  // the flash did not read: no write that could go under the newest
       base = r.slotAddr((r._cur + 1) % r._slots);
     }
     void write(const uint8_t* p, int n) {
@@ -115,19 +117,20 @@ public:
 private:
   Q& _q;
   uint32_t _base, _size, _slots, _magic, _seq, _cur, _len, _crc;
-  bool _found, _scanned;
+  bool _found, _scanned, _read_err = false;
 
   uint32_t slotAddr(uint32_t i) const { return _base + i * _size; }
 
   bool valid(uint32_t i, uint32_t* seq, uint32_t* len, uint32_t* crc_out) {
     uint32_t h[4];
     uint32_t a = slotAddr(i);
-    if (!_q.read(a, (uint8_t*)h, sizeof(h)) || h[0] != _magic || h[2] > _size - HDR) return false;
+    if (!_q.read(a, (uint8_t*)h, sizeof(h))) { _read_err = true; return false; }
+    if (h[0] != _magic || h[2] > _size - HDR) return false;
     uint32_t crc = 0;
     uint8_t buf[256];
     for (uint32_t off = 0; off < h[2]; off += sizeof(buf)) {
       uint32_t n = h[2] - off < sizeof(buf) ? h[2] - off : sizeof(buf);
-      if (!_q.read(a + HDR + off, buf, n)) return false;
+      if (!_q.read(a + HDR + off, buf, n)) { _read_err = true; return false; }
       crc = qspiRingCrc(crc, buf, n);
     }
     if (crc != h[3]) return false;

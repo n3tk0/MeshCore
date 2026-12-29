@@ -147,6 +147,9 @@ static bool fal_erase (uint32_t addr)
 
   // Erase the page: Multiple attempts if needed
   for (uint8_t attempt = 0; attempt < MAX_RETRY; ++attempt) {
+    // MeshCore: a flash write outside this file (OtaTrial/OTA marks call sd_flash_write directly) also ends in
+    // flash_nrf5x_event_cb, which leaves a token here: taken now, it would end the wait below at once
+    if ( _sem ) xSemaphoreTake(_sem, 0);
     if (NRF_SUCCESS == sd_flash_page_erase(addr / FLASH_NRF52_PAGE_SIZE)) {
       if (NRF_SUCCESS == wait_for_async_flash_op_completion()) {
         return true;
@@ -160,6 +163,9 @@ static bool fal_erase (uint32_t addr)
 // helper for fal_program()
 static bool fal_sub_program(uint32_t dst, void const * src, uint32_t len) {
   for (uint8_t attempt = 0; attempt < MAX_RETRY; ++attempt) {
+    // MeshCore: a flash write outside this file (OtaTrial/OTA marks call sd_flash_write directly) also ends in
+    // flash_nrf5x_event_cb, which leaves a token here: taken now, it would end the wait below at once
+    if ( _sem ) xSemaphoreTake(_sem, 0);
     if (NRF_SUCCESS == sd_flash_write((uint32_t*) dst, (uint32_t const *) src, len/4)) {
       if (NRF_SUCCESS == wait_for_async_flash_op_completion()) {
         return true;

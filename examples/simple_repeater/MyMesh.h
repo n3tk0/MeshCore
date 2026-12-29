@@ -242,6 +242,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   void fsRepair(bool confirmed, char* reply);
   void safeCopyLoop();
   static void safeCopyLoopSoon();   // prefs saved: the safe copy follows in ~20 s
+  static bool prefsFlushed();       // nRF52: every write so far really in the flash
  public:
   // before the identity is read: repairs a damaged file system, puts back lost settings from the safe copy
   static void fsCheckAtBoot(FILESYSTEM* fs, uint16_t batt_mv);
@@ -297,6 +298,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   uint32_t history_rx, history_tx, history_air;   // counters at the last sample
   void historyLoop();
   void loadHistory();
+  bool loadHistoryFile();
   bool saveHistory();
 #endif
 #if defined(WITH_RS232_BRIDGE)
@@ -403,7 +405,7 @@ public:
 #ifndef NO_DIAGNOSE
     diag.onPrefsSave();   // a `diagnose` test value must not be written
 #endif
-    bool ok = _cli.savePrefs(_fs);
+    bool ok = _cli.savePrefs(_fs) && prefsFlushed();   // a close() that hid a failed flash write is a failure
     if (ok) safeCopyLoopSoon();
 #ifdef OTA_RESCUE
     syncRescueConfig();

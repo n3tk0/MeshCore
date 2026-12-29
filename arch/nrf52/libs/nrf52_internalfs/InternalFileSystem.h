@@ -37,6 +37,9 @@ class InternalFileSystem : public Adafruit_LittleFS
 
     // MeshCore: the file system's cached page is dropped first (a page that cannot be written would stop it)
     bool format(void);
+
+    // MeshCore: false after a failed mount or format (littlefs' buffers are freed then: nothing may touch it)
+    bool isMounted(void) const { return _mounted; }
 };
 
 extern InternalFileSystem InternalFS;

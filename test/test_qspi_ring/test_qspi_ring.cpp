@@ -9,6 +9,7 @@
 struct RamQspi {
   std::vector<uint8_t> mem;
   long budget = -1;   // operations left before the power goes (-1: never)
+  int fail_reads = 0;  // reads left that fail
   RamQspi() : mem(64 * 1024, 0xFF) {}
   bool alive() { if (budget == 0) return false; if (budget > 0) budget--; return true; }
   bool erase(uint32_t a) {
@@ -21,7 +22,11 @@ struct RamQspi {
     for (size_t i = 0; i < n; i++) mem[a + i] &= p[i];
     return true;
   }
-  bool read(uint32_t a, uint8_t* p, size_t n) { memcpy(p, &mem[a], n); return true; }
+  bool read(uint32_t a, uint8_t* p, size_t n) {
+    if (fail_reads) { fail_reads--; return false; }
+    memcpy(p, &mem[a], n);
+    return true;
+  }
 };
 typedef QspiRingT<RamQspi> Ring;
 
@@ -106,6 +111,23 @@ TEST(QspiRing, ReaderIgnoresNonPositiveCounts) {
   EXPECT_EQ(0, rd.read(b, -5));
   EXPECT_EQ(0, rd.read(b, 0));
   EXPECT_EQ(3, rd.read(b, 4));
+}
+
+TEST(QspiRing, FailedReadInScanNeverWritesUnderTheNewest) {
+  RamQspi q;
+  Ring a(q, 0, 0x2000, 3, 0x31545348);
+  for (int i = 0; i < 5; i++) ASSERT_TRUE(save(a, "v" + std::to_string(i)));   // newest seq 5
+  Ring b(q, 0, 0x2000, 3, 0x31545348);   // a start where the flash fails to read once
+  q.fail_reads = 1;
+  b.scan();
+  EXPECT_FALSE(b.scanned());
+  q.fail_reads = 100;   // still failing: the writer must refuse
+  EXPECT_FALSE(save(b, "lost?"));
+  q.fail_reads = 0;
+  ASSERT_TRUE(save(b, "v5"));   // reads again: scans, goes after the newest
+  Ring c(q, 0, 0x2000, 3, 0x31545348);
+  ASSERT_TRUE(c.scan());
+  EXPECT_EQ("v5", load(c));
 }
 
 int main(int argc, char** argv) {

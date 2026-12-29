@@ -12,8 +12,18 @@
 
 namespace FsInfo {
 
+#if defined(NRF52_PLATFORM)
+  #include <InternalFileSystem.h>
+#endif
+
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
-static inline int countBlock(void* p, lfs_block_t) { (*(lfs_size_t*)p)++; return 0; }
+// counts the blocks in use; a loop in damaged metadata would walk forever (into the watchdog, at every start):
+// more blocks than the flash has stops the walk as damaged
+struct FsBlockCount { lfs_size_t used, limit; };
+static inline int countBlock(void* p, lfs_block_t) {
+  FsBlockCount* c = (FsBlockCount*)p;
+  return ++c->used > c->limit ? LFS_ERR_CORRUPT : 0;
+}
 #endif
 
 // total and free bytes; false when not known
@@ -32,11 +42,23 @@ static inline bool space(FILESYSTEM* fs, uint32_t* total, uint32_t* free_bytes) 
   *free_bytes = info.usedBytes < info.totalBytes ? info.totalBytes - info.usedBytes : 0;
   return info.totalBytes != 0;
 #elif defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
-  lfs_size_t used = 0;
+#if defined(NRF52_PLATFORM)
+  // not mounted (a failed mount or format): littlefs' buffers are freed and an empty walk would say "all free"
+  if (fs == &InternalFS && !InternalFS.isMounted()) return false;
+#endif
   const lfs_config* cfg = fs->_getFS()->cfg;
-  if (lfs_traverse(fs->_getFS(), countBlock, &used) != 0 || used > cfg->block_count) return false;
+  if (cfg == NULL) return false;
+  FsBlockCount c = { 0, cfg->block_count };
+#if defined(NRF52_PLATFORM)
+  fs->_lockFS();   // Bluetooth bonds are read and written from another task
+#endif
+  int err = lfs_traverse(fs->_getFS(), countBlock, &c);
+#if defined(NRF52_PLATFORM)
+  fs->_unlockFS();
+#endif
+  if (err != 0 || c.used > cfg->block_count) return false;
   *total = cfg->block_count * cfg->block_size;
-  *free_bytes = (cfg->block_count - used) * cfg->block_size;
+  *free_bytes = (cfg->block_count - c.used) * cfg->block_size;
   return true;
 #else
   (void)total; (void)free_bytes;
