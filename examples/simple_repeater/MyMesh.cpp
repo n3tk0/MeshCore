@@ -4731,7 +4731,10 @@ static QspiRing history_ring(qspi, QSPI_HISTORY_ADDR, QSPI_HISTORY_SLOT, QSPI_HI
 
 void MyMesh::loadHistory() {
 #if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
-  if (qspi.ok() && history_ring.scan()) {
+  // a file is newer than the ring: a save to the ring removes it, so it is there only from before the ring or
+  // from a save the external flash refused
+  if (qspi.ok()) history_ring.scan();
+  if (qspi.ok() && history_ring.found() && !_fs->exists(HISTORY_FILE)) {
     QspiRing::Reader r(history_ring);
     if (!history.load(r)) MESH_DEBUG_PRINTLN("loadHistory: damaged record, history reset");
     return;
