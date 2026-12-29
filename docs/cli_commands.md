@@ -389,7 +389,7 @@ For the xiao-solar-lite **v0.6.4** (CN3791) board in `Xiao_nrf52_solar_repeater`
 ### Self test
 **Usage:** `selftest`
 
-**Example reply:** `ok radio=ok rx=120 tx=40 nf=-112 i2c=ok qspi=ok fs=16K batt=3987mV/72% left=41h day=+420/-310 mail=3 ota=on ps=normal up=3d04h`
+**Example reply:** `ok radio=ok rx=120 tx=40 nf=-112 i2c=ok qspi=ok fs=16K ota=on ps=normal up=3d04h batt=3987mV/72% left=41h day=+420/-310 mail=3`
 
 **Notes:**
 - `ok`, or `WARN` with what is wrong first (`radio`, `i2c`, `qspi`, `fs`, `batt`).

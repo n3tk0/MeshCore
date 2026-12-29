@@ -151,3 +151,9 @@ bool InternalFileSystem::begin(void)
 
   return true;
 }
+
+bool InternalFileSystem::format(void)
+{
+  flash_nrf5x_discard(LFS_FLASH_ADDR, LFS_FLASH_ADDR + LFS_FLASH_TOTAL_SIZE);
+  return Adafruit_LittleFS::format();
+}

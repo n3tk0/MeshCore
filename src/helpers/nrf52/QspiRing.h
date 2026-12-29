@@ -43,6 +43,7 @@ public:
     return _found;
   }
   bool found() const { return _found; }
+  bool scanned() const { return _scanned; }
   uint32_t length() const { return _found ? _len : 0; }
   uint32_t crc() const { return _found ? _crc : 0; }
   uint32_t seq() const { return _seq; }
@@ -58,6 +59,7 @@ public:
     uint32_t pos = 0;
     Reader(QspiRingT& ring) : r(ring) { }
     int read(uint8_t* p, int n) {
+      if (n <= 0) return 0;
       if (pos + n > r.length()) n = r.length() - pos;
       if (n <= 0 || !r.read(pos, p, n)) return 0;
       pos += n;

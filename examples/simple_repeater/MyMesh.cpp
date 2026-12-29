@@ -1647,7 +1647,12 @@ void MyMesh::begin(FILESYSTEM *fs) {
   FilterStore::begin(_fs, filter, millis(), getRTCClock()->getCurrentTime());
 #endif
 #if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
-  if (qspi.begin()) ota_target.setQspi(&qspi);
+  if (qspi.begin()) {
+    ota_target.setQspi(&qspi);
+  #ifdef FS_SAFE_COPY
+    if (!safe_ring.scanned()) safe_ring.scan();   // the flash did not answer in fsCheckAtBoot(), does now
+  #endif
+  }
 #endif
 #ifdef WITH_MAILBOX
   loadMailbox();
@@ -1982,6 +1987,7 @@ void MyMesh::saveIdentity(const mesh::LocalIdentity &new_id) {
 #error "need to define saveIdentity()"
 #endif
   store.save("_main", new_id);
+  safeCopySoon();
 }
 
 void MyMesh::clearStats() {
@@ -2350,6 +2356,7 @@ static void formatClockTime(uint32_t t, char* out, size_t out_size) {
   snprintf(out, out_size, "%02d:%02d %d/%d/%d", dt.hour(), dt.minute(), dt.day(), dt.month(), dt.year());
 }
 
+#define CLOCK_NOT_SAVED "Err - set until a restart, not saved (flash full? see `fs`)"
 // clock mesh                          state, sources, last sync
 // clock mesh on|off
 // clock mesh quorum <n> | window <secs> | timeout <mins>
@@ -2387,30 +2394,27 @@ void MyMesh::handleMeshClockCommand(const char* args, char* reply) {
     _prefs.clock_mesh = args[1] == 'n' ? 1 : 0;
     mesh_clock.setEnabled(_prefs.clock_mesh != 0);
     if (!_prefs.clock_mesh) _prefs.clock_mesh_own = 0;
-    savePrefs();
+    bool saved = savePrefsChecked();
     if (_prefs.clock_mesh) checkMeshClock();   // decide ownership right away
-    strcpy(reply, "OK");
+    strcpy(reply, saved ? "OK" : CLOCK_NOT_SAVED);
   } else if (memcmp(args, "quorum ", 7) == 0) {
     if (parseClockArg(&args[7], &v) && mesh_clock.setQuorum(v)) {
       _prefs.clock_mesh_quorum = (uint8_t)v;
-      savePrefs();
-      strcpy(reply, "OK");
+      strcpy(reply, savePrefsChecked() ? "OK" : CLOCK_NOT_SAVED);
     } else {
       sprintf(reply, "Err - quorum %d-%d", (int)MeshClock::QUORUM_MIN, (int)MeshClock::QUORUM_MAX);
     }
   } else if (memcmp(args, "window ", 7) == 0) {
     if (parseClockArg(&args[7], &v) && mesh_clock.setWindow(v)) {
       _prefs.clock_mesh_window = (uint16_t)v;
-      savePrefs();
-      strcpy(reply, "OK");
+      strcpy(reply, savePrefsChecked() ? "OK" : CLOCK_NOT_SAVED);
     } else {
       sprintf(reply, "Err - window %u-%u secs", (unsigned)MeshClock::WINDOW_MIN, (unsigned)MeshClock::WINDOW_MAX);
     }
   } else if (memcmp(args, "timeout ", 8) == 0) {
     if (parseClockArg(&args[8], &v) && mesh_clock.setTimeout(v)) {
       _prefs.clock_mesh_timeout = (uint16_t)v;
-      savePrefs();
-      strcpy(reply, "OK");
+      strcpy(reply, savePrefsChecked() ? "OK" : CLOCK_NOT_SAVED);
     } else {
       sprintf(reply, "Err - timeout %u-%u mins", (unsigned)MeshClock::TIMEOUT_MIN, (unsigned)MeshClock::TIMEOUT_MAX);
     }
@@ -2476,7 +2480,7 @@ void MyMesh::loop() {
 #endif
 #if ENV_INCLUDE_BQ25798
   saveChargerCalIfDue();
-  if (sensors.takeChargerAttached()) loadCharger();   // missing at boot, answers now: its settings from /charger
+  if (sensors.takeChargerAttached()) { loadCharger(); loadBatteryCapacity(); }   // missing at boot, answers now: its settings from /charger
 #endif
 
 #ifdef WITH_LORA_OTA
@@ -4123,7 +4127,7 @@ void MyMesh::handleCn3791Charger(const char* args, const char* val, char* reply)
 #define SELFTEST_MAX 155
 #define ST_ADD(...) do { if (n < SELFTEST_MAX) { int k = snprintf(reply + n, SELFTEST_MAX - n, __VA_ARGS__); if (k > 0) n += k; } \
                          if (n > SELFTEST_MAX) n = SELFTEST_MAX; } while (0)
-// e.g. "ok radio=ok rx=120 tx=40 nf=-112 i2c=ok qspi=ok batt=3987mV/72% left=41h day=+420/-310 mail=3 ota=on ps=normal up=3d04h"
+// e.g. "ok radio=ok rx=120 tx=40 nf=-112 i2c=ok qspi=ok fs=16K ota=on ps=normal up=3d04h batt=3987mV/72% left=41h day=+420/-310 mail=3"
 void MyMesh::formatSelfTest(char* reply) {
   char warn[40] = "";
   int nf = _radio->getNoiseFloor();
@@ -4164,6 +4168,13 @@ void MyMesh::formatSelfTest(char* reply) {
   else ST_ADD(" fs=bad");
   if (fs_boot_state == FS_BOOT_FIXED) ST_ADD(",fixed");
   if (fs_fail) ST_ADD(",err");
+  // the power step, OTA state and uptime before the battery details: a long WARN line is cut at the end
+#ifdef WITH_LORA_OTA
+  ST_ADD(" ota=%s%s", lora_ota.isEnabled() ? "on" : "off", ota_target.isUnconfirmed() ? ",new" : otaFresh() ? ",fresh" : "");
+#endif
+  uint32_t up = uptime_millis / 1000;
+  ST_ADD(" ps=%s up=%lud%02luh", PowerSaver::name(psave.stage()),
+         (unsigned long)(up / 86400), (unsigned long)(up % 86400 / 3600));
   uint16_t mv = battMilliVolts();
   BatteryGauge* g = sensors.getBatteryGauge();
   int pct = g && g->hasReading() ? g->percent() : mv >= 2000 ? gaugeVoltagePercent(mv) : -1;
@@ -4179,12 +4190,6 @@ void MyMesh::formatSelfTest(char* reply) {
   if (mailbox.isEnabled()) ST_ADD(" mail=%d", mailbox.count());
   else ST_ADD(" mail=off");
 #endif
-#ifdef WITH_LORA_OTA
-  ST_ADD(" ota=%s%s", lora_ota.isEnabled() ? "on" : "off", ota_target.isUnconfirmed() ? ",new" : otaFresh() ? ",fresh" : "");
-#endif
-  uint32_t up = uptime_millis / 1000;
-  ST_ADD(" ps=%s up=%lud%02luh", PowerSaver::name(psave.stage()),
-         (unsigned long)(up / 86400), (unsigned long)(up % 86400 / 3600));
 }
 
 /* ------------------------------- fs ------------------------------- */
@@ -4292,6 +4297,34 @@ static void fsRepairCollect(FILESYSTEM* fs, const char* dir, int depth, bool ski
 #endif
 }
 
+// /_main.id or /prefs.json, first and outside the limits of the walk: false when it does not read (or is empty)
+static bool fsRepairCollectMain(FILESYSTEM* fs, const char* path, FsRepairFile* out, int* n, uint8_t* buf, uint32_t* used) {
+#if defined(NRF52_PLATFORM)
+  File f = fs->open(path);
+  if (!f) return false;
+  uint32_t sz = f.isDirectory() ? 0 : f.size();
+  bool ok = sz > 0 && *used + sz <= FS_REPAIR_MAX_BYTES && *n < FS_REPAIR_MAX_FILES && f.read(buf + *used, sz) == (int)sz;
+  f.close();
+  if (!ok) return false;
+  FsRepairFile& e = out[(*n)++];
+  strcpy(e.path, path);
+  e.size = sz; e.data = buf + *used; e.dir = false;
+  *used += (sz + 3) & ~3u;
+  return true;
+#else
+  (void)fs; (void)path; (void)out; (void)n; (void)buf; (void)used;
+  return false;
+#endif
+}
+
+static bool fsMainMissing(FILESYSTEM* fs, const char* path) {   // not there, or empty (as good as lost)
+  if (!fs->exists(path)) return true;
+  File f = fs->open(path);
+  bool empty = !f || f.isDirectory() || f.size() == 0;
+  if (f) f.close();
+  return empty;
+}
+
 // the copies back, after the format (folders first: they come before their files in the list)
 static int fsRepairWriteBack(FILESYSTEM* fs, const FsRepairFile* files, int n) {
   int back = 0;
@@ -4342,7 +4375,7 @@ static void safeWalk(FILESYSTEM* fs, const char* dir, int depth, uint8_t* buf, u
   File d = fs->open(dir);
   if (!d) return;
   for (File f = d.openNextFile(); f; f = d.openNextFile()) {
-    char path[48];
+    char path[sizeof(((FsRepairFile*)0)->path)];   // no longer than a repair can put back
     const char* nm = f.name();
     int l = snprintf(path, sizeof(path), "%s/%s", strcmp(dir, "/") == 0 ? "" : dir, nm[0] == '/' ? nm + 1 : nm);
     if (l > 1 && l < (int)sizeof(path) && !isMainFile(path) && !fsSkipFile(path, true)) {
@@ -4449,6 +4482,12 @@ static int fsRepairAddSafe(const uint8_t* rec, uint32_t len, bool skip_main, FsR
 // the safe copy for what does not, then a format and all of it back. A whole one that lacks the identity or the
 // settings (formatted: after a failed mount, or a flash erased by hand) gets the safe copy's files back.
 // With no safe copy and a weak battery a damaged one is left: a power cut mid-repair would lose the identity.
+static void qspiOffAfterBoot() {   // MyMesh::begin() turns it on again; it draws current while on
+#ifdef FS_SAFE_COPY
+  qspi.off();
+#endif
+}
+
 void MyMesh::fsCheckAtBoot(FILESYSTEM* fs, uint16_t batt_mv) {
 #if defined(NRF52_PLATFORM)
   const uint8_t* rec = NULL;
@@ -4461,15 +4500,16 @@ void MyMesh::fsCheckAtBoot(FILESYSTEM* fs, uint16_t batt_mv) {
   uint32_t total, free_b;
   if (FsInfo::space(fs, &total, &free_b)) {
 #ifdef FS_SAFE_COPY
-    if (rec && (!fs->exists("/_main.id") || !fs->exists("/prefs.json"))) {
+    if (rec && (fsMainMissing(fs, "/_main.id") || fsMainMissing(fs, "/prefs.json"))) {
       uint32_t pos = 0;
       char path[64];
       const uint8_t* data;
       int size;
       int put = 0;
       while (safeNext(rec, rec_len, &pos, path, &data, &size)) {
-        if (fs->exists(path)) continue;
+        if (isMainFile(path) ? !fsMainMissing(fs, path) : fs->exists(path)) continue;
         if (size < 0) { fs->mkdir(path); continue; }
+        fs->remove(path);   // an empty /_main.id or /prefs.json
         File f = fs->open(path, FILE_O_WRITE);
         if (!f) continue;
         if (size == 0 || f.write(data, size) == (size_t)size) put++;
@@ -4480,22 +4520,34 @@ void MyMesh::fsCheckAtBoot(FILESYSTEM* fs, uint16_t batt_mv) {
     }
 #endif
     free((void*)rec);
+    qspiOffAfterBoot();
     return;
   }
-  if (rec == NULL && batt_mv >= 1000 && batt_mv < 3300) { fs_boot_state = FS_BOOT_DAMAGED; return; }
+  if (rec == NULL && batt_mv >= 1000 && batt_mv < 3300) { fs_boot_state = FS_BOOT_DAMAGED; qspiOffAfterBoot(); return; }
   FsRepairFile* files = fs_repair_files;
   uint8_t* buf = (uint8_t*)malloc(FS_REPAIR_MAX_BYTES);
-  if (buf == NULL) { fs_boot_state = FS_BOOT_DAMAGED; free((void*)rec); return; }
+  if (buf == NULL) { fs_boot_state = FS_BOOT_DAMAGED; free((void*)rec); qspiOffAfterBoot(); return; }
   int n = 0;
   uint32_t used = 0;
-  fsRepairCollect(fs, "/", 0, false, files, &n, buf, &used);
+  // the identity and the settings first: the walk's limits (32 entries, 24 KB) must never leave them out
+  bool have_id = fsRepairCollectMain(fs, "/_main.id", files, &n, buf, &used);
+  fsRepairCollectMain(fs, "/prefs.json", files, &n, buf, &used);
+  fsRepairCollect(fs, "/", 0, true, files, &n, buf, &used);
   int from_safe = rec ? fsRepairAddSafe(rec, rec_len, false, files, &n) : 0;
+  if (!have_id && rec == NULL) {
+    // no identity to put back: a format would make a new one, while it may still read after a restart
+    free(buf);
+    fs_boot_state = FS_BOOT_DAMAGED;
+    qspiOffAfterBoot();
+    return;
+  }
   bool ok = InternalFS.format();
   if (ok) fsRepairWriteBack(fs, files, n);
   free(buf);
   free((void*)rec);
   fs_boot_state = ok && FsInfo::space(fs, &total, &free_b) ? FS_BOOT_FIXED : FS_BOOT_DAMAGED;
   fs_boot_files = from_safe;
+  qspiOffAfterBoot();
 #else
   (void)fs; (void)batt_mv;
 #endif

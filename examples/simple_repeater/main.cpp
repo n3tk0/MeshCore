@@ -110,7 +110,9 @@ void setup() {
   }
   fs = &InternalFS;
   #if defined(NRF52_PLATFORM)
-  MyMesh::fsCheckAtBoot(fs, board.getBattMilliVolts());   // a damaged one repaired, lost settings put back
+  // a damaged one repaired, lost settings put back; 0 = battery not known (the XIAO's BAT pad is open on the
+  // solar boards: it reads noise)
+  MyMesh::fsCheckAtBoot(fs, sensors.batteryOnlyFromSensor() ? 0 : board.getBattMilliVolts());
   #endif
   IdentityStore store(InternalFS, "");
 #elif defined(ESP32)

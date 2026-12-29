@@ -34,6 +34,9 @@ class InternalFileSystem : public Adafruit_LittleFS
 
     // overwrite to also perform low level format (sector erase of whole flash region)
     bool begin(void);
+
+    // MeshCore: the file system's cached page is dropped first (a page that cannot be written would stop it)
+    bool format(void);
 };
 
 extern InternalFileSystem InternalFS;

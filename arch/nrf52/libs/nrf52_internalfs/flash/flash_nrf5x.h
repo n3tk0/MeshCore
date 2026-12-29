@@ -35,6 +35,7 @@
 
 bool flash_nrf5x_flush (void);   // MeshCore: false when the cached page could not be written
 bool flash_nrf5x_erase(uint32_t addr);
+void flash_nrf5x_discard(uint32_t from, uint32_t to);   // MeshCore: forget a cached page in [from, to)
 
 int flash_nrf5x_write (uint32_t dst, void const * src, uint32_t len);
 int flash_nrf5x_read (void* dst, uint32_t src, uint32_t len);

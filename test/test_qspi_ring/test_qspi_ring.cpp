@@ -97,6 +97,17 @@ TEST(QspiRing, OtherMagicAndClear) {
   EXPECT_EQ(0u, d.length());
 }
 
+TEST(QspiRing, ReaderIgnoresNonPositiveCounts) {
+  RamQspi q;
+  Ring r(q, 0, 0x2000, 2, 0x31464153);
+  ASSERT_TRUE(save(r, "abc"));
+  Ring::Reader rd(r);
+  uint8_t b[4] = {0};
+  EXPECT_EQ(0, rd.read(b, -5));
+  EXPECT_EQ(0, rd.read(b, 0));
+  EXPECT_EQ(3, rd.read(b, 4));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

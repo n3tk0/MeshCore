@@ -118,7 +118,20 @@ int flash_nrf5x_read (void* dst, uint32_t src, uint32_t len)
 
 bool flash_nrf5x_erase(uint32_t addr)
 {
+  // MeshCore: a cached copy of this page would be written back over the erase (or, stuck after a failed
+  // write, keep every other write out): it goes with the page
+  if ( _cache.cache_addr == (addr & ~(FLASH_CACHE_SIZE - 1)) ) _cache.cache_addr = FLASH_CACHE_INVALID_ADDR;
   return fal_erase(addr);
+}
+
+// MeshCore: drop a cached page in [from, to) without writing it (its data is being thrown away, e.g. a format):
+// a page there that keeps failing to write would otherwise stop the format before it starts
+void flash_nrf5x_discard(uint32_t from, uint32_t to)
+{
+  if ( _cache.cache_addr != FLASH_CACHE_INVALID_ADDR && _cache.cache_addr >= from && _cache.cache_addr < to )
+  {
+    _cache.cache_addr = FLASH_CACHE_INVALID_ADDR;
+  }
 }
 
 //--------------------------------------------------------------------+
