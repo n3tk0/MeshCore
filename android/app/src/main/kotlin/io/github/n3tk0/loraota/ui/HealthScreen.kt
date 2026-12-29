@@ -573,6 +573,11 @@ private fun HistorySection(vm: AppViewModel, defaultExpanded: Boolean) {
     val masks = vm.historyCache.values.mapNotNull { it.fields }
     val hasMask = masks.fold(0) { a, m -> a or m }.takeIf { it != 0 }
 
+    // once for the section: any series of this ring recorded without a set clock
+    if (vm.historyCache.any { (k, v) -> k.first == vm.historyRing && k.second in expandedFields && v.clockUnknown && v.values.any { it != null } }) {
+        ClockNote(vm)
+    }
+
     for ((field, nameRes) in FIELDS) {
         val isExpanded = field in expandedFields
         if (hasMask != null && hasMask and (1 shl field) == 0 && !isExpanded) continue
@@ -655,7 +660,6 @@ private fun HistorySection(vm: AppViewModel, defaultExpanded: Boolean) {
                             }
                             else -> {
                                 Chart(series)
-                                if (series.clockUnknown) ClockNote(vm)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                     TextButton(onClick = {
                                         val dev = vm.healthDeviceName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "device" }
@@ -677,10 +681,9 @@ private fun HistorySection(vm: AppViewModel, defaultExpanded: Boolean) {
     }
 }
 
-/** The node took these samples without a set clock: the times shown are a guess; a repeater's clock can be set from here. */
+/** The node took these samples without a set clock: the times shown are a guess; its clock can be set from here. */
 @Composable
 private fun ClockNote(vm: AppViewModel) {
-    val repeater = vm.healthKind == DeviceKind.REPEATER
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -688,10 +691,8 @@ private fun ClockNote(vm: AppViewModel) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (repeater) {
-                TextButton(onClick = { vm.syncHistoryClock() }, enabled = !vm.busy) {
-                    Text(stringResource(R.string.history_clock_sync))
-                }
+            TextButton(onClick = { vm.syncHistoryClock() }, enabled = !vm.busy) {
+                Text(stringResource(R.string.history_clock_sync))
             }
         }
     }

@@ -195,11 +195,12 @@ class HistorySeries(val ring: Int, val field: Int, val lastTime: Long, val inter
             var lastTime = 0L
             var interval = if (ring == RING_DAY) 10 else 60
             var fields: Int? = null
+            var total = 0
             while (true) {
                 // no answer (or a bad one) later on: what came so far is still worth a graph
                 val p = fetch(start, 64)?.let { parsePiece(it) }
-                    ?: return if (start == 0) null else HistorySeries(ring, field, lastTime, interval, out, fields, now)
-                if (start == 0) { lastTime = p.lastTime; interval = p.interval; fields = p.fields }
+                    ?: return if (start == 0) null else HistorySeries(ring, field, lastTime, interval, padded(out, total), fields, now)
+                if (start == 0) { lastTime = p.lastTime; interval = p.interval; fields = p.fields; total = p.total }
                 // the node has nothing for this field (it sends only the header): no more pieces
                 if (start == 0 && p.fields != null && p.fields != 0 && p.fields and (1 shl field) == 0) {
                     return HistorySeries(ring, field, lastTime, interval, List(p.total) { null }, fields, now)
@@ -210,6 +211,13 @@ class HistorySeries(val ring: Int, val field: Int, val lastTime: Long, val inter
             }
             return HistorySeries(ring, field, lastTime, interval, out, fields, now)
         }
+
+        /**
+         * The pieces that came, with the newest ones that did not as empty samples: last_time is the newest
+         * sample's, so the times stay right for what is there.
+         */
+        private fun padded(out: List<Int?>, total: Int): List<Int?> =
+            if (out.size >= total) out else out + List(total - out.size) { null }
 
         /** The value as shown: e.g. 0.1 degC -> degC, pressure from its 900 hPa offset. */
         fun display(field: Int, v: Int): Double = when (field) {

@@ -578,6 +578,7 @@
     <string name="history_clock_unknown">Часовникът на устройството не е бил сверен, когато е записвало: часовете са приблизителни, броени от момента на четене (времето, в което е било изключено, не се вижда).</string>
     <string name="history_clock_sync">Свери часовника</string>
     <string name="history_clock_set">Часовникът е сверен. Точните часове се появяват след следващия запис: до 10 мин за 24 ч и до 1 ч за седмицата. Тогава опресни страницата.</string>
+    <string name="history_clock_set_unconfirmed">Точните часове се появяват след следващия запис (до 10 мин за 24 ч, до 1 ч за седмицата). Тогава опресни страницата.</string>
     <string name="chart_touch_hint">Докосни графиката за точен час и стойност</string>
     <string name="no_companions_found">Няма намерени companion устройства. Увери се, че е включен и наблизо, и натисни „Търси companion“.</string>
     <string name="ready_all_ok">Готов за обновяване по LoRa</string>
