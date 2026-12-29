@@ -159,3 +159,56 @@ bool InternalFileSystem::format(void)
   _unlockFS();
   return Adafruit_LittleFS::format();
 }
+
+// MeshCore: the RAM stand-in (see beginInRam)
+static uint8_t* _ram_fs = NULL;
+
+static int _ram_read (const struct lfs_config *c, lfs_block_t block, lfs_off_t off, void *buffer, lfs_size_t size)
+{
+  (void) c;
+  memcpy(buffer, _ram_fs + block * LFS_BLOCK_SIZE + off, size);
+  return 0;
+}
+
+static int _ram_prog (const struct lfs_config *c, lfs_block_t block, lfs_off_t off, const void *buffer, lfs_size_t size)
+{
+  (void) c;
+  memcpy(_ram_fs + block * LFS_BLOCK_SIZE + off, buffer, size);
+  return 0;
+}
+
+static int _ram_erase (const struct lfs_config *c, lfs_block_t block)
+{
+  (void) c;
+  memset(_ram_fs + block * LFS_BLOCK_SIZE, 0xFF, LFS_BLOCK_SIZE);
+  return 0;
+}
+
+static int _ram_sync (const struct lfs_config *c)
+{
+  (void) c;
+  return 0;
+}
+
+bool InternalFileSystem::beginInRam(void)
+{
+  if ( _ram_fs == NULL )
+  {
+    _ram_fs = (uint8_t*) malloc(LFS_FLASH_TOTAL_SIZE);
+    if ( _ram_fs == NULL ) return false;
+  }
+  memset(_ram_fs, 0xFF, LFS_FLASH_TOTAL_SIZE);
+  _lockFS();
+  _InternalFSConfig.read  = _ram_read;
+  _InternalFSConfig.prog  = _ram_prog;
+  _InternalFSConfig.erase = _ram_erase;
+  _InternalFSConfig.sync  = _ram_sync;
+  _unlockFS();
+  _mounted = false;   // format() mounts only what was mounted: done by begin() below
+  return Adafruit_LittleFS::format() && Adafruit_LittleFS::begin();
+}
+
+bool InternalFileSystem::inRam(void) const
+{
+  return _ram_fs != NULL && _InternalFSConfig.read == _ram_read;
+}

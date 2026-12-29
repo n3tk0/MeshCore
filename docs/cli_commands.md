@@ -393,7 +393,7 @@ For the xiao-solar-lite **v0.6.4** (CN3791) board in `Xiao_nrf52_solar_repeater`
 
 **Notes:**
 - `ok`, or `WARN` with what is wrong first (`radio`, `i2c`, `qspi`, `fs`, `batt`).
-- `fs=16K`: free KB in the internal flash. `fs=bad`: its file system is damaged (littlefs cannot walk it, every save fails): `fs repair`, or a restart (the start repairs it, see `fs`). `,fixed`: it was damaged and the start repaired it. `,err`: a flash page write failed since the start. `WARN fs` also under 3 KB free.
+- `fs=16K`: free KB in the internal flash. `fs=bad`: its file system is damaged (littlefs cannot walk it, every save fails): `fs repair`, or a restart (the start repairs it, see `fs`). `fs=ram`: the internal flash can be neither mounted nor formatted; the repeater runs on a file system in RAM filled from the safe copy (changes reach the safe copy, nothing else survives a restart). `,fixed`: it was damaged and the start repaired it. `,err`: a flash page write failed since the start. `WARN fs` also under 3 KB free.
 - `radio=bad`: the noise floor is not between -140 and -60 dBm. `i2c=off:N` / `i2c=stuck`. `qspi` only on boards with QSPI storage. `left=chg`: charging. `ota=on,new`: new firmware not confirmed yet; `ota=on,fresh`: it was confirmed in the last hour (a login or a console command does it, so a self test over the air shows `fresh`). `ps`: the power step.
 - The LoRa OTA app reads it for its Health page and keeps every result on the phone.
 - The app also reads `battsave` and, when `day=` shows an INA219, `battery capacity` for its battery card.

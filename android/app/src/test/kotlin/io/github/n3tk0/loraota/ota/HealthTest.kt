@@ -113,6 +113,8 @@ class HealthTest {
         assertEquals(listOf(HealthWarning.FS_TROUBLE), HealthCheck.warnings(full, null))
         val err = SelfTest.parse("WARN fs radio=ok rx=1 tx=1 nf=-110 i2c=ok fs=20K,err batt=3900mV ps=normal up=0d01h")!!
         assertEquals(listOf(HealthWarning.FS_TROUBLE), HealthCheck.warnings(err, null))
+        val ram = SelfTest.parse("WARN fs radio=ok rx=1 tx=1 nf=-110 i2c=ok fs=ram ps=normal up=0d01h")!!
+        assertEquals(listOf(HealthWarning.FS_RAM), HealthCheck.warnings(ram, null))
         val old = SelfTest.parse("ok radio=ok rx=1 tx=1 nf=-110 i2c=ok batt=3900mV ps=normal up=0d01h")!!
         assertNull(old.fs)
         assertEquals(HealthSeverity.DANGER, HealthCheck.problems(listOf(HealthWarning.FS_DAMAGED))[0].severity)

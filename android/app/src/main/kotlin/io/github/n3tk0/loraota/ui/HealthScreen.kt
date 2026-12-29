@@ -263,6 +263,7 @@ private fun warningText(p: HealthProblem) = when (p.warning) {
     HealthWarning.FS_DAMAGED -> R.string.hw_fs_damaged
     HealthWarning.FS_TROUBLE -> R.string.hw_fs_trouble
     HealthWarning.FS_FIXED -> R.string.hw_fs_fixed
+    HealthWarning.FS_RAM -> R.string.hw_fs_ram
 }
 
 /** What the summary's title names: "Има проблем: I2C, батерия". */
@@ -272,7 +273,7 @@ private fun shortName(w: HealthWarning) = when (w) {
     HealthWarning.QSPI -> R.string.hs_qspi
     HealthWarning.BATTERY_STEP, HealthWarning.FAST_DRAIN -> R.string.hs_battery
     HealthWarning.NEW_FIRMWARE, HealthWarning.FRESH_FIRMWARE -> R.string.hs_firmware
-    HealthWarning.FS_DAMAGED, HealthWarning.FS_TROUBLE, HealthWarning.FS_FIXED -> R.string.hs_fs
+    HealthWarning.FS_DAMAGED, HealthWarning.FS_TROUBLE, HealthWarning.FS_FIXED, HealthWarning.FS_RAM -> R.string.hs_fs
 }
 
 /** Amber for "degraded, it tries again": not in the Material scheme. */
@@ -371,6 +372,7 @@ private fun SelfTestRows(t: SelfTest) {
         HealthRow(
             stringResource(R.string.health_internal_flash),
             when {
+                fs.inRam -> stringResource(R.string.hv_fs_ram)
                 fs.damaged -> stringResource(R.string.hv_fs_damaged)
                 fs.freeKb != null -> stringResource(R.string.hv_fs_free, fs.freeKb)
                 else -> stringResource(R.string.hv_fine)

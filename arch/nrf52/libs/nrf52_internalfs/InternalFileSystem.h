@@ -40,6 +40,11 @@ class InternalFileSystem : public Adafruit_LittleFS
 
     // MeshCore: false after a failed mount or format (littlefs' buffers are freed then: nothing may touch it)
     bool isMounted(void) const { return _mounted; }
+
+    // MeshCore: the internal flash can be neither mounted nor formatted: an empty file system in RAM (28 KB,
+    // lost at a restart) so the firmware still runs; the caller fills it (e.g. from a copy elsewhere)
+    bool beginInRam(void);
+    bool inRam(void) const;
 };
 
 extern InternalFileSystem InternalFS;

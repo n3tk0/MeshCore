@@ -211,6 +211,8 @@ static void recoverSmallFile(FILESYSTEM* fs, const char* name) {
 #define FS_BOOT_FIXED     1   // damaged: repaired at this start
 #define FS_BOOT_DAMAGED   2   // damaged, left as it was (battery too low for the repair)
 #define FS_BOOT_RESTORED  3   // whole, but the identity or the settings were missing: put back from the safe copy
+#define FS_BOOT_RAM       4   // the flash can be neither mounted nor formatted: a file system in RAM, filled from the
+                              // safe copy (nothing survives a restart but what the safe copy takes)
 static uint8_t fs_boot_state = FS_BOOT_OK;
 static uint8_t fs_boot_files = 0;   // files put back (FIXED: from the safe copy; RESTORED: all)
 
@@ -4183,7 +4185,7 @@ void MyMesh::formatSelfTest(char* reply) {
 #if defined(NRF52_PLATFORM)
   fs_fail = flash_cache_stats.failures;
 #endif
-  if (!fs_whole || fs_fail || fs_free < 3 * 1024) strcat(warn, "fs,");
+  if (!fs_whole || fs_fail || fs_free < 3 * 1024 || fs_boot_state == FS_BOOT_RAM) strcat(warn, "fs,");
   if (psave.stage() != PSAVE_NORMAL) strcat(warn, "batt,");
   int len = strlen(warn);
   if (len) warn[len - 1] = 0;
@@ -4198,7 +4200,8 @@ void MyMesh::formatSelfTest(char* reply) {
   ST_ADD(" qspi=%s", qspi_ok ? "ok" : "bad");
   if (!qspi_ok) { char d[16]; qspi.describe(d, sizeof(d)); ST_ADD(" qe=%s", d); }
 #endif
-  if (fs_whole) ST_ADD(" fs=%luK", (unsigned long)(fs_free / 1024));
+  if (fs_boot_state == FS_BOOT_RAM) ST_ADD(" fs=ram");
+  else if (fs_whole) ST_ADD(" fs=%luK", (unsigned long)(fs_free / 1024));
   else ST_ADD(" fs=bad");
   if (fs_boot_state == FS_BOOT_FIXED) ST_ADD(",fixed");
   if (fs_fail) ST_ADD(",err");
@@ -4581,12 +4584,17 @@ void MyMesh::fsCheckAtBoot(FILESYSTEM* fs, uint16_t batt_mv) {
   safe_copy_at = (millis() + 60000UL) | 1;
 #endif
   uint32_t total, free_b;
+  bool in_ram = false;
   if (!fsMounted(fs) && !fsFormatMounted()) {
-    // no file system at all (main.cpp's format failed too): nothing can be read or written, leave it
-    fs_boot_state = FS_BOOT_DAMAGED;
-    free((void*)rec);
-    qspiOffAfterBoot();
-    return;
+    // no file system in the flash at all (main.cpp's format failed too): one in RAM, so the repeater still runs
+    // with its identity and settings from the safe copy (Petko's choice 3б, 2026-12-30)
+    if (!InternalFS.beginInRam()) {
+      fs_boot_state = FS_BOOT_DAMAGED;
+      free((void*)rec);
+      qspiOffAfterBoot();
+      return;
+    }
+    in_ram = true;
   }
   if (FsInfo::space(fs, &total, &free_b)) {
 #ifdef FS_SAFE_COPY
@@ -4610,6 +4618,7 @@ void MyMesh::fsCheckAtBoot(FILESYSTEM* fs, uint16_t batt_mv) {
       fs_boot_files = put;
     }
 #endif
+    if (in_ram) fs_boot_state = FS_BOOT_RAM;
     free((void*)rec);
     qspiOffAfterBoot();
     return;
@@ -4768,6 +4777,7 @@ void MyMesh::handleFsCommand(char* args, char* reply) {
   if (fs_boot_state == FS_BOOT_FIXED) n += sprintf(reply + n, ", fixed at start (%u from safe)", fs_boot_files);
   else if (fs_boot_state == FS_BOOT_DAMAGED) n += sprintf(reply + n, ", damaged (low batt: `fs repair`)");
   else if (fs_boot_state == FS_BOOT_RESTORED) n += sprintf(reply + n, ", %u put back from safe", fs_boot_files);
+  else if (fs_boot_state == FS_BOOT_RAM) n += sprintf(reply + n, ", IN RAM: flash dead, lost at restart");
 #ifdef FS_SAFE_COPY
   if (safe_ring.found()) n += sprintf(reply + n, ", safe %lu B", (unsigned long)safe_ring.length());
   else if (qspi.ok()) n += sprintf(reply + n, ", safe none");

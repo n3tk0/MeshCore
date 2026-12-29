@@ -17,10 +17,10 @@ class SelfTest(val ok: Boolean, val problems: List<String>, val values: Map<Stri
     val mailbox: Int? get() = values["mail"]?.toIntOrNull()
     val i2c: String? get() = values["i2c"]
     val powerStep: String? get() = values["ps"]
-    /** The internal flash: "fs=17K", "fs=bad", with ",fixed" (repaired at the start) and ",err" (a write failed). */
+    /** The internal flash: "fs=17K", "fs=bad", "fs=ram" (dead: a copy in RAM), with ",fixed" (repaired at the start) and ",err" (a write failed). */
     val fs: FsState? get() = values["fs"]?.let { v ->
         val parts = v.split(',')
-        FsState(parts[0] == "bad", parts[0].removeSuffix("K").toIntOrNull(), "fixed" in parts, "err" in parts)
+        FsState(parts[0] == "bad", parts[0].removeSuffix("K").toIntOrNull(), "fixed" in parts, "err" in parts, parts[0] == "ram")
     }
 
     companion object {
@@ -47,7 +47,7 @@ class SelfTest(val ok: Boolean, val problems: List<String>, val values: Map<Stri
     }
 }
 
-class FsState(val damaged: Boolean, val freeKb: Int?, val fixed: Boolean, val writeFailed: Boolean)
+class FsState(val damaged: Boolean, val freeKb: Int?, val fixed: Boolean, val writeFailed: Boolean, val inRam: Boolean = false)
 
 /** What the Health page warns about, beyond the repeater's own "WARN" list. */
 enum class HealthWarning { RADIO, I2C_OFF, I2C_STUCK, QSPI, BATTERY_STEP, NEW_FIRMWARE, I2C_NEW_OFF, FAST_DRAIN, FRESH_FIRMWARE,
@@ -56,7 +56,9 @@ enum class HealthWarning { RADIO, I2C_OFF, I2C_STUCK, QSPI, BATTERY_STEP, NEW_FI
     /** fs=..,err or under 3 KB free: a page write failed since the start, or the flash is nearly full */
     FS_TROUBLE,
     /** fs=..,fixed: it was damaged and the start repaired it */
-    FS_FIXED }
+    FS_FIXED,
+    /** fs=ram: the internal flash is dead, the repeater runs on a copy in RAM (lost at a restart) */
+    FS_RAM }
 
 /** How a warning is shown: red (the repeater cannot do its job), amber (degraded, it retries), neutral. */
 enum class HealthSeverity { DANGER, WARN, INFO }
@@ -72,7 +74,7 @@ object HealthCheck {
                 HealthProblem(it, HealthSeverity.DANGER)
             HealthWarning.I2C_OFF -> HealthProblem(it, HealthSeverity.WARN, isNew = HealthWarning.I2C_NEW_OFF in w)
             HealthWarning.QSPI, HealthWarning.FS_TROUBLE -> HealthProblem(it, HealthSeverity.WARN)
-            HealthWarning.FS_DAMAGED -> HealthProblem(it, HealthSeverity.DANGER)
+            HealthWarning.FS_DAMAGED, HealthWarning.FS_RAM -> HealthProblem(it, HealthSeverity.DANGER)
             HealthWarning.FS_FIXED -> HealthProblem(it, HealthSeverity.INFO)
             HealthWarning.NEW_FIRMWARE, HealthWarning.FRESH_FIRMWARE -> HealthProblem(it, HealthSeverity.INFO)
             HealthWarning.I2C_NEW_OFF -> null
@@ -92,7 +94,8 @@ object HealthCheck {
         }
         if (now.values["qspi"] == "bad") w.add(HealthWarning.QSPI)
         now.fs?.let { fs ->
-            if (fs.damaged) w.add(HealthWarning.FS_DAMAGED)
+            if (fs.inRam) w.add(HealthWarning.FS_RAM)
+            else if (fs.damaged) w.add(HealthWarning.FS_DAMAGED)
             else if (fs.writeFailed || (fs.freeKb ?: 99) < 3) w.add(HealthWarning.FS_TROUBLE)
             if (fs.fixed) w.add(HealthWarning.FS_FIXED)
         }
