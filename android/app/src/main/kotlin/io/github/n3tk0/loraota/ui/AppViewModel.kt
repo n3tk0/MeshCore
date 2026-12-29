@@ -5773,8 +5773,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         message = str(R.string.relogin_done)
     }
 
+    /**
+     * From the Health history: the clock of the page's device (a repeater over the air, the companion by its own
+     * command), then a word on when its history gets real times.
+     */
+    fun syncHistoryClock() {
+        if (healthKind != DeviceKind.COMPANION) { syncRepeaterClock(forHistory = true); return }
+        work {
+            working = str(R.string.qa_clock_sync)
+            try {
+                companion.setDeviceTime(System.currentTimeMillis() / 1000L)
+                message = str(R.string.history_clock_set)
+            } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
+                // its own refusal: a time behind its clock (already set)
+                if (e.errCode == null || e is io.github.n3tk0.loraota.ble.TxOffError) throw e
+                message = str(R.string.qa_clock_already_ahead)
+            }
+        }
+    }
+
     /** Sets repeater UTC clock directly from the phone's epoch time (`time <epoch>`), independent of companion RTC drift. */
-    fun syncRepeaterClock() = work {
+    fun syncRepeaterClock(forHistory: Boolean = false) = work {
         val r = repeater ?: return@work
         if (canReadRepeater == null) {
             canReadRepeater = probeCanReadRepeater()
@@ -5784,7 +5803,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (canReadRepeater != true) {
             companion.sendRemoteCli(r, cmd)
             toolsState.lastClockReply = str(R.string.cli_sent_stock_companion)
-            message = str(R.string.qa_clock_sent)
+            // no reply to check: still say when the history gets its times
+            message = if (forHistory) str(R.string.qa_clock_sent) + " " + str(R.string.history_clock_set_unconfirmed) else str(R.string.qa_clock_sent)
             return@work
         }
         val reply = try {
@@ -5800,7 +5820,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             reply.startsWith("OK", ignoreCase = true) -> {
                 toolsState.lastClockReply = reply
-                message = reply
+                message = if (forHistory) str(R.string.history_clock_set) else reply
             }
             else -> {
                 toolsState.lastClockReply = reply
