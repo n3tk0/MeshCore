@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <helpers/sensors/LPPDataHelpers.h>
 #include <helpers/UTF8Helpers.h>
+#include <helpers/FsInfo.h>
 
 // the `charger` / `mppt` commands of the CN3791 board (handleCn3791Charger) are built with the BQ25798 ones only
 #if defined(SOLAR_MPPT_PWM_PIN) && !(ENV_INCLUDE_BQ25798 && SOLAR_BOARD_AUTO)
@@ -2071,6 +2072,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     reply0[0] = 0;
   } else if (strcmp(command, "selftest") == 0) {
     formatSelfTest(reply);
+  } else if (memcmp(command, "fs", 2) == 0 && (command[2] == 0 || command[2] == ' ')) {
+    handleFsCommand(&command[2], reply);
 #if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
   } else if (strcmp(command, "qspi") == 0) {
     // diagnostics only: the external flash probed again ("ok:856015", "init:5", "id:000000" + the pins
@@ -2445,6 +2448,7 @@ void MyMesh::loop() {
 #endif
 #if ENV_INCLUDE_BQ25798
   saveChargerCalIfDue();
+  if (sensors.takeChargerAttached()) loadCharger();   // missing at boot, answers now: its settings from /charger
 #endif
 
 #ifdef WITH_LORA_OTA
@@ -4137,6 +4141,95 @@ void MyMesh::formatSelfTest(char* reply) {
   uint32_t up = uptime_millis / 1000;
   ST_ADD(" ps=%s up=%lud%02luh", PowerSaver::name(psave.stage()),
          (unsigned long)(up / 86400), (unsigned long)(up % 86400 / 3600));
+}
+
+/* ------------------------------- fs ------------------------------- */
+
+// fs          "fs 2.6/28.0 KB free; tele_hist 6240, s_contacts 2112, prefs.json 812, ..." (biggest first, cut to fit)
+// fs clean    removes what is safe to lose: a leftover .tmp copy whose file is there, the packet log (`log start`)
+//             and the last `diagnose` result; "OK - 3 removed, 4.1 KB free"
+#define FS_LIST_MAX  40
+struct FsEntry { char name[24]; uint32_t size; };
+
+static int fsListRoot(FILESYSTEM* fs, FsEntry* out, int max) {
+  int n = 0;
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM) || defined(ESP32)
+  File root = fs->open("/");
+  if (!root) return 0;
+  for (File f = root.openNextFile(); f && n < max; f = root.openNextFile()) {
+    const char* nm = f.name();
+    if (nm[0] == '/') nm++;
+    const char* slash = strrchr(nm, '/');   // ESP32 cores before 2.0 give the whole path
+    if (slash) nm = slash + 1;
+    FsEntry& e = out[n++];
+    strncpy(e.name, nm, sizeof(e.name) - 1);
+    e.name[sizeof(e.name) - 1] = 0;
+    uint32_t sz = 0;
+    if (f.isDirectory()) {   // one level down (Bluetooth bonds live in a folder)
+      for (File g = f.openNextFile(); g; g = f.openNextFile()) {
+        if (!g.isDirectory()) sz += g.size();
+        else for (File h = g.openNextFile(); h; h = g.openNextFile()) { sz += h.size(); h.close(); }
+        g.close();
+      }
+      size_t l = strlen(e.name);
+      if (l < sizeof(e.name) - 1) { e.name[l] = '/'; e.name[l + 1] = 0; }
+    } else {
+      sz = f.size();
+    }
+    e.size = sz;
+    f.close();
+  }
+  root.close();
+#else
+  (void)fs; (void)out; (void)max;
+#endif
+  return n;
+}
+
+void MyMesh::handleFsCommand(char* args, char* reply) {
+  while (*args == ' ') args++;
+  static FsEntry list[FS_LIST_MAX];   // not on the stack: ~1 KB
+  uint32_t total = 0, free_b = 0;
+  if (strcmp(args, "clean") == 0) {
+    int n = fsListRoot(_fs, list, FS_LIST_MAX), removed = 0;
+    char path[32];
+    for (int i = 0; i < n; i++) {
+      size_t l = strlen(list[i].name);
+      if (l <= 4 || strcmp(list[i].name + l - 4, ".tmp") != 0) continue;
+      // the file itself is there: the copy is left over from a write that failed (else it is the only copy,
+      // which recoverSmallFile() puts back at the next read)
+      snprintf(path, sizeof(path), "/%.*s", (int)(l - 4), list[i].name);
+      if (!_fs->exists(path)) continue;
+      snprintf(path, sizeof(path), "/%s", list[i].name);
+      if (_fs->remove(path)) removed++;
+    }
+    _logging = false;   // the log would start again with the next packet
+    if (_fs->exists(PACKET_LOG_FILE) && _fs->remove(PACKET_LOG_FILE)) removed++;
+#ifndef NO_DIAGNOSE
+    if (_fs->exists(DIAG_FILE) && _fs->remove(DIAG_FILE)) removed++;
+#endif
+    int n2 = sprintf(reply, "OK - %d removed", removed);
+    if (FsInfo::space(_fs, &total, &free_b)) sprintf(reply + n2, ", %u.%u KB free", (unsigned)(free_b / 1024), (unsigned)(free_b % 1024 * 10 / 1024));
+    return;
+  }
+  if (*args) { strcpy(reply, "Err - fs [clean]"); return; }
+  int n = 0;
+  if (FsInfo::space(_fs, &total, &free_b)) {
+    n = sprintf(reply, "fs %u.%u/%u.%u KB free", (unsigned)(free_b / 1024), (unsigned)(free_b % 1024 * 10 / 1024),
+                (unsigned)(total / 1024), (unsigned)(total % 1024 * 10 / 1024));
+  } else {
+    n = sprintf(reply, "fs free ?");
+  }
+  int count = fsListRoot(_fs, list, FS_LIST_MAX);
+  std::sort(list, list + count, [](const FsEntry& a, const FsEntry& b) { return a.size > b.size; });
+  const int cap = 155;
+  for (int i = 0; i < count; i++) {
+    char item[40];
+    int l = snprintf(item, sizeof(item), "%s%s %lu", i ? ", " : "; ", list[i].name, (unsigned long)list[i].size);
+    if (n + l > cap - 4) { strcpy(reply + n, ", .."); return; }
+    memcpy(reply + n, item, l + 1);
+    n += l;
+  }
 }
 
 /* ------------------------------- diagnose ------------------------------- */

@@ -270,8 +270,12 @@ bool CommonCLI::savePrefs(FILESYSTEM* fs) {
       if (check) check.close();
     }
     if (ok && fs->rename("/prefs.json.tmp", "/prefs.json")) return true;
-    fs->remove("/prefs.json.tmp");   // no room for a second copy: rewrite in place below
+    fs->remove("/prefs.json.tmp");
   }
+  // No room for a second copy (flash full) or the copy failed: the old file stays as it is. Rewriting it in
+  // place would remove it first, and a write that then runs out of room leaves no settings at all (a restart
+  // would bring the default password and radio). The caller reports the failure instead.
+  if (fs->exists("/prefs.json")) return false;
 #endif
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
   fs->remove("/prefs.json");
@@ -295,7 +299,7 @@ void CommonCLI::savePrefs() {
   if (_prefs->advert_interval * 2 < MIN_LOCAL_ADVERT_INTERVAL) {
     _prefs->advert_interval = 0;  // turn it off, now that device has been manually configured
   }
-  _callbacks->savePrefs();
+  if (!_callbacks->savePrefsChecked()) _save_failed = true;
   _prefs->clearDirty();
 }
 
@@ -313,6 +317,16 @@ uint8_t CommonCLI::buildAdvertData(uint8_t node_type, uint8_t* app_data) {
 }
 
 void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* reply) {
+  _save_failed = false;
+  handleCommandInner(sender_timestamp, command, reply);
+  if (_save_failed && strncmp(reply, "Err", 3) != 0) {
+    // applied, but /prefs.json was not written (flash full?): it is undone by the next restart
+    strcpy(reply, "Err - set until a restart, not saved (flash full? see `fs`)");
+  }
+  _save_failed = false;
+}
+
+void CommonCLI::handleCommandInner(uint32_t sender_timestamp, char* command, char* reply) {
     if (command == nullptr) {
       strcpy(reply, "Unknown command");
       return;
