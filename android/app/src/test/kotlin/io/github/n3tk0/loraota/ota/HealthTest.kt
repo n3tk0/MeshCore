@@ -102,6 +102,23 @@ class HealthTest {
     }
 
     @Test
+    fun internalFlashState() {
+        val bad = SelfTest.parse("WARN fs radio=ok rx=1 tx=1 nf=-110 i2c=ok qspi=ok fs=bad batt=3900mV ps=normal up=0d01h")!!
+        assertTrue(bad.fs!!.damaged)
+        assertEquals(listOf(HealthWarning.FS_DAMAGED), HealthCheck.warnings(bad, null))
+        val fixed = SelfTest.parse("ok radio=ok rx=1 tx=1 nf=-110 i2c=ok qspi=ok fs=16K,fixed batt=3900mV ps=normal up=0d01h")!!
+        assertEquals(16, fixed.fs!!.freeKb)
+        assertEquals(listOf(HealthWarning.FS_FIXED), HealthCheck.warnings(fixed, null))
+        val full = SelfTest.parse("WARN fs radio=ok rx=1 tx=1 nf=-110 i2c=ok fs=2K batt=3900mV ps=normal up=0d01h")!!
+        assertEquals(listOf(HealthWarning.FS_TROUBLE), HealthCheck.warnings(full, null))
+        val err = SelfTest.parse("WARN fs radio=ok rx=1 tx=1 nf=-110 i2c=ok fs=20K,err batt=3900mV ps=normal up=0d01h")!!
+        assertEquals(listOf(HealthWarning.FS_TROUBLE), HealthCheck.warnings(err, null))
+        val old = SelfTest.parse("ok radio=ok rx=1 tx=1 nf=-110 i2c=ok batt=3900mV ps=normal up=0d01h")!!
+        assertNull(old.fs)
+        assertEquals(HealthSeverity.DANGER, HealthCheck.problems(listOf(HealthWarning.FS_DAMAGED))[0].severity)
+    }
+
+    @Test
     fun olderRepeaterAnswerIsNotASelfTest() {
         assertNull(SelfTest.parse("Unknown command"))
         assertNull(SelfTest.parse(""))

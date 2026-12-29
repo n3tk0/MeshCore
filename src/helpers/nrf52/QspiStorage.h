@@ -2,13 +2,18 @@
 
 // The external QSPI flash of boards like the Xiao nRF52840 (2 MB): raw sectors for the repeater.
 //   0x000000 - 0x0CFFFF  LoRa OTA: the new image (the internal flash then needs no room for it)
-//   0x0D0000 - 0x12FFFF  mailbox: a ring of 16 KB slots, each save goes to the next (wear spread, and
+//   0x0D0000 - 0x11FFFF  mailbox: a ring of 16 KB slots, each save goes to the next (wear spread, and
 //                        a power cut mid-save keeps the slot before)
+//   0x120000 - 0x12BFFF  telemetry history: a ring of 8 KB slots (QspiRing.h), not in the internal flash
+//   0x12C000 - 0x12FFFF  safe copy of the identity and the settings files (2 slots of 8 KB): put back by
+//                        the start and by `fs repair` when the internal flash lost them
 //   0x130000 - 0x1FDFFF  LoRa OTA (and our bootloader before a BLE/USB DFU): the image that ran before
 //                        (rollback by our bootloader, see OtaStage.h)
 //   0x1FE000 - 0x1FEFFF  (a companion's signature, OTA_QSPI_SIG_ADDR: never written by a repeater)
 //   0x1FF000 - 0x1FFFFF  our bootloader: the header of a DFU backup (OTA_DFU_HDR_ADDR)
 // Both images get 824 KB or more, more than the whole app area (792 KB), so rollback never has to be skipped.
+// Before 2026-12-29 the mailbox had 24 slots (up to 0x12FFFF): its newest slot may still be one of the
+// last 4, so a load looks at all 24 (QSPI_MAILBOX_SLOTS_OLD) and moves it into the ring.
 // Before 2026-10-22: 1 MB / 512 KB / 512 KB. A record written then keeps its own backup address, and
 // old mailbox slots that now fall in the ring still load (each has its magic and CRC).
 // The peripheral is turned on for each use and off again after a short idle time: it draws current.
@@ -23,7 +28,14 @@
 #define QSPI_OTA_SIZE        0x0D0000
 #define QSPI_MAILBOX_ADDR    0x0D0000
 #define QSPI_MAILBOX_SLOT    0x4000
-#define QSPI_MAILBOX_SLOTS   24
+#define QSPI_MAILBOX_SLOTS   20
+#define QSPI_MAILBOX_SLOTS_OLD 24   // up to 2026-12-29
+#define QSPI_HISTORY_ADDR    0x120000
+#define QSPI_HISTORY_SLOT    0x2000
+#define QSPI_HISTORY_SLOTS   6
+#define QSPI_SAFE_ADDR       0x12C000
+#define QSPI_SAFE_SLOT       0x2000
+#define QSPI_SAFE_SLOTS      2
 #define QSPI_BACKUP_ADDR     0x130000
 #define QSPI_BACKUP_SIZE     0x0CE000   // up to the companion signature and DFU header (OtaStage.h)
 #define QSPI_SECTOR          4096
@@ -333,5 +345,8 @@ public:
 };
 
 static_assert(QSPI_OTA_ADDR + QSPI_OTA_SIZE <= QSPI_MAILBOX_ADDR, "QSPI layout");
-static_assert(QSPI_MAILBOX_ADDR + QSPI_MAILBOX_SLOTS * QSPI_MAILBOX_SLOT <= QSPI_BACKUP_ADDR, "QSPI layout");
+static_assert(QSPI_MAILBOX_ADDR + QSPI_MAILBOX_SLOTS * QSPI_MAILBOX_SLOT <= QSPI_HISTORY_ADDR, "QSPI layout");
+static_assert(QSPI_HISTORY_ADDR + QSPI_HISTORY_SLOTS * QSPI_HISTORY_SLOT <= QSPI_SAFE_ADDR, "QSPI layout");
+static_assert(QSPI_SAFE_ADDR + QSPI_SAFE_SLOTS * QSPI_SAFE_SLOT <= QSPI_BACKUP_ADDR, "QSPI layout");
+static_assert(QSPI_MAILBOX_ADDR + QSPI_MAILBOX_SLOTS_OLD * QSPI_MAILBOX_SLOT == QSPI_BACKUP_ADDR, "QSPI layout: old mailbox");
 static_assert(QSPI_BACKUP_ADDR + QSPI_BACKUP_SIZE <= 0x200000, "QSPI layout: 2 MB flash");

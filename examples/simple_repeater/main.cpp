@@ -109,6 +109,9 @@ void setup() {
     }
   }
   fs = &InternalFS;
+  #if defined(NRF52_PLATFORM)
+  MyMesh::fsCheckAtBoot(fs, board.getBattMilliVolts());   // a damaged one repaired, lost settings put back
+  #endif
   IdentityStore store(InternalFS, "");
 #elif defined(ESP32)
   if (!SPIFFS.begin(true)) {

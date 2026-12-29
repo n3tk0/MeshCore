@@ -240,6 +240,12 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   void handleBatteryCommand(char* args, char* reply);
   void handleFsCommand(char* args, char* reply);
   void fsRepair(bool confirmed, char* reply);
+  void safeCopyLoop();
+  static void safeCopyLoopSoon();   // prefs saved: the safe copy follows in ~20 s
+ public:
+  // before the identity is read: repairs a damaged file system, puts back lost settings from the safe copy
+  static void fsCheckAtBoot(FILESYSTEM* fs, uint16_t batt_mv);
+ private:
   void loadBatteryCapacity();
 #ifdef SOLAR_MPPT_PWM_PIN
   void loadMppt();
@@ -398,6 +404,7 @@ public:
     diag.onPrefsSave();   // a `diagnose` test value must not be written
 #endif
     bool ok = _cli.savePrefs(_fs);
+    if (ok) safeCopyLoopSoon();
 #ifdef OTA_RESCUE
     syncRescueConfig();
 #endif

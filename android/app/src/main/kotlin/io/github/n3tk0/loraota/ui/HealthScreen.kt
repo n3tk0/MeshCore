@@ -260,6 +260,9 @@ private fun warningText(p: HealthProblem) = when (p.warning) {
     HealthWarning.FRESH_FIRMWARE -> R.string.hw_fresh_firmware
     HealthWarning.I2C_NEW_OFF -> R.string.hw_i2c_off_new
     HealthWarning.FAST_DRAIN -> R.string.hw_fast_drain
+    HealthWarning.FS_DAMAGED -> R.string.hw_fs_damaged
+    HealthWarning.FS_TROUBLE -> R.string.hw_fs_trouble
+    HealthWarning.FS_FIXED -> R.string.hw_fs_fixed
 }
 
 /** What the summary's title names: "Има проблем: I2C, батерия". */
@@ -269,6 +272,7 @@ private fun shortName(w: HealthWarning) = when (w) {
     HealthWarning.QSPI -> R.string.hs_qspi
     HealthWarning.BATTERY_STEP, HealthWarning.FAST_DRAIN -> R.string.hs_battery
     HealthWarning.NEW_FIRMWARE, HealthWarning.FRESH_FIRMWARE -> R.string.hs_firmware
+    HealthWarning.FS_DAMAGED, HealthWarning.FS_TROUBLE, HealthWarning.FS_FIXED -> R.string.hs_fs
 }
 
 /** Amber for "degraded, it tries again": not in the Material scheme. */
@@ -363,6 +367,16 @@ private fun SelfTestRows(t: SelfTest) {
         )
     }
     v["qspi"]?.let { HealthRow(stringResource(R.string.health_flash), stringResource(if (it == "ok") R.string.hv_fine else R.string.hv_no_answer)) }
+    t.fs?.let { fs ->
+        HealthRow(
+            stringResource(R.string.health_internal_flash),
+            when {
+                fs.damaged -> stringResource(R.string.hv_fs_damaged)
+                fs.freeKb != null -> stringResource(R.string.hv_fs_free, fs.freeKb)
+                else -> stringResource(R.string.hv_fine)
+            } + (if (fs.fixed) " · " + stringResource(R.string.hv_fs_fixed) else ""),
+        )
+    }
     // volts and percent are in the chip above the card: only what it does not show is here
     val batt = buildList {
         when (val h = t.hoursLeft) {

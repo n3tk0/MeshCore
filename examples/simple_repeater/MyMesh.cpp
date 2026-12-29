@@ -5,6 +5,9 @@
 #include <helpers/sensors/LPPDataHelpers.h>
 #include <helpers/UTF8Helpers.h>
 #include <helpers/FsInfo.h>
+#if defined(NRF52_PLATFORM)
+  #include <flash/flash_cache.h>   // our InternalFS (arch/nrf52/libs/nrf52_internalfs): page write counters
+#endif
 
 // the `charger` / `mppt` commands of the CN3791 board (handleCn3791Charger) are built with the BQ25798 ones only
 #if defined(SOLAR_MPPT_PWM_PIN) && !(ENV_INCLUDE_BQ25798 && SOLAR_BOARD_AUTO)
@@ -200,6 +203,27 @@ static void recoverSmallFile(FILESYSTEM* fs, const char* name) {
   }
 }
 
+// what the boot check found (selftest `fs=`, `fs`)
+#define FS_BOOT_OK        0
+#define FS_BOOT_FIXED     1   // damaged: repaired at this start
+#define FS_BOOT_DAMAGED   2   // damaged, left as it was (battery too low for the repair)
+#define FS_BOOT_RESTORED  3   // whole, but the identity or the settings were missing: put back from the safe copy
+static uint8_t fs_boot_state = FS_BOOT_OK;
+static uint8_t fs_boot_files = 0;   // files put back (FIXED: from the safe copy; RESTORED: all)
+
+// the safe copy of the identity and the settings in the external flash: see "the safe copy" in the fs section
+#if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
+  #define FS_SAFE_COPY
+  #include <helpers/nrf52/QspiRing.h>
+  #define SAFE_DIR        0xFFFF
+  #define SAFE_EVERY_MS   (10 * 60 * 1000UL)
+  #define SAFE_SOON_MS    20000UL
+  static QspiRing safe_ring(qspi, QSPI_SAFE_ADDR, QSPI_SAFE_SLOT, QSPI_SAFE_SLOTS, 0x31464153);   // "SAF1"
+  static unsigned long safe_copy_at = 0;   // millis of the next check, 0: none planned
+#endif
+
+static void safeCopySoon();   // a setting changed: the safe copy in the external flash follows (fs section)
+
 static bool writeSmallFile(FILESYSTEM* fs, const char* name, const void* data, int len) {
   char tmp[64];
   int n = snprintf(tmp, sizeof(tmp), "%s.tmp", name);
@@ -226,6 +250,7 @@ static bool writeSmallFile(FILESYSTEM* fs, const char* name, const void* data, i
 #endif
   }
   if (!ok) fs->remove(tmp);
+  if (ok) safeCopySoon();
   return ok;
 }
 
@@ -1752,7 +1777,10 @@ void MyMesh::applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, 
   revert_radio_at = futureMillis(2000 + (uint32_t)timeout_mins * 60000UL); // schedule when to revert radio params
 }
 
-bool MyMesh::formatFileSystem() {
+bool MyMesh::formatFileSystem() {   // `erase`: a fresh start, so the safe copy goes too (else the next start puts it back)
+#ifdef FS_SAFE_COPY
+  if (qspi.ok()) safe_ring.clear();
+#endif
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
   return InternalFS.format();
 #elif defined(RP2040_PLATFORM)
@@ -2511,6 +2539,7 @@ void MyMesh::loop() {
 #ifdef WITH_TELEMETRY_HISTORY
   historyLoop();
 #endif
+  safeCopyLoop();
   if (BatteryGauge* g = sensors.getBatteryGauge()) {
     if (g->takeCapacityChanged()) {   // learnt from a full charge down to empty
       uint16_t cap[2] = { g->capacity(), 1 };
@@ -2661,7 +2690,7 @@ static bool mailboxSlotValid(uint32_t slot, uint32_t* seq, uint32_t* len) {
 static bool loadMailboxQspi(MailboxStore& mailbox) {
   bool found = false;
   uint32_t best_len = 0;
-  for (uint32_t i = 0; i < QSPI_MAILBOX_SLOTS; i++) {
+  for (uint32_t i = 0; i < QSPI_MAILBOX_SLOTS_OLD; i++) {   // the last 4 only until the first save here
     uint32_t seq, len;
     if (mailboxSlotValid(i, &seq, &len) && (!found || (int32_t)(seq - mailbox_qspi_seq) > 0)) {
       found = true;
@@ -2695,6 +2724,8 @@ void MyMesh::loadMailbox() {
   if (qspi.ok()) {
     if (loadMailboxQspi(mailbox)) {
       mailbox.expire(getRTCClock()->getCurrentTime());
+      // in one of the slots that are now the history's and the safe copy's: into the ring before they are written
+      if (mailbox_qspi_slot >= QSPI_MAILBOX_SLOTS) saveMailboxQspi(mailbox);
       return;
     }
     // none there yet: the one in the internal flash (moved over with the next save)
@@ -4106,6 +4137,15 @@ void MyMesh::formatSelfTest(char* reply) {
   bool qspi_ok = qspi.ok();
   if (!qspi_ok) strcat(warn, "qspi,");
 #endif
+  // the internal flash: "fs=17K" free, "fs=bad" when littlefs cannot walk it (every save fails); ",fixed" repaired
+  // at this start, ",err" a page write failed since the start
+  uint32_t fs_total = 0, fs_free = 0;
+  bool fs_whole = FsInfo::space(_fs, &fs_total, &fs_free);
+  uint32_t fs_fail = 0;
+#if defined(NRF52_PLATFORM)
+  fs_fail = flash_cache_stats.failures;
+#endif
+  if (!fs_whole || fs_fail || fs_free < 3 * 1024) strcat(warn, "fs,");
   if (psave.stage() != PSAVE_NORMAL) strcat(warn, "batt,");
   int len = strlen(warn);
   if (len) warn[len - 1] = 0;
@@ -4120,6 +4160,10 @@ void MyMesh::formatSelfTest(char* reply) {
   ST_ADD(" qspi=%s", qspi_ok ? "ok" : "bad");
   if (!qspi_ok) { char d[16]; qspi.describe(d, sizeof(d)); ST_ADD(" qe=%s", d); }
 #endif
+  if (fs_whole) ST_ADD(" fs=%luK", (unsigned long)(fs_free / 1024));
+  else ST_ADD(" fs=bad");
+  if (fs_boot_state == FS_BOOT_FIXED) ST_ADD(",fixed");
+  if (fs_fail) ST_ADD(",err");
   uint16_t mv = battMilliVolts();
   BatteryGauge* g = sensors.getBatteryGauge();
   int pct = g && g->hasReading() ? g->percent() : mv >= 2000 ? gaugeVoltagePercent(mv) : -1;
@@ -4194,9 +4238,25 @@ static int fsListRoot(FILESYSTEM* fs, FsEntry* out, int max) {
 // start: only with a good battery or sun, and never during an OTA.
 #define FS_REPAIR_MAX_FILES  32
 #define FS_REPAIR_MAX_BYTES  (24 * 1024)
-struct FsRepairFile { char path[40]; uint32_t size; uint8_t* data; bool dir; };
+struct FsRepairFile { char path[40]; uint32_t size; const uint8_t* data; bool dir; };
+#if defined(NRF52_PLATFORM)
+static FsRepairFile fs_repair_files[FS_REPAIR_MAX_FILES];   // not on the stack: ~1.6 KB
+#endif
 
-static void fsRepairCollect(FILESYSTEM* fs, const char* dir, int depth, FsRepairFile* out, int* n, uint8_t* buf, uint32_t* used) {
+// files not worth keeping through a repair, nor in the safe copy (the safe copy: only the small settings)
+static bool fsSkipFile(const char* path, bool for_safe) {
+  size_t pl = strlen(path);
+  if (pl > 4 && strcmp(path + pl - 4, ".tmp") == 0) return true;
+  if (strcmp(path, PACKET_LOG_FILE) == 0) return true;
+#ifndef NO_DIAGNOSE
+  if (strcmp(path, DIAG_FILE) == 0) return true;
+#endif
+  return for_safe && (strcmp(path, "/tele_hist") == 0 || strcmp(path, "/mailbox") == 0);
+}
+
+static bool isMainFile(const char* path) { return strcmp(path, "/_main.id") == 0 || strcmp(path, "/prefs.json") == 0; }
+
+static void fsRepairCollect(FILESYSTEM* fs, const char* dir, int depth, bool skip_main, FsRepairFile* out, int* n, uint8_t* buf, uint32_t* used) {
 #if defined(NRF52_PLATFORM)   // not STM32: its 224 KB flash has no room
   File d = fs->open(dir);
   if (!d) return;
@@ -4205,19 +4265,13 @@ static void fsRepairCollect(FILESYSTEM* fs, const char* dir, int depth, FsRepair
     const char* nm = f.name();
     int l = snprintf(path, sizeof(path), "%s/%s", strcmp(dir, "/") == 0 ? "" : dir, nm[0] == '/' ? nm + 1 : nm);
     if (l <= 1 || l >= (int)sizeof(path)) { f.close(); continue; }
-    size_t pl = strlen(path);
-    bool skip = strcmp(path, "/_main.id") == 0 || strcmp(path, "/prefs.json") == 0   // written from RAM
-             || strcmp(path, PACKET_LOG_FILE) == 0 || (pl > 4 && strcmp(path + pl - 4, ".tmp") == 0)
-#ifndef NO_DIAGNOSE
-             || strcmp(path, DIAG_FILE) == 0
-#endif
-             ;
+    bool skip = fsSkipFile(path, false) || (skip_main && isMainFile(path));   // skip_main: written from RAM
     if (f.isDirectory()) {
       FsRepairFile& e = out[(*n)++];
       strcpy(e.path, path);
       e.size = 0; e.data = NULL; e.dir = true;
       f.close();
-      if (depth < 2) fsRepairCollect(fs, path, depth + 1, out, n, buf, used);
+      if (depth < 2) fsRepairCollect(fs, path, depth + 1, skip_main, out, n, buf, used);
       continue;
     }
     uint32_t sz = f.size();
@@ -4234,7 +4288,216 @@ static void fsRepairCollect(FILESYSTEM* fs, const char* dir, int depth, FsRepair
   }
   d.close();
 #else
-  (void)fs; (void)dir; (void)depth; (void)out; (void)n; (void)buf; (void)used;
+  (void)fs; (void)dir; (void)depth; (void)skip_main; (void)out; (void)n; (void)buf; (void)used;
+#endif
+}
+
+// the copies back, after the format (folders first: they come before their files in the list)
+static int fsRepairWriteBack(FILESYSTEM* fs, const FsRepairFile* files, int n) {
+  int back = 0;
+#if defined(NRF52_PLATFORM)
+  for (int i = 0; i < n; i++) {
+    if (files[i].dir) { if (fs->exists(files[i].path) || fs->mkdir(files[i].path)) back++; continue; }
+    fs->remove(files[i].path);
+    File f = fs->open(files[i].path, FILE_O_WRITE);
+    if (!f) continue;
+    bool w = files[i].size == 0 || f.write(files[i].data, files[i].size) == files[i].size;
+    f.close();
+    if (w) back++;
+  }
+#else
+  (void)fs; (void)files; (void)n;
+#endif
+  return back;
+}
+
+/* ----- the safe copy: the identity and the settings files in the external flash (QSPI boards) ----- */
+// One record (QspiRing, 2 slots): entries [path length][path][u16 size, 0xFFFF = folder][data], the identity
+// and prefs.json first. Written when it differs from the last one: checked a minute after the start, every
+// 10 minutes and ~20 s after a setting was saved; never from a damaged file system (it would keep the loss).
+// (FS_SAFE_COPY, safe_ring: at the top of the file)
+
+static void safeCopySoon() {
+#ifdef FS_SAFE_COPY
+  safe_copy_at = (millis() + SAFE_SOON_MS) | 1;
+#endif
+}
+
+#ifdef FS_SAFE_COPY
+static bool safeAppend(uint8_t* buf, uint32_t cap, uint32_t* len, const char* path, File* f) {
+  uint32_t pl = strlen(path);
+  uint32_t sz = f ? f->size() : 0;
+  if (pl == 0 || pl > 60 || sz >= SAFE_DIR || *len + 3 + pl + sz > cap) return false;
+  uint8_t* p = buf + *len;
+  p[0] = (uint8_t)pl;
+  memcpy(p + 1, path, pl);
+  uint16_t s16 = f ? (uint16_t)sz : SAFE_DIR;
+  memcpy(p + 1 + pl, &s16, 2);
+  if (f && sz && f->read(p + 3 + pl, sz) != (int)sz) return false;
+  *len += 3 + pl + sz;
+  return true;
+}
+
+static void safeWalk(FILESYSTEM* fs, const char* dir, int depth, uint8_t* buf, uint32_t cap, uint32_t* len) {
+  File d = fs->open(dir);
+  if (!d) return;
+  for (File f = d.openNextFile(); f; f = d.openNextFile()) {
+    char path[48];
+    const char* nm = f.name();
+    int l = snprintf(path, sizeof(path), "%s/%s", strcmp(dir, "/") == 0 ? "" : dir, nm[0] == '/' ? nm + 1 : nm);
+    if (l > 1 && l < (int)sizeof(path) && !isMainFile(path) && !fsSkipFile(path, true)) {
+      if (f.isDirectory()) {
+        bool kept = safeAppend(buf, cap, len, path, NULL);
+        f.close();
+        if (kept && depth < 2) safeWalk(fs, path, depth + 1, buf, cap, len);
+        continue;
+      }
+      safeAppend(buf, cap, len, path, &f);   // one that does not fit is left out
+    }
+    f.close();
+  }
+  d.close();
+}
+
+// the record for the file system as it is now; -1: not whole (no identity or settings), nothing to keep
+static int safeBuild(FILESYSTEM* fs, uint8_t* buf, uint32_t cap) {
+  uint32_t len = 0;
+  const char* mains[2] = { "/_main.id", "/prefs.json" };
+  for (int i = 0; i < 2; i++) {
+    File f = fs->open(mains[i]);
+    bool ok = f && !f.isDirectory() && f.size() > 0 && safeAppend(buf, cap, &len, mains[i], &f);
+    if (f) f.close();
+    if (!ok) return -1;
+  }
+  safeWalk(fs, "/", 0, buf, cap, &len);
+  return (int)len;
+}
+
+// the next entry of a record: false at the end (or a broken one); *size -1: a folder
+static bool safeNext(const uint8_t* buf, uint32_t len, uint32_t* pos, char* path, const uint8_t** data, int* size) {
+  if (*pos + 1 > len) return false;
+  uint32_t pl = buf[*pos];
+  if (pl == 0 || pl > 60 || *pos + 3 + pl > len) return false;
+  memcpy(path, buf + *pos + 1, pl);
+  path[pl] = 0;
+  uint16_t s16;
+  memcpy(&s16, buf + *pos + 1 + pl, 2);
+  uint32_t sz = s16 == SAFE_DIR ? 0 : s16;
+  if (*pos + 3 + pl + sz > len) return false;
+  *data = buf + *pos + 3 + pl;
+  *size = s16 == SAFE_DIR ? -1 : (int)sz;
+  *pos += 3 + pl + sz;
+  return true;
+}
+
+// the newest record into a new buffer (free() it): NULL when there is none
+static uint8_t* safeLoad(uint32_t* len) {
+  if (!qspi.ok() || !safe_ring.found()) return NULL;
+  *len = safe_ring.length();
+  uint8_t* buf = (uint8_t*)malloc(*len ? *len : 1);
+  if (buf && *len && !safe_ring.read(0, buf, *len)) { free(buf); return NULL; }
+  return buf;
+}
+
+static void safeCopyUpdate(FILESYSTEM* fs) {
+  uint32_t total, free_b;
+  if (!qspi.ok() || fs_boot_state == FS_BOOT_DAMAGED || !FsInfo::space(fs, &total, &free_b)) return;
+  uint8_t* buf = (uint8_t*)malloc(safe_ring.capacity());
+  if (buf == NULL) return;
+  int len = safeBuild(fs, buf, safe_ring.capacity());
+  if (len > 0) {
+    uint32_t crc = qspiRingCrc(0, buf, len);
+    if (!safe_ring.found() || safe_ring.length() != (uint32_t)len || safe_ring.crc() != crc) {
+      QspiRing::Writer w(safe_ring);
+      w.write(buf, len);
+      safe_ring.commit(w);
+    }
+  }
+  free(buf);
+}
+#endif   // FS_SAFE_COPY
+
+// the safe copy's files that the repair did not find (or all with !skip_main): into the list, pointing into
+// the record (keep it until the files are written)
+static int fsRepairAddSafe(const uint8_t* rec, uint32_t len, bool skip_main, FsRepairFile* files, int* n) {
+  int added = 0;
+#ifdef FS_SAFE_COPY
+  uint32_t pos = 0;
+  char path[64];
+  const uint8_t* data;
+  int size;
+  while (*n < FS_REPAIR_MAX_FILES && safeNext(rec, len, &pos, path, &data, &size)) {
+    if (strlen(path) >= sizeof(files[0].path) || (skip_main && isMainFile(path))) continue;
+    bool have = false;
+    for (int i = 0; i < *n && !have; i++) have = strcmp(files[i].path, path) == 0;
+    if (have) continue;
+    FsRepairFile& e = files[(*n)++];
+    strcpy(e.path, path);
+    e.dir = size < 0;
+    e.size = size < 0 ? 0 : size;
+    e.data = data;
+    if (!e.dir) added++;
+  }
+#else
+  (void)rec; (void)len; (void)skip_main; (void)files; (void)n;
+#endif
+  return added;
+}
+
+// From main.cpp right after the mount, before anything is read from the flash. A damaged file system
+// (`fs` would show "free ?": littlefs cannot walk it, every write fails) is repaired: what still reads plus
+// the safe copy for what does not, then a format and all of it back. A whole one that lacks the identity or the
+// settings (formatted: after a failed mount, or a flash erased by hand) gets the safe copy's files back.
+// With no safe copy and a weak battery a damaged one is left: a power cut mid-repair would lose the identity.
+void MyMesh::fsCheckAtBoot(FILESYSTEM* fs, uint16_t batt_mv) {
+#if defined(NRF52_PLATFORM)
+  const uint8_t* rec = NULL;
+  uint32_t rec_len = 0;
+#ifdef FS_SAFE_COPY
+  if (qspi.begin()) safe_ring.scan();
+  rec = safeLoad(&rec_len);
+  safe_copy_at = (millis() + 60000UL) | 1;
+#endif
+  uint32_t total, free_b;
+  if (FsInfo::space(fs, &total, &free_b)) {
+#ifdef FS_SAFE_COPY
+    if (rec && (!fs->exists("/_main.id") || !fs->exists("/prefs.json"))) {
+      uint32_t pos = 0;
+      char path[64];
+      const uint8_t* data;
+      int size;
+      int put = 0;
+      while (safeNext(rec, rec_len, &pos, path, &data, &size)) {
+        if (fs->exists(path)) continue;
+        if (size < 0) { fs->mkdir(path); continue; }
+        File f = fs->open(path, FILE_O_WRITE);
+        if (!f) continue;
+        if (size == 0 || f.write(data, size) == (size_t)size) put++;
+        f.close();
+      }
+      fs_boot_state = FS_BOOT_RESTORED;
+      fs_boot_files = put;
+    }
+#endif
+    free((void*)rec);
+    return;
+  }
+  if (rec == NULL && batt_mv >= 1000 && batt_mv < 3300) { fs_boot_state = FS_BOOT_DAMAGED; return; }
+  FsRepairFile* files = fs_repair_files;
+  uint8_t* buf = (uint8_t*)malloc(FS_REPAIR_MAX_BYTES);
+  if (buf == NULL) { fs_boot_state = FS_BOOT_DAMAGED; free((void*)rec); return; }
+  int n = 0;
+  uint32_t used = 0;
+  fsRepairCollect(fs, "/", 0, false, files, &n, buf, &used);
+  int from_safe = rec ? fsRepairAddSafe(rec, rec_len, false, files, &n) : 0;
+  bool ok = InternalFS.format();
+  if (ok) fsRepairWriteBack(fs, files, n);
+  free(buf);
+  free((void*)rec);
+  fs_boot_state = ok && FsInfo::space(fs, &total, &free_b) ? FS_BOOT_FIXED : FS_BOOT_DAMAGED;
+  fs_boot_files = from_safe;
+#else
+  (void)fs; (void)batt_mv;
 #endif
 }
 
@@ -4245,49 +4508,65 @@ void MyMesh::fsRepair(bool confirmed, char* reply) {
 #endif
   uint16_t mv = battMilliVolts();
   if (!extPowered() && mv >= 1000 && mv < 3500) { sprintf(reply, "Err - battery %umV: needs 3500 mV or sun", mv); return; }
-  static FsRepairFile files[FS_REPAIR_MAX_FILES];
+  FsRepairFile* files = fs_repair_files;
   uint8_t* buf = (uint8_t*)malloc(FS_REPAIR_MAX_BYTES);
   if (buf == NULL) { strcpy(reply, "Err - no RAM"); return; }
   int n = 0;
   uint32_t used = 0;
-  fsRepairCollect(_fs, "/", 0, files, &n, buf, &used);
+  fsRepairCollect(_fs, "/", 0, true, files, &n, buf, &used);
+  uint8_t* rec = NULL;
+  uint32_t rec_len = 0;
+#ifdef FS_SAFE_COPY
+  rec = safeLoad(&rec_len);
+#endif
+  int from_safe = rec ? fsRepairAddSafe(rec, rec_len, true, files, &n) : 0;   // what did not read: from the safe copy
   if (!confirmed) {
-    sprintf(reply, "Warn - formats the flash; identity + settings from RAM, %d entries (%lu B) back; ~2 s. `fs repair confirm`",
-            n, (unsigned long)used);
+    sprintf(reply, "Warn - formats the flash; identity + settings from RAM, %d entries (%lu B, %d from safe copy) back; ~2 s. `fs repair confirm`",
+            n, (unsigned long)used, from_safe);
     free(buf);
+    free(rec);
     return;
   }
-  bool ok = formatFileSystem();
+  bool ok = InternalFS.format();   // not formatFileSystem(): that one clears the safe copy as well
   if (ok) {
     saveIdentity(self_id);
     ok = _cli.savePrefs(_fs) && _fs->exists("/_main.id");
   }
   int back = 0;
   if (ok) {
-    for (int i = 0; i < n; i++) {
-      if (files[i].dir) { _fs->mkdir(files[i].path); back++; continue; }
-      _fs->remove(files[i].path);
-      File f = _fs->open(files[i].path, FILE_O_WRITE);
-      if (!f) continue;
-      bool w = files[i].size == 0 || f.write(files[i].data, files[i].size) == files[i].size;
-      f.close();
-      if (w) back++;
-    }
+    back = fsRepairWriteBack(_fs, files, n);
     acl.save(_fs);   // the clients as they are now (also those that logged in since the boot)
   }
   free(buf);
+  free(rec);
   uint32_t total = 0, free_b = 0;
   bool sp = FsInfo::space(_fs, &total, &free_b);
   if (!ok) {
     strcpy(reply, "Err - format or identity/settings write failed: do NOT restart, try again");
   } else {
+    if (fs_boot_state == FS_BOOT_DAMAGED && sp) fs_boot_state = FS_BOOT_FIXED;
     int k = sprintf(reply, "OK - repaired, %d/%d back", back, n);
+    if (from_safe) k += sprintf(reply + k, " (%d from safe copy)", from_safe);
     if (sp) sprintf(reply + k, ", %u.%u KB free", (unsigned)(free_b / 1024), (unsigned)(free_b % 1024 * 10 / 1024));
     else strcpy(reply + k, ", free ? (still damaged)");
+    safeCopySoon();
   }
 #else
   (void)confirmed;
   strcpy(reply, "Err - not on this board");
+#endif
+}
+
+void MyMesh::safeCopyLoopSoon() { safeCopySoon(); }
+
+void MyMesh::safeCopyLoop() {
+#ifdef FS_SAFE_COPY
+  if (safe_copy_at == 0 || (long)(millis() - safe_copy_at) < 0) return;
+#ifdef WITH_LORA_OTA
+  if (lora_ota.isActive()) { safe_copy_at = (millis() + SAFE_EVERY_MS) | 1; return; }   // the OTA has the flash
+#endif
+  safe_copy_at = (millis() + SAFE_EVERY_MS) | 1;
+  safeCopyUpdate(_fs);
 #endif
 }
 
@@ -4329,6 +4608,18 @@ void MyMesh::handleFsCommand(char* args, char* reply) {
   } else {
     n = sprintf(reply, "fs free ?");
   }
+  // the start's check, the safe copy in the external flash, page writes that failed since the start
+  if (fs_boot_state == FS_BOOT_FIXED) n += sprintf(reply + n, ", fixed at start (%u from safe)", fs_boot_files);
+  else if (fs_boot_state == FS_BOOT_DAMAGED) n += sprintf(reply + n, ", damaged (low batt: `fs repair`)");
+  else if (fs_boot_state == FS_BOOT_RESTORED) n += sprintf(reply + n, ", %u put back from safe", fs_boot_files);
+#ifdef FS_SAFE_COPY
+  if (safe_ring.found()) n += sprintf(reply + n, ", safe %lu B", (unsigned long)safe_ring.length());
+  else if (qspi.ok()) n += sprintf(reply + n, ", safe none");
+#endif
+#if defined(NRF52_PLATFORM)
+  if (flash_cache_stats.failures) n += sprintf(reply + n, ", %lu writes failed", (unsigned long)flash_cache_stats.failures);
+  else if (flash_cache_stats.retries) n += sprintf(reply + n, ", %lu retried", (unsigned long)flash_cache_stats.retries);
+#endif
   int count = fsListRoot(_fs, list, FS_LIST_MAX);
   std::sort(list, list + count, [](const FsEntry& a, const FsEntry& b) { return a.size > b.size; });
   const int cap = 155;
@@ -4432,7 +4723,21 @@ void MyMesh::DiagHost::extraStatus(char* out, int max) {
 #ifdef WITH_TELEMETRY_HISTORY
 #include <helpers/LppScan.h>
 
+#if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
+#include <helpers/nrf52/QspiRing.h>
+// the history in the external flash: the hourly save no longer wears (and risks) the internal one
+static QspiRing history_ring(qspi, QSPI_HISTORY_ADDR, QSPI_HISTORY_SLOT, QSPI_HISTORY_SLOTS, 0x31545348);   // "HST1"
+#endif
+
 void MyMesh::loadHistory() {
+#if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
+  if (qspi.ok() && history_ring.scan()) {
+    QspiRing::Reader r(history_ring);
+    if (!history.load(r)) MESH_DEBUG_PRINTLN("loadHistory: damaged record, history reset");
+    return;
+  }
+  // none there yet: the file (moved over with the next save)
+#endif
   if (!_fs->exists(HISTORY_FILE) && _fs->exists(HISTORY_TMP)) _fs->rename(HISTORY_TMP, HISTORY_FILE);
   if (!_fs->exists(HISTORY_FILE)) return;
   File f = openForRead(_fs, HISTORY_FILE);
@@ -4443,6 +4748,18 @@ void MyMesh::loadHistory() {
 }
 
 bool MyMesh::saveHistory() {
+#if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
+  if (qspi.ok()) {
+    QspiRing::Writer w(history_ring);
+    history.save(w);
+    if (history_ring.commit(w)) {
+      if (_fs->exists(HISTORY_FILE)) _fs->remove(HISTORY_FILE);
+      if (_fs->exists(HISTORY_TMP)) _fs->remove(HISTORY_TMP);
+      return true;
+    }
+    MESH_DEBUG_PRINTLN("saveHistory: external flash failed, internal file instead");
+  }
+#endif
   _fs->remove(HISTORY_TMP);
   File f = openForWrite(_fs, HISTORY_TMP);
   if (!f) return false;

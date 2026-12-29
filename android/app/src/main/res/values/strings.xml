@@ -424,6 +424,14 @@
     <string name="hw_radio">Радиото не работи.</string>
     <string name="hw_i2c_off">Сензор е изключен след грешки на I2C (пробва се пак след време).</string>
     <string name="hw_i2c_stuck">I2C шината е блокирана.</string>
+    <string name="hw_fs_damaged">Файловата система във вътрешния флаш е повредена: настройките не се записват. Изпълни `fs repair` (или рестарт: стартът я поправя сам).</string>
+    <string name="hw_fs_trouble">Вътрешният флаш е почти пълен или запис в него не успя (виж `fs`).</string>
+    <string name="hw_fs_fixed">При последния старт вътрешната памет беше повредена и е поправена (виж `fs`).</string>
+    <string name="hs_fs">памет</string>
+    <string name="health_internal_flash">Вътрешна памет</string>
+    <string name="hv_fs_damaged">повредена</string>
+    <string name="hv_fs_free">%1$d KB свободни</string>
+    <string name="hv_fs_fixed">поправена при старт</string>
     <string name="hw_qspi">QSPI флашът не отговаря.</string>
     <string name="hw_battery_step">Батерията е ниска: рипитърът пести енергия.</string>
     <string name="hw_new_firmware">Новият firmware още не е потвърден.</string>

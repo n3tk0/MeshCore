@@ -389,14 +389,31 @@ For the xiao-solar-lite **v0.6.4** (CN3791) board in `Xiao_nrf52_solar_repeater`
 ### Self test
 **Usage:** `selftest`
 
-**Example reply:** `ok radio=ok rx=120 tx=40 nf=-112 i2c=ok qspi=ok batt=3987mV/72% left=41h day=+420/-310 mail=3 ota=on ps=normal up=3d04h`
+**Example reply:** `ok radio=ok rx=120 tx=40 nf=-112 i2c=ok qspi=ok fs=16K batt=3987mV/72% left=41h day=+420/-310 mail=3 ota=on ps=normal up=3d04h`
 
 **Notes:**
-- `ok`, or `WARN` with what is wrong first (`radio`, `i2c`, `qspi`, `batt`).
+- `ok`, or `WARN` with what is wrong first (`radio`, `i2c`, `qspi`, `fs`, `batt`).
+- `fs=16K`: free KB in the internal flash. `fs=bad`: its file system is damaged (littlefs cannot walk it, every save fails): `fs repair`, or a restart (the start repairs it, see `fs`). `,fixed`: it was damaged and the start repaired it. `,err`: a flash page write failed since the start. `WARN fs` also under 3 KB free.
 - `radio=bad`: the noise floor is not between -140 and -60 dBm. `i2c=off:N` / `i2c=stuck`. `qspi` only on boards with QSPI storage. `left=chg`: charging. `ota=on,new`: new firmware not confirmed yet; `ota=on,fresh`: it was confirmed in the last hour (a login or a console command does it, so a self test over the air shows `fresh`). `ps`: the power step.
 - The LoRa OTA app reads it for its Health page and keeps every result on the phone.
 - The app also reads `battsave` and, when `day=` shows an INA219, `battery capacity` for its battery card.
 - `qspi=bad` adds `qe=` with where the boot probe failed: `init:N` (nrfx error of the init, 5 = timeout), `xfer:N` (the ID read failed), `id:XXXXXX` (wrong or no JEDEC ID), `qe:XXXXXX` (the chip answered with this ID but its Quad Enable bit could not be set; Puya, Zetta and Macronix get QE set once at boot so WP#/HOLD# cannot put the flash on hold).
+
+---
+
+### File system (repeater)
+**Usage:** `fs`, `fs clean`, `fs repair`, `fs repair confirm`
+
+**Example reply:** `fs 16.8/28.0 KB free, safe 1432 B; prefs.json 634, prefs/ 572, s_contacts 136, _main.id 96, charger 38, ..`
+
+**Notes:**
+- `fs`: free space and the files (biggest first). `free ?`: the file system is damaged. Then, if any: `fixed at start (N from safe)`, `damaged (low batt: fs repair)`, `N put back from safe`, the size of the safe copy (`safe none`: none yet), and page writes that failed or were retried since the start.
+- `fs clean`: removes left over `.tmp` copies, the packet log and the last diagnose result.
+- `fs repair [confirm]` (nRF52): every file that still reads goes to RAM, the flash is formatted, the identity and the settings are written from RAM, then the files; a file that did not read comes from the safe copy. Refused during an OTA and under 3500 mV without sun.
+- **Safe copy** (boards with QSPI storage, e.g. Xiao nRF52840): the identity and every small settings file (not the history, the mailbox, logs) in the external flash, 2 slots of 8 KB. Written ~20 s after a setting is saved and checked every 10 min (only when it changed, and never from a damaged file system).
+- **At the start** (nRF52): a damaged file system is repaired on its own (what reads + the safe copy for the rest); with no safe copy only at 3300 mV or more. A whole one without `/_main.id` or `/prefs.json` (formatted after a failed mount) gets the safe copy's missing files back. `erase` (serial) also clears the safe copy.
+- On QSPI boards the telemetry history is kept in the external flash (6 slots of 8 KB), not in `/tele_hist`.
+- The internal flash is written by our copy of the framework's InternalFS (`arch/nrf52/libs/nrf52_internalfs`): each 4 KB page write is read back and tried up to 3 times, and a page that still does not write is an error for the file system instead of a silent loss. This is in every nRF52 firmware (repeater, room server, companion).
 
 ---
 
