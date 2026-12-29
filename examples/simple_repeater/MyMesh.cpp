@@ -236,6 +236,17 @@ static bool fsFlushed() {
 #endif
 }
 
+// false when littlefs is not mounted (a mount and a format both failed): its buffers are freed then, so not even
+// exists() or open() may be called
+static bool fsMounted(FILESYSTEM* fs) {
+#if defined(NRF52_PLATFORM)
+  return fs != &InternalFS || InternalFS.isMounted();
+#else
+  (void)fs;
+  return true;
+#endif
+}
+
 #if defined(NRF52_PLATFORM)
 // a format that fails leaves littlefs unmounted (its buffers freed): mount again, which erases and formats
 static bool fsFormatMounted() {
@@ -4229,11 +4240,12 @@ struct FsEntry { char name[24]; uint32_t size; };
 // time; each entry is closed before the next is opened (File has no destructor: one left open leaks).
 // visit() returns false to stop the walk.
 typedef bool (*FsVisit)(void* ctx, const char* path, int depth, File& f);
-#define FS_WALK_QUEUE  8
+#define FS_WALK_QUEUE  12   // folders waiting (bonds use 3); more are left out
 #define FS_PATH_MAX    40
 
 static void fsWalk(FILESYSTEM* fs, int max_depth, FsVisit visit, void* ctx) {
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM) || defined(ESP32)
+  if (!fsMounted(fs)) return;
   static char queue[FS_WALK_QUEUE][FS_PATH_MAX];   // not on the stack
   static uint8_t qdepth[FS_WALK_QUEUE];
   int head = 0, tail = 0;
@@ -4372,6 +4384,7 @@ static void fsRepairCollect(FILESYSTEM* fs, bool skip_main, FsRepairFile* out, i
 // /_main.id or /prefs.json, first and outside the limits of the walk: false when it does not read (or is empty)
 static bool fsRepairCollectMain(FILESYSTEM* fs, const char* path, FsRepairFile* out, int* n, uint8_t* buf, uint32_t* used) {
 #if defined(NRF52_PLATFORM)
+  if (!fsMounted(fs)) return false;
   File f = fs->open(path);
   if (!f) return false;
   uint32_t sz = f.isDirectory() ? 0 : f.size();
@@ -4390,6 +4403,7 @@ static bool fsRepairCollectMain(FILESYSTEM* fs, const char* path, FsRepairFile* 
 }
 
 static bool fsMainMissing(FILESYSTEM* fs, const char* path) {   // not there, or empty (as good as lost)
+  if (!fsMounted(fs)) return true;
   if (!fs->exists(path)) return true;
   File f = openForRead(fs, path);
   bool empty = !f || f.isDirectory() || f.size() == 0;
@@ -4567,6 +4581,13 @@ void MyMesh::fsCheckAtBoot(FILESYSTEM* fs, uint16_t batt_mv) {
   safe_copy_at = (millis() + 60000UL) | 1;
 #endif
   uint32_t total, free_b;
+  if (!fsMounted(fs) && !fsFormatMounted()) {
+    // no file system at all (main.cpp's format failed too): nothing can be read or written, leave it
+    fs_boot_state = FS_BOOT_DAMAGED;
+    free((void*)rec);
+    qspiOffAfterBoot();
+    return;
+  }
   if (FsInfo::space(fs, &total, &free_b)) {
 #ifdef FS_SAFE_COPY
     if (rec && (fsMainMissing(fs, "/_main.id") || fsMainMissing(fs, "/prefs.json"))) {
@@ -4708,6 +4729,7 @@ void MyMesh::handleFsCommand(char* args, char* reply) {
   while (*args == ' ') args++;
   static FsEntry list[FS_LIST_MAX];   // not on the stack: ~1 KB
   uint32_t total = 0, free_b = 0;
+  if (!fsMounted(_fs) && strncmp(args, "repair", 6) != 0) { strcpy(reply, "Err - not mounted: `fs repair confirm`"); return; }
   if (strcmp(args, "clean") == 0) {
     int n = fsListRoot(_fs, list, FS_LIST_MAX), removed = 0;
     char path[32];
