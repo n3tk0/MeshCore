@@ -4186,6 +4186,111 @@ static int fsListRoot(FILESYSTEM* fs, FsEntry* out, int max) {
   return n;
 }
 
+// fs repair [confirm]: a damaged file system (`fs` shows "free ?", saves fail) made whole again without a visit.
+// Every file that still reads is copied to RAM, the file system is formatted, then the identity and the
+// settings are written from what this running firmware holds (not from the old files), then the copies.
+// What did not read at this boot was lost already (the firmware runs on defaults for it). A power cut in the
+// ~2 s between the format and the identity write would give a new identity and default settings at the next
+// start: only with a good battery or sun, and never during an OTA.
+#define FS_REPAIR_MAX_FILES  32
+#define FS_REPAIR_MAX_BYTES  (24 * 1024)
+struct FsRepairFile { char path[40]; uint32_t size; uint8_t* data; bool dir; };
+
+static void fsRepairCollect(FILESYSTEM* fs, const char* dir, int depth, FsRepairFile* out, int* n, uint8_t* buf, uint32_t* used) {
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+  File d = fs->open(dir);
+  if (!d) return;
+  for (File f = d.openNextFile(); f && *n < FS_REPAIR_MAX_FILES; f = d.openNextFile()) {
+    char path[40];
+    const char* nm = f.name();
+    int l = snprintf(path, sizeof(path), "%s/%s", strcmp(dir, "/") == 0 ? "" : dir, nm[0] == '/' ? nm + 1 : nm);
+    if (l <= 1 || l >= (int)sizeof(path)) { f.close(); continue; }
+    size_t pl = strlen(path);
+    bool skip = strcmp(path, "/_main.id") == 0 || strcmp(path, "/prefs.json") == 0   // written from RAM
+             || strcmp(path, PACKET_LOG_FILE) == 0 || (pl > 4 && strcmp(path + pl - 4, ".tmp") == 0)
+#ifndef NO_DIAGNOSE
+             || strcmp(path, DIAG_FILE) == 0
+#endif
+             ;
+    if (f.isDirectory()) {
+      FsRepairFile& e = out[(*n)++];
+      strcpy(e.path, path);
+      e.size = 0; e.data = NULL; e.dir = true;
+      f.close();
+      if (depth < 2) fsRepairCollect(fs, path, depth + 1, out, n, buf, used);
+      continue;
+    }
+    uint32_t sz = f.size();
+    if (!skip && *used + sz <= FS_REPAIR_MAX_BYTES) {
+      uint8_t* p = buf + *used;
+      if (sz == 0 || f.read(p, sz) == (int)sz) {
+        FsRepairFile& e = out[(*n)++];
+        strcpy(e.path, path);
+        e.size = sz; e.data = p; e.dir = false;
+        *used += (sz + 3) & ~3u;
+      }
+    }
+    f.close();
+  }
+  d.close();
+#else
+  (void)fs; (void)dir; (void)depth; (void)out; (void)n; (void)buf; (void)used;
+#endif
+}
+
+void MyMesh::fsRepair(bool confirmed, char* reply) {
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+#ifdef WITH_LORA_OTA
+  if (lora_ota.isActive()) { strcpy(reply, "Err - OTA in progress"); return; }
+#endif
+  uint16_t mv = battMilliVolts();
+  if (!extPowered() && mv >= 1000 && mv < 3500) { sprintf(reply, "Err - battery %umV: needs 3500 mV or sun", mv); return; }
+  static FsRepairFile files[FS_REPAIR_MAX_FILES];
+  uint8_t* buf = (uint8_t*)malloc(FS_REPAIR_MAX_BYTES);
+  if (buf == NULL) { strcpy(reply, "Err - no RAM"); return; }
+  int n = 0;
+  uint32_t used = 0;
+  fsRepairCollect(_fs, "/", 0, files, &n, buf, &used);
+  if (!confirmed) {
+    sprintf(reply, "Warn - formats the flash; identity + settings from RAM, %d entries (%lu B) back; ~2 s. `fs repair confirm`",
+            n, (unsigned long)used);
+    free(buf);
+    return;
+  }
+  bool ok = formatFileSystem();
+  if (ok) {
+    saveIdentity(self_id);
+    ok = _cli.savePrefs(_fs) && _fs->exists("/_main.id");
+  }
+  int back = 0;
+  if (ok) {
+    for (int i = 0; i < n; i++) {
+      if (files[i].dir) { _fs->mkdir(files[i].path); back++; continue; }
+      _fs->remove(files[i].path);
+      File f = _fs->open(files[i].path, FILE_O_WRITE);
+      if (!f) continue;
+      bool w = files[i].size == 0 || f.write(files[i].data, files[i].size) == files[i].size;
+      f.close();
+      if (w) back++;
+    }
+    acl.save(_fs);   // the clients as they are now (also those that logged in since the boot)
+  }
+  free(buf);
+  uint32_t total = 0, free_b = 0;
+  bool sp = FsInfo::space(_fs, &total, &free_b);
+  if (!ok) {
+    strcpy(reply, "Err - format or identity/settings write failed: do NOT restart, try again");
+  } else {
+    int k = sprintf(reply, "OK - repaired, %d/%d back", back, n);
+    if (sp) sprintf(reply + k, ", %u.%u KB free", (unsigned)(free_b / 1024), (unsigned)(free_b % 1024 * 10 / 1024));
+    else strcpy(reply + k, ", free ? (still damaged)");
+  }
+#else
+  (void)confirmed;
+  strcpy(reply, "Err - not on this board");
+#endif
+}
+
 void MyMesh::handleFsCommand(char* args, char* reply) {
   while (*args == ' ') args++;
   static FsEntry list[FS_LIST_MAX];   // not on the stack: ~1 KB
@@ -4212,7 +4317,11 @@ void MyMesh::handleFsCommand(char* args, char* reply) {
     if (FsInfo::space(_fs, &total, &free_b)) sprintf(reply + n2, ", %u.%u KB free", (unsigned)(free_b / 1024), (unsigned)(free_b % 1024 * 10 / 1024));
     return;
   }
-  if (*args) { strcpy(reply, "Err - fs [clean]"); return; }
+  if (strncmp(args, "repair", 6) == 0 && (args[6] == 0 || strcmp(args + 6, " confirm") == 0)) {
+    fsRepair(args[6] != 0, reply);
+    return;
+  }
+  if (*args) { strcpy(reply, "Err - fs [clean|repair]"); return; }
   int n = 0;
   if (FsInfo::space(_fs, &total, &free_b)) {
     n = sprintf(reply, "fs %u.%u/%u.%u KB free", (unsigned)(free_b / 1024), (unsigned)(free_b % 1024 * 10 / 1024),

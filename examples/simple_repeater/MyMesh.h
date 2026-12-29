@@ -239,6 +239,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   void handlePowerSaveCommand(char* args, char* reply);
   void handleBatteryCommand(char* args, char* reply);
   void handleFsCommand(char* args, char* reply);
+  void fsRepair(bool confirmed, char* reply);
   void loadBatteryCapacity();
 #ifdef SOLAR_MPPT_PWM_PIN
   void loadMppt();
