@@ -30,6 +30,16 @@ void setFlag(void) {
   state |= STATE_INT_READY;
 }
 
+#ifdef RADIO_IRQ_POLL
+// DIO1 is not on a pin of the processor (on the T-Display P4 it hangs on an I2C expander): instead of its interrupt the
+// flags of the chip are asked over SPI, each time somebody wants to know.
+void RadioLibWrapper::pollIrq() {
+  if ((state & STATE_INT_READY) || (state != STATE_RX && state != STATE_TX_WAIT)) return;
+  if (state == STATE_TX_WAIT ? _radio->checkIrq(RADIOLIB_IRQ_TX_DONE) == 1 || _radio->checkIrq(RADIOLIB_IRQ_TIMEOUT) == 1
+                             : _radio->checkIrq(RADIOLIB_IRQ_RX_DONE) == 1) setFlag();
+}
+#endif
+
 void RadioLibWrapper::begin() {
   _radio->setPacketReceivedAction(setFlag);  // this is also SentComplete interrupt
   _preamble_sf = getSpreadingFactor();
@@ -311,7 +321,7 @@ bool RadioLibWrapper::isReceiving() {
 void RadioLibWrapper::startRecv() {
   if (tryStartRxDuty()) return;
   #if defined(USE_LR2021)
-  _radio->standby(); // without this LR2021 can throw -706 when calling startReceive after hardware CAD when side detectors are enabled
+  if (chipIsLr2021()) _radio->standby(); // without this LR2021 can throw -706 when calling startReceive after hardware CAD when side detectors are enabled
   #endif
   int err = _radio->startReceive();
   if (err == RADIOLIB_ERR_NONE) {
@@ -327,6 +337,7 @@ bool RadioLibWrapper::isInRecvMode() const {
 
 int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
   int len = 0;
+  pollIrq();
   if (state & STATE_INT_READY) {
     len = _radio->getPacketLength();
     if (len > 0) {
@@ -351,13 +362,14 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
       }
     }
     #if defined(USE_LR2021)
-    // LR2021 stays in continuous Rx after readData, calling startReceive when not in standby throws -706 errors.
-    // A duty-cycled receive ends with the packet (the chip falls back to standby): re-arm it below.
-    state = _rx_duty ? STATE_IDLE : STATE_RX;
-    _radio->clearIrqFlags(RADIOLIB_LR2021_IRQ_RX_DONE);   // upstream PR #3512: never get stuck on a stale RX_DONE
-    #else
-    state = STATE_IDLE;   // need another startReceive()
+    if (chipIsLr2021()) {
+      // LR2021 stays in continuous Rx after readData, calling startReceive when not in standby throws -706 errors.
+      // A duty-cycled receive ends with the packet (the chip falls back to standby): re-arm it below.
+      state = _rx_duty ? STATE_IDLE : STATE_RX;
+      _radio->clearIrqFlags(RADIOLIB_LR2021_IRQ_RX_DONE);   // upstream PR #3512: never get stuck on a stale RX_DONE
+    } else
     #endif
+    state = STATE_IDLE;   // need another startReceive()
   }
 
   if (state != STATE_RX && !tryStartRxDuty()) {
@@ -393,6 +405,7 @@ bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
 }
 
 bool RadioLibWrapper::isSendComplete() {
+  pollIrq();
   if (state & STATE_INT_READY) {
     state = STATE_IDLE;
     n_sent++;

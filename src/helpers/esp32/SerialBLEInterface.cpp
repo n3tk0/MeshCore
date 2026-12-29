@@ -1,7 +1,9 @@
 #include "SerialBLEInterface.h"
 #include "esp_mac.h"
+#if !defined(CONFIG_NIMBLE_ENABLED)
 #include "esp_bt.h"
 #include "esp_bt_main.h"
+#endif
 
 // See the following for generating UUIDs:
 // https://www.uuidgenerator.net/
@@ -37,9 +39,15 @@ void SerialBLEInterface::build() {
   BLEDevice::setSecurityCallbacks(this);
   BLEDevice::setMTU(MAX_FRAME_SIZE);
 
+#if defined(CONFIG_NIMBLE_ENABLED)
+  BLESecurity::setPassKey(true, _pin_code);
+  BLESecurity::setCapability(ESP_IO_CAP_OUT);
+  BLESecurity::setAuthenticationMode(true, true, true);   // bonding, MITM, secure connections
+#else
   BLESecurity  sec;
   sec.setStaticPIN(_pin_code);
   sec.setAuthenticationMode(ESP_LE_AUTH_REQ_SC_MITM_BOND);
+#endif
 
   //BLEDevice::setPower(ESP_PWR_LVL_N8);
 
@@ -77,8 +85,10 @@ void SerialBLEInterface::powerDown() {
   if (pServer == NULL) return;
   if (_isEnabled) disable();
   BLEDevice::deinit(false);   // stops the Bluetooth tasks first: from here on nobody calls into the objects below
-  // the library never frees what it created
+#if !defined(CONFIG_NIMBLE_ENABLED)
+  // the library never frees what it created (the NimBLE one deletes the server, and the server its parts)
   delete pServer; delete pService; delete pTxCharacteristic; delete pRxCharacteristic; delete pTxNotify;
+#endif
   pServer = NULL; pService = NULL; pTxCharacteristic = pRxCharacteristic = NULL; pTxNotify = NULL;
   oldDeviceConnected = deviceConnected = false;
   adv_restart_time = 0;
@@ -89,6 +99,10 @@ void SerialBLEInterface::powerDown() {
 
 bool SerialBLEInterface::powerUp() {
   if (pServer != NULL) return true;
+#if defined(CONFIG_NIMBLE_ENABLED)
+  build();   // NimBLE: BLEDevice::init() starts the host and the controller (or the link to the radio chip) itself
+  return true;
+#else
   // BLEDevice::init() waits for ever when the controller gets no memory, so the parts that can fail come first, here.
   // It then finds them running.
   if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE) {
@@ -118,6 +132,7 @@ bool SerialBLEInterface::powerUp() {
   }
   build();
   return true;
+#endif
 }
 
 void SerialBLEInterface::startAdvertising(bool fast) {
@@ -160,8 +175,13 @@ bool SerialBLEInterface::onSecurityRequest() {
   return true;  // allow
 }
 
+#if defined(CONFIG_NIMBLE_ENABLED)
+void SerialBLEInterface::onAuthenticationComplete(ble_gap_conn_desc* desc) {
+  if (desc && desc->sec_state.encrypted && desc->sec_state.authenticated) {
+#else
 void SerialBLEInterface::onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) {
   if (cmpl.success) {
+#endif
     BLE_DEBUG_PRINTLN(" - SecurityCallback - Authentication Success");
     deviceConnected = true;
   } else {
@@ -178,6 +198,16 @@ void SerialBLEInterface::onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) {
 void SerialBLEInterface::onConnect(BLEServer* pServer) {
 }
 
+#if defined(CONFIG_NIMBLE_ENABLED)
+void SerialBLEInterface::onConnect(BLEServer* pServer, ble_gap_conn_desc* desc) {
+  BLE_DEBUG_PRINTLN("onConnect(), conn_handle=%d", desc->conn_handle);
+  last_conn_id = desc->conn_handle;
+}
+
+void SerialBLEInterface::onMtuChanged(BLEServer* pServer, ble_gap_conn_desc* desc, uint16_t mtu) {
+  BLE_DEBUG_PRINTLN("onMtuChanged(), mtu=%d", mtu);
+}
+#else
 void SerialBLEInterface::onConnect(BLEServer* pServer, esp_ble_gatts_cb_param_t *param) {
   BLE_DEBUG_PRINTLN("onConnect(), conn_id=%d, mtu=%d", param->connect.conn_id, pServer->getPeerMTU(param->connect.conn_id));
   last_conn_id = param->connect.conn_id;
@@ -186,6 +216,7 @@ void SerialBLEInterface::onConnect(BLEServer* pServer, esp_ble_gatts_cb_param_t 
 void SerialBLEInterface::onMtuChanged(BLEServer* pServer, esp_ble_gatts_cb_param_t* param) {
   BLE_DEBUG_PRINTLN("onMtuChanged(), mtu=%d", pServer->getPeerMTU(param->mtu.conn_id));
 }
+#endif
 
 void SerialBLEInterface::onDisconnect(BLEServer* pServer) {
   BLE_DEBUG_PRINTLN("onDisconnect()");
@@ -197,7 +228,11 @@ void SerialBLEInterface::onDisconnect(BLEServer* pServer) {
 
 // -------- BLECharacteristicCallbacks methods
 
+#if defined(CONFIG_NIMBLE_ENABLED)
+void SerialBLEInterface::onWrite(BLECharacteristic* pCharacteristic, ble_gap_conn_desc* desc) {
+#else
 void SerialBLEInterface::onWrite(BLECharacteristic* pCharacteristic, esp_ble_gatts_cb_param_t* param) {
+#endif
   uint8_t* rxValue = pCharacteristic->getData();
   int len = pCharacteristic->getLength();
 
