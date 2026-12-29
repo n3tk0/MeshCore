@@ -4319,7 +4319,7 @@ static bool fsRepairCollectMain(FILESYSTEM* fs, const char* path, FsRepairFile* 
 
 static bool fsMainMissing(FILESYSTEM* fs, const char* path) {   // not there, or empty (as good as lost)
   if (!fs->exists(path)) return true;
-  File f = fs->open(path);
+  File f = openForRead(fs, path);
   bool empty = !f || f.isDirectory() || f.size() == 0;
   if (f) f.close();
   return empty;
