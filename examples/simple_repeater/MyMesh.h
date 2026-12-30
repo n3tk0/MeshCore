@@ -238,6 +238,15 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   void applyPowerStage(uint8_t old_stage);
   void handlePowerSaveCommand(char* args, char* reply);
   void handleBatteryCommand(char* args, char* reply);
+  void handleFsCommand(char* args, char* reply);
+  void fsRepair(bool confirmed, char* reply);
+  void safeCopyLoop();
+  static void safeCopyLoopSoon();   // prefs saved: the safe copy follows in ~20 s
+  static bool prefsFlushed();       // nRF52: every write so far really in the flash
+ public:
+  // before the identity is read: repairs a damaged file system, puts back lost settings from the safe copy
+  static void fsCheckAtBoot(FILESYSTEM* fs, uint16_t batt_mv);
+ private:
   void loadBatteryCapacity();
 #ifdef SOLAR_MPPT_PWM_PIN
   void loadMppt();
@@ -289,6 +298,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   uint32_t history_rx, history_tx, history_air;   // counters at the last sample
   void historyLoop();
   void loadHistory();
+  bool loadHistoryFile();
   bool saveHistory();
 #endif
 #if defined(WITH_RS232_BRIDGE)
@@ -390,14 +400,17 @@ public:
     return _prefs.advert_interval == 0 && _prefs.flood_advert_interval == 0;
   }
 
-  void savePrefs() override {
+  void savePrefs() override { savePrefsChecked(); }
+  bool savePrefsChecked() override {
 #ifndef NO_DIAGNOSE
     diag.onPrefsSave();   // a `diagnose` test value must not be written
 #endif
-    _cli.savePrefs(_fs);
+    bool ok = _cli.savePrefs(_fs) && prefsFlushed();   // a close() that hid a failed flash write is a failure
+    if (ok) safeCopyLoopSoon();
 #ifdef OTA_RESCUE
     syncRescueConfig();
 #endif
+    return ok;
   }
 
   void sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis, uint8_t path_hash_size);

@@ -1,0 +1,8 @@
+{
+  "name": "MeshCoreInternalFS",
+  "version": "0.11.0+meshcore.1",
+  "description": "The Adafruit nRF52 InternalFileSytem library (framework d541301) with checked flash writes: each 4 KB page write is read back and tried again, and a failure goes back to littlefs as an I/O error instead of a silently damaged page. It takes the place of the framework's own InternalFileSytem on nRF52 builds.",
+  "frameworks": "arduino",
+  "platforms": "nordicnrf52",
+  "build": { "srcDir": ".", "includeDir": "." }
+}
