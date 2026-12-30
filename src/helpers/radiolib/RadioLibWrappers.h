@@ -1,5 +1,11 @@
 #pragma once
 
+// Receive power save sleeps the chip between windows; asking its flags over SPI (RADIO_IRQ_POLL) would wait on BUSY and
+// wake it in standby, leaving it deaf. The variants that poll also define NO_RX_POWERSAVE in their build flags.
+#if defined(RADIO_IRQ_POLL) && !defined(NO_RX_POWERSAVE)
+#error "RADIO_IRQ_POLL needs NO_RX_POWERSAVE"
+#endif
+
 #include "SideFskConfig.h"
 
 #include <Mesh.h>
