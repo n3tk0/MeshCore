@@ -215,6 +215,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var message by mutableStateOf("")
     var messageIsError by mutableStateOf(false)
     var working by mutableStateOf("")   // what a long step does now, under the progress bar
+    var backupProgress by mutableStateOf<Pair<Int, Int>?>(null)   // the backup step of an update: requests done, of all
     val log = mutableStateListOf<String>()
 
     // companion
@@ -3458,6 +3459,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun backupOnSide(keepAlive: suspend () -> Unit, radio: SideRadio) {
         if (deviceKey(DeviceKind.REPEATER).isEmpty()) return
+        backupProgress = null
         if (!companionOta || !RepeaterBackup.supported(companion)) {
             log.add("no backup: the companion does not hand console replies over")
             return
@@ -5196,7 +5198,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Its console settings, and the admin password the app logged in with (the repeater does not give it). */
     private suspend fun readRepeater(r: Contact, replyMs: Long = RepeaterBackup.REPLY_MS,
                                      keepAlive: (suspend () -> Unit)? = null,
-                                     progress: (Int, Int) -> Unit = { i, n -> working = str(R.string.working_backup_repeater, i, n) },
+                                     progress: (Int, Int) -> Unit = { i, n ->
+                                         working = str(R.string.working_backup_repeater, i, n)
+                                         backupProgress = i to n
+                                     },
     ): RepeaterBackup.Read {
         val withOta = wantOta()
         val read = try {

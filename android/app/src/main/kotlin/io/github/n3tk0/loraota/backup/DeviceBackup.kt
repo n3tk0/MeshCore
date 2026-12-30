@@ -185,12 +185,14 @@ object RepeaterBackup {
      * All pages of `get all` (our firmware from 2026-12-30): every setting in a few replies instead of one request each.
      * Null when the repeater has no such command (or its first page never came: the caller asks key by key).
      */
-    private suspend fun readAll(c: CompanionRadio, r: Contact, replyMs: Long, keepAlive: (suspend () -> Unit)?): GetAll.Result? {
+    private suspend fun readAll(c: CompanionRadio, r: Contact, replyMs: Long, keepAlive: (suspend () -> Unit)?,
+                                onPage: (done: Int, pages: Int) -> Unit = { _, _ -> }): GetAll.Result? {
         // the settings may change between two pages (an edit from elsewhere): the hash on each page says so, start again
         repeat(3) {
             keepAlive?.invoke()
             val first = askRetry(c, r, "get all 1", 2, replyMs)?.let { GetAll.parsePage(it) } ?: return null
             val pages = ArrayList<GetAll.Page>().apply { add(first) }
+            onPage(1, first.pages)
             var p = 2
             while (p <= first.pages) {
                 keepAlive?.invoke()
@@ -198,6 +200,7 @@ object RepeaterBackup {
                 val page = GetAll.parsePage(reply) ?: break   // fewer pages now ("Err - n pages"): start again
                 if (page.hash != first.hash || page.pages != first.pages || page.page != p) break
                 pages.add(page)
+                onPage(p, first.pages)
                 p++
             }
             if (pages.size == first.pages) return GetAll.merge(pages)
@@ -231,17 +234,22 @@ object RepeaterBackup {
         var whole = true
         var hash: String? = null
         try {
-            progress(0, keys.size)
-            val all = readAll(c, r, replyMs, keepAlive)
+            // the count is of requests: the pages of `get all` (or one `get` per key on older firmware), the keys it left
+            // out, the filter's queries
+            val filterN = if (withFilter) RepeaterFilter.LOAD_QUERIES.size else 0
+            var pageN = 0
+            progress(0, 1 + filterN)
+            val all = readAll(c, r, replyMs, keepAlive) { done, pages -> pageN = pages; progress(done, pages + filterN) }
+            if (all == null) pageN = 0
             val ask = if (all == null) keys else {
                 hash = all.hash
                 for (k in keys) all.values[k]?.let { out.add(setting(k, it)) }
                 // too long for a page, or a key this firmware's list does not have (an app newer than the firmware)
                 keys.filter { it in all.tooLong || (it !in all.values && it !in all.unsupported) }
             }
-            val total = ask.size + if (withFilter) RepeaterFilter.LOAD_QUERIES.size else 0
+            val total = pageN + ask.size + filterN
             for ((i, k) in ask.withIndex()) {
-                progress(i + 1, total)
+                progress(pageN + i + 1, total)
                 keepAlive?.invoke()
                 val reply = ask(c, r, if (k == OTA) "ota status" else "get $k", replyMs)
                 if (reply == null) {
@@ -257,7 +265,7 @@ object RepeaterBackup {
             }
             // the filter is read whenever the console answered at all (a single lost reply above does not skip it)
             if (withFilter) {
-                val f = readFilter(c, r, ask.size, total, replyMs, keepAlive, progress) { whole = false }
+                val f = readFilter(c, r, pageN + ask.size, total, replyMs, keepAlive, progress) { whole = false }
                 if (f.any { it.incomplete }) whole = false
                 out.addAll(f)
             }

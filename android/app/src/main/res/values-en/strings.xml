@@ -584,6 +584,7 @@
     <string name="search_firmware">Filter by board or version…</string>
     <string name="step_start">Start</string>
     <string name="step_switch">Channel</string>
+    <string name="step_backup">Backup</string>
     <string name="step_send">Packets</string>
     <string name="step_verify">Restart</string>
     <string name="packets_progress">Packet %1$d of %2$d (%3$d%%)</string>

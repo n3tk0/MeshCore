@@ -2163,12 +2163,13 @@ private fun PhaseView(vm: AppViewModel, phase: Phase) {
     }
     val stepIdx = when (phase) {
         Phase.START -> 0
-        Phase.SWITCH, Phase.BACKUP -> 1
-        Phase.SEND, Phase.WAIT_AIR -> 2
-        Phase.FINISH, Phase.RESTART -> 3
+        Phase.SWITCH -> 1
+        Phase.BACKUP -> 2
+        Phase.SEND, Phase.WAIT_AIR -> 3
+        Phase.FINISH, Phase.RESTART -> 4
     }
-    val steps = listOf(R.string.step_start, R.string.step_switch, R.string.step_send, R.string.step_verify)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val steps = listOf(R.string.step_start, R.string.step_switch, R.string.step_backup, R.string.step_send, R.string.step_verify)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for ((i, labelRes) in steps.withIndex()) {
             val done = i < stepIdx
             val current = i == stepIdx
@@ -2183,7 +2184,7 @@ private fun PhaseView(vm: AppViewModel, phase: Phase) {
             ) {
                 Text(
                     "${i + 1}. ${stringResource(labelRes)}",
-                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
+                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -2209,7 +2210,18 @@ private fun PhaseView(vm: AppViewModel, phase: Phase) {
         Phase.RESTART -> stringResource(R.string.phase_restart)
     }
     Text(text, style = MaterialTheme.typography.titleMedium)
-    if (vm.total > 0 && phase != Phase.RESTART) {
+    if (phase == Phase.BACKUP) {
+        // the backup's own progress (its requests), not the packets'
+        val bp = vm.backupProgress
+        if (bp != null && bp.second > 0) {
+            LinearProgressIndicator(progress = { bp.first.toFloat() / bp.second }, modifier = Modifier.fillMaxWidth().height(8.dp))
+        } else {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(8.dp))
+        }
+        if (vm.working.isNotEmpty()) {
+            Text(vm.working, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    } else if (vm.total > 0 && phase != Phase.RESTART) {
         LinearProgressIndicator(progress = { vm.sent.toFloat() / vm.total }, modifier = Modifier.fillMaxWidth().height(8.dp))
         Text(stringResource(R.string.packets_progress, vm.sent, vm.total, percent),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

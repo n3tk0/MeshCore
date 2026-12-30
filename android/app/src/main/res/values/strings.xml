@@ -584,6 +584,7 @@
     <string name="search_firmware">Филтрирай по платка или версия…</string>
     <string name="step_start">Старт</string>
     <string name="step_switch">Канал</string>
+    <string name="step_backup">Backup</string>
     <string name="step_send">Пакети</string>
     <string name="step_verify">Рестарт</string>
     <string name="packets_progress">Пакет %1$d от %2$d (%3$d%%)</string>
