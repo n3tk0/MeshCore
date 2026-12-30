@@ -432,16 +432,19 @@ private:
   bool _iter_started;
   bool _cli_rescue;
   bool _clock_approx;
+#ifndef NO_PHONE_LOCATION
   // phone location: the newest accepted fix (RAM) and what was last written to flash
   bool _phone_valid;
   int32_t _phone_lat, _phone_lon;
   unsigned long _phone_at;            // millis() when the phone took it
   uint8_t _phone_state;               // PHONE_LOC_*
+  uint8_t _phone_writes;              // writes handled, in the status for the app
   unsigned long _phone_saved_at;
   unsigned long _phone_status_at;
   void phoneLocationLoop();
   bool ownGpsFix() const;
   void publishPhoneStatus();
+#endif
   uint32_t _clock_cand_ts;            // CLOCK_FROM_ADVERT: an advert's time waiting for a second one
   unsigned long _clock_cand_at;
   uint8_t _clock_cand_key[4];

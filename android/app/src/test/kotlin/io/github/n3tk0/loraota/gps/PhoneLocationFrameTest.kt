@@ -35,11 +35,14 @@ class PhoneLocationFrameTest {
 
     @Test
     fun decodesStatus() {
-        val s = PhoneLocationFrame.decodeStatus(byteArrayOf(1, 1, 0x2C, 0x01, 0, 0, 0, 0))!!
+        val s = PhoneLocationFrame.decodeStatus(byteArrayOf(1, 1, 0x2C, 0x01, 7, 0, 0, 0))!!
+        assertEquals(7, s.writes)
         assertEquals(PhoneLocationFrame.STATE_USED, s.state)
         assertEquals(300, s.ageS)
-        assertNull(PhoneLocationFrame.decodeStatus(byteArrayOf(1, 0, 0xFF.toByte(), 0xFF.toByte()))!!.ageS)
-        assertNull(PhoneLocationFrame.decodeStatus(byteArrayOf(2, 1, 0, 0)))
+        assertNull(PhoneLocationFrame.decodeStatus(byteArrayOf(1, 0, 0xFF.toByte(), 0xFF.toByte(), 0, 0, 0, 0))!!.ageS)
+        assertNull(PhoneLocationFrame.decodeStatus(byteArrayOf(2, 1, 0, 0, 0, 0, 0, 0)))
+        // our own 15-byte write read back before the companion put its state over it
+        assertNull(PhoneLocationFrame.decodeStatus(PhoneLocationFrame.encode(42.7, 23.3, 550.0, 5f, 3)))
         assertNull(PhoneLocationFrame.decodeStatus(null))
     }
 }

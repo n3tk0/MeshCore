@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
+import android.os.Build
 import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
@@ -47,33 +48,39 @@ object PhoneGpsPrefs {
 }
 
 object PhoneGps {
-    /** Fixes worse than this are not sent (a cell-tower guess would move the companion by kilometres). */
+    /** Fixes worse than this are not sent nor used for the map (a cell-tower guess is off by kilometres). */
     const val MAX_ACCURACY_M = 200f
 
     fun hasPermission(ctx: Context): Boolean =
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-    /** The newest fix any provider has, without starting one; null without permission. */
-    @SuppressLint("MissingPermission")
-    fun lastKnown(ctx: Context): Location? {
-        if (!hasPermission(ctx)) return null
-        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-        return listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
-            .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
-            .maxByOrNull { it.time }
+    private fun providers(lm: LocationManager): List<String> {
+        val all = ArrayList<String>()
+        if (Build.VERSION.SDK_INT >= 31) all.add(LocationManager.FUSED_PROVIDER)
+        all.add(LocationManager.GPS_PROVIDER)
+        all.add(LocationManager.NETWORK_PROVIDER)
+        return all.filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
     }
 
-    /** A fix no older than [maxAgeMs]: the cached one when fresh enough, else a new one (GPS first), up to [timeoutMs]. */
+    /**
+     * The best fix the providers already have, without starting one: the most accurate among those no older
+     * than [maxAgeMs] (a 1.5 km cell guess from 5 s ago must not win over a 5 m GPS fix from 20 s ago).
+     */
     @SuppressLint("MissingPermission")
-    suspend fun current(ctx: Context, maxAgeMs: Long, timeoutMs: Long = 30_000): Location? {
+    fun lastKnown(ctx: Context, maxAgeMs: Long = Long.MAX_VALUE): Location? {
         if (!hasPermission(ctx)) return null
-        val cached = lastKnown(ctx)
-        if (cached != null && System.currentTimeMillis() - cached.time <= maxAgeMs && cached.accuracy <= 50f) return cached
-        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return cached
-        val provider = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .firstOrNull { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) } ?: return cached
-        val fresh = withTimeoutOrNull(timeoutMs) {
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        val now = System.currentTimeMillis()
+        val all = (providers(lm) + LocationManager.PASSIVE_PROVIDER).distinct()
+            .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .filter { now - it.time <= maxAgeMs }
+        return all.minByOrNull { if (it.hasAccuracy()) it.accuracy else Float.MAX_VALUE }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun ask(ctx: Context, lm: LocationManager, provider: String, timeoutMs: Long): Location? =
+        withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine<Location?> { cont ->
                 val signal = CancellationSignal()
                 cont.invokeOnCancellation { signal.cancel() }
@@ -84,13 +91,29 @@ object PhoneGps {
                 }.onFailure { if (cont.isActive) cont.resume(null) }
             }
         }
-        return fresh ?: lastKnown(ctx)?.takeIf { System.currentTimeMillis() - it.time <= maxAgeMs }
+
+    /**
+     * A fix no older than [maxAgeMs]: a cached good one, else a new one from fused (Android 12+), GPS, then the
+     * network provider, each tried in turn (indoors GPS gets nothing and the network one still answers).
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun current(ctx: Context, maxAgeMs: Long): Location? {
+        if (!hasPermission(ctx)) return null
+        lastKnown(ctx, maxAgeMs)?.takeIf { it.hasAccuracy() && it.accuracy <= 50f }?.let { return it }
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return lastKnown(ctx, maxAgeMs)
+        var best: Location? = null
+        for (p in providers(lm)) {
+            val l = ask(ctx, lm, p, if (p == LocationManager.NETWORK_PROVIDER) 10_000 else 20_000) ?: continue
+            if (best == null || l.accuracy < best.accuracy) best = l
+            if (l.accuracy <= MAX_ACCURACY_M) break
+        }
+        return best ?: lastKnown(ctx, maxAgeMs)
     }
 
-    /** Our own position for the app's map and distances: a phone fix up to 30 min old. */
+    /** Our own position for the app's map and distances: a good phone fix up to 30 min old. */
     fun forMap(ctx: Context): Pair<Double, Double>? {
-        val l = lastKnown(ctx) ?: return null
-        if (System.currentTimeMillis() - l.time > 30 * 60_000L) return null
+        val l = lastKnown(ctx, 30 * 60_000L) ?: return null
+        if (!l.hasAccuracy() || l.accuracy > MAX_ACCURACY_M) return null
         if (!l.latitude.isFinite() || !l.longitude.isFinite() || (l.latitude == 0.0 && l.longitude == 0.0)) return null
         return l.latitude to l.longitude
     }

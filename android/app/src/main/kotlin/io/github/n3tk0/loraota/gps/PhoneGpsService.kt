@@ -1,5 +1,6 @@
 package io.github.n3tk0.loraota.gps
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,11 +9,17 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.location.Location
+import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationListenerCompat
+import androidx.core.location.LocationManagerCompat
+import androidx.core.location.LocationRequestCompat
 import io.github.n3tk0.loraota.Lang
 import io.github.n3tk0.loraota.MainActivity
 import io.github.n3tk0.loraota.R
@@ -34,32 +41,35 @@ import kotlin.math.roundToInt
 object PhoneGpsSender {
     private val lock = Mutex()   // the service and the button never write at the same time
 
-    suspend fun sendOnce(ctx: Context, maxAgeMs: Long = 120_000): PhoneGpsPrefs.Result = lock.withLock {
+    private fun fail(error: String, accM: Int? = null) = PhoneGpsPrefs.Result(System.currentTimeMillis(), false, null, accM, error)
+
+    /** Takes a fresh phone fix (no older than [maxAgeMs]) and sends it. */
+    suspend fun sendOnce(ctx: Context, maxAgeMs: Long = 120_000): PhoneGpsPrefs.Result {
+        val app = ctx.applicationContext
+        val loc = if (PhoneGps.hasPermission(app)) runCatching { PhoneGps.current(app, maxAgeMs) }.getOrNull() else null
+        return send(app, loc)
+    }
+
+    /** Sends [loc] (null: none) to the last companion and keeps the result for the Settings card. */
+    suspend fun send(ctx: Context, loc: Location?): PhoneGpsPrefs.Result = lock.withLock {
         val app = ctx.applicationContext
         val addr = app.getSharedPreferences("companion", Context.MODE_PRIVATE).getString("address", null)
         val r = when {
-            addr == null -> PhoneGpsPrefs.Result(System.currentTimeMillis(), false, null, null, "no_companion")
-            !PhoneGps.hasPermission(app) -> PhoneGpsPrefs.Result(System.currentTimeMillis(), false, null, null, "no_permission")
-            else -> {
-                val loc = PhoneGps.current(app, maxAgeMs)
-                when {
-                    loc == null -> PhoneGpsPrefs.Result(System.currentTimeMillis(), false, null, null, "no_fix")
-                    loc.accuracy > PhoneGps.MAX_ACCURACY_M ->
-                        PhoneGpsPrefs.Result(System.currentTimeMillis(), false, null, loc.accuracy.roundToInt(), "inaccurate")
-                    else -> try {
-                        val ageS = ((System.currentTimeMillis() - loc.time) / 1000).coerceAtLeast(0)
-                        val payload = PhoneLocationFrame.encode(
-                            loc.latitude, loc.longitude, if (loc.hasAltitude()) loc.altitude else null,
-                            if (loc.hasAccuracy()) loc.accuracy else null, ageS,
-                        )
-                        val st = PhoneLocationWriter(app).send(addr, payload)
-                        PhoneGpsPrefs.Result(System.currentTimeMillis(), true, st?.state, loc.accuracy.roundToInt(), null)
-                    } catch (e: PhoneLocationWriter.Failure) {
-                        PhoneGpsPrefs.Result(System.currentTimeMillis(), false, null, loc.accuracy.roundToInt(), e.error.name.lowercase())
-                    } catch (e: SecurityException) {
-                        PhoneGpsPrefs.Result(System.currentTimeMillis(), false, null, null, "no_permission")
-                    }
-                }
+            addr == null -> fail("no_companion")
+            !PhoneGps.hasPermission(app) -> fail("no_permission")
+            loc == null -> fail("no_fix")
+            !loc.hasAccuracy() || loc.accuracy > PhoneGps.MAX_ACCURACY_M -> fail("inaccurate", if (loc.hasAccuracy()) loc.accuracy.roundToInt() else null)
+            else -> try {
+                val ageS = ((System.currentTimeMillis() - loc.time) / 1000).coerceAtLeast(0)
+                val payload = PhoneLocationFrame.encode(
+                    loc.latitude, loc.longitude, if (loc.hasAltitude()) loc.altitude else null, loc.accuracy, ageS,
+                )
+                val st = PhoneLocationWriter(app).send(addr, payload)
+                PhoneGpsPrefs.Result(System.currentTimeMillis(), true, st?.state, loc.accuracy.roundToInt(), null)
+            } catch (e: PhoneLocationWriter.Failure) {
+                fail(e.error.name.lowercase(), loc.accuracy.roundToInt())
+            } catch (e: SecurityException) {
+                fail("no_bt_permission")   // Bluetooth (Nearby devices) taken away; location was checked above
             }
         }
         PhoneGpsPrefs.setLast(app, r)
@@ -74,6 +84,9 @@ object PhoneGpsSender {
 class PhoneGpsService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var loop: Job? = null
+    private var listener: LocationListenerCompat? = null
+    @Volatile private var lastSendAt = 0L
+    private var sending: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -81,7 +94,7 @@ class PhoneGpsService : Service() {
         val stop = intent?.action == ACTION_STOP || !PhoneGpsPrefs.enabled(this) || !PhoneGps.hasPermission(this)
         channel(this)   // a restart by the system comes here without sync(): the channel must exist first
         try {
-            ServiceCompat.startForeground(this, ID, notification(this, null),
+            ServiceCompat.startForeground(this, ID, notification(this, PhoneGpsPrefs.last(this)),
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
         } catch (e: Exception) {
             // Android refused (started from the background, permission gone): off until the app starts it again
@@ -93,29 +106,77 @@ class PhoneGpsService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (loop?.isActive != true) {
-            loop = scope.launch {
-                while (isActive && PhoneGpsPrefs.enabled(this@PhoneGpsService)) {
-                    val period = PhoneGpsPrefs.intervalMin(this@PhoneGpsService) * 60_000L
-                    val r = PhoneGpsSender.sendOnce(this@PhoneGpsService, maxAgeMs = period / 2)
-                    runCatching {
-                        getSystemService(NotificationManager::class.java).notify(ID, notification(this@PhoneGpsService, r))
-                    }
-                    delay(period)
-                }
-                ServiceCompat.stopForeground(this@PhoneGpsService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
-        }
+        start()   // again on every start command: a new interval takes effect at once
         return START_STICKY
     }
 
+    private fun period() = PhoneGpsPrefs.intervalMin(this) * 60_000L
+
+    // A fix from the providers wakes us also with the screen off (a location service is not held back by
+    // Doze, a coroutine delay is). The loop is only a backup for when no fix comes.
+    @SuppressLint("MissingPermission")
+    private fun start() {
+        val period = period()
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        listener?.let { runCatching { LocationManagerCompat.removeUpdates(lm, it) } }
+        val l = LocationListenerCompat { loc -> onFix(loc) }
+        listener = l
+        val req = LocationRequestCompat.Builder(period)
+            .setQuality(LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY)
+            .setMinUpdateIntervalMillis(period / 2)
+            .build()
+        val providers = if (Build.VERSION.SDK_INT >= 31) listOf(LocationManager.FUSED_PROVIDER)
+            else listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        for (p in providers) {
+            if (runCatching { lm.isProviderEnabled(p) }.getOrDefault(false)) {
+                runCatching { LocationManagerCompat.requestLocationUpdates(lm, p, req, ContextCompat.getMainExecutor(this), l) }
+            }
+        }
+        loop?.cancel()
+        loop = scope.launch {
+            while (isActive && PhoneGpsPrefs.enabled(this@PhoneGpsService)) {
+                if (System.currentTimeMillis() - lastSendAt >= period) tick(null)
+                delay(period / 2)
+            }
+            ServiceCompat.stopForeground(this@PhoneGpsService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+        if (System.currentTimeMillis() - lastSendAt >= period) tick(null)   // switched on: at once
+    }
+
+    private fun onFix(loc: Location) {
+        if (!loc.hasAccuracy() || loc.accuracy > PhoneGps.MAX_ACCURACY_M) return
+        if (System.currentTimeMillis() - lastSendAt >= period() - 20_000) tick(loc)
+    }
+
+    /** One send, with the CPU kept awake for it (up to 2 min). */
+    private fun tick(loc: Location?) {
+        if (sending?.isActive == true) return
+        lastSendAt = System.currentTimeMillis()
+        sending = scope.launch {
+            val wake = (getSystemService(POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "loraota:phonegps").apply { acquire(120_000) }
+            try {
+                val r = if (loc != null) PhoneGpsSender.send(this@PhoneGpsService, loc)
+                    else PhoneGpsSender.sendOnce(this@PhoneGpsService, maxAgeMs = period() / 2)
+                runCatching {
+                    getSystemService(NotificationManager::class.java).notify(ID, notification(this@PhoneGpsService, r))
+                }
+            } finally {
+                if (wake.isHeld) wake.release()
+            }
+        }
+    }
+
     override fun onDestroy() {
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        listener?.let { l -> lm?.let { runCatching { LocationManagerCompat.removeUpdates(it, l) } } }
+        listener = null
         scope.cancel()
     }
 
     companion object {
-        private const val ID = 3
+        private const val ID = 7   // 1 update, 2 build, 3 build done (BuildWatcher)
         private const val CHANNEL = "phone_gps"
         private const val ACTION_STOP = "stop"
 

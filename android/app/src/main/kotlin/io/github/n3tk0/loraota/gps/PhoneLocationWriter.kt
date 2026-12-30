@@ -11,20 +11,38 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.os.Build
+import io.github.n3tk0.loraota.ble.refreshGattCache
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * One write of the phone's position to the companion: connect, find the characteristic, write, read the
- * state back, disconnect. When the messaging app on this phone holds the companion, Android carries this
- * over the same link; from another device the companion lets it in as its second link.
+ * One write of the phone's position to the companion: connect, find the characteristic, read the state,
+ * write, read again until the companion has handled it, disconnect. When the messaging app on this phone
+ * holds the companion, Android carries this over the same link; from another device the companion lets it
+ * in as its second link.
  */
 class PhoneLocationWriter(private val ctx: Context) {
     enum class Error { NO_BLUETOOTH, CONNECT, NOT_PAIRED, NO_SUPPORT, WRITE }
     class Failure(val error: Error, val detail: String = "") : Exception(error.name + if (detail.isEmpty()) "" else ": $detail")
 
-    @SuppressLint("MissingPermission")
+    /** The companion's state after our write; null when it did not answer in time (the write itself went through). */
     suspend fun send(address: String, payload: ByteArray): PhoneLocationFrame.Status? {
+        for (attempt in 1..2) {
+            try {
+                return sendOnce(address, payload, refresh = attempt == 2)
+            } catch (e: Failure) {
+                // GATT 133 (a busy stack) or a service list cached from older firmware: once more
+                val again = attempt == 1 && (e.error == Error.CONNECT && e.detail.contains("133") || e.error == Error.NO_SUPPORT)
+                if (!again) throw e
+                delay(400)
+            }
+        }
+        throw Failure(Error.CONNECT)
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun sendOnce(address: String, payload: ByteArray, refresh: Boolean): PhoneLocationFrame.Status? {
         val adapter = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
             ?: throw Failure(Error.NO_BLUETOOTH)
         if (!adapter.isEnabled || !BluetoothAdapter.checkBluetoothAddress(address)) throw Failure(Error.NO_BLUETOOTH)
@@ -33,9 +51,9 @@ class PhoneLocationWriter(private val ctx: Context) {
         if (device.bondState != BluetoothDevice.BOND_BONDED) throw Failure(Error.NOT_PAIRED, "not bonded")
 
         val connected = CompletableDeferred<Boolean>()
-        val discovered = CompletableDeferred<Boolean>()
+        var discovered = CompletableDeferred<Boolean>()
         var written = CompletableDeferred<Int>()
-        val read = CompletableDeferred<ByteArray?>()
+        var read = CompletableDeferred<ByteArray?>()
         var lastStatus = 0
 
         val cb = object : BluetoothGattCallback() {
@@ -69,6 +87,11 @@ class PhoneLocationWriter(private val ctx: Context) {
         val gatt = device.connectGatt(ctx, false, cb, BluetoothDevice.TRANSPORT_LE) ?: throw Failure(Error.CONNECT, "connectGatt null")
         try {
             if (withTimeoutOrNull(20_000) { connected.await() } != true) throw Failure(Error.CONNECT, "status $lastStatus")
+            if (refresh) {   // the second try: the cached service list may be from older firmware
+                refreshGattCache(gatt)
+                delay(300)
+            }
+            discovered = CompletableDeferred()
             if (!gatt.discoverServices() || withTimeoutOrNull(15_000) { discovered.await() } != true) {
                 throw Failure(Error.CONNECT, "services")
             }
@@ -76,6 +99,15 @@ class PhoneLocationWriter(private val ctx: Context) {
             val c = gatt.getService(PhoneLocationFrame.SERVICE)?.getCharacteristic(PhoneLocationFrame.CHAR)
                 ?: gatt.services.firstNotNullOfOrNull { it.getCharacteristic(PhoneLocationFrame.CHAR) }
                 ?: throw Failure(Error.NO_SUPPORT)
+
+            suspend fun readStatus(): PhoneLocationFrame.Status? {
+                read = CompletableDeferred()
+                if (!gatt.readCharacteristic(c)) return null
+                return PhoneLocationFrame.decodeStatus(withTimeoutOrNull(5_000) { read.await() })
+            }
+
+            // the count before: the companion handles the write in its main loop, after the write's reply
+            val before = readStatus()   // also makes a bonded phone encrypt before the write
             for (attempt in 1..2) {
                 written = CompletableDeferred()
                 val started = if (Build.VERSION.SDK_INT >= 33) {
@@ -88,19 +120,20 @@ class PhoneLocationWriter(private val ctx: Context) {
                     gatt.writeCharacteristic(c)
                 }
                 if (!started) throw Failure(Error.WRITE, "start")
-                // a bonded phone encrypts on the first refused write and Android repeats it; pairing anew (the PIN)
-                // takes longer, so the wait is long
-                val st = withTimeoutOrNull(45_000) { written.await() } ?: throw Failure(Error.WRITE, "timeout")
+                val st = withTimeoutOrNull(30_000) { written.await() } ?: throw Failure(Error.WRITE, "timeout")
                 when (st) {
                     BluetoothGatt.GATT_SUCCESS -> break
                     BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION, BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION, 0x0C ->
-                        if (attempt == 2) throw Failure(Error.NOT_PAIRED, "status $st")
+                        if (attempt == 2) throw Failure(Error.NOT_PAIRED, "status $st") else delay(800)   // encrypting
                     else -> throw Failure(Error.WRITE, "status $st")
                 }
             }
-            val okRead = gatt.readCharacteristic(c)
-            val v = if (okRead) withTimeoutOrNull(5_000) { read.await() } else null
-            return PhoneLocationFrame.decodeStatus(v)
+            for (i in 0 until 15) {   // up to about 3 s
+                delay(200)
+                val now = readStatus() ?: continue
+                if (if (before == null) i >= 3 else now.writes != before.writes) return now   // no count before: give the loop 0.8 s
+            }
+            return null
         } finally {
             runCatching { gatt.disconnect() }
             runCatching { gatt.close() }

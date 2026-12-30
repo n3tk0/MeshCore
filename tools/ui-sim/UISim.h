@@ -85,6 +85,7 @@ public:
   void addRecent(const char* name, uint32_t ts);
 
   bool isTxAllowed() const { return tx_allowed; }
+  bool phoneFix(double&, double&, uint32_t&) const { return false; }   // no phone position in the simulator
   void setTxAllowed(bool on) { tx_allowed = on; }
   bool isClockApprox() const { return clock_approx; }
   void allowClockResync() { clock_approx = true; }

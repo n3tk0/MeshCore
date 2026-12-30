@@ -1681,6 +1681,8 @@
     <string name="pgps_state_used">companion-ът я ползва</string>
     <string name="pgps_state_own_gps">companion-ът ползва своя GPS (има fix)</string>
     <string name="pgps_state_rejected">companion-ът я отхвърли</string>
+    <string name="pgps_state_unknown">записана, companion-ът още не е отговорил</string>
+    <string name="pgps_err_bt_permission">няма разрешение за Bluetooth (Устройства наблизо)</string>
     <string name="pgps_err_permission">няма разрешение за местоположение</string>
     <string name="pgps_err_no_fix">телефонът няма позиция (включи Местоположение)</string>
     <string name="pgps_err_inaccurate">позицията е неточна (%1$d м)</string>

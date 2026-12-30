@@ -17,6 +17,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,7 @@ import io.github.n3tk0.loraota.gps.PhoneGpsPrefs
 import io.github.n3tk0.loraota.gps.PhoneGpsSender
 import io.github.n3tk0.loraota.gps.PhoneGpsService
 import io.github.n3tk0.loraota.gps.PhoneLocationFrame
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -46,6 +48,12 @@ internal fun PhoneGpsCard(companionName: String?) {
     var interval by remember { mutableStateOf(PhoneGpsPrefs.intervalMin(ctx)) }
     var last by remember { mutableStateOf(PhoneGpsPrefs.last(ctx)) }
     var sending by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {   // the background service writes results too: show them while the card is on screen
+        while (true) {
+            delay(5_000)
+            if (!sending) last = PhoneGpsPrefs.last(ctx)
+        }
+    }
     var afterGrant by remember { mutableStateOf<(() -> Unit)?>(null) }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (PhoneGps.hasPermission(ctx)) afterGrant?.invoke()
@@ -100,7 +108,7 @@ internal fun PhoneGpsCard(companionName: String?) {
                     PhoneGpsPrefs.INTERVALS_MIN.forEachIndexed { i, m ->
                         SegmentedButton(
                             selected = interval == m,
-                            onClick = { interval = m; PhoneGpsPrefs.setIntervalMin(ctx, m) },
+                            onClick = { interval = m; PhoneGpsPrefs.setIntervalMin(ctx, m); PhoneGpsService.sync(ctx) },
                             shape = SegmentedButtonDefaults.itemShape(i, PhoneGpsPrefs.INTERVALS_MIN.size),
                         ) { Text(stringResource(R.string.pgps_minutes, m)) }
                     }
@@ -123,13 +131,15 @@ private fun statusText(r: PhoneGpsPrefs.Result): String {
         val what = when (r.state) {
             PhoneLocationFrame.STATE_OWN_GPS -> stringResource(R.string.pgps_state_own_gps)
             PhoneLocationFrame.STATE_REJECTED -> stringResource(R.string.pgps_state_rejected)
-            else -> stringResource(R.string.pgps_state_used)
+            PhoneLocationFrame.STATE_USED -> stringResource(R.string.pgps_state_used)
+            else -> stringResource(R.string.pgps_state_unknown)   // written, but no answer in time
         }
         return stringResource(R.string.pgps_last_ok, time, r.accM ?: 0, what)
     }
     val why = when (r.error) {
         "no_companion" -> stringResource(R.string.pgps_no_companion)
         "no_permission" -> stringResource(R.string.pgps_err_permission)
+        "no_bt_permission" -> stringResource(R.string.pgps_err_bt_permission)
         "no_fix" -> stringResource(R.string.pgps_err_no_fix)
         "inaccurate" -> stringResource(R.string.pgps_err_inaccurate, r.accM ?: 0)
         "not_paired" -> stringResource(R.string.pgps_err_not_paired)

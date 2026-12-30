@@ -81,9 +81,11 @@ bool SerialBLEInterface::build() {
   BLECharacteristic* rx = service->createCharacteristic(CHARACTERISTIC_UUID_RX, BLECharacteristic::PROPERTY_WRITE
                                                         | BLECharacteristic::PROPERTY_WRITE_ENC | BLECharacteristic::PROPERTY_WRITE_AUTHEN);
   rx->setCallbacks(this);
+#ifndef NO_PHONE_LOCATION
   BLECharacteristic* loc = service->createCharacteristic(PHONE_LOC_CHAR_UUID, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE
                                                          | BLECharacteristic::PROPERTY_READ_ENC | BLECharacteristic::PROPERTY_READ_AUTHEN
                                                          | BLECharacteristic::PROPERTY_WRITE_ENC | BLECharacteristic::PROPERTY_WRITE_AUTHEN);
+#endif
 #else
   BLECharacteristic* tx = service->createCharacteristic(CHARACTERISTIC_UUID_TX, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
   tx->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM);
@@ -94,13 +96,23 @@ bool SerialBLEInterface::build() {
       BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);   // NR: the app's LoRa OTA pieces, many in a row
   rx->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
   rx->setCallbacks(this);
+#ifndef NO_PHONE_LOCATION
   BLECharacteristic* loc = service->createCharacteristic(PHONE_LOC_CHAR_UUID, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE);
   loc->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM | ESP_GATT_PERM_WRITE_ENC_MITM);
 #endif
+#endif
+#ifndef NO_PHONE_LOCATION
   // phone location: its own characteristic, so our app can write it over the messaging app's link
   // without a frame in the UART stream
   loc->setCallbacks(this);
-  loc->setValue(_loc_status, sizeof(_loc_status));
+  portENTER_CRITICAL(&_loc_mux);
+  uint8_t st[PHONE_LOC_STATUS_LEN];
+  memcpy(st, _loc_status, sizeof(st));
+  portEXIT_CRITICAL(&_loc_mux);
+  loc->setValue(st, sizeof(st));
+#else
+  BLECharacteristic* loc = NULL;
+#endif
 
   if (!_advert_ready) server->getAdvertising()->addServiceUUID(SERVICE_UUID);
   _advert_ready = true;
@@ -281,17 +293,21 @@ void SerialBLEInterface::onWrite(BLECharacteristic* pCharacteristic, esp_ble_gat
   uint8_t* rxValue = pCharacteristic->getData();
   int len = pCharacteristic->getLength();
 
-  if (pCharacteristic == pLocCharacteristic) {
+#ifndef NO_PHONE_LOCATION
+  if (pCharacteristic != NULL && pCharacteristic == pLocCharacteristic) {
     if (len <= 0) return;
     if (len > PHONE_LOC_WRITE_LEN) len = PHONE_LOC_WRITE_LEN;
+    uint8_t st[PHONE_LOC_STATUS_LEN];
     portENTER_CRITICAL(&_loc_mux);
     memcpy(_loc_buf, rxValue, len);
     _loc_len = len;
     _loc_new = true;
+    memcpy(st, _loc_status, sizeof(st));
     portEXIT_CRITICAL(&_loc_mux);
-    pCharacteristic->setValue(_loc_status, sizeof(_loc_status));   // a read gives the state, not the write
+    pCharacteristic->setValue(st, sizeof(st));   // a read gives the state (the write count tells it is old), not the write
     return;
   }
+#endif
 
   if (len > MAX_FRAME_SIZE) {
     BLE_DEBUG_PRINTLN("ERROR: onWrite(), frame too big, len=%d", len);
@@ -447,6 +463,7 @@ bool SerialBLEInterface::isConnected() const {
   return deviceConnected;  //pServer != NULL && pServer->getConnectedCount() > 0;
 }
 
+#ifndef NO_PHONE_LOCATION
 size_t SerialBLEInterface::takePhoneLocation(uint8_t dest[], size_t max) {
   size_t n = 0;
   portENTER_CRITICAL(&_loc_mux);
@@ -461,7 +478,10 @@ size_t SerialBLEInterface::takePhoneLocation(uint8_t dest[], size_t max) {
 
 void SerialBLEInterface::setPhoneLocationStatus(const uint8_t src[], size_t len) {
   if (len > sizeof(_loc_status)) len = sizeof(_loc_status);
+  portENTER_CRITICAL(&_loc_mux);
   memcpy(_loc_status, src, len);
+  portEXIT_CRITICAL(&_loc_mux);
   BLECharacteristic* c = pLocCharacteristic;
-  if (c != NULL && pServer != NULL) c->setValue(_loc_status, len);
+  if (c != NULL && pServer != NULL) c->setValue((uint8_t*)src, len);
 }
+#endif

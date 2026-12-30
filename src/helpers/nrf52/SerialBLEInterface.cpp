@@ -218,7 +218,9 @@ void SerialBLEInterface::onBLEEvent(ble_evt_t* evt) {
   // This runs synchronously in the BLE task, before the queued onConnect() callback, so it keys
   // on the handle and is not reset by onConnect().
   if (evt->header.evt_id == BLE_GAP_EVT_CONNECTED) {
-    instance->_pairing_handle = BLE_CONN_HANDLE_INVALID;
+    // a new link on the same handle starts afresh; a second link must not cut the PIN time of the first
+    uint16_t ph = instance->_pairing_handle;
+    if (ph == evt->evt.gap_evt.conn_handle || !linkUp(ph)) instance->_pairing_handle = BLE_CONN_HANDLE_INVALID;
   } else if (evt->header.evt_id == BLE_GAP_EVT_SEC_PARAMS_REQUEST || evt->header.evt_id == BLE_GAP_EVT_PASSKEY_DISPLAY) {
     // pairing has started: the PIN may still have to be typed on the phone
     instance->_pairing_handle = evt->evt.gap_evt.conn_handle;
@@ -330,10 +332,7 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
   locchr.setMaxLen(PHONE_LOC_WRITE_LEN + 1);
   locchr.setWriteCallback(onLocWrite);
   locchr.begin();
-  {
-    uint8_t st[PHONE_LOC_STATUS_LEN] = { 1, PHONE_LOC_NONE, 0xFF, 0xFF, 0, 0, 0, 0 };
-    locchr.write(st, sizeof(st));
-  }
+  locchr.write(_loc_status, sizeof(_loc_status));
 #endif
 
 
@@ -407,6 +406,7 @@ void SerialBLEInterface::enable() {
   _last_health_check = millis();
 
   Bluefruit.Advertising.restartOnDisconnect(true);
+  Bluefruit.Advertising.setInterval(BLE_ADV_INTERVAL_MIN, BLE_ADV_INTERVAL_MAX);   // a disable() with a link up left the slow one
   Bluefruit.Advertising.start(0);
 }
 
@@ -728,14 +728,14 @@ void SerialBLEInterface::onLocWrite(uint16_t conn_handle, BLECharacteristic* chr
   __DMB();
   instance->_loc_seq++;            // even: complete
   if (conn_handle == instance->_aux_handle) instance->_aux_active = millis();
+  // the SoftDevice keeps the written bytes as the value: a read before loop() handled it must still get
+  // the state (the app tells the two apart by the write count in [4])
+  instance->locchr.write(instance->_loc_status, sizeof(instance->_loc_status));
 #endif
 }
 
+#ifndef NO_PHONE_LOCATION
 size_t SerialBLEInterface::takePhoneLocation(uint8_t dest[], size_t max) {
-#ifdef NO_PHONE_LOCATION
-  (void)dest; (void)max;
-  return 0;
-#else
   uint32_t s1 = _loc_seq;
   if (s1 == _loc_taken || (s1 & 1)) return 0;
   __DMB();
@@ -746,11 +746,11 @@ size_t SerialBLEInterface::takePhoneLocation(uint8_t dest[], size_t max) {
   if (_loc_seq != s1) return 0;    // written again meanwhile: next loop
   _loc_taken = s1;
   return n;
-#endif
 }
 
 void SerialBLEInterface::setPhoneLocationStatus(const uint8_t src[], size_t len) {
-#ifndef NO_PHONE_LOCATION
-  locchr.write(src, (uint16_t)len);
-#endif
+  if (len > sizeof(_loc_status)) len = sizeof(_loc_status);
+  memcpy(_loc_status, src, len);   // single writer (loop); onLocWrite only copies it out
+  locchr.write(_loc_status, sizeof(_loc_status));
 }
+#endif

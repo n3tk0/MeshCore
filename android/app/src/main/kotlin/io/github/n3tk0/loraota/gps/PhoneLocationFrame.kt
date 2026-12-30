@@ -34,12 +34,15 @@ object PhoneLocationFrame {
         return b.array()
     }
 
-    data class Status(val state: Int, val ageS: Int?)
+    const val STATUS_LEN = 8
 
-    /** What a read of the characteristic returns; null when it is not ours. */
+    /** [writes]: how many writes the companion has handled (mod 256); it changes once ours is. */
+    data class Status(val state: Int, val ageS: Int?, val writes: Int)
+
+    /** What a read of the characteristic returns; null when it is not the 8-byte state (e.g. a 15-byte write echoed). */
     fun decodeStatus(v: ByteArray?): Status? {
-        if (v == null || v.size < 4 || v[0].toInt() != 1) return null
+        if (v == null || v.size != STATUS_LEN || v[0].toInt() != 1) return null
         val age = (v[2].toInt() and 0xff) or ((v[3].toInt() and 0xff) shl 8)
-        return Status(v[1].toInt() and 0xff, if (age == 0xFFFF) null else age)
+        return Status(v[1].toInt() and 0xff, if (age == 0xFFFF) null else age, v[4].toInt() and 0xff)
     }
 }

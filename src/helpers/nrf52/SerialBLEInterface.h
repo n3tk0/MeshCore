@@ -24,6 +24,7 @@ class SerialBLEInterface : public BaseSerialInterface {
   volatile uint8_t _loc_len;
   volatile uint32_t _loc_seq, _loc_taken;
   uint8_t _loc_buf[PHONE_LOC_WRITE_LEN];
+  uint8_t _loc_status[PHONE_LOC_STATUS_LEN];   // what a read returns; put back over each write at once
   uint8_t _max_links;                     // what the SoftDevice was started with (1 or 2)
   // the second link: not the messaging app's. It may write the location; if it sends a UART frame
   // while the first link has sent none, the two swap (the one that talks is the app's).
@@ -104,6 +105,8 @@ public:
     _flush_upto = 0;
     _loc_len = 0;
     _loc_seq = _loc_taken = 0;
+    memset(_loc_status, 0, sizeof(_loc_status));
+    _loc_status[0] = 1; _loc_status[2] = _loc_status[3] = 0xFF;
     _max_links = 1;
     _aux_handle = BLE_CONN_HANDLE_INVALID;
     _aux_active = 0;
@@ -127,8 +130,10 @@ public:
   bool isWriteBusy() const override;
   size_t writeFrame(const uint8_t src[], size_t len) override;
   size_t checkRecvFrame(uint8_t dest[]) override;
+#ifndef NO_PHONE_LOCATION
   size_t takePhoneLocation(uint8_t dest[], size_t max) override;
   void setPhoneLocationStatus(const uint8_t src[], size_t len) override;
+#endif
 };
 
 #if BLE_DEBUG_LOGGING && ARDUINO

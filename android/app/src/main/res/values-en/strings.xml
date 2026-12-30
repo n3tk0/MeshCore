@@ -1681,6 +1681,8 @@ Press \'Check again\' to see the effect.</string>
     <string name="pgps_state_used">the companion uses it</string>
     <string name="pgps_state_own_gps">the companion uses its own GPS (has a fix)</string>
     <string name="pgps_state_rejected">the companion rejected it</string>
+    <string name="pgps_state_unknown">written, the companion has not answered yet</string>
+    <string name="pgps_err_bt_permission">no Bluetooth permission (Nearby devices)</string>
     <string name="pgps_err_permission">no location permission</string>
     <string name="pgps_err_no_fix">the phone has no position (turn on Location)</string>
     <string name="pgps_err_inaccurate">the position is inaccurate (%1$d m)</string>

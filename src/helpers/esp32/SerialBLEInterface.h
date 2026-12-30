@@ -138,8 +138,10 @@ public:
   bool isWriteBusy() const override;
   size_t writeFrame(const uint8_t src[], size_t len) override;
   size_t checkRecvFrame(uint8_t dest[]) override;
+#ifndef NO_PHONE_LOCATION
   size_t takePhoneLocation(uint8_t dest[], size_t max) override;
   void setPhoneLocationStatus(const uint8_t src[], size_t len) override;
+#endif
 };
 
 #if BLE_DEBUG_LOGGING && ARDUINO
