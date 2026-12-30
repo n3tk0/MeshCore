@@ -38,6 +38,24 @@ std::string App::num(const char* f, double v) const { char b[32]; snprintf(b, si
 
 // ---------------------------------------------------------------- lists
 
+// what opens another screen gets an arrow; what changes on the spot or sends something does not
+bool App::opens(Act a, int arg) {
+  switch (a) {
+    case A_GO: case A_GROUP: case A_EDIT: case A_FN: case A_ANSWER: case A_LAYOUT: case A_NEARBY: case A_REP: case A_UP_PACK: case A_BOARD: return true;
+    case A_SET: return options(arg) > 3;
+    case A_FIRST: return arg == 3;
+    case A_MOUNT: return arg != 102;
+    case A_TEAM: return arg <= 101;
+    case A_ROW: switch (arg) {
+      case D_WRITE: case D_TALK: case D_PROBE: case D_REP: case D_REP_NEAR: case D_REP_SET: case D_REP_CLI: case D_UP: case D_UP_VERS: case D_UP_KEPT: case D_UP_NETS: case D_NETS: case D_NET_HIDDEN: case D_DIAG:
+      case D_QR: case D_MY_QR: case D_WEB: case D_GETMAP: case D_PIN: case D_COLOR: case D_COLOR_NIGHT: case D_REGION: case D_REGION_CH: case D_SHARE_TO: case D_SOS_TO: case D_SOS_ELSE: case D_MAP_WHO: case D_MSG_MAP: case D_MSG_FORWARD: return true;
+      default: return false;
+    }
+    default: return false;
+  }
+}
+void App::arrow(int y, uint16_t c) { const int h = _c->length(5), t = Canvas::size ? 3 : 2; for (int i = 0; i <= 5; i++) { _c->fill(_c->w() - 19 + i, y + h * i / 5, 2, t, c); _c->fill(_c->w() - 19 + i, y + h * 2 - h * i / 5, 2, t, c); } }
+
 void App::rows(int top, const std::vector<Row>& r, int bot) {
   int w = _c->w(), rh = 44;
   if (!bot) bot = _c->h();
@@ -49,7 +67,8 @@ void App::rows(int top, const std::vector<Row>& r, int bot) {
     const Row& q = r[i];
     if (q.a && pressed(q.a, q.arg)) _c->fill(0, y, w, rh, T.me);
     if (q.icon >= 0) { _c->icon((Icon)q.icon, 12, y + 11, 22, q.bad ? T.er : T.ac); x = 44; }
-    int tw = Canvas::textW(F16B, q.t), room = w - 12 - x, vw = Canvas::textW(F15, q.v.c_str());
+    const bool more = opens(q.a, q.arg); const int end = more ? w - 26 : w - 12; if (more) arrow(y + 22 - _c->length(5), T.mu);
+    int tw = Canvas::textW(F16B, q.t), room = end - x, vw = Canvas::textW(F15, q.v.c_str());
     uint16_t c = q.a && !q.dim ? T.ac : T.mu;
     if (vw && tw + 8 + vw > room) {                 // no room beside it: the value goes below, whole
       _c->textFit(F16B, F14B, x, y + 3, q.t, q.bad ? T.er : T.ink, room); _c->text(F14, x, y + 23, q.v.c_str(), c, room);
@@ -58,7 +77,7 @@ void App::rows(int top, const std::vector<Row>& r, int bot) {
       auto two = [&] { int a, n = wrapLine(F14B, q.t, room, &a); return Canvas::textW(F14B, q.t + n + a) <= room; };
       int k = Canvas::size; for (; k > 0; k--) { Canvas::Size z(k); if (two()) break; }
       Canvas::Size z(k); int sk, n = wrapLine(F14B, q.t, room, &sk); uint16_t ink = q.bad ? T.er : T.ink; _c->text(F14B, x, y + 4, std::string(q.t, n).c_str(), ink); _c->text(F14B, x, y + 22, q.t + n + sk, ink, room);
-    } else { _c->textFit(F16B, F14B, x, y + 12, q.t, q.bad ? T.er : T.ink, room); if (vw) _c->textR(F15, w - 12, y + 13, q.v.c_str(), c); }
+    } else { _c->textFit(F16B, F14B, x, y + 12, q.t, q.bad ? T.er : T.ink, room); if (vw) _c->textR(F15, end, y + 13, q.v.c_str(), c); }
     _c->fill(0, y + rh - 1, w, 1, T.ln);
     int a = y < top ? top : y, z = y + rh > bot ? bot : y + rh;
     if (q.a) hit(0, a, w, z - a, q.a, q.arg, q.t);
@@ -79,35 +98,138 @@ void App::dSettings() {
 // the kinds of places, as they are listed for the map; the rest of the bits are lines, people and places of ours
 static const uint8_t KINDS[] = {C_HUT, C_WATER, C_PEAK, C_SADDLE, C_CAMP, C_VIEW, C_CAVE, C_FALL, C_INFO, C_TOWER, C_CHURCH, C_SIGHT, C_PARKING, C_STOP, C_FUEL, C_PHARMACY, C_HOSPITAL, C_SHOP, C_FOOD, C_HOTEL, C_POLICE};
 static constexpr uint32_t PLACES = (1u << CATS) - 2;
+
+// ---------------------------------------------------------------- what can be chosen
+
+struct Zone { int16_t min; uint8_t rule; const char* t; };   // rule: summer time 0 none, 1 as in the EU, 2 as in the USA; checked with the tz database, 2026
+static const Zone ZONE[] = {{0, 1, "Лондон, Лисабон"}, {60, 1, "Берлин, Рим, Белград"}, {120, 1, "София, Атина, Букурещ"}, {180, 0, "Истанбул, Москва"},      // the number is what is saved: only add at the end
+  {-60, 1, "Азорски острови"}, {0, 0, "Рейкявик"}, {60, 0, "Тунис, Лагос"}, {120, 0, "Калининград"}, {210, 0, "Техеран"}, {240, 0, "Тбилиси, Дубай"}, {270, 0, "Кабул"}, {300, 0, "Ташкент, Карачи"}, {330, 0, "Делхи, Коломбо"},
+  {345, 0, "Катманду"}, {360, 0, "Дака, Бишкек"}, {390, 0, "Янгон"}, {420, 0, "Банкок, Ханой"}, {480, 0, "Пекин, Сингапур"}, {540, 0, "Токио, Сеул"}, {570, 0, "Дарвин"}, {600, 0, "Бризбейн, Владивосток"}, {660, 0, "Нумеа, Магадан"},
+  {720, 0, "Фиджи, Камчатка"}, {780, 0, "Самоа, Тонга"}, {-60, 0, "Кабо Верде"}, {-120, 0, "Нороня"}, {-180, 0, "Сао Пауло, Буенос Айрес"}, {-210, 2, "Нюфаундленд"}, {-240, 2, "Халифакс"}, {-240, 0, "Ла Пас, Манаус"},
+  {-300, 2, "Ню Йорк, Торонто"}, {-300, 0, "Лима, Богота"}, {-360, 2, "Чикаго, Далас"}, {-360, 0, "Мексико"}, {-420, 2, "Денвър"}, {-420, 0, "Финикс, Ванкувър"}, {-480, 2, "Лос Анджелис, Сиатъл"}, {-540, 2, "Аляска"}, {-600, 0, "Хаваи"}, {-660, 0, "Паго Паго"}};
+const int ZONES = sizeof(ZONE) / sizeof(ZONE[0]);
+int32_t zoneOffset(int zone, uint32_t utc) {
+  const Zone& z = ZONE[zone >= 0 && zone < ZONES ? zone : 2]; const int32_t base = z.min * 60;
+  if (!z.rule) return base;
+  const uint32_t days = utc / 86400; const Ymd d = ymd(utc); const uint32_t first = days - (d.d - 1), wd = (first + 4) % 7;             // the weekday of the 1st, 0 = Sunday
+  const int from = 3, to = z.rule == 1 ? 10 : 11; if ((int)d.m < from || (int)d.m > to) return base; if ((int)d.m > from && (int)d.m < to) return base + 3600;
+  const uint32_t sun = 1 + (7 - wd) % 7, day = z.rule == 1 ? sun + (31 - sun) / 7 * 7 : (int)d.m == from ? sun + 7 : sun;               // EU: the last Sunday, 1:00 UTC; USA: the second of March and the first of November, 2:00 there
+  const int64_t edge = ((int64_t)first + day - 1) * 86400 + (z.rule == 1 ? 3600 : ((int)d.m == from ? 7200 : 3600) - base);
+  return base + (((int64_t)utc >= edge) == ((int)d.m == from) ? 3600 : 0);
+}
+static std::string zoneUtc(int i) { char b[16]; const int m = ZONE[i].min, a = abs(m); if (!m) return "UTC"; snprintf(b, sizeof(b), a % 60 ? "UTC%s%d:%02d" : "UTC%s%d", m < 0 ? "−" : "+", a / 60, a % 60); return b; }
+
+static const struct { const char* name; const char* v[6]; } OPT[OPTIONS] = {
+  {"Език", {"български", "български"}}, {"Долна лента", {"икони и текст", "икони", "текст"}}, {"Готов отговор", {"след 3 сек", "веднага", "пита"}}, {"Екран", {"легнал", "изправен, обърнат", "легнал, обърнат", "изправен"}},
+  {"Тема", {"по слънцето", "светла", "тъмна"}}, {"Изгасва след", {"15 сек", "30 сек", "1 мин", "5 мин"}}, {"Отключване", {"Wake или 2 x User", "Wake или User", "само Wake"}}, {"Начало показва", {"лични", "всичко"}},
+  {"Заключен екран", {"имена", "и текста", "само броя"}}, {"Анимации", {"пълни", "пестеливи", "без"}}, {"Часови пояс", {}}, {"Глас", {"далечен", "чист", "среден"}}, {"Приемай глас", {"от всички", "само лични", "не"}},
+  {"Научавай думите ми", {"да", "не"}}, {"Звук", {"лични", "всички", "без"}}, {"Тихо през нощта", {"не", "22 до 7 ч", "23 до 8 ч"}}, {"Бутоните се скриват", {"след 5 сек", "след 10 сек", "след 30 сек", "не", "след 3 сек"}},
+  {"През", {"5 мин", "15 мин", "30 мин", "1 час"}}, {"Колко време", {"1 час", "3 часа", "8 часа", "докато спра"}}, {"SOS с 5 x User", {"да", "не"}}, {"Без телефон заспива", {"след 30 мин", "след 1 час", "не", "след 5 мин", "след 15 мин"}},
+  {"Дреме и с телефон", {"не", "да, на проба"}}, {"GPS обновява", {"всяка секунда", "на 3 сек", "на 5 сек", "на 10 сек", "на 60 сек"}}, {"Плочката GPS", {"сменя и колко често", "само вкл. и изкл."}}, {"GPS сън (beta)", {"не", "да"}},
+  {"Бутон User", {"начало", "карта", "чатове", "последен чат", "хора", "фенерче"}}, {"Данни за сателитите", {"сами по Wi-Fi", "на ръка"}}, {"Пропуснато от стаи", {"само", "на ръка"}}, {"Групата ме вижда на", {"2 мин", "5 мин", "10 мин", "15 мин"}},
+  {"Тревога, ако е по-далеч от", {}}, {"Тревога, ако мълчи", {"10 мин", "15 мин", "30 мин", "1 час"}}, {"Към TAK по Wi-Fi", {"не", "да"}}, {"Размер на текста", {"обикновен", "по-едър", "едър", "най-едър"}}, {"Пести при слушане", {"не", "леко", "средно", "силно"}}};
+uint8_t* App::option(Settings& s, int i) {
+  uint8_t* f[] = {&s.lang, &s.nav, &s.undo, &s.rotation, &s.theme, &s.off_after, &s.unlock, &s.home_all, &s.lock_text, &s.anim, &s.tz, &s.talk_mode, &s.talk_in, &s.learn, &s.sound, &s.quiet, &s.map_hide, &s.share_every, &s.share_for, &s.sos_keys, &s.bt_idle, &s.bt_nap, &s.gps_step, &s.gps_tile, &s.gps_sleep, &s.user_key, &s.sat_hand, &s.rooms_off, &s.team_every, &s.team_far, &s.team_quiet, &s.tak, &s.text};
+  return i < OPTIONS - 1 ? f[i] : nullptr;          // the last one is kept by the radio
+}
+int App::options(int i) { if (i == 10) return ZONES; if (i == 29) return 5; int n = 0; while (n < 6 && OPT[i].v[n]) n++; return n; }
+int App::optionNow(int i) const { const uint8_t* f = option(const_cast<App*>(this)->set, i); return f ? *f % options(i) : _h.rxSaving() & 3; }
+const char* App::optionName(int i) const { return L(OPT[i].name); }
+std::string App::optionText(int i, int v) const {
+  if (i == 10) { std::string s = L(ZONE[v % ZONES].t); return s.substr(0, s.find(',')); }
+  if (i == 29) return teamFar(v);
+  return L(OPT[i].v[v % options(i)]);
+}
+void App::setOption(int i, int v) {
+  uint8_t* f = option(set, i);
+  if (!f) { if (v && !_h.rxSaving()) { _rx_want = v; ask(L("Радиото ще слуша на кратки паузи. Може да изпусне устройства със стар firmware. Да го включа ли?"), L("Включи"), D_RX_SAVE); } else if (!_h.setRxSaving(v)) toast(L("Радиото не може така")); return; }
+  *f = v;
+  if (i == 0) set.lang_en = set.lang;     // the keyboard follows the language
+  if (i == 3) (set.rotation & 1 ? set.tall_rot : set.wide_rot) = set.rotation;
+  if (i == 32) _hs.clear();               // the lines of a chat are counted anew
+  if (i == 24 && set.gps_sleep) toast(L("На тъмно GPS се буди на 2 минути"));
+  _h.saveSettings(set); _h.applySettings(set);
+}
+static std::vector<int> choices(int i) {   // in what order they are listed: zones from west to east, the rest as they follow each other in time or size
+  std::vector<int> o; for (int k = 0; k < App::options(i); k++) o.push_back(k);
+  if (i == 10) std::stable_sort(o.begin(), o.end(), [](int a, int b) { return ZONE[a].min < ZONE[b].min; });
+  if (i == 16) o = {4, 0, 1, 2, 3};
+  if (i == 20) o = {3, 4, 0, 1, 2};
+  return o;
+}
+void App::choose(int i) {
+  _opt = i; _opt_back = _scr; _opt_scroll = _scroll; go(S_CHOICE);
+  const std::vector<int> o = choices(i); const int at = std::find(o.begin(), o.end(), optionNow(i)) - o.begin(); if (at > 2) _scroll = (at - 1) * 44;   // the chosen one is seen at once
+}
+void App::dChoice() {
+  const int w = _c->w(), bot = _c->h(), rh = 44, top = header(optionName(_opt), nullptr), now = optionNow(_opt); const std::vector<int> o = choices(_opt);
+  scrollArea(top, bot, (int)o.size() * rh); _c->clip(0, top, w - 4, bot - top);
+  for (int i = 0; i < (int)o.size(); i++) {
+    const int y = top + i * rh - _scroll, v = o[i]; if (y <= top - rh || y >= bot) continue;
+    if (v == now || pressed(A_CHOOSE, v)) _c->fill(0, y, w, rh - 1, T.me);
+    if (v == now) _c->icon(IC_CHECK, 12, y + 11, 22, T.ac);
+    std::string s = optionText(_opt, v), u; int room = w - 56; const char* tap = OPT[_opt].v[0] ? L(OPT[_opt].v[v]) : nullptr;
+    if (_opt == 10) {                    // as many of the towns as there is room for
+      tap = L(ZONE[v].t); u = zoneUtc(v); Canvas::Size z(std::min(Canvas::size, 2)); room -= Canvas::textW(F15, u.c_str()) + 10; _c->textR(F15, w - 12, y + 13, u.c_str(), T.mu);
+      for (std::string all = tap; ; all.resize(all.rfind(','))) { if (Canvas::textW(F16B, all.c_str()) <= room || all.find(',') == std::string::npos) { s = all; break; } }
+    }
+    _c->textFit(F16B, F14B, 44, y + 12, s.c_str(), T.ink, room); _c->fill(0, y + rh - 1, w, 1, T.ln);
+    const int a = std::max(y, top), e = std::min(y + rh, bot); hit(0, a, w, e - a, A_CHOOSE, v, tap);
+  }
+  _c->noClip();
+}
+std::string App::radioName() const { const Radio r = _h.radio(); const int p = preset(r); return p >= 0 ? L(PRESETS[p].name) : num("%.3f MHz", r.freq); }
+
+// The very first start, before the check: in which language, which time, which network. The two languages are written each in its own.
+void App::dFirst() {
+  const int w = _c->w(), H = _c->h(), bw = (w - 20) / 2; int sk;
+  _c->textFit(F19B, F16B, 12, 10, L("Първо пускане"), T.ink, w - 24); _c->hline(43, T.ln);
+  button(8, 50, bw, 38, "Български", A_FIRST, 0, !set.lang); button(12 + bw, 50, bw, 38, "English", A_FIRST, 1, set.lang); _c->fill(0, 95, w, 1, T.ln);
+  rows(96, {{-1, L("Часови пояс"), optionText(10, set.tz), A_SET, 10, false}, {-1, L("Мрежа"), radioName(), A_FIRST, 3, false}}, H - 52);
+  if (tall()) { int y = 196; for (const char* s = L("Всичко може да се смени после в Настройки."); *s && y + 19 < H - 52;) { int n = wrapLine(F14, s, w - 24, &sk); _c->text(F14, 12, y, std::string(s, n).c_str(), T.mu); s += n + sk; y += 19; } }
+  button(8, H - 46, w - 16, 40, L("Напред"), A_FIRST, 2, true);
+}
+// room for buttons at the bottom, apart from the list above
+int App::bottomBar(int h) { const int w = _c->w(), y = _c->h() - h; foot(h); _c->fill(0, y, w, h, T.bg); _c->fill(0, y, w, 1, T.ln); return y; }
+// what is done most often, as large buttons with a picture; dim: it cannot be done now
+void App::tiles(int y, const Row* r, int n) {
+  const Font& f = tall() ? F13 : F14B; const int w = _c->w(), g = 4; int k = std::min(Canvas::size, 2), sp; auto name = [&](const Row& q) { return q.v.empty() ? q.t : q.v.c_str(); };
+  do { Canvas::Size z(k); sp = w - 16 - g * (n - 1); for (int i = 0; i < n; i++) sp -= Canvas::textW(f, name(r[i])); } while (sp < n * 6 && k-- > 0);
+  Canvas::Size z(std::max(k, 0)); int x = 8;
+  for (int i = 0; i < n; i++) {
+    const int bw = i == n - 1 ? w - 8 - x : Canvas::textW(f, name(r[i])) + sp / n; const bool p = pressed(r[i].a, r[i].arg);
+    _c->round(x, y, bw, 54, 6, p ? T.ink : r[i].dim ? T.sf : !i ? T.ac : T.me); const uint16_t c = p ? T.bg : r[i].dim ? T.mu : !i ? T.on : T.ink;
+    _c->icon((Icon)r[i].icon, x + bw / 2 - 11, y + 6, 22, !p && i && !r[i].dim ? T.ac : c); _c->textC(f, x + bw / 2, y + 32, name(r[i]), c);
+    hit(x - 2, y - 2, bw + 4, 58, r[i].a, r[i].arg, r[i].t); x += bw + g;
+  }
+}
+void App::stepButton(int x, int y, int w, int h, bool plus, Act a, int arg) {
+  const bool p = pressed(a, arg); const uint16_t c = p ? T.bg : T.ink; const int m = y + h / 2;
+  _c->round(x, y, w, h, 6, p ? T.ink : T.me); _c->fill(x + w / 2 - 7, m - 1, 14, 3, c); if (plus) _c->fill(x + w / 2 - 1, m - 7, 3, 15, c);
+}
+
 void App::dGroup() {
   int top = header(L(_grp_map ? "Карта" : GROUPS[_grp]), nullptr);
-  static const char* const O[17][5] = {{"български", "български"}, {"икони и текст", "икони", "текст"}, {"след 3 сек", "веднага", "пита"}, {"легнал", "изправен, обърнат", "легнал, обърнат", "изправен"},
-    {"по слънцето", "светла", "тъмна"}, {"15 сек", "30 сек", "1 мин", "5 мин"}, {"Wake или 2 x User", "Wake или User", "само Wake"}, {"лични", "всичко"}, {"имена", "и текста", "само броя"}, {"пълни", "пестеливи", "без"}, {"UTC", "UTC+1", "UTC+2", "UTC+3"},
-    {"далечен", "чист", "среден"}, {"от всички", "само лични", "не"}, {"да", "не"}, {"лични", "всички", "без"}, {"не", "22 до 7 ч", "23 до 8 ч"}, {"след 5 сек", "след 10 сек", "след 30 сек", "не", "след 3 сек"}};
-  static const char* const N[] = {"Език", "Долна лента", "Готов отговор", "Екран", "Тема", "Изгасва след", "Отключване", "Начало показва", "Заключен екран", "Анимации", "Часови пояс", "Глас", "Приемай глас", "Научавай думите ми", "Звук", "Тихо през нощта", "Бутоните се скриват"};
-  const uint8_t v[] = {set.lang, set.nav, set.undo, set.rotation, set.theme, set.off_after, set.unlock, set.home_all, set.lock_text, set.anim, set.tz, set.talk_mode, set.talk_in, set.learn, set.sound, set.quiet, set.map_hide};
   std::vector<Row> l;
-  auto opt = [&](int i) { l.push_back({-1, L(N[i]), L(O[i][v[i]]), A_SET, i, false}); };
+  auto opt = [&](int i, const char* shorter = nullptr) { l.push_back({-1, shorter ? L(shorter) : optionName(i), optionText(i, optionNow(i)), A_SET, i, false}); };
   auto yes = [&](bool b) { return std::string(b ? L("да") : L("не")); };
   switch (_grp) {
     case 0:
       l.push_back({-1, L("Име"), _h.nodeName(), A_EDIT, E_NAME, false});
       l.push_back({-1, L("Моят QR код"), "", A_ROW, D_MY_QR, false});
-      l.push_back({-1, L("Обади се наоколо"), "", A_ROW, D_ADV_NEAR, false});
-      l.push_back({-1, L("Обади се на всички"), "", A_ROW, D_ADV_ALL, false});
       l.push_back({-1, L("Място в обявата ми"), yes(_h.sharePlace()), A_ROW, D_PLACE, false});
       l.push_back({-1, L("Нови хора"), _h.autoAdd() ? L("влизат сами") : L("аз ги добавям"), A_ROW, D_AUTO_ADD, false});
       l.push_back({-1, L("Скрити хора"), std::to_string(_h.hidden(nullptr, 0)), A_GO, S_HIDDEN, false});
       break;
     case 2: l.push_back({-1, L("Меню и долна лента"), "", A_GO, S_LAYOUT, false});
-      { static const char* const K[TEXTS] = {"обикновен", "по-едър", "едър", "най-едър"}; l.push_back({-1, L("Размер на текста"), L(K[set.text % TEXTS]), A_SET, 32, false}); }
+      opt(32);
       opt(1); opt(3); opt(4); l.push_back({-1, L("Цвят"), L(COLOR_NAMES[set.color < COLORS ? set.color : 0]), A_ROW, D_COLOR, false}); l.push_back({-1, L("Цвят нощем"), set.night_color ? L(COLOR_NAMES[nightColor()]) : L("като деня"), A_ROW, D_COLOR_NIGHT, false}); opt(5);
-      { static const char* const K[] = {"начало", "карта", "чатове", "последен чат", "хора", "фенерче"}; l.push_back({-1, L("Бутон User"), L(K[set.user_key % 6]), A_SET, 25, false}); }
+      opt(25);
       opt(7); opt(9); break;
     case 3:
       opt(14); opt(15); opt(2);
       l.push_back({-1, L("Готови отговори"), "", A_GO, S_ANSWERS, false});
-      l.push_back({-1, L("Пропуснато от стаи"), set.rooms_off ? L("на ръка") : L("само"), A_SET, 27, false});
+      opt(27);
       opt(11); opt(12);
       opt(13);
       l.push_back({-1, L("Научени думи"), std::to_string(_h.learned()), _h.learned() ? A_ROW : A_NONE, D_WORDS, false});
@@ -125,23 +247,17 @@ void App::dGroup() {
       break;
     }
     case 7: {
-      static const char* const IDLE[] = {"след 30 мин", "след 1 час", "не", "след 5 мин", "след 15 мин"};
       l.push_back({-1, "Bluetooth", set.bt_off ? L("изкл.") : _h.phoneConnected() ? L("свързан") : L("вкл."), A_BT, 0, false});
       if (_h.blePin()) { char p[12]; snprintf(p, sizeof(p), "%06u", (unsigned)_h.blePin()); l.push_back({-1, L("Код за телефона"), p, A_NONE, 0, false}); }
-      l.push_back({-1, tall() ? L("Заспива") : L("Без телефон заспива"), L(IDLE[set.bt_idle]), A_SET, 20, false});
-      l.push_back({-1, L("Дреме и с телефон"), set.bt_nap ? L("да, на проба") : L("не"), A_SET, 21, false});
+      opt(20, tall() ? "Заспива" : nullptr); opt(21);
       l.push_back({-1, "Wi-Fi", set.wifi_off ? L("изкл.") : L("при нужда"), A_WIFI_ON, 0, false});
       l.push_back({-1, L("Мрежи за Wi-Fi"), "", A_ROW, D_NETS, false});
       break;
     }
     case 6: {
-      static const char* const EVERY[] = {"всяка секунда", "на 3 сек", "на 5 сек", "на 10 сек", "на 60 сек"};
       if (!_grp_map) {                      // opened from the map itself: only what it shows
         l.push_back({-1, "GPS", _h.gps() ? L("вкл.") : L("изкл."), A_GPS, 1, false});
-        l.push_back({-1, L("GPS обновява"), L(EVERY[set.gps_step]), A_SET, 22, false});
-        l.push_back({-1, L("Плочката GPS"), set.gps_tile ? L("само вкл. и изкл.") : L("сменя и колко често"), A_SET, 23, false});
-        l.push_back({-1, tall() ? L("Сателити") : L("Данни за сателитите"), set.sat_hand ? L("на ръка") : L("сами по Wi-Fi"), A_SET, 26, false});
-        l.push_back({-1, L("GPS сън (beta)"), set.gps_sleep ? L("да") : L("не"), A_SET, 24, false});
+        opt(22); opt(23); opt(26, tall() ? "Сателити" : nullptr); opt(24);
       }
       opt(16);
       l.push_back({-1, L("Карти"), set.map_file[0] ? mapName(set.map_file) : std::string(L("нашата")), A_GO, S_MAPS, false});
@@ -153,7 +269,10 @@ void App::dGroup() {
       break;
     }
   }
-  rows(top, l);
+  if (_grp) { rows(top, l); return; }
+  const int w = _c->w(), H = _c->h(), h = tall() ? 72 : 50; rows(top, l, H - h); const int y = bottomBar(h); const char* call = L("Обади се:");
+  const int x = tall() ? 8 : _c->text(F14, 12, y + 16, call, T.mu) + 8, bw = (w - 8 - x - 4) / 2; if (tall()) _c->text(F14, 12, y + 4, call, T.mu);
+  button(x, H - 44, bw, 38, L("Наоколо"), A_ROW, D_ADV_NEAR, false); button(x + bw + 4, H - 44, bw, 38, L("До всички"), A_ROW, D_ADV_ALL, false);
 }
 
 // nothing is applied before "Запиши": on other settings the device hears nobody
@@ -178,19 +297,21 @@ void App::dRadio() {
     if (R[i].step >= 0) {
       for (int k = 1; k >= 0; k--) {   // [-] value [+]
         int arg = R[i].step << 1 | k, x = k ? w - 12 - bw : R[i].v.empty() ? w - 20 - 2 * bw : w - 12 - 2 * bw - room;
-        bool on = pressed(A_STEP, arg);
-        _c->round(x, y + 4, bw, 35, 6, on ? T.ink : T.me);
-        _c->fill(x + bw / 2 - 7, y + 20, 14, 3, on ? T.bg : T.ink); if (k) _c->fill(x + bw / 2 - 1, y + 14, 3, 15, on ? T.bg : T.ink);
+        stepButton(x, y + 4, bw, 35, k, A_STEP, arg);
         hit(x - 4, a, bw + 8, z - a, A_STEP, arg);
       }
       int m = w - 12 - bw - room / 2;
-      int vw = Canvas::textW(F15, R[i].v.c_str());
+      Canvas::Size sz(Canvas::fits(F15, R[i].v.c_str(), room - 10)); int vw = Canvas::textW(F15, R[i].v.c_str());
       if (vw > room) _c->text(F15, m - room / 2, y + 13, R[i].v.c_str(), T.ac, room); else _c->textC(F15, m, y + 13, R[i].v.c_str(), T.ac);
       _c->text(F16B, 12, y + 12, R[i].t, T.ink, w - 28 - 2 * bw - (R[i].v.empty() ? 8 : room));
     } else {
       Act act = R[i].step == -1 ? A_EDIT : R[i].step == -6 ? A_GO : A_ROW; int arg = act == A_EDIT ? (int)E_FREQ : act == A_GO ? (int)S_SLOTS : R[i].step == -7 ? (int)D_REGION : R[i].step == -5 ? (int)D_REFRESH : R[i].step == -2 ? (int)D_TX : R[i].step == -3 ? (int)D_REPEAT : (int)D_RX_SAVE;
       if (pressed(act, arg)) _c->fill(0, y, w, rh, T.me);
-      Canvas::Size both(Canvas::both(F16B, R[i].t, F15, R[i].v.c_str(), r - 20)); _c->text(F16B, 12, y + 12, R[i].t, T.ink); _c->textR(F15, r, y + 13, R[i].v.c_str(), (arg == D_TX && act == A_ROW && !_h.txOn()) || (arg == D_REPEAT && act == A_ROW && _h.repeatOn()) ? T.er : T.ac);
+      if (act != A_ROW || arg == D_REGION || arg == D_RX_SAVE) { arrow(y + 22 - _c->length(5), T.mu); r = w - 26; }
+      const uint16_t vc = (arg == D_TX && act == A_ROW && !_h.txOn()) || (arg == D_REPEAT && act == A_ROW && _h.repeatOn()) ? T.er : T.ac; const char* v = R[i].v.c_str();
+      Canvas::Size both(Canvas::both(F16B, R[i].t, F15, v, r - 20));
+      if (Canvas::textW(F16B, R[i].t) + Canvas::textW(F15, v) + 8 > r - 12) { _c->text(F16B, 12, y + 3, R[i].t, T.ink, r - 12); _c->text(F14, 12, y + 23, v, vc, r - 12); }   // no room beside it: below
+      else { _c->text(F16B, 12, y + 12, R[i].t, T.ink); _c->textR(F15, r, y + 13, v, vc); }
       hit(0, a, w, z - a, act, arg, R[i].t);
     }
     _c->fill(0, y + rh - 1, w, 1, T.ln);
@@ -249,27 +370,30 @@ void App::dContact() {
   if (p) {
     char b[48]; std::string s = p->heard ? ago(p->heard) : L("не е чуван скоро"), dir;
     if (p->hops != 0xFF) { snprintf(b, sizeof(b), p->hops == 0 ? L("направо") : p->hops == 1 ? L("1 рипитър") : L("%d рипитъра"), p->hops); s = std::string(b) + ", " + s; }
-    std::string d = p->has_pos ? distance(p->lat, p->lon, &dir) : "";
-    _c->text(F15, 12, top + 6, s.c_str(), T.ink, w - 24);
-    if (!d.empty()) s = d + ", " + dir; else s = L("не казва къде е");
-    snprintf(b, sizeof(b), "ID %02X%02X%02X%02X", _who.id[0], _who.id[1], _who.id[2], _who.id[3]);
-    { Canvas::Size z(Canvas::both(F14, s.c_str(), F14, b, w - 32)); const int sw = w - 24 - Canvas::textW(F14, b) - 8; _c->text(F14, 12, top + 26, shortSide(F14, s, sw).c_str(), T.mu, sw); _c->textR(F14, w - 12, top + 26, b, T.mu); }
-    top += 48; _c->hline(top - 1, T.ln);
-    if (p->type == 1 || p->type == 3) l.push_back({IC_CHAT, L("Пиши"), "", A_ROW, D_WRITE, false});
-    if (p->has_pos) l.push_back({IC_MAP, L("На картата"), "", A_ROW, D_MAP_WHO, false});
-    if (p->type == 1) l.push_back({IC_MIC, L("Говори"), "", A_ROW, D_TALK, false});
-    if (p->type == 3 && _h.room(_who) > 1) l.push_back({IC_LOCK, L("Излез от стаята"), "", A_ROW, D_ROOM_OUT, true});
-    if (p->type == 2 || p->type == 3) l.push_back({IC_GEAR, L("Управление"), "", A_ROW, D_REP, false});
-    l.push_back({IC_QR, L("QR код"), "", A_ROW, D_QR, false});
-    l.push_back({IC_CHECK, L("Любим"), p->fav ? L("да") : L("не"), A_ROW, D_FAV, false});
-    l.push_back({IC_RANGE, L("Провери връзката"), "", A_ROW, D_PROBE, false});
+    std::string d = p->has_pos ? distance(p->lat, p->lon, &dir) : ""; if (!d.empty()) d += ", " + dir;
+    const int e = _c->text(F15, 12, top + 5, s.c_str(), T.ink, w - 24);
+    if (tall()) { top += 20; _c->text(F14, 12, top + 5, d.empty() ? L("не казва къде е") : shortSide(F14, d, w - 24).c_str(), T.mu, w - 24); }
+    else if (!d.empty()) { const int room = w - 24 - e; Canvas::Size z(Canvas::fits(F14, d.c_str(), room)); d = shortSide(F14, d, room); if (Canvas::textW(F14, d.c_str()) <= room) _c->textR(F14, w - 12, top + 6, d.c_str(), T.mu); }
+    top += 28;
+    const bool man = p->type == 1 || p->type == 3; std::vector<Row> big;
+    if (man) big.push_back({IC_CHAT, L("Пиши"), "", A_ROW, D_WRITE, false});
+    if (p->type == 1) big.push_back({IC_MIC, L("Говори"), "", A_ROW, D_TALK, false});
+    if (p->type == 2 || p->type == 3) big.push_back({IC_GEAR, L("Управление"), "", A_ROW, D_REP, false});
+    if (!man) big.push_back({IC_RANGE, L("Провери връзката"), L("Връзка"), A_ROW, D_PROBE, false});
+    big.push_back({IC_MAP, L("На картата"), tall() ? L("Карта") : "", A_ROW, D_MAP_WHO, false, !p->has_pos});
+    tiles(top + 2, big.data(), big.size()); top += 62; _c->hline(top - 1, T.ln);
+    if (man) l.push_back({IC_RANGE, L("Провери връзката"), "", A_ROW, D_PROBE, false});
     l.push_back({IC_CELL, L("Батерия"), _tel_of == _who && !_tel.empty() ? _tel : L("питай"), A_ROW, D_TELEM, false});
+    l.push_back({IC_STAR, L("Любим"), p->fav ? L("да") : L("не"), A_ROW, D_FAV, false});
     if (p->type == 1) l.push_back({IC_GPS, L("Вижда къде съм"), p->trusted ? L("да") : L("не"), A_ROW, D_TRUST, false});
+    l.push_back({IC_QR, L("QR код"), "", A_ROW, D_QR, false});
+    if (p->type == 3 && _h.room(_who) > 1) l.push_back({IC_LOCK, L("Излез от стаята"), "", A_ROW, D_ROOM_OUT, true});
     if (p->hops != 0xFF) l.push_back({IC_ROT, L("Търси нов път"), "", A_ROW, D_PATH, false});
   }
   if (i >= 0 && _st.at(i).count) l.push_back({IC_BKSP, L("Изтрий съобщенията"), std::to_string(_st.at(i).count), A_ROW, D_DEL_CHAT, true});
   if (p) l.push_back({IC_LOCK, L("Блокирай"), "", A_ROW, D_BLOCK, true});
   if (p) l.push_back({IC_BKSP, L("Изтрий контакта"), "", A_ROW, D_DEL_CONTACT, true});
+  if (p) { char b[16]; snprintf(b, sizeof(b), "%02X%02X%02X%02X", _who.id[0], _who.id[1], _who.id[2], _who.id[3]); l.push_back({IC_INFO, "ID", b, A_NONE, 0, false}); }
   rows(top, l);
 }
 
@@ -365,14 +489,11 @@ void App::doIt(Do d) {
     case D_PLACE: _h.setSharePlace(!_h.sharePlace()); break;
     case D_AUTO_ADD: _h.setAutoAdd(!_h.autoAdd()); break;
     case D_TX: _h.setTx(!_h.txOn()); break;
-    case D_RADIO: go(S_SETTINGS); break;
-    case D_RX_SAVE: {
-      int v = _h.rxSaving();
-      if (!v && _scr != S_ASK) { ask(L("Радиото ще слуша на кратки паузи. Може да изпусне устройства със стар firmware. Да го включа ли?"), L("Включи"), d); break; }
-      if (!_h.setRxSaving((v + 1) & 3)) toast(L("Радиото не може така"));
-      if (_scr == S_ASK) { go(S_RADIO); _scroll = 5 * 44; }
-      break;
-    }
+    case D_RADIO: go(_radio_back); break;
+    case D_RX_SAVE:
+      if (_scr != S_ASK) { choose(33); break; }
+      if (!_h.setRxSaving(_rx_want)) toast(L("Радиото не може така"));
+      go(S_RADIO); _scroll = 5 * 44; break;
     case D_FAV: case D_TRUST:
       for (auto& p : _ppl) if (p.key == _who) { if (d == D_FAV) _h.setFav(_who, !p.fav); else _h.setTrusted(_who, !p.trusted); }
       loadPeople(); break;

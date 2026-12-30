@@ -93,7 +93,7 @@ std::string App::distance(float lat, float lon, std::string* dir) const {
 // ---------------------------------------------------------------- state
 
 void App::begin(uint32_t ms) { _ms = _input = ms; _lost = _h.startNews(); _toast[0] = 0; memset(_sug, 0, sizeof(_sug)); _h.applySettings(set);
-  if (set.pin_on) { _need_pin = true; pinWait(); go(S_LOCK); } else if (!set.tested) { _test_back = S_HOME; go(S_TEST); } else go(S_HOME);   // the very first start: the check of the hardware
+  if (set.pin_on) { _need_pin = true; pinWait(); go(S_LOCK); } else if (!set.tested) { _test_back = S_HOME; go(S_FIRST); } else go(S_HOME);   // the very first start: the language, then the check of the hardware
   if (set.sos || set.share_until || set.back_state || set.team_on) gpsNeed();   // went on when the device started again
 }
 
@@ -119,7 +119,7 @@ static int depth(Screen s, bool picking) {
     case S_UP_CHANNEL: return 6;
     case S_PLACES: case S_WHERE: return 2;
     case S_MAPS: return 3;
-    case S_MAPINFO: return 4;
+    case S_MAPINFO: case S_CHOICE: return 4;
     case S_TEST: case S_VERSION: case S_COPY: case S_CRASH: case S_ERASE: case S_CLOCK: case S_SKY: case S_QR: case S_SLOTS: case S_WEB: case S_GETMAP: case S_USB: case S_LAYOUT: case S_REGION: return 3;
     case S_LOST: return 1;
     case S_TEST_SOUND: case S_TEST_TOUCH: case S_TEST_KEYS: return 4;
@@ -205,7 +205,7 @@ void App::dim() { _on = false; _down = false; _dark_at = stamp(); _h.screen(fals
 void App::unlock() {
   if (_map_lock && _scr == S_MAP) { _map_lock = false; showUi(); return; }
   if (_nav) { _full = true; showUi(); }
-  go(_pr_on ? S_RANGE : _nav ? S_MAP : S_HOME);
+  go(_pr_on ? S_RANGE : _nav ? S_MAP : set.tested ? S_HOME : S_FIRST);
 }
 void App::wake() { _input = _ms; if (!_on) { _on = true; _dirty = true; _h.screen(true); } }
 
@@ -254,7 +254,8 @@ bool App::tick(uint32_t ms) {
     if ((int)_pos != _scroll) { _scroll = (int)_pos; _dirty = true; }
     _input = ms;
   }
-  if (_ticks) _anim = true;
+  if (_ticks && animLevel() > 1) _anim = true;
+  if (_ticks && ms / 3000 != _drawn_at / 3000) _dirty = true;      // fewer animations: it only changes sides every 3 seconds
   if (_moving || (_anim && ms - _drawn_at >= (animLevel() ? FRAME_MS : 1000))) _dirty = true;
   uint32_t m = _h.now() / 60;
   if (_on && m != _drawn_min) _dirty = true;
@@ -602,6 +603,7 @@ void App::act(Act a, int arg) {
     case A_PERSON: { if (arg >= (int)_ppl.size()) break; if (_tk_pick) { ConvKey k = _ppl[arg].key; _st.ensure(k, _ppl[arg].name); picked(k); break; } Screen b = _picking ? S_CHATS : _scr; std::string f = _fwd; openChat(_st.ensure(_ppl[arg].key, _ppl[arg].name), b); if (!f.empty()) { stash(); _text = f; _edit = E_MSG; _num = false; suggest(); go(S_KEYS); } break; }
     case A_BACK:
       if (_scr == _fn_scr) go(_fn_back);
+      else if (_scr == S_CHOICE) { const int at = _opt_scroll; go(_opt_back); _scroll = at; }
       else if (_scr == S_PICKFN) go(S_LAYOUT);
       else if (_scr == S_LAYOUT) go(S_GROUP);
       else if (_scr == S_REGION) go(_rg_back);
@@ -636,7 +638,7 @@ void App::act(Act a, int arg) {
       else if (_scr == S_KEYS && _edit != E_MSG) { _text.clear(); go(_edit_back); }
       else if (_scr == S_KEYS || _scr == S_READY) go(S_CHAT);
       else if (_scr == S_GROUP) go(_grp == 6 && _grp_map ? S_MAP : S_SETTINGS);
-      else if (_scr == S_RADIO) { if (_rs == _h.radio()) go(S_SETTINGS); else ask(L("Радиото не е записано. Да остане ли както беше?"), L("Остави"), D_RADIO); }
+      else if (_scr == S_RADIO) { if (_rs == _h.radio()) go(_radio_back); else ask(L("Радиото не е записано. Да остане ли както беше?"), L("Остави"), D_RADIO); }
       else if (_scr == S_COLOR) go(S_GROUP);
       else if (_scr == S_QR) go(_qr_back);
       else if (_scr == S_WEB) { _h.webStop(); go(_web_back); }
@@ -680,7 +682,7 @@ void App::act(Act a, int arg) {
       if (arg < 0) { std::string p; if (!whereText(p)) toast(L("Още не знам къде съм.")); else ready(k, (L("Място: ") + p).c_str()); break; }
       ready(k, answer(arg)); break; }
     case A_UNDO: _pend.on = false; toast(L("Отменено")); break;
-    case A_GROUP: _grp = arg; _grp_map = false; go(arg == 1 ? S_RADIO : S_GROUP); if (arg == 1) _rs = _h.radio(); break;
+    case A_GROUP: _radio_back = S_SETTINGS; _grp = arg; _grp_map = false; go(arg == 1 ? S_RADIO : S_GROUP); if (arg == 1) _rs = _h.radio(); break;
     case A_EDIT: { char b[16]; snprintf(b, sizeof(b), "%.3f", _rs.freq); startEdit((Edit)arg, arg == E_NAME ? _h.nodeName() : arg == E_FREQ ? b : "", arg == E_CHANNEL ? S_CHATS : _scr); break; }
     case A_MSG: _msg = arg; go(S_MSG); break;
     case A_HIDDEN: if (arg < (int)_hid.size()) { toast(_h.unhide(_hid[arg]) ? L("Вижда се пак") : L("Не стана")); go(S_HIDDEN); _slide = 0; } break;
@@ -728,6 +730,11 @@ void App::act(Act a, int arg) {
       set.mute ^= 1; _h.saveSettings(set); if (_scr != S_QUICK) toast(set.mute ? L("Без звук") : L("Със звук")); beep(0); break;
     case A_VOICE: _voice = !_voice; _tk_note[0] = 0; _tk_back_at = 0; toast(_voice ? L("Говорът е включен") : L("Говорът е изключен")); break;
     case A_LOCK: lock(); break;
+    case A_CHOOSE: { const int at = _opt_scroll; const Screen b = _opt_back; go(b); _scroll = at; setOption(_opt, arg); break; }
+    case A_FIRST:
+      if (arg == 2) go(S_TEST); else if (arg == 3) { _radio_back = S_FIRST; _rs = _h.radio(); go(S_RADIO); } else setOption(0, arg);
+      break;
+    case A_REPTAB: _rtab = arg; _scroll = 0; _vel = 0; break;
     case A_DOWN: _scroll = 0; _vel = 0; break;
     case A_CURSOR: break;                             // touch()
     case A_FILTER: set.people = arg; _scroll = 0; _h.saveSettings(set); break;
@@ -757,16 +764,7 @@ void App::act(Act a, int arg) {
     case A_TALK_PICK: _pick_for = 0; _tk_pick = true; go(S_CHATS); break;
     case A_TALK_STOP: _h.talkStop(); break;
     case A_BRIGHT: case A_VOL: case A_TALK: break;   // slide(), talkDown()
-    case A_SET: {
-      uint8_t* f[] = {&set.lang, &set.nav, &set.undo, &set.rotation, &set.theme, &set.off_after, &set.unlock, &set.home_all, &set.lock_text, &set.anim, &set.tz, &set.talk_mode, &set.talk_in, &set.learn, &set.sound, &set.quiet, &set.map_hide, &set.share_every, &set.share_for, &set.sos_keys, &set.bt_idle, &set.bt_nap, &set.gps_step, &set.gps_tile, &set.gps_sleep, &set.user_key, &set.sat_hand, &set.rooms_off, &set.team_every, &set.team_far, &set.team_quiet, &set.tak, &set.text};
-      static const uint8_t N[] = {2, 3, 3, 4, 3, 4, 3, 2, 3, 3, 4, 3, 3, 2, 3, 3, 5, 4, 4, 2, BT_IDLES, 2, GPS_STEPS, 2, 2, 6, 2, 2, 4, 5, 4, 2, TEXTS};
-      *f[arg] = (*f[arg] + 1) % N[arg];
-      if (arg == 0) set.lang_en = set.lang;   // the keyboard follows the language
-      if (arg == 3) (set.rotation & 1 ? set.tall_rot : set.wide_rot) = set.rotation;
-      if (arg == 32) _hs.clear();             // the lines of a chat are counted anew
-      if (arg == 24 && set.gps_sleep) toast(L("На тъмно GPS се буди на 2 минути"));
-      _h.saveSettings(set); _h.applySettings(set); break;
-    }
+    case A_SET: if (options(arg) > 3) choose(arg); else setOption(arg, (optionNow(arg) + 1) % options(arg)); break;
   }
   _dirty = true;
 }
@@ -893,6 +891,8 @@ int App::header(const char* t, const char* sub, const char* right, Act a, int ar
     Canvas::Size z(Canvas::both(F19B, t, F14, sub, r - 54));
     int e = _c->text(F19B, 44, 10, t, T.ink, 150), sw = Canvas::textW(F14, sub);
     if (e + 10 + sw <= r) _c->text(F14, r - sw, 14, sub, T.mu); else _c->text(F14, e + 10, 14, sub, T.mu, r - e - 10);
+  } else if (tall() && [&] { Canvas::Size z(0); return Canvas::textW(F16B, t) > r - 44; }()) {     // a long one takes two lines
+    Canvas::Size z(0); int sk; const int n = wrapLine(F14B, t, r - 44, &sk); if (!t[n]) _c->text(F14B, 44, 13, t, T.ink); else { _c->text(F14B, 44, 4, std::string(t, n).c_str(), T.ink); _c->text(F14B, 44, 22, t + n + sk, T.ink, r - 44); }
   } else _c->textFit(F19B, F16B, 44, 10, t, T.ink, r - 44);
   _c->hline(43, T.ln);
   return 44;
@@ -915,7 +915,7 @@ int App::undoBar(int x, int y, int w, int h) {
   int bw = Canvas::textW(F16B, _pend.ask ? L("Прати") : L("Отмени")) + 24, no = _pend.ask ? 48 : 0;
   _c->round(x, y, w, h, 6, T.ink);
   const int room = w - bw - no - 16; s = (set.lang ? "“" : "„") + s;
-  { Canvas::Size z(Canvas::both(F16B, s.c_str(), F16B, b, room)); const int most = room - Canvas::textW(F16B, b); _c->text(F16B, x + 10, y + (h - 20) / 2, s.c_str(), T.bg, most); _c->text(F16B, x + 10 + std::min(most, Canvas::textW(F16B, s.c_str())), y + (h - 20) / 2, b, T.bg); }   // a long message is cut, not the seconds
+  { Canvas::Size z(Canvas::both(F16B, s.c_str(), F16B, b, room)); const int most = room - Canvas::textW(F16B, b); const int e = _c->text(F16B, x + 10, y + (h - 20) / 2, s.c_str(), T.bg, most); _c->text(F16B, e, y + (h - 20) / 2, b, T.bg); }   // a long message is cut, not the seconds
   if (_pend.ask) { _c->textC(F16B, x + w - bw - 24, y + (h - 20) / 2, L("Не"), T.bg); hit(x + w - bw - 48, y, 48, h, A_UNDO, 0, L("Не")); }
   _c->round(x + w - bw, y, bw, h, 6, T.ac);
   _c->textC(F16B, x + w - bw / 2, y + (h - 20) / 2, _pend.ask ? L("Прати") : L("Отмени"), T.on);
@@ -1001,11 +1001,11 @@ void App::dChats() {
   bool only = _tk_pick && (_pick_for == 3 || _pick_for == 5);          // channels, and a row for none
   if (only) ord.erase(std::remove_if(ord.begin(), ord.end(), [&](int i) { return _st.at(i).key.kind != 'c'; }), ord.end());
   const char* first = only ? _pick_for == 5 ? L("Без канал") : L("Без резервен канал") : _tk_pick || !_fwd.empty() ? L("Друг човек") : L("Ново съобщение");
-  static constexpr int NEW_H = 44;
-  scrollArea(top, bot, (int)ord.size() * 50 + NEW_H);
+  const bool pick = _tk_pick || !_fwd.empty(); const int NEW_H = pick ? 44 : 0, FAB = _c->length(46), LEFT = FAB + 12;   // a row to choose somebody else; otherwise a round button over the list
+  scrollArea(top, bot, (int)ord.size() * 50 + (pick ? NEW_H : LEFT));
   _c->clip(0, top, w - 4, bot - top);
   int y = top - _scroll;
-  if (y > top - NEW_H) {
+  if (pick && y > top - NEW_H) {
     bool p = pressed(A_NEW, 0);
     if (p) _c->fill(0, y, w, NEW_H - 1, T.me);
     _c->icon(only ? IC_CLOSE : IC_PLUS, 10, y + 11, 22, T.ac); _c->text(F17B, 37, y + 12, first, T.ac);
@@ -1038,6 +1038,10 @@ void App::dChats() {
   }
   _c->noClip();
   if (ord.empty()) _c->textC(F18, w / 2, top + NEW_H + 30, L("Още няма разговори"), T.mu);
+  if (pick) return;
+  const int x = w - 57, fy = bot - LEFT + 3; const bool p = pressed(A_NEW, 0);
+  _c->round(x - 2, fy - 2, 50, FAB + 4, 24, T.bg); _c->round(x, fy, 46, FAB, 23, p ? T.ink : T.ac); _c->icon(IC_PLUS, x + 12, fy + (FAB - 22) / 2, 22, p ? T.bg : T.on);
+  hit(x - 4, fy - 4, 54, FAB + 8, A_NEW, 0, first);
 }
 
 void App::dPeople() {
@@ -1067,7 +1071,7 @@ void App::dPeople() {
       Canvas::Size k(z < 0 ? 0 : z);
       for (int i = 0; i < 4; i++) {
         bool on = set.people == i || pressed(A_FILTER, i); int cw = tw[i] + spare / 4;
-        _c->round(x, y + 5, cw, 36, 6, on ? T.ink : T.me); _c->textC(tall() ? F13 : F14B, x + cw / 2, y + 14, fl[i], on ? T.bg : T.ink);
+        _c->round(x, y + 5, cw, 36, 6, on ? T.ac : T.me); _c->textC(tall() ? F13 : F14B, x + cw / 2, y + 14, fl[i], on ? T.on : T.ink);
         int a = y < top ? top : y; hit(x - 2, a, cw + 4, y + FILTER_H - a, A_FILTER, i, L(F[i])); x += cw + 4;
       }
     }
@@ -1414,7 +1418,7 @@ void App::ticker(const Font& f, int x, int y, const char* s, uint16_t c, int w) 
   const int more = Canvas::textW(f, s) - w; if (more <= 0) { _c->text(f, x, y, s, c); return; }
   constexpr uint32_t STAND_MS = 1500, PX_MS = 35; const uint32_t go = more * PX_MS, at = _ms % (2 * STAND_MS + go);
   const int off = animLevel() < 2 ? (_ms / 3000 & 1 ? more : 0) : at < STAND_MS ? 0 : at < STAND_MS + go ? (int)((at - STAND_MS) / PX_MS) : more;
-  _ticks = true; _c->narrow(x, w); _c->text(f, x - off, y, s, c); _c->narrow(0, _c->w());
+  _ticks = true; Canvas::Narrow in(*_c, x, w); _c->text(f, x - off, y, s, c);
 }
 
 void App::dQuick() {
@@ -1700,6 +1704,8 @@ again:
     case S_TALK: dTalk(); break;
     case S_GROUP: dGroup(); break;
     case S_RADIO: dRadio(); break;
+    case S_FIRST: dFirst(); break;
+    case S_CHOICE: dChoice(); break;
     case S_COLOR: dColor(); break;
     case S_CONTACT: dContact(); break;
     case S_FOUND: dFound(); break;

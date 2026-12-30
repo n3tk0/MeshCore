@@ -55,6 +55,15 @@ static const char* const EN[][2] = {
   {"Няма достатъчно памет, изключи Bluetooth", "Too little memory, turn Bluetooth off"}, {"Няма достатъчно памет", "Too little memory"},
   {"Няма място, изтрий от подготвените", "No room, delete some prepared ones"}, {"Телефонът не отговори", "The phone did not answer"}, {"Телефонът няма интернет", "The phone has no internet"},
   {"Нова подготвена версия от телефона", "A new prepared version from the phone"}, {"Телефонът прекъсна", "The phone disconnected"},
+  // 0.32b: the first start, the zones, buttons
+  {"Първо пускане", "First start"}, {"Напред", "Next"}, {"Всичко може да се смени после в Настройки.", "Everything can be changed later in Settings."}, {"Обади се:", "Announce me:"}, {"Наоколо", "Nearby"}, {"До всички", "To all"},
+  {"Действия", "Actions"}, {"Прати веднъж", "Send once"}, {"Праща се", "Sending"}, {"мястото е отпреди ", "age of this place: "},
+  {"Лондон, Лисабон", "London, Lisbon"}, {"Берлин, Рим, Белград", "Berlin, Rome, Belgrade"}, {"София, Атина, Букурещ", "Sofia, Athens, Bucharest"}, {"Истанбул, Москва", "Istanbul, Moscow"}, {"Азорски острови", "Azores"}, {"Рейкявик", "Reykjavik"},
+  {"Тунис, Лагос", "Tunis, Lagos"}, {"Калининград", "Kaliningrad"}, {"Техеран", "Tehran"}, {"Тбилиси, Дубай", "Tbilisi, Dubai"}, {"Кабул", "Kabul"}, {"Ташкент, Карачи", "Tashkent, Karachi"}, {"Делхи, Коломбо", "Delhi, Colombo"},
+  {"Катманду", "Kathmandu"}, {"Дака, Бишкек", "Dhaka, Bishkek"}, {"Янгон", "Yangon"}, {"Банкок, Ханой", "Bangkok, Hanoi"}, {"Пекин, Сингапур", "Beijing, Singapore"}, {"Токио, Сеул", "Tokyo, Seoul"}, {"Дарвин", "Darwin"},
+  {"Бризбейн, Владивосток", "Brisbane, Vladivostok"}, {"Нумеа, Магадан", "Noumea, Magadan"}, {"Фиджи, Камчатка", "Fiji, Kamchatka"}, {"Самоа, Тонга", "Samoa, Tonga"}, {"Кабо Верде", "Cape Verde"}, {"Нороня", "Noronha"},
+  {"Сао Пауло, Буенос Айрес", "Sao Paulo, Buenos Aires"}, {"Нюфаундленд", "Newfoundland"}, {"Халифакс", "Halifax"}, {"Ла Пас, Манаус", "La Paz, Manaus"}, {"Ню Йорк, Торонто", "New York, Toronto"}, {"Лима, Богота", "Lima, Bogota"},
+  {"Чикаго, Далас", "Chicago, Dallas"}, {"Мексико", "Mexico City"}, {"Денвър", "Denver"}, {"Финикс, Ванкувър", "Phoenix, Vancouver"}, {"Лос Анджелис, Сиатъл", "Los Angeles, Seattle"}, {"Аляска", "Alaska"}, {"Хаваи", "Hawaii"}, {"Паго Паго", "Pago Pago"},
   // repeaters, the air, message details, hiding, words
   {" мин", " min"}, {" ч", " h"}, {"%d dBm, %s%d dB, %d байта", "%d dBm, %s%d dB, %d bytes"}, {"%d д %d ч", "%d d %d h"}, {" dBm", " dBm"}, {"%d мин", "%d min"}, {"%d от %d отговора", "%d of %d answered"},
   {"%d сек", "%d s"}, {"%d ч %d мин", "%d h %d min"}, {"%s MHz: %d, макс. %d dBm", "%s MHz: %d, peak %d dBm"}, {"22 до 7 ч", "22 to 7 h"}, {"23 до 8 ч", "23 to 8 h"}, {"5 сек", "5 s"},

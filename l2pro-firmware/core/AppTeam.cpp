@@ -157,25 +157,25 @@ std::string App::cot(const std::string& name, double lat, double lon, int bat, b
   return s + "</detail></event>";
 }
 
+std::string App::teamFar(int i) const { return metres(TEAM_FAR[i % 5]); }
 void App::dTeam() {
   bool any = !_mates.empty();
   int top = header(L("Група"), set.team_on ? whoIs(set.team).c_str() : nullptr, any ? L("На картата") : nullptr, A_TEAM, 100);
   std::vector<Row> l; std::vector<std::string> v; char b[64];
-  static const char* const EV[] = {"2 мин", "5 мин", "10 мин", "15 мин"}; static const char* const QU[] = {"10 мин", "15 мин", "30 мин", "1 час"};
   if (!set.team_on) {
     l.push_back({IC_HASH, L("Канал на групата"), whoIs(set.team), A_TEAM, 101, false});
     l.push_back({IC_FWD, L("Включи групата"), "", A_TEAM, 102, false});
   }
   for (size_t i = 0; i < _mates.size(); i++) {
     const Mate& m = _mates[i]; std::string dir, d = distance(m.lat, m.lon, &dir);
-    std::string s = m.sos ? "SOS, " : ""; if (!d.empty()) s += d + " " + dir + ", "; s += span((_ms - m.at) / 1000);
+    std::string s = m.sos ? "SOS, " : ""; if (!d.empty()) s += d + " " + dir + ", "; s += since(m.at);
     if (m.bat >= 0 && !tall()) { snprintf(b, sizeof(b), ", %d%%", m.bat); s += b; }
     l.push_back({m.sos ? IC_WARN : IC_USER, m.name.c_str(), s, A_TEAM, (int)i, m.sos || m.far || m.silent});
   }
   if (set.team_on && !any) l.push_back({IC_USER, L("Още няма никого"), "", A_NONE, 0, false});
-  l.push_back({-1, L("Групата ме вижда на"), L(EV[set.team_every & 3]), A_SET, 28, false});
-  l.push_back({-1, tall() ? L("Тревога над") : L("Тревога, ако е по-далеч от"), metres(TEAM_FAR[set.team_far % 5]), A_SET, 29, false});
-  l.push_back({-1, tall() ? L("Тревога, мълчи") : L("Тревога, ако мълчи"), L(QU[set.team_quiet & 3]), A_SET, 30, false});
+  l.push_back({-1, optionName(28), optionText(28, set.team_every), A_SET, 28, false});
+  l.push_back({-1, tall() ? L("Тревога над") : L("Тревога, ако е по-далеч от"), optionText(29, set.team_far), A_SET, 29, false});
+  l.push_back({-1, tall() ? L("Тревога, мълчи") : L("Тревога, ако мълчи"), optionText(30, set.team_quiet), A_SET, 30, false});
   const char* note = ""; int st = set.tak && set.team_on ? _h.takState(note) : 0;
   l.push_back({IC_WIFI, L("Към TAK по Wi-Fi"), !set.tak ? L("не") : st < 0 ? L(note) : st == 1 ? L("свързвам се") : st == 2 ? L("праща") : L("да"), A_SET, 31, st < 0});
   if (set.team_on) l.push_back({IC_CLOSE, L("Спри групата"), "", A_TEAM, 102, true});

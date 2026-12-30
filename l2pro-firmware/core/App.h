@@ -43,7 +43,7 @@ struct Settings {           // saved as is: only add at the end
   uint8_t lang_en = 0;      // keyboard: 1 = the last used layout was Latin
   uint8_t lang = 0;         // interface: 0 Bulgarian, 1 English
   uint8_t anim = 0;         // 0 all, 1 saving (timers and progress only), 2 none
-  uint8_t tz = 2;           // hours after UTC, 0..3; with EU summer time up to 2
+  uint8_t tz = 2;           // a line of ZONES (AppSetup.cpp)
   uint8_t talk_mode = 0;    // voice: 0 far (LoRa), 1 clear, 2 medium (GFSK); the one who talks chooses
   uint8_t talk_in = 0;      // voice comes from 0 anyone, 1 people only (no channels), 2 nobody
   uint8_t color = 0;        // the accent, see SEEDS
@@ -335,6 +335,9 @@ constexpr int COLORS = 9;
 extern const uint32_t SEEDS[COLORS];
 extern const char* const COLOR_NAMES[COLORS];
 Theme makeTheme(int color, bool dark);
+extern const int ZONES;                                                       // time zones, by Settings::tz
+int32_t zoneOffset(int zone, uint32_t utc);                                   // seconds after UTC, with summer time
+constexpr int OPTIONS = 34;                                                   // settings that A_SET changes
 uint16_t heat(float k, bool dark);
 
 enum Screen : uint8_t { S_HOME, S_CHATS, S_PEOPLE, S_MAP, S_MORE, S_CHAT, S_KEYS, S_READY, S_QUICK, S_SETTINGS, S_LOCK, S_BATTERY, S_NEAR, S_TALK,
@@ -344,7 +347,7 @@ enum Screen : uint8_t { S_HOME, S_CHATS, S_PEOPLE, S_MAP, S_MORE, S_CHAT, S_KEYS
                         S_TEST, S_TEST_SOUND, S_TEST_TOUCH, S_TEST_KEYS, S_VERSION, S_JOB, S_COPY, S_CRASH, S_PIN, S_SHARE, S_SOS, S_CLOCK, S_EMPTY,
                         S_UP, S_UP_GET, S_UP_ASK, S_UP_CHANNEL, S_UP_RUN, S_UP_KEPT, S_UP_VERS, S_UP_CFG, S_WIFI, S_SKY,
                         S_TORCH, S_QR, S_SLOTS, S_WEB, S_GETMAP, S_USB,
-                        S_MENU, S_LAYOUT, S_PICKFN, S_REGION, S_TEAM, S_BACKHOME, S_BOARD, S_DIAG, S_COVER, S_MOUNT, S_PROFILE, S_PICKSITE, S_LOST, S_ERASE };
+                        S_MENU, S_LAYOUT, S_PICKFN, S_REGION, S_TEAM, S_BACKHOME, S_BOARD, S_DIAG, S_COVER, S_MOUNT, S_PROFILE, S_PICKSITE, S_LOST, S_ERASE, S_FIRST, S_CHOICE };
 enum RepWait : uint8_t { RW_NONE, RW_LOGIN, RW_STATUS, RW_COMMAND, RW_SUBSCRIBE };
 enum TalkPhase : uint8_t { TK_IDLE, TK_CALL, TK_TALK, TK_SENDING, TK_LISTEN };
 
@@ -366,6 +369,7 @@ public:
   void screenOff(uint32_t ms) { _ms = ms; if (_on) lock(); }
   void newMessage(uint32_t ms, int conv, const Msg& m);   // already in the store
   void changed() { _dirty = true; }
+  static int options(int i);         // how many values a setting has
   void groupData(uint32_t ms, const ConvKey& ch, const uint8_t* d, int n);              // a place somebody of the group told
   void subscribed(uint32_t ms, bool ok, uint32_t secs);                                 // the answer to Host::repSubscribe(); secs 0 = refused
   void boardPushed(uint32_t ms, const ConvKey& k, int mv, int temp10);                  // a repeater told by itself; 0 and -32768 = not told
@@ -426,6 +430,7 @@ public:
   void finishAnim();                               // jumps to the end of every movement
 #ifndef ARDUINO
   bool testTicker(Canvas& c, uint32_t ms, const Font& f, int x, const char* s, int w) { _c = &c; _ms = ms; _ticks = false; ticker(f, x, 0, s, 0, w); return _ticks; }
+  std::string testSide(const char* s) const { return shortSide(F15, s, 1); }
 #endif
   int cuts = 0;                                    // values in the lists that do not fit even on a line of their own
   bool keySpot(uint32_t cp, int& x, int& y, int& w) const { for (auto& h : _hits) if (h.act == A_KEY && (uint32_t)h.arg == cp) { x = h.x; y = h.y + h.h / 2; w = h.w; return true; } return false; }
@@ -446,7 +451,7 @@ private:
                        A_UP_PACK, A_UP_VERS, A_UP_CH, A_UP_GO, A_UP_PAUSE, A_UP_STOP, A_UP_END, A_WIFI,
                        A_DOWN, A_CURSOR, A_FILTER, A_TORCH, A_REACT, A_SLOT, A_GETMAP, A_WEB_END, A_USB_END,
                        A_FN, A_MENU, A_LAYOUT, A_PICKFN, A_REGION,
-                       A_BACKH, A_TEAM, A_BOARD, A_DIAG, A_COVER, A_MOUNT, A_PICKSITE, A_ROOM };
+                       A_BACKH, A_TEAM, A_BOARD, A_DIAG, A_COVER, A_MOUNT, A_PICKSITE, A_ROOM, A_CHOOSE, A_FIRST, A_REPTAB };
   // what a row of a list or the "yes" of a question does
   enum Do : uint8_t { D_NONE, D_ADV_NEAR, D_ADV_ALL, D_PLACE, D_AUTO_ADD, D_TX, D_WRITE, D_TALK, D_PATH, D_KEY, D_DEL_CHAT, D_DEL_CONTACT, D_DEL_CHANNEL, D_RADIO, D_RADIO_SAVE,
                       D_FAV, D_TRUST, D_BLOCK, D_PROBE, D_TELEM, D_MUTE, D_MSG_REPLY, D_MSG_AGAIN, D_MSG_FORWARD, D_MSG_HIDE, D_REPEAT, D_WORDS, D_BAT,
@@ -461,6 +466,11 @@ private:
     int icon; const char* t; std::string v; Act a; int arg; bool bad, dim;   // dim: the value only tells, it cannot be changed
     Row(int icon, const char* t, const std::string& v, Act a, int arg, bool bad, bool dim = false) : icon(icon), t(t), v(v), a(a), arg(arg), bad(bad), dim(dim) {}
   };
+  static uint8_t* option(Settings& s, int i); const char* optionName(int i) const; std::string optionText(int i, int v) const; int optionNow(int i) const;
+  void setOption(int i, int v); void choose(int i); void dChoice(); void dFirst(); static bool opens(Act a, int arg); void arrow(int y, uint16_t c); std::string radioName() const;
+  void stepButton(int x, int y, int w, int h, bool plus, Act a, int arg); int bottomBar(int h); void tiles(int y, const Row* r, int n);
+  int _opt = 0, _opt_scroll = 0, _rx_want = 0, _rtab = 0; Screen _opt_back = S_GROUP, _radio_back = S_SETTINGS;
+  std::string since(uint32_t at) const; std::string teamFar(int i) const;
   struct Hit { int16_t x = 0, y = 0, w = 0, h = 0; Act act = A_NONE; int arg = 0; const char* label = nullptr; };
   struct Pending { bool on = false, ask = false; ConvKey to; std::string text; uint32_t at = 0; };
 
@@ -665,7 +675,7 @@ private:
   void device(uint32_t ms); bool devAct(Act a, int arg); bool devDo(Do d); void devOpen(Screen s); void picked(const ConvKey& k); void pickBack();
   void dTest(); void dTestSound(); void dTestTouch(); void dTestKeys(); void dVersion(); void dJob(); void dCopy(); void dCrash(); void dPin(); void pad(int top); void dClock(); void clockOpen(); void clockDone(); void dEmpty(); void dSky(); void dShare(); void dSos();
   void pinHash(const std::string& s, const uint8_t salt[8], uint8_t out[8]) const; void pinDone(); void pinWait();
-  void jobRun(Job j, const char* pw, const char* file); std::string whoIs(const ConvKey& k) const; bool whereText(std::string& out); void sosAsk(); bool sosOn() const { return set.sos || _sos_at; } void sosEnd(); void shareStop();
+  void jobRun(Job j, const char* pw, const char* file); std::string whoIs(const ConvKey& k) const; bool whereText(std::string& out, std::string* old = nullptr); void sosAsk(); bool sosOn() const { return set.sos || _sos_at; } void sosEnd(); void shareStop();
   bool autoSend(const ConvKey& to, const std::string& s); void gpsNeed();
   const Theme& theme(bool dark);
   void rows(int top, const std::vector<Row>& r, int bot = 0);

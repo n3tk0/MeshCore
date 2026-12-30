@@ -185,7 +185,7 @@ void App::dProfile() {
   }
   for (int k = 0; k < 2; k++) {                  // [-] 5 m [+] for each end
     int x = 8 + k * (w / 2), hw = w / 2 - 12; const SiteRec& q = k ? _goal_site : s; snprintf(b, sizeof(b), L(tall() ? "%d м" : k ? "там %d м" : "тук %d м"), ANT[q.ant]);
-    const int bw = tall() ? 34 : 40; button(x, by, bw, 40, "-", A_MOUNT, 110 + k * 2, false, F19B); button(x + hw - bw, by, bw, 40, "+", A_MOUNT, 111 + k * 2, false, F19B); _c->textC(tall() ? F14 : F15, x + hw / 2, by + 11, b, T.ink, hw - 2 * bw - 4); if (tall()) _c->textC(F13, x + hw / 2, by - 18, L(k ? "антена там" : "антена тук"), T.mu);
+    const int bw = tall() ? 34 : 36; for (int j = 0; j < 2; j++) { const int bx = j ? x + hw - bw : x; stepButton(bx, by, bw, 40, j, A_MOUNT, 110 + k * 2 + j); hit(bx - 3, by - 2, bw + 6, 46, A_MOUNT, 110 + k * 2 + j, j ? "+" : "-"); } _c->textC(tall() ? F14 : F15, x + hw / 2, by + 11, b, T.ink, hw - 2 * bw - 4); if (tall()) _c->textC(F13, x + hw / 2, by - 18, L(k ? "антена там" : "антена тук"), T.mu);
   }
 }
 bool App::surveyAct(Act a, int arg) {

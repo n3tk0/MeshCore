@@ -38,6 +38,7 @@ class Canvas {
   uint16_t* _px = nullptr;
   int _w = 0, _h = 0;
   int _cx0 = 0, _cy0 = 0, _cx1 = 0, _cy1 = 0;   // clip
+  bool _narrow = false;
   // Larger text: below _top (the header) and above the last _foot rows (the bar) everything is drawn _span / _lspan times higher,
   // so that rows, buttons and the space between the lines grow with the letters. h(), y and the heights of the callers stay as they are.
   int _lh = 0, _top = 0, _foot = 0, _span = 0, _lspan = 0; bool _list = false;   // _span 0: nothing is stretched; _list: a clip is set, rows go under its edges
@@ -63,7 +64,11 @@ public:
   int pixelRows() const { return _h; }      // h() is fewer when the letters are larger
   void clip(int x, int y, int w, int h);
   void noClip() { _cx0 = _cy0 = 0; _cx1 = _w; _cy1 = _h; _list = false; }
-  void narrow(int x, int w) { _cx0 = std::max(0, x); _cx1 = std::min(_w, x + w); }   // only from the sides; narrow(0, w()) ends it
+  struct Narrow {                      // only from the sides, inside the clip there is; ends by itself. What is outside is meant to be cut
+    Canvas& c; const int x0, x1; const bool was;
+    Narrow(Canvas& c, int x, int w) : c(c), x0(c._cx0), x1(c._cx1), was(c._narrow) { c._cx0 = std::max(x0, x); c._cx1 = std::min(x1, x + w); c._narrow = true; }
+    ~Narrow() { c._cx0 = x0; c._cx1 = x1; c._narrow = was; }
+  };
   void fill(int x, int y, int w, int h, uint16_t c);
   void clear(uint16_t c) { box(0, 0, _w, _h, c); }
   void hline(int y, uint16_t c) { fill(0, y, _w, 1, c); }
