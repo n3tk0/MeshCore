@@ -774,6 +774,7 @@ private:
       _t = _target;
       if (_state != OTA_STATE_IDLE) _action = ACT_RESTORE_RADIO;   // also cancels a reboot after END
       _on_side = false;
+      _side_unheard = false;
       _state = OTA_STATE_IDLE;
       _err = OTA_OK;
       memset(_owner, 0, sizeof(_owner));

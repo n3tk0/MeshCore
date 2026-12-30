@@ -17,7 +17,7 @@ import kotlin.math.min
  */
 object SideProfiles {
     const val MARGIN_DB = 10.0
-    /** GFSK: less (Petko 2026-12-30): a GFSK that is not heard falls back to LoRa within ~30 s. */
+    /** GFSK: less (Petko 2026-12-30): a GFSK that is not heard falls back to LoRa within about a minute (firmware from 2026-12-30). */
     const val MARGIN_FSK_DB = 6.0
 
     fun marginFor(r: SideRadio) = if (r.isFsk) MARGIN_FSK_DB else MARGIN_DB
