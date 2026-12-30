@@ -109,8 +109,9 @@ static const uint8_t OTA_NOTHING_SHA[32] = {
 #define OTA_SACK_MAX_CHUNK     168   // the biggest piece LoRa carries; bigger ones (Bluetooth, in order anyway) are not kept
 #define OTA_DEFAULT_TIMEOUT    60    // seconds with nothing from the admin before the session is dropped
 #define OTA_MAX_TIMEOUT        600
-#define OTA_SIDE_FIRST_MS      25000 // after a BEGIN that moves to the side channel: nothing heard there in this long
-                                     // (the admin could not switch, or does not hear us, e.g. GFSK too weak): paused at once
+#define OTA_SIDE_FIRST_MS      55000 // after a BEGIN that moves to the side channel: nothing heard there in this long
+                                     // (the admin could not switch, or does not hear us, e.g. GFSK too weak): paused at once.
+                                     // Longer than an admin whose BEGIN reply got lost takes to come anyway (2 x 20 s + 3.5 s)
 #define OTA_PAUSE_KEEP_MS      (30 * 60 * 1000UL)   // a paused update can go on for this long
 
 class OtaTarget {
@@ -329,6 +330,7 @@ private:
   void restoreRadio() {
     if (_on_side) _action = ACT_RESTORE_RADIO;
     _on_side = false;
+    _side_unheard = false;
   }
 
   bool held() const { return isActive() || _state == OTA_STATE_PAUSED; }
@@ -381,10 +383,10 @@ private:
   }
 
   void startSide(bool on, const OtaRadioParams& side) {
+    _side_unheard = on;
     if (!on) return;
     _side = side;
     _on_side = true;
-    _side_unheard = true;
     _action = ACT_SIDE_RADIO;
   }
 
@@ -599,7 +601,7 @@ public:
     memset(_owner, 0, sizeof(_owner));
     memset(&_side, 0, sizeof(_side));
   }
-  ~LoraOta() { freeOoo(); }
+  ~LoraOta() { freeOoo(); freeHead(); }
   LoraOta(const LoraOta&) = delete;              // owns the pieces kept out of order
   LoraOta& operator=(const LoraOta&) = delete;
 
@@ -628,6 +630,7 @@ public:
     _t = _target;
     _action = ACT_RESTORE_RADIO;
     _on_side = false;
+    _side_unheard = false;
     _state = OTA_STATE_IDLE;
     memset(_owner, 0, sizeof(_owner));
   }
@@ -722,7 +725,9 @@ private:
       return op == OTA_OP_DATA ? 0 : reply(out, op, OTA_ERR_BUSY);
     }
     if (owner && isActive()) _last_activity = now_ms;
-    if (owner && op != OTA_OP_BEGIN) _side_unheard = false;
+    // heard on the side channel: what the session sends there (not an INFO or a BEGIN, which may still come on the
+    // normal channel in the 2.5 s before the switch)
+    if (owner && (op == OTA_OP_DATA || op == OTA_OP_STATUS || op == OTA_OP_END || op == OTA_OP_PAUSE)) _side_unheard = false;
     if (owner && _state == OTA_STATE_PAUSED) _paused_at = now_ms;
 
     switch (op) {
