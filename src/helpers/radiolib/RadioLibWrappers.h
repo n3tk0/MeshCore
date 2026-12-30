@@ -46,6 +46,12 @@ protected:
   virtual bool radioIsInRx() { return false; }
   float packetScoreInt(float snr, int sf, int packet_len);
   virtual bool isReceivingPacket() =0;
+  virtual bool chipIsLr2021() const { return false; }   // a firmware may carry the wrappers of more than one chip
+#ifdef RADIO_IRQ_POLL
+  void pollIrq();
+#else
+  void pollIrq() { }
+#endif
   virtual bool lastRxHadCRC() { return true; }
   virtual void doResetAGC();
   // runs just before each transmit: chips that can lose their PA settings re-apply them here
