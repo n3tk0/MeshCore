@@ -21,6 +21,10 @@ static bool rtc_8130_success = false;
 #define PCF8563_ADDRESS  0x51
 #define RX8130CE_ADDRESS 0x32
 
+bool autoRtcFound() {
+  return ds3231_success || rv3028_success || rtc_8563_success || rtc_8130_success;
+}
+
 bool AutoDiscoverRTCClock::i2c_probe(TwoWire& wire, uint8_t addr) {
   I2CProbeResult r = i2cProbe(wire, addr);
   // on a stuck bus every probe fails at once: that is the bus, not these addresses

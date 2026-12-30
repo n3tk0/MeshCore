@@ -22,7 +22,8 @@ public:
   void stop();                                     // for `start ota`
   void forgetWifi();                               // and restart
   const char* setPassword(const char* password);   // NULL = ok
-  bool usingDefaultPassword();
+  bool usingDefaultPassword();                     // or the password file is damaged
+  bool hasOwnPassword();                           // else the admin password opens the page
   void endSessions() { _drop_sessions = true; }    // everybody logs in again
   void formatStatus(char* out, size_t max);
 
@@ -70,12 +71,13 @@ private:
   void startStation();
   void startPortal();
   void goOnline();
-  void saveConfig();
+  bool saveConfig();
   void restartSoon() { _reboot_at = millis() + 2000; if (!_reboot_at) _reboot_at = 1; }
   bool checkPassword(const char* password);
 
   void routes();
   bool loginBlocked();
+  void dropSessionsIfAsked();
   void loginFailed();
   bool authed(AsyncWebServerRequest* req);
   bool allowPost(AsyncWebServerRequest* req);

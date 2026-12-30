@@ -17,11 +17,12 @@
 #define ROOM_POST_TEXT_SIZE    152            // MAX_POST_TEXT_LEN + 1
 #define ROOM_POST_MAX_AGE     (30UL * 24 * 60 * 60)
 #define ROOM_POST_MAGIC       0xA7
+#define ROOM_POST_UNSYNCED    0x01            // flags: written before the clock was set, its age is not known
 
 struct __attribute__((packed)) RoomPostRec {
   uint32_t ts;                 // by OUR clock, strictly increasing
   uint8_t  author[32];
-  uint8_t  flags;              // reserved, 0
+  uint8_t  flags;              // ROOM_POST_*
   char     text[ROOM_POST_TEXT_SIZE];
   uint8_t  magic;
   uint16_t crc;                // of everything before it
@@ -44,6 +45,7 @@ class RoomPostStore {
     uint32_t author4;
     uint16_t seg;              // low 16 bits of the segment number
     uint8_t  slot;
+    uint8_t  flags;
   };
   static const int MAX_SEGS = ROOM_POSTS_MAX / ROOM_POSTS_PER_SEG + 4;
 
@@ -81,14 +83,11 @@ class RoomPostStore {
     memcpy(&e.author4, r.author, 4);
     e.seg = (uint16_t)seg;
     e.slot = (uint8_t)slot;
+    e.flags = r.flags;
     _count++;
     if (r.ts > _last_ts) _last_ts = r.ts;
   }
-  // delete segment files that no longer hold a post of the window
-  void trimFiles() {
-    uint32_t keep = _count ? fullSeg(at(0).seg) : _cur_seg;
-    while (_first_seg < keep) _io->remove(_first_seg++);
-  }
+  uint32_t keepSeg() const { return _count ? fullSeg(at(0).seg) : _cur_seg; }
 
 public:
   void clear() {
@@ -128,13 +127,32 @@ public:
         push(r, segs[i], s);
       }
     }
-    trimFiles();
+    while (trim()) { }
+  }
+
+  // Deletes one segment file that no longer holds a post of the window; false when there is none.
+  // Deleting is slow on SPIFFS, so add() and expire() leave it to the caller's loop.
+  bool trim() {
+    if (!_io || _first_seg >= keepSeg()) return false;
+    _io->remove(_first_seg++);
+    return true;
   }
 
   int count() const { return _count; }
   uint32_t lastTimestamp() const { return _last_ts; }
   uint32_t timestampAt(int i) const { return at(i).ts; }
   bool authorIs(int i, const uint8_t* pub_key) const { return memcmp(&at(i).author4, pub_key, 4) == 0; }
+
+  // How many of the oldest posts are over 30 days old at `now` (a clock that has been set). A post
+  // written before the clock was set has no real age: it goes once a later post with one is that old.
+  int staleCount(uint32_t now) const {
+    if (now <= ROOM_POST_MAX_AGE) return 0;
+    int n = 0;
+    for (int i = 0; i < _count && at(i).ts < now - ROOM_POST_MAX_AGE; i++) {
+      if (!(at(i).flags & ROOM_POST_UNSYNCED)) n = i + 1;
+    }
+    return n;
+  }
 
   // Index of the first post newer than `ts` (count() when there is none).
   int firstAfter(uint32_t ts) const {
@@ -156,12 +174,13 @@ public:
 
   // Appends a post. `ts` is raised when needed so that timestamps only ever go up.
   // Returns the timestamp used, 0 when the flash write failed.
-  uint32_t add(const uint8_t* author, uint32_t ts, const char* text) {
+  uint32_t add(const uint8_t* author, uint32_t ts, const char* text, uint8_t flags = 0) {
     if (!_io) return 0;
     if (ts <= _last_ts) ts = _last_ts + 1;
     RoomPostRec r;
     memset(&r, 0, sizeof(r));
     r.ts = ts;
+    r.flags = flags;
     memcpy(r.author, author, sizeof(r.author));
     strncpy(r.text, text, ROOM_POST_TEXT_SIZE - 1);
     r.magic = ROOM_POST_MAGIC;
@@ -175,7 +194,6 @@ public:
       }
       if (_io->append(_cur_seg, &r, sizeof(r)) && _io->size(_cur_seg) == (size_t)(_cur_slots + 1) * sizeof(r)) {
         push(r, _cur_seg, _cur_slots++);
-        trimFiles();
         return ts;
       }
       _cur_slots = ROOM_POSTS_PER_SEG;   // this file may hold a partial record now
@@ -187,13 +205,12 @@ public:
     return 0;
   }
 
-  // Forgets posts older than 30 days. Call only with a clock that has been set.
+  // Forgets posts older than 30 days (see staleCount). Call only with a clock that has been set.
   void expire(uint32_t now) {
-    if (!_io || now <= ROOM_POST_MAX_AGE) return;
-    bool dropped = false;
-    while (_count && at(0).ts < now - ROOM_POST_MAX_AGE) { dropOldest(); dropped = true; }
-    if (!dropped) return;
-    if (_count == 0 && _cur_slots > 0) { _cur_seg++; _cur_slots = 0; }   // start a new file, delete the old ones
-    trimFiles();
+    if (!_io) return;
+    int n = staleCount(now);
+    if (!n) return;
+    while (n--) dropOldest();
+    if (_count == 0 && _cur_slots > 0) { _cur_seg++; _cur_slots = 0; }   // start a new file, the old ones go
   }
 };

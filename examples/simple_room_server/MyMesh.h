@@ -100,6 +100,7 @@
   #include "RoomPostStore.h"
   #include "RoomMembers.h"
   #include "RoomCombine.h"
+  #include "RoomAirtime.h"
   #include <helpers/TextPack.h>
   static_assert(ROOM_POST_TEXT_SIZE == MAX_POST_TEXT_LEN + 1, "post record text size");
   static_assert(MAX_CLIENTS >= ROOM_MAX_MEMBERS + 4, "members need ACL entries, admins too");
@@ -149,6 +150,15 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   RoomMembers _members;
   RoomHeardList _heard;
   unsigned long _next_expire = 0;
+  RoomAirtime _push_air;
+  bool _clock_synced = false;     // set from the internet, a CLI command or a hardware clock
+  bool _push_over_budget = false;
+
+  uint32_t uptimeMinute() const { return (uint32_t)(uptime_millis / 60000); }
+  void wakeOnAdvert(const mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp);
+  void learnFloodPath(ClientInfo* client, const mesh::Packet* packet);
+  void pathChanged();
+  bool roomSetPerm(const char* args, char* reply);
 
   void roomBegin();
   void roomLoop();
@@ -209,7 +219,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
 
   void addPost(ClientInfo* client, const char* postData);
   void storePost(const mesh::Identity& author, const char* postData);
-  void pushPostToClient(ClientInfo* client, PostInfo& post);
+  bool pushPostToClient(ClientInfo* client, PostInfo& post);   // false: not sent
   uint8_t getUnsyncedCount(ClientInfo* client);
   bool processAck(const uint8_t *data);
   mesh::Packet* createSelfAdvert();
@@ -341,6 +351,7 @@ public:
   void webMembers(String& out);
   void webStatus(String& out);
   void webFlush();                                                                       // before a restart
+  void clockSynced();                                                                    // the clock was just set
   const char* webPost(const char* name, const char* text);                               // NULL = ok, else why not
   const char* webMember(const char* action, const char* key_hex, const char* name);      // NULL = ok, else why not
   const char* webSetInvite(bool on);

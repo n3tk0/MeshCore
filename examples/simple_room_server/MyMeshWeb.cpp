@@ -9,12 +9,13 @@
 #include <helpers/UTF8Helpers.h>
 #include <ctype.h>
 
+#include <helpers/AutoDiscoverRTCClock.h>
+
 #include "RoomJson.h"
 #include "RoomWeb.h"
 
 #define MEMBERS_FILE      "/room_members"
 #define MEMBERS_TMP       "/room_members.tmp"
-#define CLOCK_VALID_FROM  1750000000UL     // before this the clock was never set (no NTP yet)
 #define BACKLOG_MAX       32               // posts a member who never synced is sent
 #define POSTS_PER_PAGE    30
 
@@ -84,7 +85,9 @@ void MyMesh::saveMembers() {
   size_t len = (size_t)_members.count * sizeof(RoomMember);
   bool ok = f.write(hdr, sizeof(hdr)) == sizeof(hdr) && f.write((const uint8_t*)_members.list, len) == len
             // after the records, where an older firmware does not read: who reads packed text
-            && f.write((const uint8_t*)&_members.packs, sizeof(_members.packs)) == sizeof(_members.packs);
+            && f.write((const uint8_t*)&_members.packs, sizeof(_members.packs)) == sizeof(_members.packs)
+            // and who may only read
+            && f.write((const uint8_t*)&_members.readonly, sizeof(_members.readonly)) == sizeof(_members.readonly);
   f.close();
   if (!ok) {
     SPIFFS.remove(MEMBERS_TMP);   // keep the old list
@@ -108,8 +111,11 @@ static void loadMembers(RoomMembers& m) {
     e.name[ROOM_NAME_SIZE - 1] = 0;
     m.list[m.count++] = e;
   }
-  uint32_t packs;   // a file of an older firmware ends before it
-  if (m.count == hdr[5] && f.read((uint8_t*)&packs, sizeof(packs)) == sizeof(packs)) m.packs = packs;
+  uint32_t bits;   // a file of an older firmware ends before these
+  if (m.count == hdr[5] && f.read((uint8_t*)&bits, sizeof(bits)) == sizeof(bits)) {
+    m.packs = bits;
+    if (f.read((uint8_t*)&bits, sizeof(bits)) == sizeof(bits)) m.readonly = bits;
+  }
 }
 
 uint32_t MyMesh::backlogFloor() const {
@@ -120,16 +126,19 @@ uint32_t MyMesh::backlogFloor() const {
 // A member has an ACL entry from the start: after a restart their keep-alives and posts are
 // understood without logging in again.
 void MyMesh::addMemberClient(const uint8_t* key) {
-  ClientInfo* c = acl.getClient(key, PUB_KEY_SIZE);
-  if (c && (c->permissions & PERM_ACL_ROLE_MASK) != PERM_ACL_GUEST) return;
-  bool fresh = c == NULL;
-  if (!acl.applyPermissions(self_id, key, PUB_KEY_SIZE, PERM_ACL_READ_WRITE)) return;
-  if (fresh) {
-    c = acl.getClient(key, PUB_KEY_SIZE);
-    if (c) c->extra.room.sync_since = backlogFloor();
-  }
-  // logged in before being invited: keep what that login said
   int m = _members.find(key);
+  uint8_t role = (m >= 0 && _members.isReadOnly(m)) ? PERM_ACL_READ_ONLY : PERM_ACL_READ_WRITE;
+  ClientInfo* c = acl.getClient(key, PUB_KEY_SIZE);
+  if (c && c->isAdmin()) {
+    c->shared_login = false;
+    return;
+  }
+  if (c && !c->shared_login && (c->permissions & PERM_ACL_ROLE_MASK) == role) return;
+  bool fresh = c == NULL;
+  if (!acl.applyPermissions(self_id, key, PUB_KEY_SIZE, role)) return;
+  c = acl.getClient(key, PUB_KEY_SIZE);
+  if (c && fresh) c->extra.room.sync_since = backlogFloor();
+  // logged in before being invited: keep what that login said
   if (m >= 0 && c && c->extra.room.text_pack) _members.setPacksText(m, true);
   dirty_contacts_expiry = futureMillis(5000);
 }
@@ -213,11 +222,12 @@ void MyMesh::appendPost(char* out, size_t& len, const RoomPostRec& r, bool& fits
 // so that its ACK covers them all.
 bool MyMesh::nextUnsynced(ClientInfo* client, uint32_t now, PostInfo& post) {
   uint32_t since = client->extra.room.sync_since;
-  if (now > CLOCK_VALID_FROM && since < now - ROOM_POST_MAX_AGE) since = now - ROOM_POST_MAX_AGE;
+  int first = _store.firstAfter(since);
+  if (_clock_synced) first = max(first, _store.staleCount(now));   // over 30 days old, not expired yet
   char lines[MAX_POST_TEXT_LEN + 1];
   size_t len = 0;
   int num = 0;
-  for (int i = _store.firstAfter(since); i < _store.count(); i++) {
+  for (int i = first; i < _store.count(); i++) {
     if (_store.authorIs(i, client->id.pub_key)) continue;   // don't push posts to the author
     uint32_t ts = _store.timestampAt(i);
     // too new: wait (a post far ahead of our clock is due, the clock went back)
@@ -250,6 +260,9 @@ void MyMesh::roomBegin() {
   _post_io.close();
   loadMembers(_members);
   _saved_members = &_members;
+  // a hardware clock that runs on its own battery; asked before the line below moves it
+  uint32_t rtc_now = getRTCClock()->getCurrentTime();
+  _clock_synced = autoRtcFound() && rtc_now > RTC_TIME_MIN && rtc_now > _store.lastTimestamp();
   // without NTP the clock starts in the past after a power cut: new posts and logins come after the old ones
   if (getRTCClock()->getCurrentTime() <= _store.lastTimestamp()) {
     getRTCClock()->setCurrentTime(_store.lastTimestamp() + 1);
@@ -261,11 +274,56 @@ void MyMesh::roomBegin() {
 
 void MyMesh::roomLoop() {
   if (millisHasNowPassed(_next_expire)) {
-    uint32_t now = getRTCClock()->getCurrentTime();
-    if (now > CLOCK_VALID_FROM) _store.expire(now);
+    if (_clock_synced) _store.expire(getRTCClock()->getCurrentTime());
     _next_expire = futureMillis(60 * 60 * 1000);
   }
-  room_web.loop();
+  room_web.loop();   // web requests run here
+  _store.trim();     // at most one file deleted per turn, never inside a web request
+}
+
+void MyMesh::clockSynced() {
+  _clock_synced = true;
+  _next_expire = futureMillis(1000);
+}
+
+/* ------------------------------ member paths ---------------------------- */
+
+void MyMesh::pathChanged() {
+  if (!dirty_contacts_expiry) dirty_contacts_expiry = futureMillis(10 * 60 * 1000);
+}
+
+// A member heard by a flood packet while we have no path to them: the same hops back will do.
+void MyMesh::learnFloodPath(ClientInfo* client, const mesh::Packet* packet) {
+  if (!packet->isRouteFlood() || client->out_path_len != OUT_PATH_UNKNOWN) return;
+  client->out_path_len = roomReversePath(client->out_path, packet->path, packet->path_len);
+  pathChanged();
+}
+
+// A member's own advert (the signature was checked by Mesh): they are on the air, so pushes resume.
+void MyMesh::wakeOnAdvert(const mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp) {
+#ifdef WITH_PACKET_FILTER
+  if (filter.isBlocked(id.pub_key, false)) return;
+#endif
+  ClientInfo* c = acl.getClient(id.pub_key, PUB_KEY_SIZE);
+  if (c == NULL || !roomAllows(c)) return;
+  // a contact 'Share' is somebody else passing on an old advert
+  if (packet->hasTransportCodes() && packet->transport_codes[0] == 0 && packet->transport_codes[1] == 0) return;
+  if (timestamp <= c->extra.room.advert_timestamp) return;   // replayed
+  c->extra.room.advert_timestamp = timestamp;
+
+  if (packet->getPathHashCount() == 0) {   // heard directly: a neighbour
+    if (c->out_path_len != 0) {
+      c->out_path_len = 0;
+      pathChanged();
+    }
+  } else {
+    // the path is not signed, so a working one is never replaced by the way an advert came; one that
+    // does not work is
+    if (c->extra.room.push_failures > 0 && packet->isRouteFlood()) c->out_path_len = OUT_PATH_UNKNOWN;
+    learnFloodPath(c, packet);
+  }
+  c->extra.room.push_failures = 0;
+  c->last_activity = getRTCClock()->getCurrentTime();
 }
 
 void MyMesh::webFlush() {
@@ -300,30 +358,71 @@ bool MyMesh::handleRoomCommand(uint32_t sender_timestamp, char* command, char* r
   } else if (strcmp(command, "start ota") == 0) {
     room_web.stop();   // the OTA page takes port 80 over, until a restart
     return false;
+  } else if (strcmp(command, "room") == 0) {
+    int blocked = 0;
+    for (int i = 0; i < _members.count; i++) blocked += _members.list[i].blocked != 0;
+    snprintf(reply, 150, "> members %d (%d blocked), posts %d, clock %s, push airtime %.1f%% of max %d%% (last hour)",
+             _members.count, blocked, _store.count(), _clock_synced ? "set" : "not set",
+             (double)_push_air.percent(uptimeMinute()), ROOM_PUSH_AIRTIME_PCT);
+  } else if (strncmp(command, "password ", 9) == 0) {
+    // with no web password of its own the page uses the admin one: everybody logs in again
+    if (!room_web.hasOwnPassword()) room_web.endSessions();
+    return false;
   } else if (strncmp(command, "setperm ", 8) == 0) {
-    // an admin giving a key permissions invites it, taking them away removes it
-    const char* sp = strchr(&command[8], ' ');
-    int hex_len = sp ? sp - &command[8] : 0;
-    uint8_t key[PUB_KEY_SIZE];
-    char hex[PUB_KEY_SIZE * 2 + 1];
-    if (hex_len >= 8 && hex_len <= PUB_KEY_SIZE * 2 && (hex_len & 1) == 0) {
-      memcpy(hex, &command[8], hex_len);
-      hex[hex_len] = 0;
-      if (mesh::Utils::fromHex(key, hex_len / 2, hex)) {
-        uint8_t role = atoi(sp + 1) & PERM_ACL_ROLE_MASK;
-        if (role == PERM_ACL_GUEST) {
-          ClientInfo* c = acl.getClient(key, hex_len / 2);
-          if (c && _members.remove(c->id.pub_key)) saveMembers();
-        } else if (role != PERM_ACL_ADMIN && hex_len == PUB_KEY_SIZE * 2) {
-          if (_members.add(key, NULL) >= 0) saveMembers();
-        }
-      }
-    }
-    return false;   // the usual handling follows
+    return roomSetPerm(&command[8], reply);
   } else {
     return false;
   }
   return true;
+}
+
+// `setperm <key> <perms>`: giving a key permissions invites it (1: it may only read) and unblocks it,
+// taking them away removes it. False: the usual ACL handling follows.
+bool MyMesh::roomSetPerm(const char* args, char* reply) {
+  const char* sp = strchr(args, ' ');
+  int hex_len = sp ? sp - args : 0;
+  if (hex_len < 2 || hex_len > PUB_KEY_SIZE * 2 || (hex_len & 1)) return false;
+  uint8_t key[PUB_KEY_SIZE];
+  char hex[PUB_KEY_SIZE * 2 + 1];
+  memcpy(hex, args, hex_len);
+  hex[hex_len] = 0;
+  if (!mesh::Utils::fromHex(key, hex_len / 2, hex)) return false;
+  uint8_t role = atoi(sp + 1) & PERM_ACL_ROLE_MASK;
+
+  if (role == PERM_ACL_GUEST) {
+    int found = -1, matches = 0;
+    for (int i = 0; i < _members.count; i++) {
+      if (memcmp(_members.list[i].key, key, hex_len / 2) == 0) { found = i; matches++; }
+    }
+    if (matches == 0) return false;
+    if (matches > 1) {
+      strcpy(reply, "Err - several members start with that");
+      return true;
+    }
+    memcpy(key, _members.list[found].key, PUB_KEY_SIZE);
+    _members.remove(key);   // a blocked one too: it has no ACL entry
+    saveMembers();
+    if (acl.applyPermissions(self_id, key, PUB_KEY_SIZE, PERM_ACL_GUEST)) dirty_contacts_expiry = futureMillis(5000);
+    strcpy(reply, "OK");
+    return true;
+  }
+
+  if (hex_len != PUB_KEY_SIZE * 2 || self_id.matches(key)) return false;
+  int m = _members.find(key);
+  if (m < 0 && role != PERM_ACL_ADMIN) {
+    m = _members.add(key, NULL);
+    if (m < 0) {
+      strcpy(reply, "Err - member list is full");
+      return true;
+    }
+  }
+  if (m >= 0) {
+    _members.list[m].blocked = 0;
+    _members.setReadOnly(m, role == PERM_ACL_READ_ONLY);
+    saveMembers();
+  }
+  addMemberClient(key);   // a new ACL entry starts at the last few posts, not at all of them
+  return false;
 }
 
 /* -------------------------------- web page ------------------------------ */
@@ -373,6 +472,7 @@ void MyMesh::webPosts(String& out, uint32_t since, uint32_t before) {
     out += r.ts;
     out += ",\"w\":";
     out += own ? "true" : "false";
+    if (r.flags & ROOM_POST_UNSYNCED) out += ",\"u\":true";
     out += ",\"n\":";
     jsonStr(out, name);
     out += ",\"k\":";
@@ -409,6 +509,8 @@ void MyMesh::webMembers(String& out) {
     jsonStr(out, m.name);
     out += ",\"b\":";
     out += m.blocked ? "true" : "false";
+    out += ",\"ro\":";
+    out += _members.isReadOnly(i) ? "true" : "false";
     out += ",\"a\":";
     out += (c && c->isAdmin()) ? "true" : "false";
     out += ",\"seen\":";
@@ -462,8 +564,11 @@ void MyMesh::webStatus(String& out) {
            (int)_radio->getNoiseFloor(), _store.count(), ROOM_POSTS_MAX, (unsigned)SPIFFS.usedBytes(),
            (unsigned)SPIFFS.totalBytes(), (unsigned long)radio_driver.getPacketsRecv(),
            (unsigned long)radio_driver.getPacketsSent(), (unsigned long)getRTCClock()->getCurrentTime(),
-           getRTCClock()->getCurrentTime() > CLOCK_VALID_FROM ? "true" : "false", (unsigned)ESP.getFreeHeap(),
+           _clock_synced ? "true" : "false", (unsigned)ESP.getFreeHeap(),
            _members.invite ? "true" : "false", room_web.usingDefaultPassword() ? "true" : "false");
+  out += buf;
+  snprintf(buf, sizeof(buf), ",\"air\":%.1f,\"air_max\":%d", (double)_push_air.percent(uptimeMinute()),
+           ROOM_PUSH_AIRTIME_PCT);
   out += buf;
 
   out += ",\"ssid\":";

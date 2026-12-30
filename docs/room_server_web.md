@@ -50,7 +50,8 @@ time, with or without Wi-Fi.
 Set the radio settings (tab "Админ" or `set radio`) to those of your mesh, then restart.
 
 Change the admin password (`password <new>` as admin, or over USB): the build default is `password`.
-The web page password is the admin password until you set one.
+The web page password is the admin password until you set one (changing it then also logs every
+browser out).
 
 ## Inviting members
 
@@ -67,10 +68,27 @@ members.
 
 ## Posts
 
-Posts are kept in flash: the newest 1000, at most 30 days (once the clock has been set from the
-internet). Members get the ones they have not seen, one by one, each until acknowledged, also after the
-node restarts. A member who never synced gets the last 32. Posts written on the web page are sent from
-the room itself, with the name typed on the page in front.
+Posts are kept in flash: the newest 1000, at most 30 days. Members get the ones they have not seen,
+until acknowledged, also after the node restarts. A member who never synced gets the last 32. Posts
+written on the web page are sent from the room itself, with the name typed on the page in front.
+
+The clock is set from the internet, by `clock sync` / `time`, or by a hardware clock (DS3231,
+RV3028, PCF8563) if one is fitted. Until then the status tab says so and nothing expires. A post
+written before the clock was set is marked: the page shows it without a time, and it is removed only
+once a later post, written with the clock set, is 30 days old.
+
+## When posts are sent
+
+A post is never flooded: it goes only along a known path to the member. The room learns the path when
+the member logs in, sends a message, or sends an advert (a member heard directly is a neighbour; from
+further away the advert's way back is used when no path is known, or the known one did not work).
+Until then their posts wait. After three unanswered tries the room stops until it hears the member
+again (login, message, keep-alive or advert).
+
+Post pushes also take at most 5% of the airtime in any hour (`ROOM_PUSH_AIRTIME_PCT`); over that they
+wait. ACKs and answers to a member's own requests are not held back, and what repeaters send on is not
+counted. The status tab and the `room` command show how much is used. The count starts over after a
+restart.
 
 ## Less airtime
 
@@ -80,6 +98,8 @@ the room itself, with the name typed on the page in front.
   (`src/helpers/TextPack.h`), and the room then sends it posts that way (about half the bytes for
   Bulgarian text). Other firmware gets plain UTF-8, as before. After flashing a companion with other
   firmware, log in to the room again (else the room notices after two unanswered pushes each time).
+- If an ACK is lost and a new post arrives before the retry, the next combined message repeats the
+  lines the member already has, and the app shows them again.
 
 ## Commands
 
@@ -91,8 +111,9 @@ Over USB serial, or from the app as admin.
 | `wifi reset` | forget the network and restart into the setup access point |
 | `set web.password <pw>` | new web page password (6–64 characters), logs every browser out |
 | `get room.invite`, `set room.invite on\|off` | invite-only (with `off` the guest password works again, as in the plain room server) |
+| `room` | members, posts, clock, airtime used by post pushes |
 | `room.post <text>` | post from the room |
-| `setperm <key> <perms>` | also invites (perms 1–2) or removes (0) that key |
+| `setperm <key> <perms>` | 2 invites (and unblocks), 1 invites to read only, 0 removes that key (a prefix will do) |
 | `start ota` | stops the web page and starts the update page, until a restart |
 
 ## Forgotten password

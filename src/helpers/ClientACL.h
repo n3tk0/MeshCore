@@ -30,6 +30,7 @@ struct ClientInfo {
       unsigned long ack_timeout;
       uint8_t  push_failures;
       bool     text_pack;    // said at login that it reads TXT_TYPE_SIGNED_PACKED (not saved)
+      uint32_t advert_timestamp;   // by THEIR clock, the newest advert heard (not saved)
     } room;
     struct {
       uint32_t expiry_timestamp;  // epoch seconds

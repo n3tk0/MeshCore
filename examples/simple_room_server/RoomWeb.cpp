@@ -36,7 +36,41 @@ static bool sameBytes(const void* a, const void* b, size_t n) {
   return d == 0;
 }
 
+// A power cut must leave the old file or the new one: written to .tmp, checked, then renamed.
+static bool writeFileSafe(const char* path, const void* data, size_t len) {
+  char tmp[32];
+  snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+  File f = SPIFFS.open(tmp, "w", true);
+  bool ok = f && f.write((const uint8_t*)data, len) == len;
+  if (f) f.close();
+  if (ok) {
+    File check = SPIFFS.open(tmp, "r");
+    ok = check && check.size() == len;
+  }
+  if (!ok) {
+    SPIFFS.remove(tmp);
+    return false;
+  }
+  SPIFFS.remove(path);   // SPIFFS does not rename over a file
+  return SPIFFS.rename(tmp, path);
+}
+
+// the power went between the remove and the rename
+static void recoverFile(const char* path, size_t len) {
+  char tmp[32];
+  snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+  if (SPIFFS.exists(path) || !SPIFFS.exists(tmp)) return;
+  File f = SPIFFS.open(tmp, "r");
+  bool whole = f && f.size() == len;
+  if (f) f.close();
+  if (whole) SPIFFS.rename(tmp, path);
+}
+
 /* -------------------------- the job for loop() -------------------------- */
+
+// The handler waits here, in the async TCP task, for loop() to run `fn`. That task has a watchdog
+// (5 s), and everything else the web server does waits behind it: `fn` must be short, a few flash
+// writes at most. Slow work is left to loop() (the post store deletes its files there).
 
 bool RoomWeb::runInLoop(std::function<void()> fn) {
   portENTER_CRITICAL(&_job_mux);
@@ -48,7 +82,7 @@ bool RoomWeb::runInLoop(std::function<void()> fn) {
   _job_state = PENDING;
   portEXIT_CRITICAL(&_job_mux);
 
-  if (xSemaphoreTake(_job_done, pdMS_TO_TICKS(3000)) == pdTRUE) return true;
+  if (xSemaphoreTake(_job_done, pdMS_TO_TICKS(1500)) == pdTRUE) return true;
 
   portENTER_CRITICAL(&_job_mux);
   if (_job_state == PENDING) {   // loop() never took it: take it back
@@ -82,6 +116,8 @@ void RoomWeb::begin(MyMesh* mesh) {
   _mesh = mesh;
   _job_done = xSemaphoreCreateBinary();
 
+  recoverFile(WIFI_FILE, sizeof(_cfg));
+  recoverFile(PASSWORD_FILE, 40);
   memset(&_cfg, 0, sizeof(_cfg));
   if (SPIFFS.exists(WIFI_FILE)) {
     File f = SPIFFS.open(WIFI_FILE, "r");
@@ -155,6 +191,7 @@ void RoomWeb::loop() {
   if (ntp_synced) {   // SNTP has set the system clock: tell the RTC too
     ntp_synced = false;
     _mesh->getRTCClock()->setCurrentTime(time(NULL));
+    _mesh->clockSynced();
   }
 
   if (_state == CONNECTING) {
@@ -179,6 +216,7 @@ void RoomWeb::loop() {
       if (WiFi.status() == WL_CONNECTED) {
         _retry_until = 0;
         _dns.stop();
+        WiFi.scanDelete();   // the setup page's network list
         WiFi.softAPdisconnect(true);
         WiFi.mode(WIFI_STA);
         WiFi.setAutoReconnect(true);
@@ -202,15 +240,25 @@ void RoomWeb::loop() {
 
 void RoomWeb::stop() {
   if (_state == OFF) return;
-  if (_state == PORTAL) _dns.stop();
+  if (_state == PORTAL) {
+    _dns.stop();
+    WiFi.scanDelete();
+  }
   _server->end();
   _state = OFF;
+  // the update page has no password: leave the home network, so it is only on its own access point
+  if (_mdns) {
+    MDNS.end();
+    _mdns = false;
+  }
+  WiFi.setAutoReconnect(false);
+  WiFi.disconnect();
+  WiFi.mode(WIFI_AP);
 }
 
-void RoomWeb::saveConfig() {
+bool RoomWeb::saveConfig() {
   memcpy(_cfg.magic, "RWF1", 4);
-  File f = SPIFFS.open(WIFI_FILE, "w", true);
-  if (f) f.write((const uint8_t*)&_cfg, sizeof(_cfg));
+  return writeFileSafe(WIFI_FILE, &_cfg, sizeof(_cfg));
 }
 
 void RoomWeb::forgetWifi() {
@@ -257,13 +305,20 @@ const char* RoomWeb::setPassword(const char* password) {
   uint8_t data[40];
   esp_fill_random(data, 8);
   mesh::Utils::sha256(data + 8, 32, data, 8, (const uint8_t*)password, n);
-  File f = SPIFFS.open(PASSWORD_FILE, "w", true);
-  if (!f || f.write(data, sizeof(data)) != sizeof(data)) return "Паролата не можа да бъде записана";
+  if (!writeFileSafe(PASSWORD_FILE, data, sizeof(data))) return "Паролата не можа да бъде записана";
+  _configured = true;   // the setup page asks for it from now on
   return NULL;
 }
 
+bool RoomWeb::hasOwnPassword() {
+  uint8_t stored[40];
+  return readPasswordFile(stored);
+}
+
 bool RoomWeb::usingDefaultPassword() {
-  return !SPIFFS.exists(PASSWORD_FILE) && strcmp(_mesh->getNodePrefs()->password, "password") == 0;
+  if (hasOwnPassword()) return false;
+  // a damaged file leaves the admin password in force: warn, and ask for a new one
+  return SPIFFS.exists(PASSWORD_FILE) || strcmp(_mesh->getNodePrefs()->password, "password") == 0;
 }
 
 /* ------------------------------- sessions ------------------------------- */
@@ -271,7 +326,8 @@ bool RoomWeb::usingDefaultPassword() {
 bool RoomWeb::loginBlocked() {
   int recent = 0;
   for (int i = 0; i < LOGIN_TRIES; i++) {
-    if (_failed[i] && millis() - _failed[i] < 60000) recent++;
+    if (_failed[i] && millis() - _failed[i] >= 60000) _failed[i] = 0;   // or millis() comes round to it
+    if (_failed[i]) recent++;
   }
   return recent >= LOGIN_TRIES;
 }
@@ -300,11 +356,14 @@ bool RoomWeb::cookieToken(AsyncWebServerRequest* req, char* token) {
   return false;
 }
 
+void RoomWeb::dropSessionsIfAsked() {
+  if (!_drop_sessions) return;
+  _drop_sessions = false;
+  memset(_sessions, 0, sizeof(_sessions));
+}
+
 bool RoomWeb::authed(AsyncWebServerRequest* req) {
-  if (_drop_sessions) {
-    _drop_sessions = false;
-    memset(_sessions, 0, sizeof(_sessions));
-  }
+  dropSessionsIfAsked();
   char token[33];
   if (!cookieToken(req, token)) return false;
   for (int i = 0; i < SESSIONS; i++) {
@@ -317,6 +376,7 @@ bool RoomWeb::authed(AsyncWebServerRequest* req) {
 }
 
 void RoomWeb::newSession(char* token) {
+  dropSessionsIfAsked();   // an older request must not end this one
   int slot = 0;   // an empty one, else the one that ends first
   for (int i = 0; i < SESSIONS; i++) {
     if (!_sessions[i].token[0]) { slot = i; break; }
@@ -339,10 +399,15 @@ void RoomWeb::endOtherSessions(AsyncWebServerRequest* req) {
 
 /* --------------------------------- HTTP --------------------------------- */
 
-static void reply(AsyncWebServerRequest* req, int code, const String& json) {
-  AsyncWebServerResponse* res = req->beginResponse(code, "application/json", json);
+static void apiHeaders(AsyncWebServerResponse* res) {
   res->addHeader("Cache-Control", "no-store");
   res->addHeader("X-Content-Type-Options", "nosniff");
+}
+
+static void reply(AsyncWebServerRequest* req, int code, const String& json, const char* cookie = NULL) {
+  AsyncWebServerResponse* res = req->beginResponse(code, "application/json", json);
+  apiHeaders(res);
+  if (cookie) res->addHeader("Set-Cookie", cookie);
   req->send(res);
 }
 
@@ -375,7 +440,11 @@ public:
   bool canHandle(AsyncWebServerRequest* req) const override {
     return req->contentLength() > MAX_BODY || req->contentType().startsWith("multipart/");
   }
-  void handleRequest(AsyncWebServerRequest* req) override { req->send(413, "text/plain", "too large"); }
+  void handleRequest(AsyncWebServerRequest* req) override {
+    AsyncWebServerResponse* res = req->beginResponse(413, "text/plain", "too large");
+    apiHeaders(res);
+    req->send(res);
+  }
   bool isRequestHandlerTrivial() const override { return true; }   // the body is thrown away
 };
 
@@ -400,9 +469,7 @@ void RoomWeb::handleLogin(AsyncWebServerRequest* req) {
   char token[33];
   newSession(token);
   String cookie = String("rs=") + token + "; Path=/; Max-Age=43200; HttpOnly; SameSite=Strict";
-  AsyncWebServerResponse* res = req->beginResponse(200, "application/json", "{}");
-  res->addHeader("Set-Cookie", cookie);
-  req->send(res);
+  reply(req, 200, "{}", cookie.c_str());
 }
 
 void RoomWeb::handleScan(AsyncWebServerRequest* req) {
@@ -456,7 +523,7 @@ void RoomWeb::handleSetup(AsyncWebServerRequest* req) {
     memset(&_cfg, 0, sizeof(_cfg));
     strncpy(_cfg.ssid, ssid.c_str(), sizeof(_cfg.ssid) - 1);
     strncpy(_cfg.pass, pass.c_str(), sizeof(_cfg.pass) - 1);
-    saveConfig();
+    if (!saveConfig()) { err = "Настройките не можаха да бъдат записани"; return; }
     restartSoon();
   });
   if (!ran) return replyBusy(req);
@@ -495,14 +562,21 @@ void RoomWeb::handleSettings(AsyncWebServerRequest* req) {
       err = out[0] ? out : "Командата не мина";
       return false;
     };
-    if (freq.length() || bw.length() || sf.length() || cr.length()) {
-      if (!isNumber(freq) || !isNumber(bw) || !isNumber(sf) || !isNumber(cr)) { err = "Невалидни радио параметри"; return; }
+    const NodePrefs* prefs = _mesh->getNodePrefs();
+    bool radio = freq.length() || bw.length() || sf.length() || cr.length();
+    if (radio && (!isNumber(freq) || !isNumber(bw) || !isNumber(sf) || !isNumber(cr))) {
+      err = "Невалидни радио параметри";
+      return;
+    }
+    // the form sends them all: only a change is written (and asks for a restart)
+    if (radio && (fabsf(freq.toFloat() - prefs->freq) > 0.0005f || fabsf(bw.toFloat() - prefs->bw) > 0.005f
+                  || sf.toInt() != prefs->sf || cr.toInt() != prefs->cr)) {
       snprintf(cmd, sizeof(cmd), "set radio %s,%s,%s,%s", freq.c_str(), bw.c_str(), sf.c_str(), cr.c_str());
       if (!cli()) return;
       reboot_needed = true;
     }
-    if (tx.length()) {
-      if (!isNumber(tx)) { err = "Невалидна мощност"; return; }
+    if (tx.length() && !isNumber(tx)) { err = "Невалидна мощност"; return; }
+    if (tx.length() && tx.toInt() != prefs->tx_power_dbm) {
       snprintf(cmd, sizeof(cmd), "set tx %s", tx.c_str());
       if (!cli()) return;
     }
@@ -584,7 +658,7 @@ void RoomWeb::routes() {
         if (sameBytes(_sessions[i].token, token, 32)) _sessions[i].token[0] = 0;
       }
     }
-    reply(req, 200, "{}");
+    reply(req, 200, "{}", "rs=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
   });
   _server->on("/api/post", HTTP_POST, [this](AsyncWebServerRequest* req) {
     if (!allowPost(req)) return;
@@ -626,7 +700,7 @@ void RoomWeb::routes() {
     if (_state == PORTAL) {   // captive portal: every address leads to the setup page
       req->redirect(String("http://") + WiFi.softAPIP().toString() + "/");
     } else {
-      req->send(404, "text/plain", "not found");
+      replyError(req, 404, "not found");
     }
   });
 }
