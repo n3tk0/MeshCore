@@ -273,13 +273,20 @@ Flags stay set until the node reboots or `clear stats` is run.
 ### Battery - charge, time left, mAh in and out (Repeater Only)
 **Usage:**
 - `battery`
-- `battery capacity` (show) / `battery capacity <mAh>` (set; 0 = learn it)
+- `battery capacity` (show) / `battery capacity <mAh>` (set; 0 = learn it, the estimate counts meanwhile)
+- `battery estimate` (the capacity estimate from rest points) / `battery estimate reset` (forget it, e.g. other cells)
 
-**Example reply:** `3987 mV, 72%, left 41h, now 35 mA, today +420/-310 mAh, yesterday +510/-640, cap 2000 learnt`
+**Example reply:** `3987 mV, 72%, left 41h, now 35 mA, today +420/-310 mAh, yesterday +510/-640, cap ~2400 est, no sun 5.8d`
+
+**Example reply (estimate):** `est 2400 mAh from 3 (w 96%), last 2310, from 3828mV/80% 14h ago, rest, night 12.4 mA, no sun 5.8d`
 
 **Notes:**
 - Needs an INA219 in the battery line for the counted %, time left and mAh; without one only the voltage and a rough % `(by voltage)`.
 - The capacity is learnt from a full charge (4.15 V and only a trickle going in for 2 minutes) down to 3.3 V, or set by hand; kept in `/batt_cap`.
+- Estimate without waiting for full to empty: at night, 2 h after the last charge current (over 10 mA in), the cell carries only the node's few mA, so its voltage gives a percentage from the voltage curve. Every 30 min of such rest a point is taken (mean voltage, readings over 60 mA left out). When two points differ by 20 % or more (usually last night and tonight with sun in between, or a long night on the steep low end), the net mAh counted between them / the percent difference is one capacity sample. Samples are averaged weighted by their percent difference, older ones fading (the last ~200 percent points count), so it adjusts as days come in; a sample with the wrong sign or over 3x away from the estimate (after 3 samples) is left out. A gap in the readings (over 10 min) or a first point older than 10 days starts a new pair. Kept in `/batt_est`.
+- While no capacity is set or learnt (`battery capacity 0`) the estimate is used for %, time left and days without sun (`cap ~2400 est`). With one set by hand that one counts and the estimate is shown next to it; under 70 % of it (from 2 samples) the reply says `CHECK CELLS` (e.g. one of two parallel cells lost contact). `battery capacity <mAh>` does not clear the estimate.
+- `no sun 5.8d`: the counted charge above empty (3.3 V) / the mean current at rest x 24 h, i.e. how long it runs with no charging at all. The status line shows it as `nosun=5.8d`.
+- Accuracy: the voltage curve is a generic Li-ion one; expect about +-15 %, worse when the current sensor has an offset at the node's few mA (calibrate with `charger ibat` / an INA219).
 
 ---
 

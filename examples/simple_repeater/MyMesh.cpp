@@ -155,6 +155,7 @@
 #define PSAVE_OFF_WAKE_MV          150   // ... this much above the 'off' limit (or external power)
 #define RESCUE_OFF_BELOW_CRIT_MV   150   // the rescue firmware's limit when 'off' is not used: this far under 'critical'
 #define BATT_CAP_FILE            "/batt_cap"
+#define BATT_EST_FILE            "/batt_est"     // the capacity estimate from rest points: mAh, weight, samples
 #define CHARGER_FILE             "/charger"
 #define SOLAR_BOARD_FILE         "/board"        // the solar board kept (SOLAR_BOARD_AUTO), one byte
 #define MPPT_FILE                "/mppt"         // solar panel set-point (SolarMppt.h): auto / off / fixed volts, ichg limit
@@ -2690,6 +2691,14 @@ void MyMesh::loop() {
       uint16_t cap[2] = { g->capacity(), 1 };
       writeSmallFile(_fs, BATT_CAP_FILE, cap, sizeof(cap));
     }
+    if (g->takeEstimateChanged()) {   // a new sample from rest points (one or two a day), or cleared
+      if (g->estimateSamples() == 0) {
+        _fs->remove(BATT_EST_FILE);
+      } else {
+        uint16_t est[3] = { g->estimate(), g->estimateWeight(), g->estimateSamples() };
+        writeSmallFile(_fs, BATT_EST_FILE, est, sizeof(est));
+      }
+    }
   }
 
   uint32_t curr = getRTCClock()->getCurrentTime();
@@ -3680,23 +3689,62 @@ void MyMesh::loadBatteryCapacity() {
   uint16_t cap[2];   // mAh, learnt
   BatteryGauge* g = sensors.getBatteryGauge();
   if (g && readSmallFile(_fs, BATT_CAP_FILE, cap, sizeof(cap))) g->setCapacity(cap[0], cap[1] != 0);
+  uint16_t est[3];   // mAh, weight, samples
+  if (g && readSmallFile(_fs, BATT_EST_FILE, est, sizeof(est))) g->setEstimate(est[0], est[1], (uint8_t)(est[2] > 255 ? 255 : est[2]));
+  if (g) g->takeEstimateChanged();   // just loaded: nothing to save
 }
 
 // battery                     voltage, %, hours left, today's and yesterday's mAh in/out (INA219)
-// battery capacity <mAh>      the cell's capacity (0 = learn it from a full charge down to empty)
+// battery capacity <mAh>      the cell's capacity (0 = learn it from a full charge down to empty, estimate meanwhile)
+// battery estimate            the capacity estimate from rest points at night, its first point, night current
+// battery estimate reset      forget the estimate (other cells)
 void MyMesh::handleBatteryCommand(char* args, char* reply) {
   while (*args == ' ') args++;
   BatteryGauge* g = sensors.getBatteryGauge();
+  if (memcmp(args, "estimate", 8) == 0 && (args[8] == 0 || args[8] == ' ')) {
+    const char* a = &args[8];
+    while (*a == ' ') a++;
+    if (g == NULL) {
+      strcpy(reply, "Err - no current sensor on the battery");
+    } else if (strcmp(a, "reset") == 0) {
+      g->clearEstimate();
+      strcpy(reply, "OK - estimate cleared");
+    } else if (*a) {
+      strcpy(reply, "Err - battery estimate [reset]");
+    } else {
+      uint32_t now = millis();
+      int n = 0;
+      if (g->estimateSamples() > 0) {
+        n = snprintf(reply, 160, "est %u mAh from %u (w %u%%)", g->estimate(), g->estimateSamples(), g->estimateWeight());
+      } else {
+        n = snprintf(reply, 160, "est none yet");
+      }
+      int last = g->lastEstimateSample();
+      if (last > 0 && n < 160) n += snprintf(reply + n, 160 - n, ", last %d", last);
+      else if (last < 0 && n < 160) n += snprintf(reply + n, 160 - n, ", last left out");
+      uint16_t amv; uint32_t age;
+      if (g->anchor(&amv, &age, now) && n < 160) {
+        n += snprintf(reply + n, 160 - n, ", from %umV/%d%% %luh ago", amv, gaugeVoltagePercent(amv), (unsigned long)(age / 3600000UL));
+      }
+      if (n < 160) n += snprintf(reply + n, 160 - n, g->resting(now) ? ", rest" : ", not at rest");
+      float nm = g->nightMilliAmps();
+      if (nm >= 0 && n < 160) n += snprintf(reply + n, 160 - n, ", night %d.%d mA", (int)nm, (int)(nm * 10) % 10);
+      float d = g->daysWithoutSun();
+      if (d >= 0 && n < 160) snprintf(reply + n, 160 - n, ", no sun %d.%dd", (int)d, (int)(d * 10) % 10);
+    }
+    return;
+  }
   if (memcmp(args, "capacity", 8) == 0 && (args[8] == 0 || args[8] == ' ')) {
     unsigned int mah;
     if (g == NULL) {
       strcpy(reply, "Err - no current sensor (INA219) on the battery");
     } else if (sscanf(&args[8], "%u", &mah) == 1 && mah <= 60000) {
-      g->setCapacity(mah, false);
+      g->setCapacity(mah, false);   // the estimate stays (shown next to it; `battery estimate reset` for other cells)
       uint16_t cap[2] = { (uint16_t)mah, 0 };
       strcpy(reply, writeSmallFile(_fs, BATT_CAP_FILE, cap, sizeof(cap)) ? "OK" : "Err - could not save");
     } else {
-      sprintf(reply, "> %u mAh%s", g->capacity(), g->capacity() == 0 ? " (not known yet)" : g->capacityLearnt() ? " (learnt)" : "");
+      if (g->capacity() == 0 && g->estimate() > 0) sprintf(reply, "> 0 mAh (estimate %u from %u)", g->estimate(), g->estimateSamples());
+      else sprintf(reply, "> %u mAh%s", g->capacity(), g->capacity() == 0 ? " (not known yet)" : g->capacityLearnt() ? " (learnt)" : "");
     }
     return;
   }
@@ -3707,9 +3755,21 @@ void MyMesh::handleBatteryCommand(char* args, char* reply) {
     n += sprintf(reply + n, ", %d%%%s", g->percent(), g->fromCount() ? "" : " (by voltage)");
     if (h == -2) n += sprintf(reply + n, ", charging");
     else if (h >= 0) n += sprintf(reply + n, ", left %dh", h);
-    n += sprintf(reply + n, ", now %d mA, today +%d/-%d mAh, yesterday +%d/-%d, cap %u%s",
-                 (int)g->lastMilliAmps(), g->inToday(), g->outToday(), g->inYesterday(), g->outYesterday(),
-                 g->capacity(), g->capacityLearnt() ? " learnt" : "");
+    n += sprintf(reply + n, ", now %d mA, today +%d/-%d mAh, yesterday +%d/-%d",
+                 (int)g->lastMilliAmps(), g->inToday(), g->outToday(), g->inYesterday(), g->outYesterday());
+    if (g->capacity() > 0) {
+      n += sprintf(reply + n, ", cap %u%s", g->capacity(), g->capacityLearnt() ? " learnt" : "");
+      if (g->estimateSamples() > 0) {
+        bool low = g->estimateSamples() >= 2 && g->estimate() * 10UL < g->capacity() * 7UL;   // under 70 %
+        n += snprintf(reply + n, 160 - n, ", est %u%s", g->estimate(), low ? " CHECK CELLS" : "");
+      }
+    } else if (g->estimateSamples() > 0) {
+      n += sprintf(reply + n, ", cap ~%u est", g->estimate());
+    } else {
+      n += sprintf(reply + n, ", cap 0");
+    }
+    float d = g->daysWithoutSun();
+    if (d >= 0 && n < 160) snprintf(reply + n, 160 - n, ", no sun %d.%dd", (int)d, (int)(d * 10) % 10);
   } else if (mv >= 2000) {
     sprintf(reply + n, ", ~%d%% (by voltage)", gaugeVoltagePercent(mv));
   }
@@ -4327,6 +4387,8 @@ void MyMesh::formatSelfTest(char* reply) {
     if (h == -2) ST_ADD(" left=chg");
     else if (h >= 0) ST_ADD(" left=%dh", h);
     ST_ADD(" day=+%d/-%d", g->inToday(), g->outToday());
+    float d = g->daysWithoutSun();
+    if (d >= 0) ST_ADD(" nosun=%d.%dd", (int)d, (int)(d * 10) % 10);
   }
 #ifdef WITH_MAILBOX
   if (mailbox.isEnabled()) ST_ADD(" mail=%d", mailbox.count());
