@@ -42,7 +42,7 @@ static bool writeWhole(const std::string& path, const uint8_t* d, size_t n) {
   fs->mkdir(DIR);
   std::string tmp = std::string(DIR) + "/new.tmp";
   bool ok = flashWrite(("/msgs" + tmp).c_str(), d, n, false);
-  if (ok) { fs->remove(path.c_str()); ok = fs->rename(tmp.c_str(), path.c_str()); }
+  if (ok) ok = fs->rename(tmp.c_str(), path.c_str());     // LittleFS replaces the old file itself: no moment without one
   if (!ok) fs->remove(tmp.c_str());
   return ok;
 }
