@@ -2268,13 +2268,10 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   } else if (memcmp(command, "tempradio ", 10) == 0 && lora_ota.isActive()) {
     strcpy(reply, "Err - OTA in progress");
   } else if (strcmp(command, "tempradio off") == 0) {   // back to the normal settings now (the app read what it needed)
-    if (set_radio_at) {            // not switched yet: nothing to undo
-      set_radio_at = revert_radio_at = 0;
-      ota_radio_away = false;
-      radio_driver.suspendRxDuty(false);
-    } else if (revert_radio_at) {
-      revert_radio_at = futureMillis(TEMP_RADIO_OFF_DELAY);   // this reply goes out on the temporary settings first
-    }
+    // a switch still to come is dropped; the normal settings again in 500 ms (this reply goes out first). Also when it
+    // had not switched yet: a second `tempradio` may be waiting while the radio is on the first one's settings
+    set_radio_at = 0;
+    if (revert_radio_at) revert_radio_at = futureMillis(TEMP_RADIO_OFF_DELAY);
     strcpy(reply, "OK");
   } else if (strcmp(command, "get cfghash") == 0) {
     getAll(sender_timestamp, 0, reply);

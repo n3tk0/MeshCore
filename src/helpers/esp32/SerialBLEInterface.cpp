@@ -58,7 +58,8 @@ void SerialBLEInterface::build() {
   BLE2902* notify = new BLE2902();
   tx->addDescriptor(notify);
 
-  BLECharacteristic* rx = service->createCharacteristic(CHARACTERISTIC_UUID_RX, BLECharacteristic::PROPERTY_WRITE);
+  BLECharacteristic* rx = service->createCharacteristic(CHARACTERISTIC_UUID_RX,
+      BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);   // NR: the app's LoRa OTA pieces, many in a row
   rx->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
   rx->setCallbacks(this);
 

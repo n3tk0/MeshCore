@@ -271,7 +271,9 @@ class CompanionLink(
         val c = rx ?: throw IllegalStateException("not connected")
         val done = CompletableDeferred<Boolean>()
         written = done
-        val type = if (noResponse) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        // without response only where the device offers it (older ESP32 companions offer only a write with response)
+        val nr = noResponse && (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+        val type = if (nr) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         val ok = if (Build.VERSION.SDK_INT >= 33) {
             g.writeCharacteristic(c, frame, type) == BluetoothStatusCodes.SUCCESS
         } else {

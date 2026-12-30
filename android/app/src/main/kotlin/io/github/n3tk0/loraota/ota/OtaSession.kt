@@ -52,7 +52,7 @@ class OtaSession(
      * Once on the side channel, before the first DATA: the backup of the repeater's settings (they go fast there). It gets
      * a keep-alive to call between its requests (the repeater pauses a silent update). A [BackupFailed] pauses the update.
      */
-    private var beforeData: (suspend (keepAlive: suspend () -> Unit) -> Unit)? = null,
+    private var beforeData: (suspend (keepAlive: suspend () -> Unit, radio: SideRadio) -> Unit)? = null,
     /** The repeater's INFO has FLAG_SACK: it keeps pieces out of order (older firmware's STATUS has padding there). */
     private val sackOn: Boolean = false,
 ) {
@@ -79,7 +79,7 @@ class OtaSession(
         const val RESTART_FIRST_ASK_MS = 12_000L      // the repeater restarts 10 s after END: ask from then on
         const val RESTART_ASK_EVERY_MS = 5_000L
         const val RESTART_ASK_FOR_MS = 90_000L        // the in-place copy of a big nRF image takes ~20 s, a slow boot more
-        const val RESTART_INFO_TIMEOUT_MS = 6_000L    // one INFO on the normal channel
+        const val RESTART_INFO_TIMEOUT_MS = 6_000L    // one INFO on the normal channel (at least; see restartInfoTimeoutMs)
 
         /**
          * The piece size and whether it goes as CMD_SEND_OTA_DATA: [data6] our companion says it takes that command; [mtu]
@@ -180,7 +180,8 @@ class OtaSession(
      */
     private suspend fun keepLease() {
         val need = leaseMins()
-        if (leaseUntil - System.currentTimeMillis() < maxOf(60_000L, need * 30_000L)) sideLease(need)
+        // a whole window and its STATUS must fit in what is left; a lease twice that long renews every other window or so
+        if (leaseUntil - System.currentTimeMillis() < need * 60_000L) sideLease(minOf(need * 2, 60))
     }
 
     /** While the backup reads: the repeater must not take the update for given up, nor the companion its lease. */
@@ -189,7 +190,7 @@ class OtaSession(
             val r = request(OtaProtocol.status(), statusTimeoutMs(), 1)
             if (r != null && OtaProtocol.parseStatus(r).state != OtaProtocol.STATE_RECEIVING) throw BackupFailed("the repeater left the update")
         }
-        if (leaseUntil - System.currentTimeMillis() < 60_000L) sideLease(BACKUP_LEASE_MINS)
+        if (leaseUntil - System.currentTimeMillis() < 60_000L) sideLease(maxOf(BACKUP_LEASE_MINS, leaseMins()))
     }
 
     /**
@@ -201,9 +202,10 @@ class OtaSession(
         beforeData = null
         phase(Phase.BACKUP, 0)
         try {
-            sideLease(BACKUP_LEASE_MINS)
+            // start() has just set a lease: a new one only when that is shorter than the backup may take
+            if (leaseUntil - System.currentTimeMillis() < BACKUP_LEASE_MINS * 60_000L) sideLease(maxOf(BACKUP_LEASE_MINS, leaseMins()))
             lastRequest = System.currentTimeMillis()
-            hook { keepAlive() }
+            hook({ keepAlive() }, radio)
         } catch (e: BackupFailed) {
             log("backup failed: ${e.message}; the update is paused")
             request(OtaProtocol.pause(), statusTimeoutMs(), 2)
@@ -228,6 +230,17 @@ class OtaSession(
      * STATUS and its reply on air, a DATA that may still be in the companion's queue, the repeater's wait (50 ms on the
      * side channel with firmware from 2026-12-30, 300 ms before) and the Bluetooth round trips.
      */
+    /**
+     * One INFO after END, on the normal channel: request and reply on air there (about 20 and 90 bytes, the repeater's
+     * 300 ms, the companion's airtime factor) and slack; 6 s at least. A late reply is lost when the next ask goes.
+     */
+    private val restartInfoTimeoutMs: Long
+        get() {
+            val main = companion.mainRadio() ?: return 12_000L
+            val air = main.airtime(requestPacketSize(5)) + main.airtime(requestPacketSize(90))
+            return maxOf(RESTART_INFO_TIMEOUT_MS, ((air * 2 + 0.3) * 1000).toLong() + 3_000L)
+        }
+
     private fun statusTimeoutMs(): Long =
         ((radio.airtime(40) * 2 + radio.airtime(requestPacketSize(4 + chunk))) * 1000).toLong() + STATUS_SLACK_MS
 
@@ -318,7 +331,7 @@ class OtaSession(
                 beforeData = null
                 phase(Phase.BACKUP, 0)
                 try {
-                    hook { }
+                    hook({ }, radio)
                 } catch (e: BackupFailed) {
                     throw OtaFailed(R.string.err_backup_failed, listOf(e.message ?: ""), backupFailed = true)
                 }
@@ -339,6 +352,7 @@ class OtaSession(
             backupStep()
             if (st.state == OtaProtocol.STATE_RECEIVING && System.currentTimeMillis() - lastRequest > 1000) {
                 st = status() ?: (if (radio.isFsk && fallback != null) fskLost() else lost())
+                if (st.state != OtaProtocol.STATE_RECEIVING) throw OtaFailed(R.string.err_dropped)
             }
             var next = st.nextSeq
             var total = total()
@@ -477,7 +491,7 @@ class OtaSession(
         while (true) {
             val t0 = System.currentTimeMillis()
             val i = try {
-                info(RESTART_INFO_TIMEOUT_MS, 1)
+                info(restartInfoTimeoutMs, 1)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
