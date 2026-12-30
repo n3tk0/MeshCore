@@ -22,6 +22,16 @@ struct RoomMembers {
   uint8_t    invite = 1;       // only members (and the admin) may log in
   uint8_t    count = 0;
   RoomMember list[ROOM_MAX_MEMBERS];
+  uint32_t   packs = 0;        // bit i: list[i] reads packed text (helpers/TextPack.h), told at login
+  static_assert(ROOM_MAX_MEMBERS <= 32, "one bit per member");
+
+  bool packsText(int i) const { return (packs >> i) & 1; }
+  // true when it changed
+  bool setPacksText(int i, bool on) {
+    if (packsText(i) == on) return false;
+    packs ^= 1UL << i;
+    return true;
+  }
 
   int find(const uint8_t* key) const {
     for (int i = 0; i < count; i++) if (memcmp(list[i].key, key, 32) == 0) return i;
@@ -35,6 +45,7 @@ struct RoomMembers {
       i = count++;
       memset(&list[i], 0, sizeof(list[i]));
       memcpy(list[i].key, key, 32);
+      setPacksText(i, false);
     }
     if (name && name[0]) {
       strncpy(list[i].name, name, ROOM_NAME_SIZE - 1);
@@ -45,6 +56,8 @@ struct RoomMembers {
   bool remove(const uint8_t* key) {
     int i = find(key);
     if (i < 0) return false;
+    uint32_t below = (1UL << i) - 1;
+    packs = (packs & below) | ((packs >> 1) & ~below);   // the bits move with their members
     for (; i < count - 1; i++) list[i] = list[i + 1];
     count--;
     return true;

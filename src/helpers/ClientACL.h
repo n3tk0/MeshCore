@@ -29,6 +29,7 @@ struct ClientInfo {
       uint32_t push_post_timestamp;
       unsigned long ack_timeout;
       uint8_t  push_failures;
+      bool     text_pack;    // said at login that it reads TXT_TYPE_SIGNED_PACKED (not saved)
     } room;
     struct {
       uint32_t expiry_timestamp;  // epoch seconds

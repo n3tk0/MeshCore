@@ -72,6 +72,15 @@ internet). Members get the ones they have not seen, one by one, each until ackno
 node restarts. A member who never synced gets the last 32. Posts written on the web page are sent from
 the room itself, with the name typed on the page in front.
 
+## Less airtime
+
+- A member who is behind by several posts gets as many as fit in one message (151 bytes of UTF-8), one
+  `Name: text` line each, shown as from the room. A single post looks as before, from its author.
+- A companion built from this fork says at login that it reads one-byte Cyrillic
+  (`src/helpers/TextPack.h`), and the room then sends it posts that way (about half the bytes for
+  Bulgarian text). Other firmware gets plain UTF-8, as before. After flashing a companion with other
+  firmware, log in to the room again (else the room notices after two unanswered pushes each time).
+
 ## Commands
 
 Over USB serial, or from the app as admin.

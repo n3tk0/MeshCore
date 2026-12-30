@@ -85,14 +85,29 @@ void MyMesh::pushPostToClient(ClientInfo *client, PostInfo &post) {
 
   uint8_t attempt;
   getRNG()->random(&attempt, 1); // need this for re-tries, so packet hash (and ACK) will be different
-  reply_data[len++] = (TXT_TYPE_SIGNED_PLAIN << 2) | (attempt & 3); // 'signed' plain text
+  uint8_t txt_type = TXT_TYPE_SIGNED_PLAIN;   // 'signed' plain text
+  const uint8_t* text = (const uint8_t*)post.text;
+  int text_len = strlen(post.text);
+#if ROOM_WEB
+  // one byte per Cyrillic letter for a member whose firmware reads it; after two lost pushes plain again,
+  // in case it has other firmware now
+  uint8_t packed[MAX_POST_TEXT_LEN + 1];
+  if (readsPacked(client) && client->extra.room.push_failures < 2) {
+    int n = textPack(post.text, packed, sizeof(packed));
+    if (n >= 0 && n < text_len) {
+      txt_type = TXT_TYPE_SIGNED_PACKED;
+      text = packed;
+      text_len = n;
+    }
+  }
+#endif
+  reply_data[len++] = (txt_type << 2) | (attempt & 3);
 
   // encode prefix of post.author.pub_key
   memcpy(&reply_data[len], post.author.pub_key, 4);
   len += 4; // just first 4 bytes
 
-  int text_len = strlen(post.text);
-  memcpy(&reply_data[len], post.text, text_len);
+  memcpy(&reply_data[len], text, text_len);
   len += text_len;
 
   // calc expected ACK reply
@@ -446,6 +461,12 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
       dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
     }
     client->last_activity = getRTCClock()->getCurrentTime();
+#if ROOM_WEB
+    // an old blank password login (not replay checked) may take the ability away, never give it
+    if (sender_timestamp >= client->last_timestamp) {
+      noteTextPack(client, data, len);
+    }
+#endif
 
     if (packet->isRouteFlood()) {
       client->out_path_len = OUT_PATH_UNKNOWN;  // need to rediscover out_path

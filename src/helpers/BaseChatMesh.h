@@ -5,6 +5,11 @@
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/TxtDataHelpers.h>
 
+// receive packed (one byte Cyrillic) room posts and say so at login (helpers/TextPack.h); -D NO_TEXT_PACK: not
+#if !defined(NO_TEXT_PACK) && !defined(WITH_TEXT_PACK)
+  #define WITH_TEXT_PACK
+#endif
+
 #define MAX_TEXT_LEN    (10*CIPHER_BLOCK_SIZE)  // must be LESS than (MAX_PACKET_PAYLOAD - 4 - CIPHER_MAC_SIZE - 1)
 
 #include "ContactInfo.h"
@@ -137,6 +142,9 @@ protected:
   void onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp, const uint8_t* app_data, size_t app_data_len) override;
   int searchPeersByHash(const uint8_t* hash) override;
   void getPeerSharedSecret(uint8_t* dest_secret, int peer_idx) override;
+  // a room post (text_type SIGNED_PLAIN, or PACKED once unpacked to `text`): shown, then ACKed over the received bytes
+  void onSignedText(ContactInfo& from, mesh::Packet* packet, const uint8_t* secret, const uint8_t* data,
+                    uint32_t sender_timestamp, const char* text);
   void onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_idx, const uint8_t* secret, uint8_t* data, size_t len) override;
   bool onPeerPathRecv(mesh::Packet* packet, int sender_idx, const uint8_t* secret, uint8_t* path, uint8_t path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len) override;
   void onAckRecv(mesh::Packet* packet, uint32_t ack_crc) override;

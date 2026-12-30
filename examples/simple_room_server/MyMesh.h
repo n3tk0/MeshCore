@@ -99,6 +99,8 @@
   #define ROOM_WEB 1
   #include "RoomPostStore.h"
   #include "RoomMembers.h"
+  #include "RoomCombine.h"
+  #include <helpers/TextPack.h>
   static_assert(ROOM_POST_TEXT_SIZE == MAX_POST_TEXT_LEN + 1, "post record text size");
   static_assert(MAX_CLIENTS >= ROOM_MAX_MEMBERS + 4, "members need ACL entries, admins too");
 
@@ -157,6 +159,10 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   uint32_t backlogFloor() const;
   bool roomAllows(const ClientInfo* client) const;
   bool nextUnsynced(ClientInfo* client, uint32_t now, PostInfo& post);
+  const char* authorName(const uint8_t* key) const;   // "" when not known
+  void appendPost(char* out, size_t& len, const RoomPostRec& r, bool& fits) const;
+  void noteTextPack(ClientInfo* client, const uint8_t* data, size_t len);
+  bool readsPacked(const ClientInfo* client) const;
   void noteHeard(const uint8_t* key, const char* name, uint8_t type, bool tried);
   bool handleRoomCommand(uint32_t sender_timestamp, char* command, char* reply);
   static const RoomMembers* _saved_members;   // for saveFilter()

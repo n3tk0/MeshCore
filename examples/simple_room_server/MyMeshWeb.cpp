@@ -82,7 +82,9 @@ void MyMesh::saveMembers() {
   if (!f) return;
   uint8_t hdr[6] = { 'R', 'W', 'M', '1', _members.invite, _members.count };
   size_t len = (size_t)_members.count * sizeof(RoomMember);
-  bool ok = f.write(hdr, sizeof(hdr)) == sizeof(hdr) && f.write((const uint8_t*)_members.list, len) == len;
+  bool ok = f.write(hdr, sizeof(hdr)) == sizeof(hdr) && f.write((const uint8_t*)_members.list, len) == len
+            // after the records, where an older firmware does not read: who reads packed text
+            && f.write((const uint8_t*)&_members.packs, sizeof(_members.packs)) == sizeof(_members.packs);
   f.close();
   if (!ok) {
     SPIFFS.remove(MEMBERS_TMP);   // keep the old list
@@ -106,6 +108,8 @@ static void loadMembers(RoomMembers& m) {
     e.name[ROOM_NAME_SIZE - 1] = 0;
     m.list[m.count++] = e;
   }
+  uint32_t packs;   // a file of an older firmware ends before it
+  if (m.count == hdr[5] && f.read((uint8_t*)&packs, sizeof(packs)) == sizeof(packs)) m.packs = packs;
 }
 
 uint32_t MyMesh::backlogFloor() const {
@@ -124,6 +128,9 @@ void MyMesh::addMemberClient(const uint8_t* key) {
     c = acl.getClient(key, PUB_KEY_SIZE);
     if (c) c->extra.room.sync_since = backlogFloor();
   }
+  // logged in before being invited: keep what that login said
+  int m = _members.find(key);
+  if (m >= 0 && c && c->extra.room.text_pack) _members.setPacksText(m, true);
   dirty_contacts_expiry = futureMillis(5000);
 }
 
@@ -163,22 +170,77 @@ void MyMesh::noteHeard(const uint8_t* key, const char* name, uint8_t type, bool 
   }
 }
 
+// Did this login say (after the password) that it reads packed text?
+void MyMesh::noteTextPack(ClientInfo* client, const uint8_t* data, size_t len) {
+  size_t end = 8 + strnlen((const char*)&data[8], len - 8);   // timestamp, sync_since, password
+  bool reads = end + TEXT_PACK_CAP_LEN <= len && memcmp(&data[end], TEXT_PACK_CAP, TEXT_PACK_CAP_LEN) == 0;
+  client->extra.room.text_pack = reads;
+  int m = _members.find(client->id.pub_key);
+  if (m >= 0 && _members.setPacksText(m, reads)) saveMembers();
+}
+
+bool MyMesh::readsPacked(const ClientInfo* client) const {
+  int m = _members.find(client->id.pub_key);
+  return client->extra.room.text_pack || (m >= 0 && _members.packsText(m));
+}
+
+const char* MyMesh::authorName(const uint8_t* key) const {
+  int m = _members.find(key);
+  if (m >= 0 && _members.list[m].name[0]) return _members.list[m].name;
+  const RoomHeard* h = _heard.find(key);
+  return h ? h->name : "";
+}
+
+// a line of a combined message
+void MyMesh::appendPost(char* out, size_t& len, const RoomPostRec& r, bool& fits) const {
+  char hex[9];
+  const char* name;
+  if (self_id.matches(r.author)) {
+    // a web post says who already ("name: text"); one without a name is the room's
+    name = strstr(r.text, ": ") ? NULL : _prefs.node_name;
+  } else {
+    name = authorName(r.author);
+    if (!name[0]) {
+      mesh::Utils::toHex(hex, r.author, 4);
+      name = hex;
+    }
+  }
+  fits = roomAppendLine(out, len, MAX_POST_TEXT_LEN, name, r.text);
+}
+
+// What to push to this client next: one post as it is, or, when it is behind by more, as many of the
+// following ones as fit, as lines of one message from the room. The timestamp is the last one included,
+// so that its ACK covers them all.
 bool MyMesh::nextUnsynced(ClientInfo* client, uint32_t now, PostInfo& post) {
   uint32_t since = client->extra.room.sync_since;
   if (now > CLOCK_VALID_FROM && since < now - ROOM_POST_MAX_AGE) since = now - ROOM_POST_MAX_AGE;
+  char lines[MAX_POST_TEXT_LEN + 1];
+  size_t len = 0;
+  int num = 0;
   for (int i = _store.firstAfter(since); i < _store.count(); i++) {
     if (_store.authorIs(i, client->id.pub_key)) continue;   // don't push posts to the author
     uint32_t ts = _store.timestampAt(i);
     // too new: wait (a post far ahead of our clock is due, the clock went back)
-    if (now < ts + POST_SYNC_DELAY_SECS && ts <= now + 60) return false;
+    if (now < ts + POST_SYNC_DELAY_SECS && ts <= now + 60) break;
     RoomPostRec r;
     if (!_store.read(i, r)) continue;
-    post.author = mesh::Identity(r.author);
+    bool fits;
+    appendPost(lines, len, r, fits);
+    if (num == 0) {   // sent like this if nothing joins it
+      post.author = mesh::Identity(r.author);
+      StrHelper::strncpy(post.text, r.text, sizeof(post.text));
+    } else if (!fits) {
+      break;
+    }
     post.post_timestamp = r.ts;
-    StrHelper::strncpy(post.text, r.text, sizeof(post.text));
-    return true;
+    num++;
+    if (!fits) break;   // too long to share a message
   }
-  return false;
+  if (num > 1) {
+    post.author = self_id;
+    StrHelper::strncpy(post.text, lines, sizeof(post.text));
+  }
+  return num > 0;
 }
 
 /* -------------------------------- life ---------------------------------- */

@@ -1,6 +1,9 @@
 #include <helpers/BaseChatMesh.h>
 #include <Utils.h>
 #include <helpers/UTF8Helpers.h>
+#ifdef WITH_TEXT_PACK
+#include <helpers/TextPack.h>
+#endif
 
 #ifndef SERVER_RESPONSE_DELAY
   #define SERVER_RESPONSE_DELAY   300
@@ -252,6 +255,27 @@ void BaseChatMesh::getPeerSharedSecret(uint8_t* dest_secret, int peer_idx) {
   }
 }
 
+void BaseChatMesh::onSignedText(ContactInfo& from, mesh::Packet* packet, const uint8_t* secret, const uint8_t* data,
+                                uint32_t sender_timestamp, const char* text) {
+  if (sender_timestamp > from.sync_since) {  // make sure 'sync_since' is up-to-date
+    from.sync_since = sender_timestamp;
+  }
+  from.lastmod = getRTCClock()->getCurrentTime(); // update last heard time
+  onSignedMessageRecv(from, packet, sender_timestamp, &data[5], text);  // let UI know
+
+  uint32_t ack_hash;    // calc truncated hash of the message timestamp + text + OUR pub_key, to prove to sender that we got it
+  mesh::Utils::sha256((uint8_t *) &ack_hash, 4, data, 9 + strlen((char *)&data[9]), self_id.pub_key, PUB_KEY_SIZE);
+
+  if (packet->isRouteFlood()) {
+    // let this sender know path TO here, so they can use sendDirect(), and ALSO encode the ACK
+    mesh::Packet* path = createPathReturn(from.id, secret, packet->path, packet->path_len,
+                                            PAYLOAD_TYPE_ACK, (uint8_t *) &ack_hash, 4);
+    if (path) sendFloodScoped(from, path, TXT_ACK_DELAY);
+  } else {
+    sendAckTo(from, (uint8_t *) &ack_hash);
+  }
+}
+
 void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_idx, const uint8_t* secret, uint8_t* data, size_t len) {
   int i = matching_peer_indexes[sender_idx];
   if (i < 0 || i >= num_contacts) {
@@ -270,6 +294,17 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
     data[len] = 0; // need to make a C string again, with null terminator
 
     size_t text_ofs = (flags == TXT_TYPE_SIGNED_PLAIN) ? 9 : 5;   // signed text starts after 4-byte sender prefix
+#ifdef WITH_TEXT_PACK
+    if (flags == TXT_TYPE_SIGNED_PACKED) {   // not UTF-8 on the wire: checked once unpacked
+      char text[MAX_TEXT_LEN + 1];
+      int n = len > 9 ? textUnpack(&data[9], strnlen((const char *) &data[9], len - 9), text, sizeof(text)) : -1;
+      if (n > 0 && mesh::isValidUtf8TextAndPadding((const uint8_t *) text, n)) {
+        onSignedText(from, packet, secret, data, sender_timestamp, text);
+      } else {
+        MESH_DEBUG_PRINTLN("onPeerDataRecv: invalid packed text!");
+      }
+    } else
+#endif
     if (len < text_ofs || !mesh::isValidUtf8TextAndPadding(&data[text_ofs], len - text_ofs)) {
       MESH_DEBUG_PRINTLN("onPeerDataRecv: invalid text payload!");
     } else if (flags == TXT_TYPE_PLAIN) {
@@ -325,23 +360,7 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
         }
       }
     } else if (flags == TXT_TYPE_SIGNED_PLAIN) {
-      if (sender_timestamp > from.sync_since) {  // make sure 'sync_since' is up-to-date
-        from.sync_since = sender_timestamp;
-      }
-      from.lastmod = getRTCClock()->getCurrentTime(); // update last heard time
-      onSignedMessageRecv(from, packet, sender_timestamp, &data[5], (const char *) &data[9]);  // let UI know
-
-      uint32_t ack_hash;    // calc truncated hash of the message timestamp + text + OUR pub_key, to prove to sender that we got it
-      mesh::Utils::sha256((uint8_t *) &ack_hash, 4, data, 9 + strlen((char *)&data[9]), self_id.pub_key, PUB_KEY_SIZE);
-
-      if (packet->isRouteFlood()) {
-        // let this sender know path TO here, so they can use sendDirect(), and ALSO encode the ACK
-        mesh::Packet* path = createPathReturn(from.id, secret, packet->path, packet->path_len,
-                                                PAYLOAD_TYPE_ACK, (uint8_t *) &ack_hash, 4);
-        if (path) sendFloodScoped(from, path, TXT_ACK_DELAY);
-      } else {
-        sendAckTo(from, (uint8_t *) &ack_hash);
-      }
+      onSignedText(from, packet, secret, data, sender_timestamp, (const char *) &data[9]);
     } else {
       MESH_DEBUG_PRINTLN("onPeerDataRecv: unsupported message type: %u", (uint32_t) flags);
     }
@@ -653,7 +672,7 @@ int BaseChatMesh::sendLogin(const ContactInfo& recipient, const char* password, 
   mesh::Packet* pkt;
   {
     int tlen;
-    uint8_t temp[24];
+    uint8_t temp[32];
     uint32_t now = getRTCClock()->getCurrentTimeUnique();
     memcpy(temp, &now, 4);   // mostly an extra blob to help make packet_hash unique
     if (recipient.type == ADV_TYPE_ROOM) {
@@ -661,6 +680,10 @@ int BaseChatMesh::sendLogin(const ContactInfo& recipient, const char* password, 
       int len = strlen(password); if (len > 15) len = 15;  // max 15 chars currently
       memcpy(&temp[8], password, len);
       tlen = 8 + len;
+#ifdef WITH_TEXT_PACK
+      memcpy(&temp[tlen], TEXT_PACK_CAP, TEXT_PACK_CAP_LEN);
+      tlen += TEXT_PACK_CAP_LEN;
+#endif
     } else {
       int len = strlen(password); if (len > 15) len = 15;  // max 15 chars currently
       memcpy(&temp[4], password, len);
