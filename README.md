@@ -8,6 +8,7 @@
 - [Repeater mailbox](#repeater-mailbox-store--forward-for-direct-messages): keeps direct messages for owners who are away
 - [LoRa OTA for repeaters](#lora-ota-for-repeaters-nrf52-esp32): delta updates over the air from an Android app
 - [Repeater battery from an INA219](#repeater-battery-from-an-ina219) and [repeaters that look after themselves](#repeaters-that-look-after-themselves): charge counting, battery saving steps (`battsave`), self test, telemetry history
+- [Firmware for the Seeed Wio Tracker L2 Pro](./l2pro-firmware/README.md) (**beta**, GPL-3.0): touch interface with chats, push-to-talk voice, offline maps and navigation, repeater control and updates
 - [nRF52 bootloader for LoRa OTA](#nrf52-bootloader-for-lora-ota): staged install that survives a power cut, rollback on boards with QSPI flash
 - [Fixes to upstream MeshCore](#fixes-to-upstream-meshcore): crash and hang fixes that apply to every board
 - [New shared components](#new-shared-components): reusable drivers and hooks added under `src/` and `examples/companion_radio/`

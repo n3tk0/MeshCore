@@ -1,0 +1,11 @@
+{
+  "name": "codec2",
+  "version": "2.0.0",
+  "description": "Codec2 speech codec, unmodified sources of github.com/drowe67/codec2 at e39d3f90 (see README.md)",
+  "license": "LGPL-2.1-only",
+  "build": {
+    "srcDir": "src",
+    "flags": ["-O2", "-fsingle-precision-constant", "-w", "-DGIT_HASH=\\\"e39d3f9\\\"",
+              "-DCODEC2_MODE_EN_DEFAULT=0", "-DCODEC2_MODE_3200_EN=1", "-DCODEC2_MODE_1600_EN=1"]
+  }
+}
