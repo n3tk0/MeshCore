@@ -101,7 +101,8 @@ bool App::whereText(std::string& out) {
   Fix f;
   if (!_h.fix(f)) return false;
   char b[48]; snprintf(b, sizeof(b), "%.5f, %.5f", f.lat, f.lon); out = b;
-  if (f.age_s == 0xFFFFFFFF) out += std::string(" (") + L("старо място") + ")";
+  if (f.phone) out += std::string(" (") + L("от телефона") + (f.age_s >= 120 ? ", " + span(f.age_s) + L(" по-рано") : std::string()) + ")";
+  else if (f.age_s == 0xFFFFFFFF) out += std::string(" (") + L("старо място") + ")";
   else if (!f.live && f.age_s >= 120) out += " (" + span(f.age_s) + L(" по-рано") + ")";
   return true;
 }

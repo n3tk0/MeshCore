@@ -341,6 +341,9 @@ fun SettingsScreen(
         }
     }
 
+    // ---- 2b. Phone position for a companion without GPS ----
+    PhoneGpsCard(vm.lastCompanionName ?: vm.lastCompanionAddress)
+
     // ---- 3. GitHub token ----
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

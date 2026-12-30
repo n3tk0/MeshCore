@@ -1487,6 +1487,15 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   _iter_started = false;
   _cli_rescue = false;
   _clock_approx = false;
+#ifndef NO_PHONE_LOCATION
+  _phone_valid = false;
+  _phone_lat = _phone_lon = 0;
+  _phone_at = 0;
+  _phone_state = PHONE_LOC_NONE;
+  _phone_writes = 0;
+  _phone_saved_at = 0;
+  _phone_status_at = 0;
+#endif
   _clock_cand_ts = 0;
   _clock_cand_at = 0;
   _offline_taken = 0;
@@ -2040,6 +2049,9 @@ void MyMesh::handleCmdFrame(size_t len) {
     if (lat <= 90 * 1E6 && lat >= -90 * 1E6 && lon <= 180 * 1E6 && lon >= -180 * 1E6) {
       sensors.node_lat = ((double)lat) / 1000000.0;
       sensors.node_lon = ((double)lon) / 1000000.0;
+#ifndef NO_PHONE_LOCATION
+      _phone_valid = false;   // set by hand: the UI must show this place, not the phone's last one
+#endif
       savePrefs();
       writeOKFrame();
     } else {
@@ -3642,6 +3654,9 @@ void MyMesh::loop() {
     checkCLIRescueCmd();
   } else {
     checkSerialInterface();
+#ifndef NO_PHONE_LOCATION
+    phoneLocationLoop();
+#endif
 #if defined(ENABLE_WIFI_INTERFACE) && defined(RP2040_PLATFORM) && !defined(ENABLE_USB_INTERFACE)
     // RP2040 WiFi builds are headless and have no way into the rescue CLI (that needs a
     // display + long-press), so serve config commands on the otherwise unused USB serial
@@ -4138,5 +4153,115 @@ void MyMesh::historyLoop() {
 // before a power off (hibernate, battery empty): the samples since the last hourly save
 void MyMesh::saveHistoryNow() {
   saveHistory();
+}
+#endif
+
+// ---------------------------------------------------------------- phone location
+// Our Android app writes the phone's fix to a BLE characteristic of its own (src/helpers/PhoneLocation.h).
+// It becomes our position (adverts, self info, the UI's distances) while we have no GPS fix of
+// our own. Flash is written only when we moved more than 100 m, or 30 min after the last write when we
+// moved at all (Petko 2026-12-31): a phone that sends every few minutes must not wear the flash.
+// No advert is sent for it: the next normal advert carries it.
+
+#ifdef NO_PHONE_LOCATION
+// boards whose flash is full (e.g. Wio Tracker L1, which has its own GPS) and transports without it
+bool MyMesh::phoneFix(double&, double&, uint32_t&) const { return false; }
+#else
+#ifndef PHONE_LOC_SAVE_METRES
+#define PHONE_LOC_SAVE_METRES   100
+#endif
+#ifndef PHONE_LOC_SAVE_MINS
+#define PHONE_LOC_SAVE_MINS     30
+#endif
+#define PHONE_LOC_MOVED_METRES  10      // below this the 30 min write is skipped (same place)
+
+static float approxMetres(double lat1, double lon1, double lat2, double lon2) {
+  // equirectangular: plenty for "more than 100 m"
+  const double k = 0.017453292519943295;   // double: cos/sqrt are linked already (float ones would add code)
+  double x = (lon2 - lon1) * k * cos((lat1 + lat2) * 0.5 * k);
+  double y = (lat2 - lat1) * k;
+  return (float)(sqrt(x * x + y * y) * 6371000.0);
+}
+
+bool MyMesh::ownGpsFix() const {
+#if ENV_INCLUDE_GPS == 1
+  LocationProvider* gps = sensors.getLocationProvider();
+  return gps != NULL && gps->isGpsOn() && gps->isValid();
+#else
+  return false;
+#endif
+}
+
+bool MyMesh::phoneFix(double& lat, double& lon, uint32_t& age_s) const {
+  if (!_phone_valid) return false;
+  lat = _phone_lat / 1000000.0;
+  lon = _phone_lon / 1000000.0;
+  age_s = (millis() - _phone_at) / 1000;
+  return true;
+}
+
+void MyMesh::publishPhoneStatus() {
+  uint8_t st[PHONE_LOC_STATUS_LEN] = { 1, _phone_state, 0xFF, 0xFF, _phone_writes, 0, 0, 0 };
+  if (_phone_valid) {
+    uint32_t age = (millis() - _phone_at) / 1000;
+    if (age > 0xFFFE) age = 0xFFFE;
+    st[2] = age & 0xFF;
+    st[3] = age >> 8;
+  }
+  _serial->setPhoneLocationStatus(st, sizeof(st));
+  _phone_status_at = millis();
+}
+
+void MyMesh::phoneLocationLoop() {
+  uint8_t b[PHONE_LOC_WRITE_LEN];
+  size_t n = _serial->takePhoneLocation(b, sizeof(b));
+  if (n == 0) {
+    if (_phone_valid && millis() - _phone_status_at >= 60000) publishPhoneStatus();   // keep the age current
+    return;
+  }
+  _phone_writes++;
+  int32_t lat, lon;
+  uint16_t age = 0;
+  if (n < 9 || b[0] != 1) {
+    _phone_state = PHONE_LOC_REJECTED;
+    publishPhoneStatus();
+    return;
+  }
+  memcpy(&lat, &b[1], 4);
+  memcpy(&lon, &b[5], 4);
+  if (n >= 15) memcpy(&age, &b[13], 2);
+  if (lat > 90000000 || lat < -90000000 || lon > 180000000 || lon < -180000000 || (lat == 0 && lon == 0) || age > 3600) {
+    _phone_state = PHONE_LOC_REJECTED;
+    publishPhoneStatus();
+    return;
+  }
+  _phone_valid = true;
+  _phone_lat = lat;
+  _phone_lon = lon;
+  _phone_at = millis() - (unsigned long)age * 1000UL;
+
+  if (ownGpsFix()) {   // our own GPS has a fix: it wins (it writes sensors.node_lat itself)
+    _phone_state = PHONE_LOC_OWN_GPS;
+    publishPhoneStatus();
+    return;
+  }
+  _phone_state = PHONE_LOC_USED;
+  double dlat = lat / 1000000.0, dlon = lon / 1000000.0;
+  sensors.node_lat = dlat;
+  sensors.node_lon = dlon;
+  if (n >= 11) {
+    int16_t alt;
+    memcpy(&alt, &b[9], 2);
+    sensors.node_altitude = alt;
+  }
+
+  bool never = _prefs.node_lat == 0 && _prefs.node_lon == 0;
+  float moved = never ? 1e9f : approxMetres(_prefs.node_lat, _prefs.node_lon, dlat, dlon);
+  bool due = _phone_saved_at == 0 || millis() - _phone_saved_at >= (unsigned long)PHONE_LOC_SAVE_MINS * 60000UL;
+  if (moved >= PHONE_LOC_SAVE_METRES || (due && moved >= PHONE_LOC_MOVED_METRES)) {
+    savePrefs();   // takes sensors.node_lat/lon
+    _phone_saved_at = millis();
+  }
+  publishPhoneStatus();
 }
 #endif

@@ -12,16 +12,35 @@ static const char* contactTypeName(uint8_t type) {
   }
 }
 
-// helper: our best known coordinates (live GPS, last GPS fix, or saved node_lat/node_lon)
-static bool selfCoords(UITask* task, double& lat, double& lon) {
+// helper: our best known coordinates (live GPS, the phone's fix from our app, last GPS fix, or saved
+// node_lat/node_lon). phone_age: seconds since the phone took it when that one was used, else UINT32_MAX.
+static bool selfCoords(UITask* task, double& lat, double& lon, uint32_t* phone_age = NULL) {
+  if (phone_age) *phone_age = UINT32_MAX;
 #if ENV_INCLUDE_GPS == 1
   LocationProvider* nmea = sensors.getLocationProvider();
-  if (nmea) {
-    if (task->getGPSState() && nmea->isValid()) {
-      lat = nmea->getLatitude() / 1000000.0;
-      lon = nmea->getLongitude() / 1000000.0;
+  if (nmea && task->getGPSState() && nmea->isValid()) {
+    lat = nmea->getLatitude() / 1000000.0;
+    lon = nmea->getLongitude() / 1000000.0;
+    return true;
+  }
+#endif
+#ifndef NO_PHONE_LOCATION
+  {
+    uint32_t age;
+    double plat, plon;
+    bool use = the_mesh.phoneFix(plat, plon, age);
+#if ENV_INCLUDE_GPS == 1
+    if (use && nmea && nmea->getLastFix().valid && nmea->getLastFixAge() < age) use = false;   // our GPS lost its fix later
+#endif
+    if (use) {
+      lat = plat; lon = plon;
+      if (phone_age) *phone_age = age;
       return true;
     }
+  }
+#endif
+#if ENV_INCLUDE_GPS == 1
+  if (nmea) {
     LocationProvider::LastFix last = nmea->getLastFix();
     if (last.valid) {
       lat = last.latitude / 1000000.0;
@@ -169,11 +188,17 @@ public:
     if (c->gps_lat != 0 || c->gps_lon != 0) {
       double clat = c->gps_lat / 1000000.0, clon = c->gps_lon / 1000000.0;
       double slat, slon;
-      if (selfCoords(_task, slat, slon) && _n < 12) {
+      uint32_t phone_age;
+      if (selfCoords(_task, slat, slon, &phone_age) && _n < 12) {
         float dm = 0; int deg = 0;
         ui::geoDistBearing(slat, slon, clat, clon, dm, deg);
         if (dm >= 1000.0f) snprintf(_lines[_n++], 40, "%.1fkm %s", dm / 1000.0f, ui::compassDir(deg));
         else snprintf(_lines[_n++], 40, "%dm %s", (int)(dm + 0.5f), ui::compassDir(deg));
+        if (phone_age != UINT32_MAX && _n < 12) {   // measured from the phone's position, and how old it is
+          char ab[12];
+          formatAge(ab, sizeof(ab), phone_age);
+          snprintf(_lines[_n++], 40, T(S_FROM_PHONE_FMT), ab);
+        }
       }
       char grid[8];
       ui::maidenhead(grid, sizeof(grid), clat, clon);
