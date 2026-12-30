@@ -105,6 +105,7 @@ class CompanionRadio(private val link: CompanionLink) {
         const val CMD_OTA_REQUEST = 122           // our companion firmware: a LoRa OTA request to the companion itself
 
         const val CMD_UI_FRAME = 123              // our companion firmware: for the device's own interface (see L2Link)
+        const val CMD_SEND_OTA_DATA = 124         // our companion firmware: a LoRa OTA DATA to a 6-byte key prefix, no reply frame
 
         const val TXT_TYPE_CLI_DATA = 1
 
@@ -335,6 +336,21 @@ class CompanionRadio(private val link: CompanionLink) {
         val f = contact.frame.copyOf(minOf(contact.frame.size, 144))
         f[0] = CMD_ADD_UPDATE_CONTACT.toByte()
         command(f, 5000, RESP_OK)
+    }
+
+    /**
+     * A LoRa OTA DATA piece with CMD_SEND_OTA_DATA (our companion from 2026-12-30, `tempradio caps` says "data6"): the
+     * contact by its 6-byte key prefix, a write without response, and no reply frame at all (the repeater's STATUS says
+     * what got there). Only while the companion is on the side channel.
+     */
+    suspend fun sendOtaData(contact: Contact, data: ByteArray) {
+        bleLink(contact)?.let { b ->
+            b.otaData(data)
+            return
+        }
+        lock.withLock {
+            link.send(byteArrayOf(CMD_SEND_OTA_DATA.toByte()) + contact.publicKey.copyOfRange(0, 6) + data, noResponse = true)
+        }
     }
 
     /** Sends a request; returns its tag (to match the response with). */

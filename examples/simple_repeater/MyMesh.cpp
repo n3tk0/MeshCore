@@ -103,6 +103,10 @@
 #ifndef SERVER_RESPONSE_DELAY
   #define SERVER_RESPONSE_DELAY 300
 #endif
+// On temporary radio settings (the OTA side channel, `tempradio`) only the admin's app is there: no one to
+// leave room for, so replies go out at once (the companion is back in rx a few ms after it sent)
+#define TEMP_RADIO_REPLY_DELAY  50
+#define TEMP_RADIO_OFF_DELAY    500    // `tempradio off`: then back (the switch also waits for the reply to go out)
 
 #ifndef TXT_ACK_DELAY
   #define TXT_ACK_DELAY 200
@@ -1306,7 +1310,7 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
         if (n == 0) return;   // DATA: no reply, the admin asks for STATUS now and then
         if (zero_hop) {
           mesh::Packet *reply = createDatagram(PAYLOAD_TYPE_RESPONSE, client->id, secret, reply_data, 4 + n);
-          if (reply) sendZeroHop(reply, SERVER_RESPONSE_DELAY);
+          if (reply) sendZeroHop(reply, replyDelay(SERVER_RESPONSE_DELAY));
           return;
         }
         // not direct: say so, by the usual route
@@ -1423,7 +1427,7 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
           if (client->out_path_len == OUT_PATH_UNKNOWN) {
             sendFloodReply(reply, CLI_REPLY_DELAY_MILLIS, packet->getPathHashSize());
           } else {
-            sendDirect(reply, client->out_path, client->out_path_len, CLI_REPLY_DELAY_MILLIS);
+            sendDirect(reply, client->out_path, client->out_path_len, replyDelay(CLI_REPLY_DELAY_MILLIS));
           }
         }
       }
@@ -1808,6 +1812,10 @@ bool MyMesh::tempRadioSupported(float freq, float bw, uint8_t sf, uint8_t cr) {
 void MyMesh::applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, int timeout_mins) {
 #ifdef WITH_LORA_OTA
   if (lora_ota.isActive()) return;
+  // as on the OTA side channel: no rx duty cycle (it would miss the app's requests), adverts and mailbox
+  // deliveries held (they would go out on the temporary settings), no deep sleep; all undone at the revert
+  ota_radio_away = true;
+  radio_driver.suspendRxDuty(true);
 #endif
   set_radio_at = futureMillis(2000); // give CLI reply some time to be sent back, before applying temp radio params
   pending_freq = freq;
@@ -2047,6 +2055,92 @@ static bool isValidHex(const char* s, int len) {
   return true;
 }
 
+uint32_t MyMesh::replyDelay(uint32_t normal_ms) const {
+  return (revert_radio_at && !set_radio_at) ? TEMP_RADIO_REPLY_DELAY : normal_ms;
+}
+
+#ifdef WITH_LORA_OTA
+// The settings an app backup reads (its `get` keys, in its order) and `ota` (on/off). `get all <page>` gives them
+// in pages that fit one reply, `get cfghash` only the hash of all of them (plus the firmware and the packet
+// filter's settings and lists): an app that kept a backup with the same hash needs to read nothing again.
+static const char* const GET_ALL_KEYS[] = {
+  "name", "radio", "tx", "af", "lat", "lon", "repeat", "advert.interval", "flood.advert.interval",
+  "guest.password", "ro.password", "owner.info", "flood.max", "flood.max.unscoped", "flood.max.advert", "loop.detect",
+  "allow.read.only", "int.thresh", "cad", "radio.rxgain", "rxdelay", "txdelay", "direct.txdelay",
+  "agc.reset.interval", "path.hash.mode", "multi.acks", "tz.offset", "tz.dst", "ota",
+};
+#define GET_ALL_COUNT     (sizeof(GET_ALL_KEYS) / sizeof(GET_ALL_KEYS[0]))
+#define GET_ALL_PAGE_MAX  132   // items per page; with "> 12/12 hhhhhhhh " and the 3-byte prefix well inside one reply
+
+static void fnv(uint32_t& h, const char* s, size_t n) {
+  for (size_t i = 0; i < n; i++) { h ^= (uint8_t)s[i]; h *= 16777619u; }
+}
+
+// page 0: "> <hash>"; page >= 1: "> <page>/<pages> <hash> key=value\nkey=value..." (a value's '\' and newline as
+// "\\" and "\n"); "key" alone: this firmware has no such setting; "key!": too long for a page, ask `get key`.
+void MyMesh::getAll(uint32_t sender_timestamp, int page, char* reply) {
+  if (region_load_active) {   // the `get ...` below would be taken for region lines
+    strcpy(reply, "Err - region load in progress");
+    return;
+  }
+  static char cmd[32];
+  static char val[176];
+  static char item[GET_ALL_PAGE_MAX + 1];
+  static char out[GET_ALL_PAGE_MAX + 1];
+  uint32_t h = 2166136261u;
+  fnv(h, ota_ident, strlen(ota_ident));
+#ifdef WITH_PACKET_FILTER
+  uint32_t fs = filter.prefsSignature();
+  fnv(h, (const char*)&fs, sizeof(fs));
+#endif
+  int cur = 1, used = 0, olen = 0;
+  out[0] = 0;
+  for (size_t k = 0; k < GET_ALL_COUNT; k++) {
+    const char* key = GET_ALL_KEYS[k];
+    const char* v = NULL;
+    if (strcmp(key, "ota") == 0) {
+      v = lora_ota.isEnabled() ? "on" : "off";   // not its state: that changes during an update
+    } else {
+      snprintf(cmd, sizeof(cmd), "get %s", key);
+      val[0] = 0;
+      handleCommand(sender_timestamp, cmd, val);
+      if (val[0] == '>' && val[1] == ' ') v = &val[2];
+    }
+    fnv(h, key, strlen(key));
+    if (v) { fnv(h, "=", 1); fnv(h, v, strlen(v)); }
+    fnv(h, "\n", 1);
+    if (page == 0) continue;
+    // the item, escaped
+    int n = snprintf(item, sizeof(item), "%s%s", key, v ? "=" : "");
+    bool fits = n < (int)sizeof(item);
+    for (const char* c = v; v && *c && fits; c++) {
+      const char* e = *c == '\\' ? "\\\\" : *c == '\n' ? "\\n" : NULL;
+      int add = e ? 2 : 1;
+      if (n + add > GET_ALL_PAGE_MAX) { fits = false; break; }
+      if (e) { item[n++] = e[0]; item[n++] = e[1]; } else item[n++] = *c;
+    }
+    if (!fits) n = snprintf(item, sizeof(item), "%s!", key);
+    item[n] = 0;
+    int need = (used ? 1 : 0) + n;
+    if (used + need > GET_ALL_PAGE_MAX) { cur++; used = 0; need = n; }
+    if (cur == page) {
+      if (olen) out[olen++] = '\n';
+      memcpy(&out[olen], item, n);
+      olen += n;
+      out[olen] = 0;
+    }
+    used += need;
+  }
+  if (page == 0) {
+    sprintf(reply, "> %08lx", (unsigned long)h);
+  } else if (page > cur) {
+    sprintf(reply, "Err - %d pages", cur);
+  } else {
+    sprintf(reply, "> %d/%d %08lx %s", page, cur, (unsigned long)h, out);
+  }
+}
+#endif
+
 void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply) {
   char *reply0 = reply;
   // optional prefix (for companion radio CLI). Strip it before the 'region load' check, otherwise the
@@ -2246,6 +2340,17 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     }
   } else if (memcmp(command, "tempradio ", 10) == 0 && lora_ota.isActive()) {
     strcpy(reply, "Err - OTA in progress");
+  } else if (strcmp(command, "tempradio off") == 0) {   // back to the normal settings now (the app read what it needed)
+    // a switch still to come is dropped; the normal settings again in 500 ms (this reply goes out first). Also when it
+    // had not switched yet: a second `tempradio` may be waiting while the radio is on the first one's settings
+    set_radio_at = 0;
+    if (revert_radio_at) revert_radio_at = futureMillis(TEMP_RADIO_OFF_DELAY);
+    strcpy(reply, "OK");
+  } else if (strcmp(command, "get cfghash") == 0) {
+    getAll(sender_timestamp, 0, reply);
+  } else if (strcmp(command, "get all") == 0 || memcmp(command, "get all ", 8) == 0) {
+    int page = command[7] ? atoi(&command[8]) : 1;
+    getAll(sender_timestamp, page < 1 ? 1 : page, reply);
 #endif
 #ifdef OTA_RESCUE
   } else if (strcmp(command, "rescue info") == 0) {

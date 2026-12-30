@@ -142,15 +142,16 @@ object RepeaterBackup {
     /** Settings the repeater takes only after a restart. */
     val NEEDS_RESTART = setOf("radio")
 
-    private const val REPLY_MS = 12_000L
+    const val REPLY_MS = 12_000L
 
     private var tags = 0
 
     /**
      * One console command and its reply; null when none came. The command starts with a 2-letter tag that
      * the repeater sends back, so a late reply to an earlier command cannot pass for this one.
+     * [replyMs]: how long to wait (shorter on the side channel, where the repeater answers at once).
      */
-    internal suspend fun ask(c: CompanionRadio, r: Contact, command: String): String? {
+    internal suspend fun ask(c: CompanionRadio, r: Contact, command: String, replyMs: Long = REPLY_MS): String? {
         // next to the phone over Bluetooth: the reply comes straight back, no tag, no capture
         c.bleLink(r)?.let { return it.cli(command) }
         c.captureCli(60)   // kept on while the commands go, off again at the end
@@ -158,7 +159,53 @@ object RepeaterBackup {
         val n = tags++ % (26 * 26)
         val tag = "${'a' + n / 26}${'a' + n % 26}"
         c.sendRemoteCli(r, "$tag|$command")
-        return c.awaitCliReply(r, tag, REPLY_MS)
+        return c.awaitCliReply(r, tag, replyMs)
+    }
+
+    /**
+     * `get cfghash` (our firmware from 2026-12-30): the hash of everything a backup reads (the settings, `ota`, the
+     * packet filter, the firmware). Null when the repeater has no such command or did not answer.
+     */
+    suspend fun cfgHash(c: CompanionRadio, r: Contact, replyMs: Long = REPLY_MS): String? {
+        try {
+            repeat(2) {
+                val reply = ask(c, r, "get cfghash", replyMs) ?: return@repeat
+                return GetAll.parseHash(reply)
+            }
+            return null
+        } finally {
+            withContext(NonCancellable) { runCatching { c.captureCli(0) } }
+        }
+    }
+
+    /** What [readFull] read; [hash]: the repeater's `get cfghash` when everything was read whole, else null. */
+    class Read(val items: List<BackupItem>, val hash: String?)
+
+    /**
+     * All pages of `get all` (our firmware from 2026-12-30): every setting in a few replies instead of one request each.
+     * Null when the repeater has no such command (or its first page never came: the caller asks key by key).
+     */
+    private suspend fun readAll(c: CompanionRadio, r: Contact, replyMs: Long, keepAlive: (suspend () -> Unit)?,
+                                onPage: (done: Int, pages: Int) -> Unit = { _, _ -> }): GetAll.Result? {
+        // the settings may change between two pages (an edit from elsewhere): the hash on each page says so, start again
+        repeat(3) {
+            keepAlive?.invoke()
+            val first = askRetry(c, r, "get all 1", 2, replyMs)?.let { GetAll.parsePage(it) } ?: return null
+            val pages = ArrayList<GetAll.Page>().apply { add(first) }
+            onPage(1, first.pages)
+            var p = 2
+            while (p <= first.pages) {
+                keepAlive?.invoke()
+                val reply = askRetry(c, r, "get all $p", 3, replyMs) ?: throw NoAnswer()
+                val page = GetAll.parsePage(reply) ?: break   // fewer pages now ("Err - n pages"): start again
+                if (page.hash != first.hash || page.pages != first.pages || page.page != p) break
+                pages.add(page)
+                onPage(p, first.pages)
+                p++
+            }
+            if (pages.size == first.pages) return GetAll.merge(pages)
+        }
+        return null
     }
 
     /** False: the companion cannot hand over console replies (stock firmware). */
@@ -170,16 +217,43 @@ object RepeaterBackup {
      */
     suspend fun read(
         c: CompanionRadio, r: Contact, withOta: Boolean, withFilter: Boolean = false, progress: (Int, Int) -> Unit,
-    ): List<BackupItem> {
+    ): List<BackupItem> = readFull(c, r, withOta, withFilter, progress = progress).items
+
+    /**
+     * The settings (and with [withFilter] the packet filter): with `get all` where the firmware has it (a few replies),
+     * else one `get` each. [replyMs]: the wait for each reply; [keepAlive]: called before each request (the LoRa OTA
+     * session keeps the repeater on the side channel with it).
+     */
+    suspend fun readFull(
+        c: CompanionRadio, r: Contact, withOta: Boolean, withFilter: Boolean = false, replyMs: Long = REPLY_MS,
+        keepAlive: (suspend () -> Unit)? = null, progress: (Int, Int) -> Unit,
+    ): Read {
         val keys = if (withOta) KEYS + OTA else KEYS
-        val total = keys.size + if (withFilter) RepeaterFilter.LOAD_QUERIES.size else 0
         val out = ArrayList<BackupItem>()
         var missed = 0
+        var whole = true
+        var hash: String? = null
         try {
-            for ((i, k) in keys.withIndex()) {
-                progress(i + 1, total)
-                val reply = ask(c, r, if (k == OTA) "ota status" else "get $k")
+            // the count is of requests: the pages of `get all` (or one `get` per key on older firmware), the keys it left
+            // out, the filter's queries
+            val filterN = if (withFilter) RepeaterFilter.LOAD_QUERIES.size else 0
+            var pageN = 0
+            progress(0, 1 + filterN)
+            val all = readAll(c, r, replyMs, keepAlive) { done, pages -> pageN = pages; progress(done, pages + filterN) }
+            if (all == null) pageN = 0
+            val ask = if (all == null) keys else {
+                hash = all.hash
+                for (k in keys) all.values[k]?.let { out.add(setting(k, it)) }
+                // too long for a page, or a key this firmware's list does not have (an app newer than the firmware)
+                keys.filter { it in all.tooLong || (it !in all.values && it !in all.unsupported) }
+            }
+            val total = pageN + ask.size + filterN
+            for ((i, k) in ask.withIndex()) {
+                progress(pageN + i + 1, total)
+                keepAlive?.invoke()
+                val reply = ask(c, r, if (k == OTA) "ota status" else "get $k", replyMs)
                 if (reply == null) {
+                    whole = false
                     if (++missed >= 3) throw NoAnswer()
                     continue
                 }
@@ -190,16 +264,23 @@ object RepeaterBackup {
                 out.add(setting(k, if (k == OTA) v.substringBefore(',').trim() else v))
             }
             // the filter is read whenever the console answered at all (a single lost reply above does not skip it)
-            if (withFilter) out.addAll(readFilter(c, r, keys.size, total, progress))
+            if (withFilter) {
+                val f = readFilter(c, r, pageN + ask.size, total, replyMs, keepAlive, progress) { whole = false }
+                if (f.any { it.incomplete }) whole = false
+                out.addAll(f)
+            }
         } finally {
             withContext(NonCancellable) { runCatching { c.captureCli(0) } }   // also after Stop
         }
-        return out
+        // the order of KEYS, as a read key by key had it (the diff and the editor list them so)
+        val order = (keys).withIndex().associate { it.value to it.index }
+        out.sortWith(compareBy { order[it.id] ?: Int.MAX_VALUE })
+        return Read(out, if (whole && withFilter) hash else null)
     }
 
     /** One console command, asked up to [tries] times (a LoRa reply can be lost); null when none came. */
-    private suspend fun askRetry(c: CompanionRadio, r: Contact, command: String, tries: Int = 3): String? {
-        repeat(tries) { ask(c, r, command)?.let { return it } }
+    private suspend fun askRetry(c: CompanionRadio, r: Contact, command: String, tries: Int = 3, replyMs: Long = REPLY_MS): String? {
+        repeat(tries) { ask(c, r, command, replyMs)?.let { return it } }
         return null
     }
 
@@ -209,7 +290,10 @@ object RepeaterBackup {
      * marked [BackupItem.incomplete]; a query that got no answer at all adds the [RepeaterFilter.INCOMPLETE_ID] item, so a
      * partial backup is never taken for a whole one.
      */
-    private suspend fun readFilter(c: CompanionRadio, r: Contact, offset: Int, total: Int, progress: (Int, Int) -> Unit): List<BackupItem> {
+    private suspend fun readFilter(
+        c: CompanionRadio, r: Contact, offset: Int, total: Int, replyMs: Long, keepAlive: (suspend () -> Unit)?,
+        progress: (Int, Int) -> Unit, onLost: () -> Unit = {},
+    ): List<BackupItem> {
         var cfg = FilterConfig()
         val unanswered = ArrayList<String>()
         val incompleteLists = HashSet<FilterList>()
@@ -219,7 +303,10 @@ object RepeaterBackup {
             if (list != null) {
                 var silent = false
                 // a backup keeps the WHOLE keys (the short list shows only the first 8 bytes of a long one)
-                val read = RepeaterFilter.readList(list, full = true) { cmd -> askRetry(c, r, cmd).also { if (it == null) silent = true } }
+                val read = RepeaterFilter.readList(list, full = true) { cmd ->
+                    keepAlive?.invoke()
+                    askRetry(c, r, cmd, replyMs = replyMs).also { if (it == null) silent = true }
+                }
                 if (read != null) {
                     cfg = RepeaterFilter.withList(cfg, list, read)
                     if (read.second) incompleteLists.add(list)
@@ -229,9 +316,13 @@ object RepeaterBackup {
                 }
                 continue
             }
-            val reply = askRetry(c, r, q)
+            keepAlive?.invoke()
+            val reply = askRetry(c, r, q, replyMs = replyMs)
             if (reply == null) {
-                if (i == 0) return emptyList()   // no answer to `filter` at all: nothing to say about a filter
+                if (i == 0) {   // no answer to `filter` at all: nothing to say about a filter (but the read is not whole)
+                    onLost()
+                    return emptyList()
+                }
                 unanswered.add(q)
                 continue
             }

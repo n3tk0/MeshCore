@@ -56,6 +56,14 @@
     <string name="done_hint">Ако новият firmware не тръгне, ESP32 рипитърите се връщат сами на стария след рестарт.</string>
     <string name="phase_start">Започвам…</string>
     <string name="phase_switch">Минавам на страничния канал…</string>
+    <string name="phase_backup">Backup на настройките на страничния канал…</string>
+    <string name="working_backup_hash">Проверявам дали настройките на рипитъра са сменени…</string>
+    <string name="working_side_switch">Минавам на страничния канал за четенето…</string>
+    <string name="err_backup_failed">Backup на настройките не стана: %1$s</string>
+    <string name="backup_failed_title">Няма backup на настройките</string>
+    <string name="backup_failed_text">Backup-ът преди update-а не стана (%1$s). Update-ът е на пауза, рипитърът пази каквото е получил.</string>
+    <string name="backup_continue_without">Продължи без backup</string>
+    <string name="confirm_backup_note">Първо backup на настройките, на страничния канал (ако са същите като в последния backup, само се копира).</string>
     <string name="phase_send">Изпращам: %1$d%%, остават около %2$d мин</string>
     <string name="phase_wait_air">Изчаквам лимита за ефир (10%% на час): още %1$d мин. Рипитърът междувременно работи нормално.</string>
     <string name="phase_finish">Рипитърът проверява новия firmware…</string>
@@ -576,6 +584,7 @@
     <string name="search_firmware">Филтрирай по платка или версия…</string>
     <string name="step_start">Старт</string>
     <string name="step_switch">Канал</string>
+    <string name="step_backup">Backup</string>
     <string name="step_send">Пакети</string>
     <string name="step_verify">Рестарт</string>
     <string name="packets_progress">Пакет %1$d от %2$d (%3$d%%)</string>

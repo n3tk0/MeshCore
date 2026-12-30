@@ -24,6 +24,7 @@ import io.github.n3tk0.loraota.BuildConfig
 import io.github.n3tk0.loraota.Lang
 import io.github.n3tk0.loraota.OtaService
 import io.github.n3tk0.loraota.R
+import io.github.n3tk0.loraota.ota.BackupFailed
 import io.github.n3tk0.loraota.ota.AirtimeBudget
 import io.github.n3tk0.loraota.ota.LinkFollow
 import io.github.n3tk0.loraota.ota.LinkSample
@@ -214,6 +215,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var message by mutableStateOf("")
     var messageIsError by mutableStateOf(false)
     var working by mutableStateOf("")   // what a long step does now, under the progress bar
+    var backupProgress by mutableStateOf<Pair<Int, Int>?>(null)   // the backup step of an update: requests done, of all
     val log = mutableStateListOf<String>()
 
     // companion
@@ -230,6 +232,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var otaStatus by mutableStateOf<io.github.n3tk0.loraota.flash.OtaStatus?>(null)
     var companionOta by mutableStateOf(true)   // our companion firmware: it can go to the side channel
     var companionFsk by mutableStateOf(false)  // and its radio can run it in GFSK / SF5-6 (`tempradio caps`)
+    var companionData6 by mutableStateOf(false) // and it takes CMD_SEND_OTA_DATA (`tempradio caps` "data6"): 160 B pieces
     // stock companion firmware: the app moves it to the side channel with the standard radio command (no auto return)
     var companionStockSide by mutableStateOf(false)
     /** The companion can take part in a LoRa update (ours with `tempradio`, or stock with [companionStockSide]). */
@@ -850,6 +853,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         companionOta = false
         otaStatus = null
         companionFsk = false
+        companionData6 = false
         companionStockSide = false
         radioRestored = false
         canReadRepeater = null
@@ -2858,13 +2862,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Our companion firmware from 2026-12 says whether its radio can do GFSK; older firmware answers an error. */
     private suspend fun probeCompanionFsk() {
-        companionFsk = companionOta && try {
-            companion.cli("tempradio caps").trim().let { it.startsWith("OK") && it.contains("fsk") }
+        val caps = if (!companionOta) "" else try {
+            companion.cli("tempradio caps").trim()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            false
+            ""
         }
+        companionFsk = caps.startsWith("OK") && caps.contains("fsk")
+        companionData6 = caps.startsWith("OK") && caps.split(' ').contains("data6")
     }
 
     /**
@@ -2904,7 +2910,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }, savedRadios) { r, rep -> companion.setRadio(r.freqKhz, r.bwHz, r.sf, r.cr, rep) }
     }
 
-    private fun session(contact: Contact): OtaSession {
+    /** The piece size over LoRa and whether it goes with CMD_SEND_OTA_DATA (see [OtaSession.loraChunk]). */
+    private fun loraChunk(): Pair<Int, Boolean> = OtaSession.loraChunk(companionOta && companionData6, companion.mtu)
+
+    /** Our companion on the side channel: no airtime factor there (firmware from 2026-12-30 says "data6" too). */
+    private fun fastGap(): Boolean = companionOta && companionData6
+
+    private fun session(contact: Contact, beforeData: (suspend (suspend () -> Unit, SideRadio) -> Unit)? = null): OtaSession {
         val picked = sideRadio()
         // GFSK picked, but this companion cannot run it: the repeater would switch and wait in vain, so LoRa from the
         // start (a repeater without GFSK refuses the BEGIN and the session goes on with the fallback by itself)
@@ -2916,7 +2928,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sent = s
             total = t
             notifyProgress()
-        }, companion.bleLink(contact), fallback = if (r.isFsk) SideProfiles.fallback(sideOptions()) else null)
+        }, companion.bleLink(contact), fallback = if (r.isFsk) SideProfiles.fallback(sideOptions()) else null,
+            chunkMax = loraChunk().first, shortData = loraChunk().second, fastGap = fastGap(), beforeData = beforeData,
+            sackOn = info?.sack == true)
     }
 
     private fun notifyTitle() = str(R.string.notif_title, repeater?.name ?: "")
@@ -2926,6 +2940,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val text = when (phase) {
             Phase.START -> str(R.string.phase_start)
             Phase.SWITCH -> str(R.string.phase_switch)
+            Phase.BACKUP -> str(R.string.phase_backup)
             Phase.SEND -> str(R.string.phase_send, if (total > 0) sent * 100 / total else 0, remainingMinutes())
             Phase.WAIT_AIR -> str(R.string.phase_wait_air, ((waitUntil - System.currentTimeMillis()).coerceAtLeast(0) + 59_999) / 60_000)
             Phase.FINISH -> str(R.string.phase_finish)
@@ -3246,8 +3261,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val leftBle = ((total - sent).coerceAtLeast(0) * io.github.n3tk0.loraota.ble.RepeaterBleLink.OTA_CHUNK).coerceAtMost(p.size)
             return kotlin.math.ceil((leftBle.toDouble() / OtaSession.BLE_BYTES_PER_SEC + 40) / 60.0).toInt()
         }
-        val left = ((total - sent).coerceAtLeast(0) * OtaSession.CHUNK).coerceAtMost(p.size)
-        return kotlin.math.ceil(estimateMinutes(sideRadio(), budget, left)).toInt()
+        val chunk = loraChunk().first
+        val left = ((total - sent).coerceAtLeast(0) * chunk).coerceAtMost(p.size)
+        return kotlin.math.ceil(estimateMinutes(sideRadio(), budget, left, chunk, fastGap(),
+            if (info?.sack == true) OtaSession.WINDOW_MAX_SACK else OtaSession.WINDOW_MAX_PLAIN)).toInt()
     }
 
     // ---- the rescue firmware (nRF52 repeaters without QSPI flash, our bootloader mcota3 or newer) ----
@@ -3301,9 +3318,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Sends the rescue firmware (to its own place, the repeater runs on); returns the repeater's INFO after. */
-    private suspend fun installRescue(r: Contact, plan: RescuePlan): OtaProtocol.Info {
+    private suspend fun installRescue(r: Contact, plan: RescuePlan,
+                                      beforeData: (suspend (suspend () -> Unit, SideRadio) -> Unit)? = null): OtaProtocol.Info {
         log.add("rescue firmware first: ${plan.file.rescue} (${plan.data.size} B, ${plan.patch.size} B on air)")
-        return session(r).run(ByteArray(0), plan.data, plan.patch, rescue = true)
+        return session(r, beforeData).run(ByteArray(0), plan.data, plan.patch, rescue = true)
     }
 
     /** What the rescue firmware "runs": no bytes, for the board its ident names (its env). */
@@ -3357,7 +3375,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun transferMinutes(bytes: Int): Double {
         if (bleActive) return bytes.toDouble() / OtaSession.BLE_BYTES_PER_SEC / 60.0
         budget.duty = duty()
-        return estimateMinutes(sideRadio(), budget, bytes)
+        return estimateMinutes(sideRadio(), budget, bytes, loraChunk().first, fastGap(),
+            if (info?.sack == true) OtaSession.WINDOW_MAX_SACK else OtaSession.WINDOW)
     }
 
     /** Minutes for the rescue firmware on the side channel as set. */
@@ -3402,11 +3421,69 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (i.rescueOk && r != null) rescuePlan = rescueRefreshPlan(r, i, env, new.sha)
             else rescueMissing = i.rescueCan && !i.rescueOk && !i.rescue
         }
-        updateBackupNote = autoBackup(DeviceKind.REPEATER)
+        // the backup goes after 'Start', on the side channel (see send()): fast there, and the normal channel stays free.
+        // A stock companion does not hand console replies over: no backup, said in the 'are you sure'
+        updateBackupNote = if (companionOta) null else str(R.string.warn_no_backup, str(R.string.backup_no_capture))
         if (rescueIssue == null) confirmUpdate = true
     }
 
-    fun send() {
+    /** An update makes a backup of the repeater first (our companion hands console replies over). */
+    fun canBackupRepeater(): Boolean = canReadRepeater != false && companionOta
+
+    /** The backup before the data could not be made (why): the update is paused, 'go on without it' or 'cancel'. */
+    var backupFailedAsk by mutableStateOf<String?>(null)
+
+    fun backupFailedContinue() {
+        backupFailedAsk = null
+        send(skipBackup = true)
+    }
+
+    /** 'Cancel' after a failed backup: the paused update is dropped on the repeater (it waits on the normal channel). */
+    fun backupFailedCancel() {
+        backupFailedAsk = null
+        val r = repeater ?: return
+        if (!resumable) return   // over Bluetooth the backup goes first: nothing began on the repeater
+        work {
+            try {
+                session(r).abortPaused()
+            } finally {
+                resumable = false
+                clearPaused(r)
+            }
+        }
+    }
+
+    /**
+     * The backup step of an update, on the side channel ([keepAlive] keeps the repeater in the update): [makeBackup] with the
+     * waits of the side channel the session is on ([radio]: after a fall back from GFSK a slower one). Any failure but a lost companion or Stop is a [BackupFailed].
+     */
+    private suspend fun backupOnSide(keepAlive: suspend () -> Unit, radio: SideRadio) {
+        if (deviceKey(DeviceKind.REPEATER).isEmpty()) return
+        backupProgress = null
+        if (!companionOta || !RepeaterBackup.supported(companion)) {
+            log.add("no backup: the companion does not hand console replies over")
+            return
+        }
+        try {
+            // over Bluetooth (next to the phone) the normal waits; on the side channel short ones
+            makeBackup(DeviceKind.REPEATER, true, if (companion.bleLink(repeater ?: return) != null) RepeaterBackup.REPLY_MS else sideReplyMs(radio), keepAlive)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
+            throw e
+        } catch (e: OtaFailed) {
+            throw e
+        } catch (e: BackupFailed) {
+            throw e
+        } catch (e: Exception) {
+            throw BackupFailed(e.message ?: e.toString())
+        }
+    }
+
+    /** The wait for a console reply on the side channel: both ways on air, the repeater's 50 ms, Bluetooth. */
+    private fun sideReplyMs(r: SideRadio = sideRadio()): Long = ((r.airtime(60) + r.airtime(170)) * 1000).toLong() + 2500
+
+    fun send(skipBackup: Boolean = false) {
         confirmUpdate = false
         work {
             val r = repeater ?: return@work
@@ -3416,15 +3493,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             done = false
             log.clear()
             OtaService.start(ctx, notifyTitle(), str(R.string.phase_start))
-            settingsCache.invalidate(hex(r.publicKey))   // the settings may change with the firmware
+            // the backup once, in the first session (the rescue firmware's, when it goes first) on the side channel
+            var backupDone = skipBackup
+            val backup: (suspend (suspend () -> Unit, SideRadio) -> Unit) = { ka, radio -> backupOnSide(ka, radio); backupDone = true }
             val after = try {
                 rescuePlan?.let { plan ->
                     installingRescue = true
                     try {
-                        info = installRescue(r, plan)
+                        info = installRescue(r, plan, if (backupDone) null else backup)
                         rescuePlan = null
                     } catch (e: OtaFailed) {
-                        if (e.resumable) throw e   // it can go on where it stopped
+                        if (e.resumable || e.backupFailed) throw e   // it can go on where it stopped, or the backup question
                         rescuePlan = null
                         rescueIssue = RescueIssue(RescueStage.INSTALL, str(e.res, *e.args.toTypedArray()))
                         return@work
@@ -3440,10 +3519,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         installingRescue = false
                     }
                 }
-                session(r).run(old.data, new.data, p, inPlace())
+                // the settings may change with the firmware: what the backup read stays in the cache until here
+                settingsCache.invalidate(hex(r.publicKey))
+                session(r, if (backupDone) null else backup).run(old.data, new.data, p, inPlace())
             } catch (e: OtaFailed) {
                 resumable = e.resumable
                 if (e.resumable) markPaused(r) else clearPaused(r)
+                if (e.backupFailed) {   // asked as a question, not shown as an error
+                    backupFailedAsk = e.args.firstOrNull()?.toString().orEmpty()
+                    return@work
+                }
                 throw e
             } catch (e: kotlinx.coroutines.CancellationException) {
                 // a Stop drops the update on the repeater too (the session sends ABORT)
@@ -3453,6 +3538,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 phase = null
                 endService()
+                settingsCache.invalidate(hex(r.publicKey))   // what the backup read was the old firmware's
             }
             resumable = false
             clearPaused(r)
@@ -5069,7 +5155,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun makeBackup(kind: DeviceKind, auto: Boolean): Backup {
+    private suspend fun makeBackup(kind: DeviceKind, auto: Boolean, replyMs: Long = RepeaterBackup.REPLY_MS,
+                                   keepAlive: (suspend () -> Unit)? = null): Backup {
         val b = when (kind) {
             DeviceKind.COMPANION -> {
                 working = str(R.string.working_backup_companion)
@@ -5085,11 +5172,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     throw Exception(str(R.string.backup_no_capture))
                 }
                 canReadRepeater = true
-                val items = readRepeater(r)
+                val (items, hash) = readRepeaterOrSame(r, replyMs, keepAlive)
                 // no OTA INFO (stock firmware, or the profile batch, which skips it): ask `ver` for the label
                 val fw = info?.ident?.replace('|', ' ')
                     ?: try {
-                        RepeaterBackup.ask(companion, r, "ver")?.trim()?.lineSequence()?.firstOrNull()?.take(80)
+                        RepeaterBackup.ask(companion, r, "ver", replyMs)?.trim()?.lineSequence()?.firstOrNull()?.take(80)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
@@ -5097,7 +5184,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     } catch (e: Exception) {
                         null
                     }
-                Backup(kind, deviceKey(kind), r.name, System.currentTimeMillis(), auto, fw.orEmpty(), items)
+                Backup(kind, deviceKey(kind), r.name, System.currentTimeMillis(), auto, fw.orEmpty(), items, cfgHash = hash)
             }
         }
         val saved = withContext(Dispatchers.IO) { backupStore.save(b) }
@@ -5109,15 +5196,130 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Its console settings, and the admin password the app logged in with (the repeater does not give it). */
-    private suspend fun readRepeater(r: Contact): List<BackupItem> {
+    private suspend fun readRepeater(r: Contact, replyMs: Long = RepeaterBackup.REPLY_MS,
+                                     keepAlive: (suspend () -> Unit)? = null,
+                                     progress: (Int, Int) -> Unit = { i, n ->
+                                         working = str(R.string.working_backup_repeater, i, n)
+                                         backupProgress = i to n
+                                     },
+    ): RepeaterBackup.Read {
         val withOta = wantOta()
-        val items = try {
-            RepeaterBackup.read(companion, r, withOta, withFilter = true) { i, n -> working = str(R.string.working_backup_repeater, i, n) }
+        val read = try {
+            RepeaterBackup.readFull(companion, r, withOta, withFilter = true, replyMs = replyMs, keepAlive = keepAlive, progress = progress)
         } catch (e: NoAnswer) {
             throw Exception(str(R.string.backup_no_answer))
         }
-        settingsCache.put(hex(r.publicKey), items, withOta, withFilter = true)
-        return withPassword(r, items)
+        settingsCache.put(hex(r.publicKey), read.items, withOta, withFilter = true, hash = read.hash)
+        return RepeaterBackup.Read(withPassword(r, read.items), read.hash)
+    }
+
+    /**
+     * The settings for a restore or the editor: `get cfghash` first (one request on the normal channel). The same hash as a
+     * read kept in memory or a backup: those values, with no read. Else a whole read, on the side channel when it can go
+     * there ([readOnSide]). The admin password the app has is added.
+     */
+    private suspend fun readRepeaterQuick(r: Contact, progress: ((Int, Int) -> Unit)? = null,
+                                          old: (suspend () -> List<BackupItem>)? = null): List<BackupItem> {
+        val key = hex(r.publicKey)
+        working = str(R.string.working_backup_hash)
+        val hash = if (companion.bleLink(r) != null) null else RepeaterBackup.cfgHash(companion, r)
+        if (hash != null) {
+            val wantOta = wantOta()
+            settingsCache.sameHash(key, hash)?.takeIf { it.withFilter && (it.withOta || !wantOta) }?.let {
+                log.add("settings unchanged since the last read (hash $hash)")
+                return withPassword(r, it.items)
+            }
+            lastHashedBackup(key)?.takeIf { it.cfgHash == hash }?.let { b ->
+                val items = b.items.filter { it.id != RepeaterBackup.PASSWORD }
+                log.add("settings unchanged since the backup of ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(b.time))}")
+                settingsCache.put(key, items, items.any { it.id == RepeaterBackup.OTA }, withFilter = true, hash = hash)
+                return withPassword(r, items)
+            }
+            return readOnSide(r) { ms -> readRepeater(r, ms, progress = progress ?: { i, n -> working = str(R.string.working_backup_repeater, i, n) }).items }
+        }
+        // firmware without the hash (or over Bluetooth): as before, [old] when the caller reads less than a backup
+        old?.let { return it() }
+        return readRepeater(r, progress = progress ?: { i, n -> working = str(R.string.working_backup_repeater, i, n) }).items
+    }
+
+    /**
+     * [block] with the repeater and the companion on the LoRa side channel for a moment: `tempradio` to the repeater (it
+     * goes there 2 s after its reply and comes back by itself after [SIDE_READ_MINS]), then the companion, the reads with
+     * the side channel's short waits, `tempradio off` to both. On the normal channel instead when it cannot go there:
+     * a stock companion, the repeater over Bluetooth or not direct, or it did not take the `tempradio`.
+     */
+    private suspend fun <T> readOnSide(r: Contact, block: suspend (replyMs: Long) -> T): T {
+        val pick = sideRadio()
+        // a read wants a sure link more than speed: GFSK (shorter reach) only for the update itself
+        val side = if (pick.isFsk) SideProfiles.fallback(sideOptions()) ?: SideRadio.DEFAULT else pick
+        if (!companionOta || companion.bleLink(r) != null || r.hops != 0) return block(RepeaterBackup.REPLY_MS)
+        working = str(R.string.working_side_switch)
+        val reply = try {
+            RepeaterBackup.ask(companion, r, "tempradio ${side.cliArgs()},$SIDE_READ_MINS")
+        } finally {
+            withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
+        }
+        if (reply != null && !reply.trim().startsWith("OK")) {
+            log.add("the repeater did not go to the side channel (${reply.trim()}): reading on the normal channel")
+            return block(RepeaterBackup.REPLY_MS)
+        }
+        val sw = sideSwitch()
+        var onSide = false
+        try {
+            delay(SIDE_READ_SWITCH_MS)   // the repeater switches 2 s after its reply
+            onSide = true   // also when enter fails: its reply may be what got lost, and leave() undoes only what was set
+            sw.enter(side, SIDE_READ_MINS)
+            if (reply == null) {
+                // its OK may be what got lost: the repeater may be on the side channel already. One question there
+                // tells; else back to the normal channel (where it answers again at once or after SIDE_READ_MINS)
+                if (RepeaterBackup.cfgHash(companion, r, sideReplyMs(side)) == null &&
+                    RepeaterBackup.ask(companion, r, "ver", sideReplyMs(side)) == null) {
+                    log.add("the repeater did not answer the switch nor on the side channel: reading on the normal channel")
+                    onSide = false
+                    withContext(NonCancellable) { runCatching { companion.captureCli(0) }; runCatching { sw.leave() } }
+                    return block(RepeaterBackup.REPLY_MS)
+                }
+            }
+            log.add("reading on the side channel ${side.cliArgs()}")
+            return block(sideReplyMs(side))
+        } finally {
+            if (onSide) withContext(NonCancellable) {
+                // the repeater back now (else by itself after SIDE_READ_MINS), then the companion
+                runCatching { RepeaterBackup.ask(companion, r, "tempradio off", sideReplyMs(side)) }
+                runCatching { companion.captureCli(0) }
+                runCatching { sw.leave() }
+            }
+        }
+    }
+
+    /** The newest backup of repeater [key] (hex) that says its `get cfghash`. */
+    private suspend fun lastHashedBackup(key: String): Backup? = withContext(Dispatchers.IO) {
+        runCatching { backupStore.all() }.getOrDefault(emptyList())
+            .filter { it.kind == DeviceKind.REPEATER && it.deviceKey == key && it.cfgHash != null && !it.hasIncomplete }
+            .maxByOrNull { it.time }
+    }
+
+    /**
+     * The repeater's settings for a backup and their hash: first `get cfghash` (one request); when a backup of this
+     * repeater has the same hash, nothing changed since, and its items are taken (the admin password the app has now).
+     * Else a whole read. Firmware without the hash: a whole read, no hash.
+     */
+    private suspend fun readRepeaterOrSame(r: Contact, replyMs: Long, keepAlive: (suspend () -> Unit)?): Pair<List<BackupItem>, String?> {
+        val key = hex(r.publicKey)
+        working = str(R.string.working_backup_hash)
+        keepAlive?.invoke()
+        val hash = RepeaterBackup.cfgHash(companion, r, replyMs)
+        val same = hash?.let { h -> lastHashedBackup(key)?.takeIf { it.cfgHash == h } }
+        if (same != null) {
+            val items = same.items.filter { it.id != RepeaterBackup.PASSWORD }
+            val withOta = items.any { it.id == RepeaterBackup.OTA }
+            log.add("settings unchanged since the backup of ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(same.time))} (hash $hash)")
+            settingsCache.put(key, items, withOta, withFilter = true, hash = hash)
+            return withPassword(r, items) to hash
+        }
+        val read = readRepeater(r, replyMs, keepAlive)
+        // a hash read before the settings: the same as the pages' when nothing changed in between
+        return read.items to (read.hash?.takeIf { hash == null || it == hash })
     }
 
     /**
@@ -5193,7 +5395,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (c != null) {
                     restoreCachedMin = settingsCache.ageMinutes(c)
                     withPassword(r, c.items)
-                } else readRepeater(r)
+                } else readRepeaterQuick(r)
             }
         }
         // the identity only with its private key (a file imported without its password has none)
@@ -6638,21 +6840,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val c = if (force) null else settingsCache.fresh(hex(r.publicKey))
         if (c != null) {
             showSettings(c.items, settingsCache.ageMinutes(c))
-            message = str(R.string.rset_loaded, c.items.size)
+            message = str(R.string.rset_loaded, toolsState.settings.size)
             return@work
         }
         working = str(R.string.working_read_settings)
         val items = try {
-            RepeaterBackup.read(companion, r, withOta = false) { i, total ->
+            // with the filter and `ota` too (a backup's whole read): a hash check or the side channel makes it cheap
+            val progress: (Int, Int) -> Unit = { i, total ->
                 toolsState.settingsProgress = i to total
                 working = "${str(R.string.working_read_settings)} ($i/$total)"
             }
+            readRepeaterQuick(r, progress) {
+                // older firmware: only the settings, key by key (no filter, no `ota`), as the editor always read them
+                RepeaterBackup.read(companion, r, withOta = false, progress = progress)
+                    .also { settingsCache.put(hex(r.publicKey), it, withOta = false, withFilter = false) }
+            }.filter { it.id != RepeaterBackup.PASSWORD }
+        } catch (e: NoAnswer) {
+            throw Exception(str(R.string.backup_no_answer))
         } finally {
             toolsState.settingsProgress = null
         }
-        settingsCache.put(hex(r.publicKey), items, withOta = false, withFilter = false)
         showSettings(items, null)
-        message = str(R.string.rset_loaded, items.size)
+        message = str(R.string.rset_loaded, toolsState.settings.size)
     }
 
     fun updateRepeaterSettingDraft(key: String, value: String) {
@@ -8293,6 +8502,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_RELEASES_CHECKED = "releases_checked_at"
         /** A save that wrote at most this many settings reads them back (`get`) instead of dropping the repeater's cache. */
         const val READ_BACK_MAX = 5
+        const val SIDE_READ_MINS = 3            // a read on the side channel: the repeater comes back by itself after this
+        const val SIDE_READ_SWITCH_MS = 2500L   // the repeater switches 2 s after its `tempradio` reply
         /** `neighbors.names` pages are fetched until the firmware sends no more marker, but at most this many rows. */
         const val CLI_NAMES_MAX = 100
         /** Binary neighbour pages are read up to this many entries (firmware keeps 8..50). */

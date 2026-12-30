@@ -56,6 +56,14 @@
     <string name="done_hint">If the new firmware does not start, ESP32 repeaters go back to the old one by themselves after a restart.</string>
     <string name="phase_start">Starting…</string>
     <string name="phase_switch">Moving to the side channel…</string>
+    <string name="phase_backup">Backing up the settings on the side channel…</string>
+    <string name="working_backup_hash">Checking whether the repeater\'s settings changed…</string>
+    <string name="working_side_switch">Moving to the side channel for the read…</string>
+    <string name="err_backup_failed">The settings backup failed: %1$s</string>
+    <string name="backup_failed_title">No settings backup</string>
+    <string name="backup_failed_text">The backup before the update failed (%1$s). The update is paused; the repeater keeps what it got.</string>
+    <string name="backup_continue_without">Continue without backup</string>
+    <string name="confirm_backup_note">The settings are backed up first, on the side channel (copied when they match the last backup).</string>
     <string name="phase_send">Sending: %1$d%%, about %2$d min left</string>
     <string name="phase_wait_air">Waiting for the time-on-air limit (10%% an hour): %1$d min more. The repeater works as usual meanwhile.</string>
     <string name="phase_finish">The repeater checks the new firmware…</string>
@@ -576,6 +584,7 @@
     <string name="search_firmware">Filter by board or version…</string>
     <string name="step_start">Start</string>
     <string name="step_switch">Channel</string>
+    <string name="step_backup">Backup</string>
     <string name="step_send">Packets</string>
     <string name="step_verify">Restart</string>
     <string name="packets_progress">Packet %1$d of %2$d (%3$d%%)</string>

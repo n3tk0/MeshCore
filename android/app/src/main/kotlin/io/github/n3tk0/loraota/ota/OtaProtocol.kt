@@ -29,6 +29,7 @@ object OtaProtocol {
     const val FLAG_RESCUE = 8         // this is the rescue firmware: image size 0, a delta from nothing (a whole image)
     const val FLAG_RESCUE_OK = 0x10   // the rescue firmware is installed and whole
     const val FLAG_RESCUE_CAN = 0x20  // BEGIN takes BEGIN_RESCUE (our bootloader mcota3 or newer, nRF52 without QSPI)
+    const val FLAG_SACK = 0x40        // keeps pieces that come out of order; STATUS says which (firmware from 2026-12-30)
 
     const val BEGIN_IN_PLACE = 1   // the admin agrees to an update "in place" (see Info.inPlace)
     const val BEGIN_RESCUE = 2     // the image is the rescue firmware: it goes to its own place, no restart
@@ -78,6 +79,8 @@ object OtaProtocol {
         val rescueOk get() = flags and FLAG_RESCUE_OK != 0
         /** It takes a rescue firmware (bootloader mcota3 or newer, no QSPI flash): installed before the first update. */
         val rescueCan get() = flags and FLAG_RESCUE_CAN != 0
+        /** Keeps pieces that come out of order (STATUS has the sack): bigger windows lose nothing on a lost piece. */
+        val sack get() = flags and FLAG_SACK != 0
         /** The git commit the firmware was built from (from [ident]); null for firmware that does not tell it. */
         val commit get() = parseIdent(ident).commit
     }
@@ -106,7 +109,8 @@ object OtaProtocol {
 
     private val COMMIT = Regex("[0-9a-f]{7,40}|local")
     private val VERSION_COMMIT = Regex("-([0-9a-f]{7,40})$")
-    class Status(val state: Int, val nextSeq: Int, val received: Int, val written: Int)
+    /** [sack] bit i: piece nextSeq + 1 + i is kept already ([hasSack]: firmware from 2026-12-30 says so). */
+    data class Status(val state: Int, val nextSeq: Int, val received: Int, val written: Int, val sack: Int = 0, val hasSack: Boolean = false)
     class Reply(val op: Int, val status: Int, val data: ByteBuffer)
 
     private fun le(size: Int) = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
@@ -164,7 +168,14 @@ object OtaProtocol {
         val b = r.data
         // BUSY, NOT_DIRECT and the like come with no state
         if (b.remaining() < 11) throw OtaFailed(statusRes(r.status))
-        return Status(b.get().toInt() and 0xff, b.short.toInt() and 0xffff, b.int, b.int)
+        val state = b.get().toInt() and 0xff
+        val next = b.short.toInt() and 0xffff
+        val received = b.int
+        val written = b.int
+        // the reply is zero padded to the AES block: on older firmware these 4 bytes are padding (zeros, "nothing kept").
+        // Only INFO's FLAG_SACK says the repeater keeps pieces out of order (see OtaSession's sackOn)
+        val hasSack = b.remaining() >= 4
+        return Status(state, next, received, written, if (hasSack) b.int else 0, hasSack)
     }
 }
 
