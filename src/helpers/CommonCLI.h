@@ -315,6 +315,9 @@ public:
 class CommonCLICallbacks {
 public:
   virtual void savePrefs() = 0;
+  // the same, and whether the file was written: a CLI command whose save failed answers with an error
+  // (the change holds only until a restart). Firmware that does not override it always reports success.
+  virtual bool savePrefsChecked() { savePrefs(); return true; }
   virtual const char* getFirmwareVer() = 0;
   virtual const char* getBuildDate() = 0;
   virtual const char* getRole() = 0;
@@ -378,8 +381,10 @@ class CommonCLI {
   RegionMap* _region_map;
   ClientACL* _acl;
   char tmp[200];
+  bool _save_failed = false;   // a savePrefs() during the command being handled did not write the file
 
   mesh::RTCClock* getRTCClock() { return _rtc; }
+  void handleCommandInner(uint32_t sender_timestamp, char* command, char* reply);
   void savePrefs();
   void loadPrefsInt(FILESYSTEM* _fs, const char* filename);
   void sanitisePrefs();

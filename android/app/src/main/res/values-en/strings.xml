@@ -424,6 +424,16 @@
     <string name="hw_radio">The radio does not work.</string>
     <string name="hw_i2c_off">A sensor is off after I2C errors (it is tried again later).</string>
     <string name="hw_i2c_stuck">The I2C bus is stuck.</string>
+    <string name="hw_fs_damaged">The file system in the internal flash is damaged: settings are not saved. Run `fs repair` (or restart: the start repairs it).</string>
+    <string name="hw_fs_trouble">The internal flash is nearly full, or a write to it failed (see `fs`).</string>
+    <string name="hw_fs_fixed">At the last start the internal memory was damaged and has been repaired (see `fs`).</string>
+    <string name="hs_fs">memory</string>
+    <string name="health_internal_flash">Internal memory</string>
+    <string name="hv_fs_damaged">damaged</string>
+    <string name="hv_fs_free">%1$d KB free</string>
+    <string name="hv_fs_fixed">repaired at start</string>
+    <string name="hw_fs_ram">The internal flash does not work: the repeater runs with its key and settings from the QSPI copy, in RAM. Changes are kept only in that copy; the flash needs a visit.</string>
+    <string name="hv_fs_ram">RAM only</string>
     <string name="hw_qspi">The QSPI flash does not answer.</string>
     <string name="hw_battery_step">The battery is low: the repeater saves power.</string>
     <string name="hw_new_firmware">The new firmware is not confirmed yet.</string>

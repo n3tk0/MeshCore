@@ -112,6 +112,8 @@ void i2cFormatList(char* reply, size_t size) {
         n += snprintf(reply + n, size - n, "%s%02X %s off: init failed", sep, e.addr, name); break;
       case I2C_DEV_OFF_ERRORS:
         n += snprintf(reply + n, size - n, "%s%02X %s off: 3 errors at %lum, retrying", sep, e.addr, name, (unsigned long)e.at_min); break;
+      case I2C_DEV_OFF_MISSING:
+        n += snprintf(reply + n, size - n, "%s%02X %s off: missing at boot, retrying", sep, e.addr, name); break;
     }
   }
   if (n >= size && size > 4) strcpy(reply + size - 4, "...");

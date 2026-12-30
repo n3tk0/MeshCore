@@ -51,6 +51,7 @@ protected:
   #if ENV_INCLUDE_BQ25798
   bool bqActive() const;
   void bqLoop();
+  void watchMissingCharger();
   #endif
 
   void noteRead(void (*query)(uint8_t, uint8_t, CayenneLPP&), uint32_t errors_before);
@@ -88,6 +89,7 @@ public:
   #endif
   #if ENV_INCLUDE_BQ25798
   BQ25798* getCharger() override;
+  bool takeChargerAttached() override;   // the charger answered for the first time after boot: load its settings
   #endif
   #if ENV_INCLUDE_BQ25798 || defined(SOLAR_MPPT_PWM_PIN)
   int externalPower() override;
