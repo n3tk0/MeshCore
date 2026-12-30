@@ -599,6 +599,9 @@ public:
     memset(_owner, 0, sizeof(_owner));
     memset(&_side, 0, sizeof(_side));
   }
+  ~LoraOta() { freeOoo(); }
+  LoraOta(const LoraOta&) = delete;              // owns the pieces kept out of order
+  LoraOta& operator=(const LoraOta&) = delete;
 
   void setIdent(const char* ident) { _ident = ident; }
   // where an OTA_BEGIN_RESCUE image goes (the rescue firmware's place); NULL: not taken

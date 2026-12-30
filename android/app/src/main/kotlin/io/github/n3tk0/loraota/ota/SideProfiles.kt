@@ -9,7 +9,7 @@ import kotlin.math.min
  *
  * Sensitivity uses the same model as the fleet tools: thermal noise in the receiver's bandwidth, a 6 dB noise
  * figure and what the demodulator needs above the noise (LoRa: -2.5 dB per SF from -2.5 at SF5; GFSK: about 10 dB
- * in its RX bandwidth, see the firmware's SX126xFsk.h for that bandwidth). A choice needs [MARGIN_DB] over it on the
+ * in its RX bandwidth, see the firmware's SX126xFsk.h for that bandwidth). A choice needs [marginFor] over it on the
  * weaker direction, for fading and a phone held differently than at the measurement.
  *
  * GFSK and SF5/SF6 need an SX126x radio and our firmware from 2026-12 on both ends (the repeater says so in INFO,
@@ -17,6 +17,10 @@ import kotlin.math.min
  */
 object SideProfiles {
     const val MARGIN_DB = 10.0
+    /** GFSK: less (Petko 2026-12-30): a GFSK that is not heard falls back to LoRa within ~30 s. */
+    const val MARGIN_FSK_DB = 6.0
+
+    fun marginFor(r: SideRadio) = if (r.isFsk) MARGIN_FSK_DB else MARGIN_DB
     /** LoRa SNR readings stop growing near +10 dB: above this a reading only says "at least". */
     const val SNR_SATURATED = 8.0
     private const val NF_DB = 6.0
@@ -32,7 +36,8 @@ object SideProfiles {
     /** A profile with what the link says about it. [marginDb] null: no measurement. */
     data class Option(val profile: Profile, val sensitivityDbm: Double, val bytesPerSec: Double, val marginDb: Double?,
                       val available: Boolean) {
-        val fits get() = available && marginDb != null && marginDb >= MARGIN_DB
+        val need get() = marginFor(profile.radio)
+        val fits get() = available && marginDb != null && marginDb >= need
     }
 
     fun isEu868(freqKhz: Int) = freqKhz in 863_000..870_000
@@ -110,7 +115,7 @@ object SideProfiles {
         Option(p, sens, bytesPerSec(p.radio), linkDbm?.let { it - sens }, canFast || !p.fast)
     }
 
-    /** The fastest profile the link allows with [MARGIN_DB] to spare; null when nothing was measured or none fits. */
+    /** The fastest profile the link allows with [marginFor] to spare; null when nothing was measured or none fits. */
     fun recommend(options: List<Option>): Option? = options.filter { it.fits }.maxByOrNull { it.bytesPerSec }
 
     /**
