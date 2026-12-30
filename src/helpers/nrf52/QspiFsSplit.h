@@ -110,10 +110,32 @@ static inline bool qspiFsBegin(void (*feed)()) {
   return qspi_fs.isMounted();
 }
 
+// Instead of qspiFsBegin() when the start hung again and again in the file steps: start the flash and
+// format the file system (QfsEngine::wipe(): small, no archive left). Contacts, channels, stored adverts lost.
+static inline bool qspiFsWipe(void (*feed)()) {
+  qspiFsWake();
+  if (!qspi_fs.begin()) return false;
+  (void) *(const volatile uint32_t*) &mc_ota_qspi_fs1m;
+  if (qspi_fs.getFlashSize() != OTA_STAGE_QSPI_SIZE) return qspi_fs.format() && qspi_fs.isMounted();   // begin() once only
+  QfsDeviceHost* host = new (std::nothrow) QfsDeviceHost(qspi_fs, feed);
+  QfsEngine* eng = host ? new (std::nothrow) QfsEngine(*host) : nullptr;
+  bool ok = false;   // out of memory: not formatted, so not "ok" either (the damaged file system stays unused)
+  if (eng) {
+    QfsResult r = eng->wipe();
+    QFS_LOG("QSPI FS: wipe result %d (0 ok, 4 error)", (int)r);
+    ok = r == QFS_R_SMALL;
+    delete eng;
+  }
+  delete host;
+  return ok && qspi_fs.isMounted();
+}
+
 #else   // QSPI_FS_1MB == 0
 
 #define QSPI_FS QSPIFlash
 static inline bool qspiFsBegin(void (*)()) { qspiFsWake(); return QSPIFlash.begin(); }   // a rollback leaves it asleep
+// begin() refuses a second call (CustomLFS: QSPI already started); format() unmounts, formats and mounts again
+static inline bool qspiFsWipe(void (*)()) { qspiFsWake(); return QSPIFlash.begin() && QSPIFlash.format(); }
 
 #endif
 
