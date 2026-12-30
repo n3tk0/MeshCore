@@ -55,7 +55,9 @@ void App::rows(int top, const std::vector<Row>& r, int bot) {
       _c->textFit(F16B, F14B, x, y + 3, q.t, q.bad ? T.er : T.ink, room); _c->text(F14, x, y + 23, q.v.c_str(), c, room);
       { Canvas::Size z(0); if (Canvas::textW(F14, q.v.c_str()) > room) cuts++; }
     } else if (!vw && Canvas::textW(F14B, q.t) > room) {   // a long one takes two lines
-      int sk, n = wrapLine(F14B, q.t, room, &sk); uint16_t ink = q.bad ? T.er : T.ink; _c->text(F14B, x, y + 4, std::string(q.t, n).c_str(), ink); _c->text(F14B, x, y + 22, q.t + n + sk, ink, room);
+      auto two = [&] { int a, n = wrapLine(F14B, q.t, room, &a); return Canvas::textW(F14B, q.t + n + a) <= room; };
+      int k = Canvas::size; for (; k > 0; k--) { Canvas::Size z(k); if (two()) break; }
+      Canvas::Size z(k); int sk, n = wrapLine(F14B, q.t, room, &sk); uint16_t ink = q.bad ? T.er : T.ink; _c->text(F14B, x, y + 4, std::string(q.t, n).c_str(), ink); _c->text(F14B, x, y + 22, q.t + n + sk, ink, room);
     } else { _c->textFit(F16B, F14B, x, y + 12, q.t, q.bad ? T.er : T.ink, room); if (vw) _c->textR(F15, w - 12, y + 13, q.v.c_str(), c); }
     _c->fill(0, y + rh - 1, w, 1, T.ln);
     int a = y < top ? top : y, z = y + rh > bot ? bot : y + rh;
@@ -125,6 +127,7 @@ void App::dGroup() {
     case 7: {
       static const char* const IDLE[] = {"след 30 мин", "след 1 час", "не", "след 5 мин", "след 15 мин"};
       l.push_back({-1, "Bluetooth", set.bt_off ? L("изкл.") : _h.phoneConnected() ? L("свързан") : L("вкл."), A_BT, 0, false});
+      if (_h.blePin()) { char p[12]; snprintf(p, sizeof(p), "%06u", (unsigned)_h.blePin()); l.push_back({-1, L("Код за телефона"), p, A_NONE, 0, false}); }
       l.push_back({-1, tall() ? L("Заспива") : L("Без телефон заспива"), L(IDLE[set.bt_idle]), A_SET, 20, false});
       l.push_back({-1, L("Дреме и с телефон"), set.bt_nap ? L("да, на проба") : L("не"), A_SET, 21, false});
       l.push_back({-1, "Wi-Fi", set.wifi_off ? L("изкл.") : L("при нужда"), A_WIFI_ON, 0, false});
@@ -250,7 +253,7 @@ void App::dContact() {
     _c->text(F15, 12, top + 6, s.c_str(), T.ink, w - 24);
     if (!d.empty()) s = d + ", " + dir; else s = L("не казва къде е");
     snprintf(b, sizeof(b), "ID %02X%02X%02X%02X", _who.id[0], _who.id[1], _who.id[2], _who.id[3]);
-    { Canvas::Size z(Canvas::both(F14, s.c_str(), F14, b, w - 32)); _c->text(F14, 12, top + 26, s.c_str(), T.mu, w - 24 - Canvas::textW(F14, b) - 8); _c->textR(F14, w - 12, top + 26, b, T.mu); }
+    { Canvas::Size z(Canvas::both(F14, s.c_str(), F14, b, w - 32)); const int sw = w - 24 - Canvas::textW(F14, b) - 8; _c->text(F14, 12, top + 26, shortSide(F14, s, sw).c_str(), T.mu, sw); _c->textR(F14, w - 12, top + 26, b, T.mu); }
     top += 48; _c->hline(top - 1, T.ln);
     if (p->type == 1 || p->type == 3) l.push_back({IC_CHAT, L("Пиши"), "", A_ROW, D_WRITE, false});
     if (p->has_pos) l.push_back({IC_MAP, L("На картата"), "", A_ROW, D_MAP_WHO, false});
@@ -552,7 +555,7 @@ void App::dBattery() {
         lines(when(P[best].ts, true), b, T.ink, T.ink);
       } else lines(L("тогава е бил изключен"), "", T.ink, T.ink);
       volts.clear(); fills.clear(); lasts.clear(); said = true;
-    } else if (high >= 0 && fills.empty()) { snprintf(b, sizeof(b), L("между %d%% и %d%%"), low, high); range = b; }
+    } else if (high >= 0 && fills.empty()) { snprintf(b, sizeof(b), L("между %d%% и %d%%"), low, high); range = b; Canvas::Size z(0); if (Canvas::textW(F14, b) > lw) range = std::to_string(low) + "-" + std::to_string(high) + "%"; }
     hit(gx - 10, gy - 8, gw + 20, gh + 16, A_GRAPH, 0, L("Графика"));
   }
   if (!said && !volts.empty()) {

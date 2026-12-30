@@ -910,11 +910,11 @@ void App::button(int x, int y, int w, int h, const char* t, Act a, int arg, bool
 int App::undoBar(int x, int y, int w, int h) {
   char b[160];
   std::string s = _pend.text;
-  if (tall() || _pend.ask) snprintf(b, sizeof(b), "„%s“", s.c_str());
-  else snprintf(b, sizeof(b), L("„%s“ след %d сек"), s.c_str(), (int)((_pend.at - _ms + 999) / 1000));
+  if (tall() || _pend.ask) strcpy(b, set.lang ? "”" : "“"); else snprintf(b, sizeof(b), L("“ след %d сек"), (int)((_pend.at - _ms + 999) / 1000));
   int bw = Canvas::textW(F16B, _pend.ask ? L("Прати") : L("Отмени")) + 24, no = _pend.ask ? 48 : 0;
   _c->round(x, y, w, h, 6, T.ink);
-  _c->text(F16B, x + 10, y + (h - 20) / 2, b, T.bg, w - bw - no - 16);
+  const int room = w - bw - no - 16; s = (set.lang ? "“" : "„") + s;
+  { Canvas::Size z(Canvas::both(F16B, s.c_str(), F16B, b, room)); const int most = room - Canvas::textW(F16B, b); _c->text(F16B, x + 10, y + (h - 20) / 2, s.c_str(), T.bg, most); _c->text(F16B, x + 10 + std::min(most, Canvas::textW(F16B, s.c_str())), y + (h - 20) / 2, b, T.bg); }   // a long message is cut, not the seconds
   if (_pend.ask) { _c->textC(F16B, x + w - bw - 24, y + (h - 20) / 2, L("Не"), T.bg); hit(x + w - bw - 48, y, 48, h, A_UNDO, 0, L("Не")); }
   _c->round(x + w - bw, y, bw, h, 6, T.ac);
   _c->textC(F16B, x + w - bw / 2, y + (h - 20) / 2, _pend.ask ? L("Прати") : L("Отмени"), T.on);
@@ -1210,7 +1210,9 @@ void App::dChat() {
     char b[48];
     if (fail) st = L("не стигна, прати пак");
     else if (going) { snprintf(b, sizeof(b), L(tries > 1 ? "изпраща се, опит %d" : "изпраща се"), tries); st = b; }
-    else if (by) { snprintf(b, sizeof(b), by == 1 ? L("чуто от %d рипитър") : L("чуто от %d рипитъра"), by); st += ", " + std::string(b); }
+    else if (by) { snprintf(b, sizeof(b), by == 1 ? L("чуто от %d рипитър") : L("чуто от %d рипитъра"), by);
+      Canvas::Size z(0); if (Canvas::textW(F14, (st + ", " + b).c_str()) > tw - 20) snprintf(b, sizeof(b), L("чуто от %d"), by);
+      st += ", " + std::string(b); }
     // the lines first: the bubble is as wide as the longest of them
     const char* s = q.rest ? q.rest : text.c_str(); std::vector<std::string> ls; int sk, bw = 0, last = 0;
     while (*s) { int l = wrapLine(F18, s, tw, &sk); ls.push_back(std::string(s, l)); last = Canvas::textW(F18, ls.back().c_str()); bw = std::max(bw, last); s += l + sk; }
@@ -1450,9 +1452,12 @@ void App::dQuick() {
     tap(50, y, w - 62, 40, i ? A_VOL : A_BRIGHT, i ? L("Сила") : L("Яркост"));
   }
   int bat = _h.battery();
-  if (_h.bluetoothOn() && !_h.phoneConnected() && _h.blePin()) snprintf(b, sizeof(b), L(tall() ? "Код: %06u" : "Код за телефона: %06u"), (unsigned)_h.blePin());
-  else if (bat >= 0) snprintf(b, sizeof(b), L("Батерия %d%%"), bat); else strcpy(b, tall() ? L("няма данни") : L("Батерия: няма данни"));
-  if (low - y > 20) _c->text(F15, 12, low - 28, b, T.mu, w - 120);
+  const bool code = _h.bluetoothOn() && !_h.phoneConnected() && _h.blePin();
+  if (code) {                                      // a line of its own: in any language the digits are whole
+    snprintf(b, sizeof(b), "%06u", (unsigned)_h.blePin()); Canvas::Size z(std::min(Canvas::fits(F17B, b, w - 120), 1));
+    _c->text(F13, 12, low - 43, L("Код за телефона"), T.mu, w - 116); _c->text(F17B, 12, low - 29, b, T.ink);
+  } else if (bat >= 0) snprintf(b, sizeof(b), L("Батерия %d%%"), bat); else strcpy(b, tall() ? L("няма данни") : L("Батерия: няма данни"));
+  if (!code && low - y > 20) _c->text(F15, 12, low - 28, b, T.mu, w - 120);
   int lx = w - 48, ly = low - 40; bool lp = pressed(A_LOCK, 0);
   _c->round(lx, ly, 44, 36, 6, lp ? T.ink : T.sf); _c->icon(IC_LOCK, lx + 11, ly + 7, 22, lp ? T.bg : T.ink);
   tap(lx - 4, ly - 2, 52, 42, A_LOCK, L("Заключи"));

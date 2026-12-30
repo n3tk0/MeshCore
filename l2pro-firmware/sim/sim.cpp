@@ -85,7 +85,7 @@ struct SimHost : Host {
   std::vector<Near> near; int asked = 0;
   bool findNearby() override { asked++; return true; }
   int nearby(Near* o, int m) override { int n = 0; for (auto& x : near) if (n < m) o[n++] = x; return n; }
-  uint32_t blePin() override { return 123456; }
+  uint32_t blePin() override { return 428689; }   // wide digits
   std::map<uint32_t, int> by; int heardBy(uint32_t id) override { auto i = by.find(id); return i == by.end() ? 0 : i->second; }
   bool publicKey(const ConvKey& k, char o[65]) override { for (int i = 0; i < 32; i++) sprintf(o + 2 * i, "%02x", k.kind ? k.id[i % 6] : i * 7); return true; }
   WebState ws; int installs = 0, wst = 0; const char* webStart() override { ws.st = 2; strcpy(ws.net, "Калин-2G"); strcpy(ws.addr, "192.168.1.23"); strcpy(ws.code, "417093"); return nullptr; } void webStop() override { ws = WebState(); wst++; } void web(WebState& s) override { s = ws; } const char* webInstall() override { installs++; return nullptr; }
@@ -398,7 +398,7 @@ static bool mid = false;   // keep the movement
 static std::map<std::string, std::string> cut_texts;   // texts of ours that end in "…"
 static void shot(App& a, const char* name) {
   static int cut_on; cut_on = a.screen(); static const char* where; where = name; static bool up; up = a.set.rotation & 1;
-  Canvas::on_cut = [](const char* s) { if (ownText(s) && !(cut_on == S_HOME && Canvas::size)) cut_texts[s] = std::string(up ? "upright " : "lying ") + where + " screen " + std::to_string(cut_on); };
+  Canvas::on_cut = [](const char* s) { if (getenv("ALLCUT")) printf("CUT\t%d\t%d\t%s\t%s\t%s\n", Canvas::size, cut_on, up ? "up" : "ly", where, s); if (ownText(s) && !(cut_on == S_HOME && Canvas::size)) cut_texts[s] = std::string(up ? "upright " : "lying ") + where + " screen " + std::to_string(cut_on); };
   bool tall = a.set.rotation & 1;
   cv.attach(px.data(), tall ? 240 : 320, tall ? 320 : 240); cv.overflows = 0;
   if (!mid) { a.draw(cv); a.finishAnim(); cv.overflows = 0; }
@@ -1012,7 +1012,7 @@ template <class F> static void quick(App& a, SimHost& h, uint32_t& t, F tap) {  
   tap(idle); CHECK(a.set.bt_idle == 1); for (int i = 0; i < 4; i++) tap(idle); CHECK(a.set.bt_idle == 0);
   tap("Дреме и с телефон"); CHECK(a.set.bt_nap == 1); shot(a, "25c-links-trial"); tap("Дреме и с телефон"); CHECK(!a.set.bt_nap);
   tap("Назад"); shot(a, "x"); tap("GPS и карта"); shot(a, "25d-gps-map"); tap("GPS обновява"); CHECK(a.set.gps_step == 1); a.set.gps_step = 3; tap("GPS"); CHECK(!h.g); toast(); shot(a, "x"); tap("GPS"); CHECK(h.g && a.set.gps_step == 3); h.g = 2; a.set.gps_step = 0; toast();
-  tap("Назад"); shot(a, "x"); tap("Bluetooth и Wi-Fi"); shot(a, "x"); tap("Wi-Fi"); CHECK(a.set.wifi_off); shot(a, "x"); h.scanned = true; tap("Мрежи за Wi-Fi"); CHECK(a.screen() == S_WIFI && h.scanned); shot(a, "25e-wifi-off"); tap("Включи Wi-Fi"); CHECK(!a.set.wifi_off && !h.scanned); shot(a, "x"); h.scanned = true; tap("Назад"); CHECK(a.screen() == S_GROUP); shot(a, "x");
+  tap("Назад"); shot(a, "x"); tap("Bluetooth и Wi-Fi"); shot(a, "x"); tap("Wi-Fi"); CHECK(a.set.wifi_off); shot(a, "x"); h.scanned = true; a.scrollTo(300); shot(a, "x"); tap("Мрежи за Wi-Fi"); CHECK(a.screen() == S_WIFI && h.scanned); shot(a, "25e-wifi-off"); tap("Включи Wi-Fi"); CHECK(!a.set.wifi_off && !h.scanned); shot(a, "x"); h.scanned = true; tap("Назад"); CHECK(a.screen() == S_GROUP); shot(a, "x");
   a.go(S_SETTINGS); shot(a, "x"); tap("Радио и региони"); a.scrollTo(300); shot(a, "64b-radio-saving"); tap("Пести при слушане"); CHECK(a.screen() == S_ASK && !h.rxs); shot(a, "64c-saving-ask"); tap("Не"); CHECK(!h.rxs && a.screen() == S_RADIO);
   a.scrollTo(500); shot(a, "x"); tap("Пести при слушане"); shot(a, "x"); tap("Да"); CHECK(h.rxs == 1 && a.screen() == S_RADIO); a.scrollTo(500); shot(a, "x"); for (int i = 2; i < 5; i++) { tap("Пести при слушане"); a.scrollTo(500); shot(a, "x"); CHECK(h.rxs == (i & 3) && a.screen() == S_RADIO); }
   a.go(S_QUICK); shot(a, "x");

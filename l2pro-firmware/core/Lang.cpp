@@ -103,7 +103,7 @@ static const char* const EN[][2] = {
   {"Няма място за съобщението", "No room for the message"}, {"Не може да се изпрати", "Could not send"}, {"Изпратено", "Sent"}, {"Отменено", "Cancelled"},
   // bars and buttons
   {"Бързи настройки", "Quick settings"}, {"Начало", "Home"}, {"Чатове", "Chats"}, {"Хора", "People"}, {"Карта", "Map"}, {"Още", "More"}, {"Назад", "Back"},
-  {"Прати „%s“?", "Send “%s”?"}, {"„%s“ след %d сек", "“%s” in %d s"}, {"Отмени", "Cancel"}, {"Да", "Yes"}, {"Не", "No"},
+  {"Прати „%s“?", "Send “%s”?"}, {"“ след %d сек", "” in %d s"}, {"Отмени", "Cancel"}, {"Да", "Yes"}, {"Не", "No"},
   {"Още няма съобщения", "No messages yet"}, {"Избери човек и му пиши.", "Pick someone and write."}, {"Избери човек", "Pick someone"}, {"Последното", "Latest"}, {"Отговори", "Reply"},
   // chats and people
   {"няма съобщения", "no messages"}, {"Аз: ", "Me: "}, {"Аз", "Me"}, {"Още няма разговори", "No chats yet"}, {"Ново съобщение", "New message"}, {"До кого?", "To whom?"},
@@ -124,7 +124,7 @@ static const char* const EN[][2] = {
   {"Изгасва след", "Turns off after"}, {"Отключване", "Unlock"}, {"Начало показва", "Home shows"}, {"Заключен екран", "Lock screen"}, {"икони и текст", "icons and text"}, {"икони", "icons"}, {"текст", "text"},
   {"след 3 сек", "after 3 s"}, {"веднага", "at once"}, {"пита", "asks"}, {"легнал, обърнат", "lying, flipped"}, {"изправен, надясно", "upright, right"}, {"15 сек", "15 s"}, {"30 сек", "30 s"}, {"1 мин", "1 min"}, {"5 мин", "5 min"},
   {"двойно", "double press"}, {"единично", "single press"}, {"лични", "direct"}, {"всичко", "everything"}, {"имена", "names"}, {"и текста", "with the text"}, {"само броя", "only the count"},
-  {"пълни", "all"}, {"пестеливи", "saving"}, {"без", "none"}, {"Анимации", "Animations"}, {"Часови пояс", "Time zone"}, {"Код за телефона: %06u", "Phone pairing code: %06u"}, {"Код: %06u", "Code: %06u"},
+  {"пълни", "all"}, {"пестеливи", "saving"}, {"без", "none"}, {"Анимации", "Animations"}, {"Часови пояс", "Time zone"}, {"Код за телефона", "Phone pairing code"},
   // who hears me
   {"Кой ме чува", "Who hears me"}, {"рипитъри", "repeaters"}, {"Пак", "Again"}, {"Питам рипитърите наоколо", "Asking the repeaters around"}, {"Никой не отговори", "Nobody answered"}, 
   // voice
@@ -619,6 +619,7 @@ static const char* const EN[][2] = {
   {"Да изтрия ли", "Delete"},
   {"Прегледай и запиши", "Look it over and save"},
   {"Няма такива", "None of these"},
+  {"чуто от %d", "heard by %d"},
   {"чуто от %d рипитър", "heard by %d repeater"},
   {"чуто от %d рипитъра", "heard by %d repeaters"},
   {"пратено", "sent"},
@@ -889,6 +890,22 @@ const char* tr(const char* bg, bool en) {
   return bg;
 }
 #ifndef ARDUINO
-bool ownText(const char* s) { for (auto& e : EN) if (!strcmp(e[0], s) || !strcmp(e[1], s)) return true; return false; }
+// "heard by 3 repeaters" is "heard by %d repeaters". Not where a name goes in, and not two letters after a number.
+static bool filled(const char* f, const char* s) {
+  int words = 0;
+  while (*f) {
+    if (*f == '%' && f[1] == '%') { if (*s++ != '%') return false; f += 2; continue; }
+    if (*f == '%') { f += strcspn(f, "duscfx"); if (*f != 'd' && *f != 'u') return false; f++; size_t n = strspn(s, "+-0123456789"); if (!n) return false; s += n; continue; }
+    if (*f != *s) return false;
+    if (*f != ' ') words++;
+    f++; s++;
+  }
+  return !*s && words > 5;
+}
+bool ownText(const char* s) {
+  for (auto& e : EN) for (int i = 0; i < 2; i++) if (!strcmp(e[i], s) || (strchr(e[i], '%') && filled(e[i], s))) return true;
+  if (const char* p = strstr(s, ", "); p && *s >= '0' && *s <= '9') { std::string t(p + 2, strcspn(p + 2, "\xC2")); while (!t.empty() && t.back() == ' ') t.pop_back(); return t.size() > 3 && ownText(t.c_str()); }   // "2.3 km, north-east"
+  return false;
+}
 #endif
 }  // namespace l2

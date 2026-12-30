@@ -31,6 +31,13 @@ std::string App::toThere(Pt p) const {              // "2,3 км, север"
   float d = metresBetween(_me, p);
   return d < 15 ? std::string(L("тук")) : metres(d) + ", " + L(SIDES[((bearing(_me, p) + 22) / 45) % 8]);
 }
+// "2,3 км, СИ" where the whole word does not fit: a side cut in the middle can be read as another one
+std::string App::shortSide(const Font& f, std::string s, int w) const {
+  static const char* const ABBR[][2] = {{"С", "N"}, {"СИ", "NE"}, {"И", "E"}, {"ЮИ", "SE"}, {"Ю", "S"}, {"ЮЗ", "SW"}, {"З", "W"}, {"СЗ", "NW"}};
+  Canvas::Size z(0); if (Canvas::textW(f, s.c_str()) <= w) return s;
+  for (int i : {1, 3, 5, 7, 0, 2, 4, 6}) { const std::string n = L(SIDES[i]); if (size_t a = s.find(n); a != std::string::npos) return s.replace(a, n.size(), ABBR[i][set.lang ? 1 : 0]); }
+  return s;
+}
 static std::string coords(Pt p) { double a, o; char b[40]; toLatLon(p, a, o); snprintf(b, sizeof(b), "%.5f, %.5f", a, o); return b; }
 
 bool findCoords(const char* s, double& lat, double& lon) {       // "42.69770, 23.32190" anywhere in a text
@@ -391,7 +398,7 @@ void App::navBanner(int y) {
   Canvas::Size z(0);
   int w = _c->w();
   _c->fill(0, y, w, 44, T.ink);
-  std::string a, b; Icon ic = IC_FWD; bool lost = true;
+  std::string a, b, brief; Icon ic = IC_FWD; bool lost = true;
   uint16_t fg = T.bg;
   if (!_fix.live) { a = L("GPS търси сателити"); b = goal().name.empty() ? std::string(L("Точка")) : goal().name; ic = IC_GPS; }
   else if (_mode == M_STRAIGHT) {
@@ -404,7 +411,7 @@ void App::navBanner(int y) {
     Pt p = _way.pts[_nav_i].p; b = _router.state() == Router::WORKING ? std::string(L("Търся нов път")) : std::string(L("Пътят е на ")) + L(SIDES[((bearing(_me, p) + 22) / 45) % 8]);
   } else if (_nav_turn < _way.turns.size()) {
     const WayTurn& t = _way.turns[_nav_turn]; float d = t.m > _nav_m ? t.m - _nav_m : 0;
-    lost = false; ic = turnIcon(t.turn); char q[48]; snprintf(q, sizeof(q), L("След %s"), metres(d).c_str()); a = q;
+    lost = false; ic = turnIcon(t.turn); char q[48]; snprintf(q, sizeof(q), L("След %s"), metres(d).c_str()); a = q; brief = metres(d);
     b = t.turn == T_END ? (goal().name.empty() ? std::string(L("Целта")) : goal().name) : t.name.empty() ? std::string(L(turnName(t.turn))) : std::string(L(turnName(t.turn))) + ", " + t.name;
     if (d > 800 && t.turn != T_END) ic = IC_FWD;
   }
@@ -432,8 +439,9 @@ void App::navBanner(int y) {
     _c->icon(IC_BACK, 10, y + 11, 22, fg); _c->fill(41, y + 10, 1, 24, mix(T.ink, T.bg, .45f)); hit(0, y, 44, 44, A_CLOSE, 0, L("Назад"));
   }
   if (!back || ic != IC_INFO) { _c->icon(ic, x, y + 9, 26, fg); x += 36; }     // the words need the room more
-  int aw = r - r1 - x; bool big = Canvas::textW(F19B, a.c_str()) <= aw;
-  _c->text(big ? F19B : F16B, x, y + (big ? 1 : 3), a.c_str(), fg, aw); _c->text(F13, x, y + 24, b.c_str(), fg, r - r2 - x);
+  int aw = r - r1 - x; if (!brief.empty() && Canvas::textW(F16B, a.c_str()) > aw) a = brief;
+  bool big = Canvas::textW(F19B, a.c_str()) <= aw;
+  _c->text(big ? F19B : F16B, x, y + (big ? 1 : 3), shortSide(F16B, a, aw).c_str(), fg, aw); _c->text(F13, x, y + 24, shortSide(F13, b, r - r2 - x).c_str(), fg, r - r2 - x);
 }
 
 void App::dMap() {
@@ -555,7 +563,10 @@ void App::dMap() {
   if (t.empty()) t = sub;
   if (_sel.ele > 0) { char q[24]; snprintf(q, sizeof(q), L("%d м"), _sel.ele); t += ", "; t += q; }
   if (_sel.cat == C_POINT || (there.empty() && !_sel.name.empty())) sub = coords(_sel.at);
-  if (!there.empty()) sub = there + (_sel.name.empty() && _sel.cat != C_POINT ? "" : " · " + sub);
+  if (!there.empty()) {
+    const std::string s = there + (_sel.name.empty() && _sel.cat != C_POINT ? "" : " · " + sub); sub = shortSide(F14, s, w - 60);
+    Canvas::Size z(0); if (Canvas::textW(F14, sub.c_str()) > w - 60) sub = shortSide(F14, there, w - 60);      // half of a coordinate is no use
+  }
   _c->icon(IC_CLOSE, w - 32, h + 10, 22, T.ac); hit(w - 46, h, 46, 42, A_CLOSE, 0, L("Затвори"));
   if (_mm == MM_PLACE) {
     _c->text(F16B, 12, h + 6, t.c_str(), T.ink, w - 60); _c->text(F14, 12, h + 27, sub.c_str(), T.mu, w - 60);

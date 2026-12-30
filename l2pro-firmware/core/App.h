@@ -633,7 +633,7 @@ private:
   void line(const std::vector<WayPoint>& p, uint16_t c, float width, uint16_t edge, size_t from = 0, size_t to = (size_t)-1, const Pt* first = nullptr, const Pt* last = nullptr); void square(int x, int y, Icon ic, Act a, int arg, const char* label, bool on = false, bool lit = false);
   void dFind(); void dPlaces(); void dTracks(); void dWhere(); void dMapInfo(); const char* noMapWhy(); void nearby(int cat); bool findName(const char* s); void savePlaces(); void keepNamed(const std::string& s);
   void mapSend(const Place& p); void mapKeep(const Place& p); bool mapAct(Act a, int arg); bool mapDo(Do d);
-  std::string metres(float m) const; std::string toThere(Pt p) const; std::string hours(uint32_t s) const;
+  std::string metres(float m) const; std::string toThere(Pt p) const; std::string shortSide(const Font& f, std::string s, int w) const; std::string hours(uint32_t s) const;
   uint8_t _range = 0; int _graph_x = -1;     // the battery graph: 24 h, 3 days, 7 days; the finger on it
   Theme _themes[2]; int _theme_color = -1; bool _night = false;   // _night: the colour screen chooses the one for the night
   int nightColor() const { return set.night_color ? set.night_color - 1 : set.color; }
