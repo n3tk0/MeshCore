@@ -236,7 +236,7 @@ int Canvas::text(const Font& font, int x, int y, const char* s, uint16_t c, int 
   low = std::max(low, y + f.height * 4 / 5);
 #ifndef ARDUINO
   if (cut && on_cut) on_cut(s);
-  if (on_text && _px) { const int w = cut ? max_w : textW(font, s), t = f.height / 5, m = y + f.height / 2; if (m > _cy0 && m < _cy1) { const int a = std::max(y + t, _cy0), z = std::min(y + f.height - t + 1, _cy1); on_text(x, a, w, z - a, s); } }
+  if (on_text && _px) { const int w = cut ? max_w : textW(font, s), t = f.height / 5, m = y + f.height / 2; if (m > _cy0 && m < _cy1) { const int a = std::max(y + t, _cy0), z = std::min(y + f.height - t + 1, _cy1), l = std::max(x, _cx0); on_text(l, a, std::min(x + w, _cx1) - l, z - a, s); } }
 #endif
   int limit = cut ? (max_w - textW(font, "…")) * 16 : 0x7FFFFFFF, pos = 0;
   while (*s) {
@@ -251,7 +251,7 @@ int Canvas::text(const Font& font, int x, int y, const char* s, uint16_t c, int 
   }
   int end = x + (pos + 15) / 16;
   if (cut) if (const Glyph* g = find(f, 0x2026)) { alpha4(x + (pos + 8) / 16 + g->x, y + g->y, g->w, g->h, g->ofs, c); end = x + (pos + 8) / 16 + (g->adv16 + 15) / 16; }
-  if (end > _w + 1) overflows++;
+  if (end > _w + 1 && _cx1 == _w) overflows++;
   return end;
 }
 

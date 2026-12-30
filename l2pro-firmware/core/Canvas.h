@@ -63,6 +63,7 @@ public:
   int pixelRows() const { return _h; }      // h() is fewer when the letters are larger
   void clip(int x, int y, int w, int h);
   void noClip() { _cx0 = _cy0 = 0; _cx1 = _w; _cy1 = _h; _list = false; }
+  void narrow(int x, int w) { _cx0 = std::max(0, x); _cx1 = std::min(_w, x + w); }   // only from the sides; narrow(0, w()) ends it
   void fill(int x, int y, int w, int h, uint16_t c);
   void clear(uint16_t c) { box(0, 0, _w, _h, c); }
   void hline(int y, uint16_t c) { fill(0, y, _w, 1, c); }

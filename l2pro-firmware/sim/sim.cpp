@@ -423,6 +423,15 @@ static void shot(App& a, const char* name) {
   for (int i = 0; i < cv.w() * cv.pixelRows(); i++) { uint16_t p = px[i]; uint8_t c[3] = {(uint8_t)((p >> 11) * 255 / 31), (uint8_t)((p >> 5 & 63) * 255 / 63), (uint8_t)((p & 31) * 255 / 31)}; fwrite(c, 1, 3, f); }
   fclose(f);
 }
+// a long text in a narrow place: moves from its beginning to its end and never leaves the place
+static void tickerTests(App& a) {
+  std::vector<uint16_t> p(320 * 60); Canvas c; c.attach(p.data(), 320, 60); const int was = Canvas::size; Canvas::size = 0;
+  auto look = [&](uint32_t ms, const char* s) { std::fill(p.begin(), p.end(), 0xFFFF); bool on = a.testTicker(c, ms, F15, 50, s, 60); for (int i = 0; i < 320 * 60; i++) if (p[i] != 0xFFFF) CHECK(i % 320 >= 50 && i % 320 < 110); return on; };
+  CHECK(!look(0, "Код")); const char* s = "Kod za telefona, dalag"; const uint32_t go = (Canvas::textW(F15, s) - 60) * 35;
+  CHECK(look(0, s)); auto first = p; look(1000, s); CHECK(p == first); look(1500 + go / 2, s); CHECK(p != first); look(1500 + go + 100, s); auto last = p; CHECK(last != first); look(2800 + go, s); CHECK(p == last); look(3000 + go, s); CHECK(p == first);
+  const uint8_t an = a.set.anim; a.set.anim = 2; look(0, s); CHECK(p == first); look(2900, s); CHECK(p == first); look(3100, s); CHECK(p == last); a.set.anim = an;
+  Canvas::size = was; shot(a, "x");
+}
 // presses a button; with large letters it may first have to be scrolled to
 static bool press(App& a, uint32_t t, const char* l, const char* bg = nullptr) {
   auto one = [&] { return a.tapLabel(t, l) || (bg && a.tapLabel(t, bg)); };
@@ -1354,7 +1363,7 @@ static void screens(int rotation, bool en) {
   a.userPress(t += 1000); a.userPress(t += 200); CHECK(a.screen() == S_HOME); shot(a, "x"); a.go(S_MORE); shot(a, "x"); h.stops = 0;
   tap("Батерия"); shot(a, "24-battery"); tap("Назад"); shot(a, "x"); setup(a, h, st, t, tap); menuTests(a, h, st, t, tap); extras(a, h, st, t, tap); news(a, h, st, t, tap); repeater(a, h, t, tap); updateTests(a, h, t, tap); mapTests(a, h, t, tap); garminTests(a, h, t, tap); deviceTests(a, h, st, t, tap); a.go(S_MORE); shot(a, "x"); tap("Настройки"); shot(a, "25-settings");
   tap("Екран и меню"); shot(a, "25a-screen"); tap("Долна лента"); shot(a, "x"); a.go(S_MORE); shot(a, "26-bar-icons"); a.set.nav = 2; a.changed(); shot(a, "27-bar-text"); a.set.nav = 0;
-  shot(a, "x"); tap("Бързи настройки"); mid = true; shot(a, "x"); t += 40; a.tick(t); shot(a, "27b-quick-slides"); mid = false; shot(a, "28-quick"); h.phone = false; shot(a, "28b-quick-code"); h.phone = true; shot(a, "x");
+  shot(a, "x"); tap("Бързи настройки"); mid = true; shot(a, "x"); t += 40; a.tick(t); shot(a, "27b-quick-slides"); mid = false; shot(a, "28-quick"); h.phone = false; shot(a, "28b-quick-code"); h.phone = true; tickerTests(a); shot(a, "x");
   auto spot = [&](const char* l) { int v; for (int s = 0; s < 400; s += 10) { a.scrollTo(s); shot(a, "x"); if ((v = a.spotY(tr(l, a.set.lang))) > 0 && a.has(tr(l, a.set.lang))) return v; } CHECK(!"no slider"); return 100; };
   int y = spot("Яркост"); a.touch(t += 100, true, 60, y); a.touch(t += 20, true, cv.w() - 58, y); a.touch(t += 20, false, cv.w() - 58, y); CHECK(a.set.brightness >= 95); CHECK(h.applied.brightness == a.set.brightness);
   CHECK(h.saved > 0); shot(a, "29-bright");

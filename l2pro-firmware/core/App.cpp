@@ -254,6 +254,7 @@ bool App::tick(uint32_t ms) {
     if ((int)_pos != _scroll) { _scroll = (int)_pos; _dirty = true; }
     _input = ms;
   }
+  if (_ticks) _anim = true;
   if (_moving || (_anim && ms - _drawn_at >= (animLevel() ? FRAME_MS : 1000))) _dirty = true;
   uint32_t m = _h.now() / 60;
   if (_on && m != _drawn_min) _dirty = true;
@@ -1407,6 +1408,15 @@ void App::dKeys() {
   }
 }
 
+// A text wider than its place: it stands, goes to its end, stands and begins again. With fewer animations: its beginning, then its end.
+void App::ticker(const Font& f, int x, int y, const char* s, uint16_t c, int w) {
+  Canvas::Size z(Canvas::fits(f, s, w));
+  const int more = Canvas::textW(f, s) - w; if (more <= 0) { _c->text(f, x, y, s, c); return; }
+  constexpr uint32_t STAND_MS = 1500, PX_MS = 35; const uint32_t go = more * PX_MS, at = _ms % (2 * STAND_MS + go);
+  const int off = animLevel() < 2 ? (_ms / 3000 & 1 ? more : 0) : at < STAND_MS ? 0 : at < STAND_MS + go ? (int)((at - STAND_MS) / PX_MS) : more;
+  _ticks = true; _c->narrow(x, w); _c->text(f, x - off, y, s, c); _c->narrow(0, _c->w());
+}
+
 void App::dQuick() {
   int w = _c->w();
   uint32_t t = _h.now();
@@ -1453,9 +1463,10 @@ void App::dQuick() {
   }
   int bat = _h.battery();
   const bool code = _h.bluetoothOn() && !_h.phoneConnected() && _h.blePin();
-  if (code) {                                      // a line of its own: in any language the digits are whole
-    snprintf(b, sizeof(b), "%06u", (unsigned)_h.blePin()); Canvas::Size z(std::min(Canvas::fits(F17B, b, w - 120), 1));
-    _c->text(F13, 12, low - 43, L("Код за телефона"), T.mu, w - 116); _c->text(F17B, 12, low - 29, b, T.ink);
+  if (code) {                                      // the digits are whole in any language, the words have what is left
+    snprintf(b, sizeof(b), "%06u", (unsigned)_h.blePin()); const int xr = w - 108; const char* l = tall() ? L("Код") : L("Код за телефона");
+    Canvas::Size z(Canvas::both(F15, l, F16B, b, xr - 20)); const int room = xr - Canvas::textW(F16B, b) - 20;
+    ticker(Canvas::textW(F15, l) > room ? F14 : F15, 12, low - 28, l, T.mu, room); _c->textR(F16B, xr, low - 29, b, T.ink);
   } else if (bat >= 0) snprintf(b, sizeof(b), L("Батерия %d%%"), bat); else strcpy(b, tall() ? L("няма данни") : L("Батерия: няма данни"));
   if (!code && low - y > 20) _c->text(F15, 12, low - 28, b, T.mu, w - 120);
   int lx = w - 48, ly = low - 40; bool lp = pressed(A_LOCK, 0);
@@ -1643,7 +1654,7 @@ void App::dTalk() {
 }
 
 void App::draw(Canvas& c) {
-  _c = &c;
+  _c = &c; _ticks = false;
   const Alarm* al = alarm(); if (al) _slide = 0;
   const size_t whole = c.w() * c.pixelRows() * 2;
   if (_slide == 5) { _slide = _slide_to; _slide_at = stamp() - 16; }    // both pictures are ready since the last frame: it starts now, however long the drawing took
