@@ -49,15 +49,15 @@ internal fun SideChannelSuggestion(vm: AppViewModel) {
     } else {
         val myRate = mine?.bytesPerSec ?: SideProfiles.bytesPerSec(current)
         val times = best.bytesPerSec / myRate.coerceAtLeast(1.0)
-        val text = if (myMargin < SideProfiles.MARGIN_DB)
+        val text = if (myMargin < SideProfiles.marginFor(current))
             stringResource(R.string.side_too_weak, current.label(), myMargin.roundToInt(), best.profile.radio.label(), best.marginDb!!.roundToInt())
         else
             stringResource(R.string.side_suggest, best.profile.radio.label(), best.marginDb!!.roundToInt(), "%.1f".format(times))
-        MessageCard(if (myMargin < SideProfiles.MARGIN_DB) MessageLevel.WARNING else MessageLevel.INFO, text,
+        MessageCard(if (myMargin < SideProfiles.marginFor(current)) MessageLevel.WARNING else MessageLevel.INFO, text,
             action = stringResource(R.string.side_use), actionEnabled = !vm.busy) { vm.applySideRadio(best.profile.radio) }
     }
     // a faster setting would fit, but one end lacks the firmware or radio for it
-    val blocked = options.filter { !it.available && it.marginDb != null && it.marginDb >= SideProfiles.MARGIN_DB }
+    val blocked = options.filter { !it.available && it.marginDb != null && it.marginDb >= it.need }
         .maxByOrNull { it.bytesPerSec }
     if (blocked != null && blocked.bytesPerSec > best.bytesPerSec) {
         Text(stringResource(R.string.side_fast_needs_fw, blocked.profile.radio.label()), style = MaterialTheme.typography.bodySmall,
@@ -81,7 +81,7 @@ internal fun SideChannelChips(vm: AppViewModel) {
                 label = {
                     Text(r.label() + " · " + stringResource(R.string.side_rate, (o.bytesPerSec / 1024.0).let { "%.1f".format(it) }) + margin,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (o.marginDb != null && o.marginDb < SideProfiles.MARGIN_DB) MaterialTheme.colorScheme.error
+                        color = if (o.marginDb != null && o.marginDb < o.need) MaterialTheme.colorScheme.error
                                 else MaterialTheme.colorScheme.onSurface)
                 },
             )

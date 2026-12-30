@@ -106,6 +106,7 @@
 // On temporary radio settings (the OTA side channel, `tempradio`) only the admin's app is there: no one to
 // leave room for, so replies go out at once (the companion is back in rx a few ms after it sent)
 #define TEMP_RADIO_REPLY_DELAY  50
+#define TEMP_RADIO_REPLY_DELAY_FSK 150   // GFSK: a preamble of a few ms, the companion must be listening again by then
 #define TEMP_RADIO_OFF_DELAY    500    // `tempradio off`: then back (the switch also waits for the reply to go out)
 
 #ifndef TXT_ACK_DELAY
@@ -2057,7 +2058,8 @@ static bool isValidHex(const char* s, int len) {
 }
 
 uint32_t MyMesh::replyDelay(uint32_t normal_ms) const {
-  return (revert_radio_at && !set_radio_at) ? TEMP_RADIO_REPLY_DELAY : normal_ms;
+  if (!revert_radio_at || set_radio_at) return normal_ms;
+  return pending_sf == 0 ? TEMP_RADIO_REPLY_DELAY_FSK : TEMP_RADIO_REPLY_DELAY;   // pending_*: the settings now in use
 }
 
 #ifdef WITH_LORA_OTA

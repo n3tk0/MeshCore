@@ -334,6 +334,8 @@ TEST_F(LoraOtaTest, OneAdminAtATime) {
 TEST_F(LoraOtaTest, SilentAdminPauses) {
   send(ADMIN, beginArgs());
   ota.takeAction();
+  now += 3000;
+  send(ADMIN, { OTA_OP_STATUS });   // heard on the side channel
   now += 59000;
   EXPECT_FALSE(ota.checkTimeout(now));
   send(ADMIN, { OTA_OP_STATUS });   // activity keeps it alive
@@ -351,6 +353,51 @@ TEST_F(LoraOtaTest, SilentAdminPauses) {
   EXPECT_EQ(OTA_STATE_FAILED, ota.getState());
   EXPECT_TRUE(target.aborted);
   EXPECT_EQ(LoraOta::ACT_NONE, ota.takeAction());   // already on the normal radio
+}
+
+TEST_F(LoraOtaTest, NothingHeardOnTheSideChannelPausesSoon) {
+  send(ADMIN, beginArgs());
+  EXPECT_EQ(LoraOta::ACT_SIDE_RADIO, ota.takeAction());
+  now += OTA_SIDE_FIRST_MS - 1;
+  EXPECT_FALSE(ota.checkTimeout(now));
+  send(ADMIN, beginArgs());   // the same BEGIN again (on the normal channel) is no sign of the side channel
+  now += OTA_SIDE_FIRST_MS;
+  EXPECT_TRUE(ota.checkTimeout(now));
+  EXPECT_EQ(OTA_STATE_PAUSED, ota.getState());
+  EXPECT_EQ(LoraOta::ACT_RESTORE_RADIO, ota.takeAction());
+
+  // resumed and heard there: the session's own timeout again
+  send(ADMIN, beginArgs());
+  ota.takeAction();
+  send(ADMIN, { OTA_OP_STATUS });
+  now += OTA_SIDE_FIRST_MS + 1000;
+  EXPECT_FALSE(ota.checkTimeout(now));
+  EXPECT_EQ(OTA_STATE_RECEIVING, ota.getState());
+}
+
+TEST_F(LoraOtaTest, OffAndOnForgetsTheUnheardSideChannel) {
+  send(ADMIN, beginArgs());
+  ota.takeAction();
+  ota.setEnabled(false);
+  ota.setEnabled(true);
+  send(ADMIN, beginArgs(0));   // a new session that stays where it is (Bluetooth)
+  EXPECT_EQ(OTA_OK, out[1]);
+  now += OTA_SIDE_FIRST_MS + 1000;
+  EXPECT_FALSE(ota.checkTimeout(now));
+}
+
+TEST_F(LoraOtaTest, AnInfoIsNoSignOfTheSideChannel) {
+  send(ADMIN, beginArgs());
+  ota.takeAction();
+  send(ADMIN, { OTA_OP_INFO });   // may come on the normal channel before the switch
+  now += OTA_SIDE_FIRST_MS;
+  EXPECT_TRUE(ota.checkTimeout(now));
+}
+
+TEST_F(LoraOtaTest, NoSideChannelNoEarlyPause) {
+  send(ADMIN, beginArgs(0));   // stays on the channel it is on (Bluetooth, or no side channel)
+  now += OTA_SIDE_FIRST_MS + 1000;
+  EXPECT_FALSE(ota.checkTimeout(now));
 }
 
 TEST_F(LoraOtaTest, PausedUpdateGoesOn) {

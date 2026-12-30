@@ -16,6 +16,7 @@ static constexpr uint32_t KEEP_EVERY_MS = 15 * 60000;
 static constexpr uint32_t STALL_MS = 10 * 60000;
 static constexpr uint32_t BOOT_MS = 30000;
 static constexpr float MARGIN_DB = 10;
+static constexpr float MARGIN_FSK_DB = 6;   // GFSK: a lost GFSK falls back to LoRa within about a minute (as the app)
 
 // ---------------------------------------------------------------- the channels
 
@@ -49,7 +50,10 @@ float upSensitivity(const UpChannel& c) {
 }
 int upPick(uint32_t main_khz, float dbm, bool fast) {
   for (int i = 0; i < UP_CHANNELS; i++)
-    if ((fast || !upFast(i)) && dbm - upSensitivity(upChannel(i, main_khz)) >= MARGIN_DB) return i;
+    if (fast || !upFast(i)) {
+      UpChannel c = upChannel(i, main_khz);
+      if (dbm - upSensitivity(c) >= (c.sf ? MARGIN_DB : MARGIN_FSK_DB)) return i;
+    }
   return UP_CHANNELS - 1;
 }
 int upSlower(int i, uint32_t main_khz, bool fast) {

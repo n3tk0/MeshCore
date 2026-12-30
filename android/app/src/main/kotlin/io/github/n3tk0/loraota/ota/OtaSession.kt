@@ -541,7 +541,9 @@ class OtaSession(
         phase(Phase.WAIT_AIR, System.currentTimeMillis() + FSK_FALLBACK_WAIT_MS)
         val until = System.currentTimeMillis() + FSK_FALLBACK_WAIT_MS
         while (System.currentTimeMillis() < until) {
-            val r = request(OtaProtocol.status(), 20_000, 1)
+            // a short wait per ask (by the normal channel): the repeater comes back on its own (55 s with firmware from
+            // 2026-12-30, ~90 s before), and the first asks go while it is still away
+            val r = request(OtaProtocol.status(), restartInfoTimeoutMs, 1)
             if (r != null) {
                 val s = OtaProtocol.parseStatus(r)
                 if (s.state == OtaProtocol.STATE_FAILED) throw OtaFailed(OtaProtocol.statusRes(r.status))
