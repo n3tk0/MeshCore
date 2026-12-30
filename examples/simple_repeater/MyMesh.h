@@ -434,6 +434,10 @@ public:
   void clearStats() override;
 
   void handleCommand(uint32_t sender_timestamp, char* command, char* reply);
+  uint32_t replyDelay(uint32_t normal_ms) const;   // shorter on temporary radio settings
+#ifdef WITH_LORA_OTA
+  void getAll(uint32_t sender_timestamp, int page, char* reply);   // `get all [page]`, `get cfghash`
+#endif
 #ifdef WITH_REPEATER_BLE
   void bleCli(char* command, char* reply) override;
   int bleRequest(const uint8_t* req, size_t len, uint8_t* out, size_t max) override;

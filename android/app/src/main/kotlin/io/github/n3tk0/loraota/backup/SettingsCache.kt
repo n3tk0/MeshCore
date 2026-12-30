@@ -13,7 +13,9 @@ class SettingsCache(private val clock: () -> Long = System::currentTimeMillis) {
      * [time]: when the repeater was read; [withOta]: `ota status` was asked too (our firmware only); [withFilter]: the
      * packet filter (`filter.*` items) was read too.
      */
-    class Entry(val time: Long, val withOta: Boolean, val withFilter: Boolean, val items: List<BackupItem>) {
+    class Entry(val time: Long, val withOta: Boolean, val withFilter: Boolean, val items: List<BackupItem>,
+                /** The repeater's `get cfghash` for exactly these values (null: not known, or changed by the app since). */
+                val hash: String? = null) {
         val values: Map<String, String> get() = items.associate { it.id to it.value }
     }
 
@@ -34,10 +36,10 @@ class SettingsCache(private val clock: () -> Long = System::currentTimeMillis) {
 
     /** A successful read of [key]'s settings (a repeater's public key, hex). */
     @Synchronized
-    fun put(key: String, items: List<BackupItem>, withOta: Boolean, withFilter: Boolean = false) {
+    fun put(key: String, items: List<BackupItem>, withOta: Boolean, withFilter: Boolean = false, hash: String? = null) {
         if (key.isEmpty()) return
         map.remove(key)
-        map[key] = Entry(clock(), withOta, withFilter, keep(items))
+        map[key] = Entry(clock(), withOta, withFilter, keep(items), hash)
         while (map.size > MAX_ENTRIES) map.remove(map.keys.first())
     }
 
@@ -48,6 +50,10 @@ class SettingsCache(private val clock: () -> Long = System::currentTimeMillis) {
         if (clock() - e.time >= FRESH_MS || clock() < e.time) return null
         return e
     }
+
+    /** What was read with the repeater's hash [hash], however old: the repeater says nothing changed since. */
+    @Synchronized
+    fun sameHash(key: String, hash: String): Entry? = map[key]?.takeIf { it.hash == hash }
 
     /** Minutes since [e] was read. */
     fun ageMinutes(e: Entry): Int = ageMinutes(clock(), e.time)
@@ -62,7 +68,7 @@ class SettingsCache(private val clock: () -> Long = System::currentTimeMillis) {
             if (k == RepeaterBackup.PASSWORD) continue
             values[k] = BackupItem(BackupItem.GROUP_SETTING, k, k, v)
         }
-        map[key] = Entry(e.time, e.withOta, e.withFilter, values.values.toList())
+        map[key] = Entry(e.time, e.withOta, e.withFilter, values.values.toList())   // no hash: these values were not read
     }
 
     /** Not sure what the repeater has now (a failed or partial write, a reboot, a new firmware): read again next time. */

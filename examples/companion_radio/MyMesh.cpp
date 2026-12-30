@@ -92,6 +92,7 @@
 #define CMD_CAPTURE_CLI_REPLIES       120
 #define CMD_GET_TELEMETRY_HISTORY     121   // our fork: [ring][field][start 2][max] -> RESP_CODE_TELEMETRY_HISTORY
 #define CMD_OTA_REQUEST               122   // our fork: [LoRa OTA request from OTA_REQ_TYPE on] -> RESP_CODE_OTA_REPLY (DATA: none)
+#define CMD_SEND_OTA_DATA             124   // our fork: [key prefix 6][LoRa OTA DATA request] -> no reply frame at all
 #define CMD_UI_FRAME                  123   // our fork: [data for the device's own interface] -> RESP_CODE_UI_FRAME
 
 // Stats sub-types for CMD_GET_STATS
@@ -322,6 +323,9 @@ int MyMesh::getFromOfflineQueue(uint8_t frame[]) {
 }
 
 float MyMesh::getAirtimeBudgetFactor() const {
+  // on the LoRa OTA side channel (`tempradio`) the app keeps to the band's duty cycle itself (per hour): the
+  // packets of an update go back to back instead of waiting as long again after each one
+  if (temp_radio_until) return 0.0f;
   return _prefs.airtime_factor;
 }
 
@@ -1722,6 +1726,20 @@ static bool isTransmitCmd(uint8_t cmd) {
 }
 
 void MyMesh::handleCmdFrame(size_t len) {
+  if (len >= 1 && cmd_frame[0] == CMD_SEND_OTA_DATA) {
+    // A LoRa OTA DATA piece (the app sends many in a row, as writes without response): to the contact with this
+    // key prefix, only while on the side channel. No reply frame, not even an error: a stray one would be taken for
+    // the reply to the app's next command. What got there the app learns from the repeater's STATUS.
+    // 6 bytes of key leave room for the biggest piece LoRa carries (176 byte frame: 1 + 6 + 4 + 160 + ...).
+    if (len > 1 + 6 + 4 && _tx_allowed && !_ui_side && temp_radio_until) {
+      ContactInfo* recipient = lookupContactByPubKey(&cmd_frame[1], 6);
+      if (recipient) {
+        uint32_t tag, est_timeout;
+        sendRequest(*recipient, &cmd_frame[7], len - 7, tag, est_timeout);
+      }
+    }
+    return;
+  }
   if (len >= 1 && !_tx_allowed && isTransmitCmd(cmd_frame[0])) {
     // transmit is off on the device (no antenna confirmed): say so instead of dropping it silently
     writeErrFrame(ERR_CODE_BAD_STATE);
@@ -2992,7 +3010,8 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   // after mins or when the app disconnects, or 'tempradio off'. sf 0 is GFSK with bw the bit rate in kbps
   // ('tempradio 869.525,100,0,0,10'); 'tempradio caps' says what this radio can do ("OK lora fsk").
   if (strcmp(command, "tempradio caps") == 0) {
-    strcpy(reply, radio_driver.fskSupported() ? "OK lora fsk" : "OK lora");
+    // "data6": takes CMD_SEND_OTA_DATA (bigger OTA pieces, no reply frame per piece)
+    strcpy(reply, radio_driver.fskSupported() ? "OK lora fsk data6" : "OK lora data6");
     return true;
   }
   if (_ui_side && memcmp(command, "tempradio ", 10) == 0) {

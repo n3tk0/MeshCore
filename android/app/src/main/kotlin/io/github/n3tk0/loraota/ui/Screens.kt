@@ -1346,6 +1346,16 @@ private fun LoraTab(vm: AppViewModel) {
         )
     }
 
+    vm.backupFailedAsk?.let { why ->
+        AlertDialog(
+            onDismissRequest = { },   // a choice: the update waits paused for it
+            title = { Text(stringResource(R.string.backup_failed_title)) },
+            text = { Text(stringResource(R.string.backup_failed_text, why)) },
+            confirmButton = { TextButton(onClick = { vm.backupFailedContinue() }) { Text(stringResource(R.string.backup_continue_without)) } },
+            dismissButton = { TextButton(onClick = { vm.backupFailedCancel() }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
     if (vm.confirmUpdate) {
         val p = vm.patch
         AlertDialog(
@@ -1364,6 +1374,7 @@ private fun LoraTab(vm: AppViewModel) {
                     if (vm.nrfCopy()) CopyNote()
                     if (vm.ignoreAirLimit) Text(stringResource(R.string.ignore_air_limit_warning), color = MaterialTheme.colorScheme.error)
                     vm.updateBackupNote?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (vm.canBackupRepeater()) Text(stringResource(R.string.confirm_backup_note), style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = { TextButton(onClick = { vm.send() }) { Text(stringResource(R.string.start)) } },
@@ -2152,7 +2163,7 @@ private fun PhaseView(vm: AppViewModel, phase: Phase) {
     }
     val stepIdx = when (phase) {
         Phase.START -> 0
-        Phase.SWITCH -> 1
+        Phase.SWITCH, Phase.BACKUP -> 1
         Phase.SEND, Phase.WAIT_AIR -> 2
         Phase.FINISH, Phase.RESTART -> 3
     }
@@ -2191,6 +2202,7 @@ private fun PhaseView(vm: AppViewModel, phase: Phase) {
     val text = when (phase) {
         Phase.START -> stringResource(R.string.phase_start)
         Phase.SWITCH -> stringResource(R.string.phase_switch)
+        Phase.BACKUP -> stringResource(R.string.phase_backup)
         Phase.SEND -> stringResource(R.string.phase_send, percent, vm.remainingMinutes())
         Phase.WAIT_AIR -> stringResource(R.string.phase_wait_air, minsLeft)
         Phase.FINISH -> stringResource(R.string.phase_finish)
