@@ -430,14 +430,14 @@ TEST(BatteryGaugeEstimate, NoPointWhileChargingOrRelaxing) {
   uint32_t t = 0;
   for (int i = 0; i < 360 * 6; i++) { t += 10000; g.update(t, 3950 - i / 10, -100, 1); }   // 6 h charging
   uint16_t mv; uint32_t age;
-  EXPECT_FALSE(g.anchor(&mv, &age, t));
-  EXPECT_FALSE(g.resting(t));
+  EXPECT_FALSE(g.anchor(&mv, &age));
+  EXPECT_FALSE(g.resting());
   for (int i = 0; i < 360 * 2 - 10; i++) { t += 10000; g.update(t, 3900, 12, 1); }   // under 2 h of rest
-  EXPECT_FALSE(g.resting(t));
-  EXPECT_FALSE(g.anchor(&mv, &age, t));
+  EXPECT_FALSE(g.resting());
+  EXPECT_FALSE(g.anchor(&mv, &age));
   for (int i = 0; i < 200; i++) { t += 10000; g.update(t, 3900, 12, 1); }   // 2 h + 30 min
-  EXPECT_TRUE(g.resting(t));
-  ASSERT_TRUE(g.anchor(&mv, &age, t));
+  EXPECT_TRUE(g.resting());
+  ASSERT_TRUE(g.anchor(&mv, &age));
   EXPECT_EQ(mv, 3900);
   EXPECT_EQ(g.estimateSamples(), 0);
 }
@@ -448,11 +448,11 @@ TEST(BatteryGaugeEstimate, GapDropsTheFirstPoint) {
   g.update(t, 3900, 12, 1);
   for (int i = 0; i < 360 * 3; i++) { t += 10000; g.update(t, 3900, 12, 1); }
   uint16_t mv; uint32_t age;
-  ASSERT_TRUE(g.anchor(&mv, &age, t));
+  ASSERT_TRUE(g.anchor(&mv, &age));
   t += GAUGE_MAX_GAP_MS + 1000;    // the node was off: the mAh in between are unknown
   g.update(t, 3700, 12, 1);
-  EXPECT_FALSE(g.anchor(&mv, &age, t));
-  EXPECT_FALSE(g.resting(t));
+  EXPECT_FALSE(g.anchor(&mv, &age));
+  EXPECT_FALSE(g.resting());
 }
 
 TEST(BatteryGaugeEstimate, WrongSignIsLeftOutAndKeptEstimateLoads) {
@@ -472,4 +472,64 @@ TEST(BatteryGaugeEstimate, WrongSignIsLeftOutAndKeptEstimateLoads) {
   EXPECT_EQ(g.effectiveCapacity(), 0);
   g.setEstimate(50, 10, 1);   // out of range: ignored
   EXPECT_EQ(g.estimateSamples(), 0);
+}
+
+TEST(BatteryGaugeEstimate, FullCellOnPowerPathIsNoRest) {
+  BatteryGauge g;
+  uint32_t t = 0;
+  for (int i = 0; i < 360 * 3; i++) { t += 10000; g.update(t, 3900, 12, 1); }   // a night: rest
+  ASSERT_TRUE(g.resting());
+  float night = g.nightMilliAmps();
+  // charge done, the panel feeds the node: 0 mA (and a CV taper of a few mA in) all afternoon
+  for (int i = 0; i < 360 * 5; i++) { t += 10000; g.update(t, 4180, i % 2 ? 0 : -3, 1); }
+  EXPECT_FALSE(g.resting());
+  EXPECT_FLOAT_EQ(g.nightMilliAmps(), night);   // not pulled down by the 0 mA
+  uint16_t mv; uint32_t age;
+  ASSERT_TRUE(g.anchor(&mv, &age));
+  EXPECT_EQ(mv, 3900);                          // no point taken at 4.18 V
+}
+
+TEST(BatteryGaugeEstimate, FirstSampleSetsChargeFromTheRestVoltage) {
+  BatteryGauge g;
+  uint32_t t = 0;
+  SimCell c = { 2000, 0.5f };
+  g.update(t, c.mv(12), 12, 1);
+  EXPECT_FALSE(g.fromCount());
+  while (g.estimateSamples() == 0 && t < 4 * 86400000UL) {   // a long night down the curve, 50 mA load
+    c.step(50, 10000); t += 10000; g.update(t, c.mv(50) + 7, 50, 1);
+  }
+  ASSERT_EQ(g.estimateSamples(), 1);
+  EXPECT_TRUE(g.fromCount());           // at once, not at the next reading
+  EXPECT_GE(g.daysWithoutSun(), 0);
+}
+
+TEST(BatteryGaugeEstimate, MillisWrapKeepsAgesRight) {
+  BatteryGauge g;
+  uint32_t t = 0xFFFFFFFFUL - 3600000UL;   // an hour before millis() wraps
+  for (int i = 0; i < 360 * 4; i++) { t += 10000; g.update(t, 3900, 12, 1); }
+  EXPECT_TRUE(g.resting());
+  uint16_t mv; uint32_t age;
+  ASSERT_TRUE(g.anchor(&mv, &age));
+  EXPECT_LT(age, 3UL * 3600000UL);
+}
+
+TEST(BatteryGaugeEstimate, ThreeFarSamplesInARowStartAgain) {
+  BatteryGauge g;
+  g.setEstimate(6800, 200, 10);   // an old estimate; the cells are now 2000 mAh
+  SimCell c = { 2000, 0.15f };
+  uint32_t t = 0;
+  g.update(t, c.mv(12), 12, 1);
+  for (int i = 0; i < 6; i++) { simDay(g, c, t, 12, 150, 4); simDay(g, c, t, 12, 0, 0); simDay(g, c, t, 12, 0, 0); }
+  EXPECT_NEAR(g.estimate(), 2000, 2000 * 0.25) << "samples " << (int)g.estimateSamples() << " last " << g.lastEstimateSample();
+}
+
+TEST(BatteryGaugeEstimate, NoPointsOnLiFePO4) {
+  gaugeChemistry() = 1;
+  BatteryGauge g;
+  uint32_t t = 0;
+  for (int i = 0; i < 360 * 4; i++) { t += 10000; g.update(t, 3260, 12, 1); }
+  uint16_t mv; uint32_t age;
+  EXPECT_FALSE(g.anchor(&mv, &age));
+  EXPECT_GE(g.nightMilliAmps(), 0);   // the night current still counts
+  gaugeChemistry() = 0;
 }

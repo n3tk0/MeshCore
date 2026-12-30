@@ -12,7 +12,7 @@
 // from the voltage as before. Pure logic: the caller feeds it readings and keeps the capacity.
 //
 // Estimate from rest points (a solar node never runs from full to empty): at night, 2 h after the last
-// charge current, the cell carries only the node's few mA, so its voltage is close to the resting one and
+// charge current or external power (under 1 mA out), the cell carries only the node's few mA, so its voltage is close to the resting one and
 // the voltage curve gives a percentage. Every 30 min of such rest a point is taken (mean voltage of the
 // window, TX bursts left out). Between two points the net mAh are counted; once the percentages of two
 // points differ by GAUGE_EST_MIN_DP or more (usually last night vs. tonight, a sunny day in between, or
@@ -22,8 +22,8 @@
 // by hand it is shown next to it (a cell that lost contact shows as a much smaller estimate).
 // Days without sun = counted charge above empty / the mean night current x 24 h.
 
-// The estimate from rest points: repeaters and room servers (they have the `battery` CLI), not companions or
-// small-flash builds (-D NO_BATT_ESTIMATE); -D BATT_ESTIMATE forces it (tests).
+// The estimate from rest points: repeater builds (`battery` CLI; room servers compute it but have no CLI for it),
+// not companions or small-flash builds (-D NO_BATT_ESTIMATE); -D BATT_ESTIMATE forces it (tests).
 #if defined(BATT_ESTIMATE) || (defined(ADMIN_PASSWORD) && !defined(NO_BATT_ESTIMATE))
 #define GAUGE_ESTIMATE 1
 #else
@@ -37,7 +37,7 @@
 #define GAUGE_FULL_SECS         120    // ... for this long
 #define GAUGE_MAX_GAP_MS     600000    // a reading this long after the last one is not integrated
 #define GAUGE_AVG_SECS        21600    // the discharge average behind 'hours left' (6 h)
-#define GAUGE_REST_CHG_MA        10    // more than this going in = charging: the rest (relax time) starts again
+#define GAUGE_REST_MIN_OUT_MA   1.0f  // less than this out (charging, a full cell on a power-path charger, USB): no rest
 #define GAUGE_REST_RELAX_MS 7200000UL  // rest only this long after the last charge current (or a gap / boot)
 #define GAUGE_REST_MAX_MA        60    // a sample with more going out (a TX burst) is left out of the rest voltage
 #define GAUGE_REST_POINT_MS 1800000UL  // a rest point every 30 min of rest
@@ -102,23 +102,26 @@ class BatteryGauge {
   float    _last_ma;
   bool     _capacity_changed;
   bool     _charger_full;  // only markFull() says full (a charger that terminates by itself)
-  // the estimate from rest points (see the top)
-  float    _q_net;         // net mAh out, counted since the first reading (a gap drops the first point)
-  uint32_t _chg_ms;        // the last charge current, gap or first reading: rest starts 2 h after it
-  uint32_t _win_ms;        // the current rest window started here
+#if GAUGE_ESTIMATE
+  // the estimate from rest points (see the top); times are elapsed sums (no millis() wrap)
+  uint32_t _rest_ms;       // since the last charge / external power / gap / first reading (saturates)
+  uint32_t _win_ms;        // the current rest window, how long so far
   float    _win_sum;       // mV
   uint16_t _win_n;
   bool     _anc;           // the first point of the next pair
-  float    _anc_pct, _anc_q;
-  uint32_t _anc_ms;
+  float    _anc_pct;
+  float    _anc_q;         // net mAh out since that point
+  uint32_t _anc_age_ms;    // (saturates)
   uint16_t _anc_mv;
   float    _est;           // mAh, 0 = none yet
   float    _est_w;         // weight (percent points)
   uint8_t  _est_n;         // samples taken (up to 255)
+  uint8_t  _est_rejects;   // samples in a row left out as far off
   bool     _est_changed;
   float    _night_ma;      // mean current out at rest
   bool     _have_night;
-  int32_t  _last_sample;   // the last capacity sample (mAh), 0 none; -1 = one left out as off
+  int32_t  _last_sample;   // the last capacity sample (mAh), 0 none; -1 = one left out
+#endif
 
 public:
   BatteryGauge() { reset(); }
@@ -132,10 +135,10 @@ public:
     _capacity_changed = false;
     _charger_full = false;
 #if GAUGE_ESTIMATE
-    _q_net = 0; _chg_ms = 0; _win_ms = 0; _win_sum = 0; _win_n = 0;
-    _anc = false; _anc_pct = _anc_q = 0; _anc_ms = 0; _anc_mv = 0;
+    _rest_ms = 0; _win_ms = 0; _win_sum = 0; _win_n = 0;
+    _anc = false; _anc_pct = _anc_q = 0; _anc_age_ms = 0; _anc_mv = 0;
     _night_ma = 0; _have_night = false;
-    _est = 0; _est_w = 0; _est_n = 0; _last_sample = 0;
+    _est = 0; _est_w = 0; _est_n = 0; _est_rejects = 0; _last_sample = 0;
     _est_changed = false;
 #endif
   }
@@ -150,6 +153,7 @@ public:
 #endif
   }
 
+#if GAUGE_ESTIMATE
   // ---- the estimate from rest points ----
   uint16_t estimate() const { return _est_n > 0 ? (uint16_t)(_est + 0.5f) : 0; }
   uint8_t estimateSamples() const { return _est_n; }
@@ -158,22 +162,22 @@ public:
   // a kept estimate (after a restart); n = 0 clears it
   void setEstimate(uint16_t mah, uint16_t weight, uint8_t n) {
     if (n == 0 || mah < GAUGE_EST_MIN_MAH || mah > GAUGE_EST_MAX_MAH || weight == 0) { clearEstimate(); return; }
-    _est = mah; _est_w = weight > GAUGE_EST_W_MAX ? GAUGE_EST_W_MAX : weight; _est_n = n;
+    _est = mah; _est_w = weight > GAUGE_EST_W_MAX ? GAUGE_EST_W_MAX : weight; _est_n = n; _est_rejects = 0;
   }
   void clearEstimate() {
     if (_capacity == 0 && _est_n > 0) _charge = -1;   // the count was scaled to it: from the voltage again
-    _est = 0; _est_w = 0; _est_n = 0; _last_sample = 0; _anc = false;
+    _est = 0; _est_w = 0; _est_n = 0; _est_rejects = 0; _last_sample = 0; _anc = false;
     _est_changed = true;
   }
   // true once after the estimate changed (the caller saves it)
   bool takeEstimateChanged() { bool c = _est_changed; _est_changed = false; return c; }
   // the first point of the next pair: false = none yet
-  bool anchor(uint16_t* mv, uint32_t* age_ms, uint32_t now_ms) const {
+  bool anchor(uint16_t* mv, uint32_t* age_ms) const {
     if (!_anc) return false;
-    *mv = _anc_mv; *age_ms = now_ms - _anc_ms;
+    *mv = _anc_mv; *age_ms = _anc_age_ms;
     return true;
   }
-  bool resting(uint32_t now_ms) const { return _have_last && now_ms - _chg_ms >= GAUGE_REST_RELAX_MS; }
+  bool resting() const { return _have_last && _rest_ms >= GAUGE_REST_RELAX_MS; }
   // mean current at rest (mA), -1 none yet
   float nightMilliAmps() const { return _have_night ? _night_ma : -1; }
   // days until empty with no sun at the mean night current; -1 unknown
@@ -182,6 +186,7 @@ public:
     float d = _charge / (_night_ma * 24.0f);
     return d > 999 ? 999 : d;
   }
+#endif
 
   // the charger reports the end of a charge (markFull): the voltage + trickle guess is not used
   void setChargerFull(bool on) { _charger_full = on; }
@@ -220,7 +225,7 @@ public:
     uint16_t cap = effectiveCapacity();
     if (_charge < 0 && cap > 0) _charge = (float)cap * gaugeVoltagePercent(mv) / 100.0f;
 #if GAUGE_ESTIMATE
-    if (!_have_last) _chg_ms = now_ms;   // the first reading: the cell may just have been charged
+    if (!_have_last) _rest_ms = 0;   // the first reading: the cell may just have been charged
 #endif
 
     if (_have_last) {
@@ -230,7 +235,7 @@ public:
         _full_for_ms = 0;
 #if GAUGE_ESTIMATE
         _anc = false;          // the mAh between the points are not known
-        _chg_ms = now_ms;      // nor what the cell did: relax again
+        _rest_ms = 0;          // nor what the cell did: relax again
         _win_n = 0; _win_sum = 0;
 #endif
       } else if (dt > 0) {
@@ -243,7 +248,7 @@ public:
         }
         if (_since_full_valid) _since_full += mah;
 #if GAUGE_ESTIMATE
-        restSample(now_ms, dt, mv, discharge_ma, mah);
+        restSample(dt, mv, discharge_ma, mah);
 #endif
 
         float k = (float)dt / 1000.0f / GAUGE_AVG_SECS;
@@ -317,52 +322,68 @@ public:
   int outYesterday() const { return (int)(_out_yday + 0.5f); }
 
 private:
+#if GAUGE_ESTIMATE
+  static uint32_t addSat(uint32_t a, uint32_t b) { return a + b < a ? 0xFFFFFFFFUL : a + b; }
+
   // one integrated reading, for the rest points and the night current
-  void restSample(uint32_t now_ms, uint32_t dt, uint16_t mv, float discharge_ma, float mah) {
-    _q_net += mah;
-    if (discharge_ma < -(float)GAUGE_REST_CHG_MA) {   // charging: rest starts again
-      _chg_ms = now_ms;
-      _win_n = 0; _win_sum = 0;
+  void restSample(uint32_t dt, uint16_t mv, float discharge_ma, float mah) {
+    if (_anc) { _anc_q += mah; _anc_age_ms = addSat(_anc_age_ms, dt); }
+    // charging, a charger at the end of its charge (0 mA, the panel feeds the node) or external power: no rest.
+    // At rest the node always takes a few mA out of the cell.
+    if (discharge_ma < GAUGE_REST_MIN_OUT_MA) {
+      _rest_ms = 0;
+      _win_ms = 0; _win_n = 0; _win_sum = 0;
       return;
     }
-    if (now_ms - _chg_ms < GAUGE_REST_RELAX_MS) { _win_ms = now_ms; _win_n = 0; _win_sum = 0; return; }
+    _rest_ms = addSat(_rest_ms, dt);
+    if (_rest_ms < GAUGE_REST_RELAX_MS) { _win_ms = 0; _win_n = 0; _win_sum = 0; return; }
     // at rest: the night current (bursts included: they are part of what the node takes)
-    float ma = discharge_ma > 0 ? discharge_ma : 0;
     float k = (float)dt / GAUGE_NIGHT_TAU_MS;
-    _night_ma = _have_night ? _night_ma + (ma - _night_ma) * (k > 1 ? 1 : k) : ma;
+    _night_ma = _have_night ? _night_ma + (discharge_ma - _night_ma) * (k > 1 ? 1 : k) : discharge_ma;
     _have_night = true;
+    if (gaugeChemistry() == 1) return;   // LiFePO4: the curve is too flat (10 mV per 10 %) for points
     if (discharge_ma <= GAUGE_REST_MAX_MA) { _win_sum += mv; _win_n++; }
-    if (now_ms - _win_ms >= GAUGE_REST_POINT_MS) {
-      if (_win_n >= GAUGE_REST_MIN_SAMPLES) restPoint(_win_sum / _win_n, now_ms);
-      _win_ms = now_ms; _win_n = 0; _win_sum = 0;
+    _win_ms += dt;
+    if (_win_ms >= GAUGE_REST_POINT_MS) {
+      if (_win_n >= GAUGE_REST_MIN_SAMPLES) restPoint(_win_sum / _win_n);
+      _win_ms = 0; _win_n = 0; _win_sum = 0;
     }
   }
 
-  void restPoint(float mv, uint32_t now_ms) {
+  void restPoint(float mv) {
     float pct = gaugeVoltagePercentF(mv);
-    if (_anc && now_ms - _anc_ms <= GAUGE_EST_MAX_AGE_MS) {
-      float dp = _anc_pct - pct, dq = _q_net - _anc_q;
+    if (pct >= 99.5f || pct <= 0.5f) return;   // the curve's flat ends (a cell resting at 4.17 V reads 100 %): no point
+    if (_anc && _anc_age_ms <= GAUGE_EST_MAX_AGE_MS) {
+      float dp = _anc_pct - pct, dq = _anc_q;
       if (dp > -GAUGE_EST_MIN_DP && dp < GAUGE_EST_MIN_DP) return;   // too close: keep the first point
       float w = dp < 0 ? -dp : dp;
       float s = dq * 100.0f / dp;
-      if (s >= GAUGE_EST_MIN_MAH && s <= GAUGE_EST_MAX_MAH && (_est_n < 3 || (s < _est * 3 && s * 3 > _est))) {
+      bool in_range = s >= GAUGE_EST_MIN_MAH && s <= GAUGE_EST_MAX_MAH;
+      bool far = _est_n >= 3 && (s >= _est * 3 || s * 3 <= _est);
+      if (in_range && far && _est_rejects >= 2) {   // the third far one in a row: other cells, start again from it
+        _est_n = 0; _est_w = 0; far = false;
+      }
+      if (in_range && !far) {
         uint16_t old_cap = effectiveCapacity();
         if (_est_n == 0) _est = s; else _est += (s - _est) * w / (_est_w + w);
         _est_w += w;
         if (_est_w > GAUGE_EST_W_MAX) _est_w = GAUGE_EST_W_MAX;
         if (_est_n < 255) _est_n++;
+        _est_rejects = 0;
         _last_sample = (int32_t)(s + 0.5f);
         _est_changed = true;
-        uint16_t cap = effectiveCapacity();
-        if (_capacity == 0 && _charge >= 0) {
-          if (old_cap > 0) _charge = _charge * cap / old_cap;   // the same share of a different size
-          else _charge = cap * pct / 100.0f;
+        if (_capacity == 0) {   // the estimate is what the gauge counts with
+          uint16_t cap = effectiveCapacity();
+          if (old_cap > 0 && _charge >= 0) _charge = _charge * cap / old_cap;   // the same share of a different size
+          else _charge = cap * pct / 100.0f;   // from the window's mean resting voltage
           if (_charge > cap) _charge = cap;
         }
       } else {
+        if (in_range && _est_rejects < 255) _est_rejects++;
         _last_sample = -1;   // wrong sign (the count drifted) or far off: left out
       }
     }
-    _anc = true; _anc_pct = pct; _anc_q = _q_net; _anc_ms = now_ms; _anc_mv = (uint16_t)(mv + 0.5f);
+    _anc = true; _anc_pct = pct; _anc_q = 0; _anc_age_ms = 0; _anc_mv = (uint16_t)(mv + 0.5f);
   }
+#endif
 };

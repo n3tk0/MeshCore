@@ -3700,6 +3700,9 @@ void MyMesh::loadBatteryCapacity() {
 
 // battery                     voltage, %, hours left, today's and yesterday's mAh in/out (INA219)
 // battery capacity <mAh>      the cell's capacity (0 = learn it from a full charge down to empty, estimate meanwhile)
+// the reply goes out with a 3-byte tag in front over BLE: keep it to 155 like the self test
+#define BATT_REPLY_MAX 155
+#define BATT_ADD(...) do { if (n < BATT_REPLY_MAX) { int k = snprintf(reply + n, BATT_REPLY_MAX - n, __VA_ARGS__); if (k > 0) n += k; } } while (0)
 // battery estimate            the capacity estimate from rest points at night, its first point, night current
 // battery estimate reset      forget the estimate (other cells)
 void MyMesh::handleBatteryCommand(char* args, char* reply) {
@@ -3713,29 +3716,28 @@ void MyMesh::handleBatteryCommand(char* args, char* reply) {
       strcpy(reply, "Err - no current sensor on the battery");
     } else if (strcmp(a, "reset") == 0) {
       g->clearEstimate();
-      strcpy(reply, "OK - estimate cleared");
+      g->takeEstimateChanged();   // the file goes now, not in loop()
+      strcpy(reply, !_fs->exists(BATT_EST_FILE) || _fs->remove(BATT_EST_FILE) ? "OK - estimate cleared" : "Err - could not remove /batt_est");
     } else if (*a) {
       strcpy(reply, "Err - battery estimate [reset]");
     } else {
-      uint32_t now = millis();
-      int n = 0;
+      int n;
       if (g->estimateSamples() > 0) {
-        n = snprintf(reply, 160, "est %u mAh from %u (w %u%%)", g->estimate(), g->estimateSamples(), g->estimateWeight());
+        n = snprintf(reply, BATT_REPLY_MAX, "est %u mAh from %u (w %u%%)", g->estimate(), g->estimateSamples(), g->estimateWeight());
       } else {
-        n = snprintf(reply, 160, "est none yet");
+        n = snprintf(reply, BATT_REPLY_MAX, "est none yet");
       }
       int last = g->lastEstimateSample();
-      if (last > 0 && n < 160) n += snprintf(reply + n, 160 - n, ", last %d", last);
-      else if (last < 0 && n < 160) n += snprintf(reply + n, 160 - n, ", last left out");
+      if (last > 0) BATT_ADD(", last %d", last);
+      else if (last < 0) BATT_ADD(", last left out");
       uint16_t amv; uint32_t age;
-      if (g->anchor(&amv, &age, now) && n < 160) {
-        n += snprintf(reply + n, 160 - n, ", from %umV/%d%% %luh ago", amv, gaugeVoltagePercent(amv), (unsigned long)(age / 3600000UL));
-      }
-      if (n < 160) n += snprintf(reply + n, 160 - n, g->resting(now) ? ", rest" : ", not at rest");
-      float nm = g->nightMilliAmps();
-      if (nm >= 0 && n < 160) n += snprintf(reply + n, 160 - n, ", night %d.%d mA", (int)nm, (int)(nm * 10) % 10);
+      if (g->anchor(&amv, &age)) BATT_ADD(", from %umV/%d%% %luh ago", amv, gaugeVoltagePercent(amv), (unsigned long)(age / 3600000UL));
+      BATT_ADD(g->resting() ? ", rest" : ", not at rest");
+      int nm10 = (int)(g->nightMilliAmps() * 10.0f + 0.5f);
+      if (g->nightMilliAmps() >= 0) BATT_ADD(", night %d.%d mA", nm10 / 10, nm10 % 10);
       float d = g->daysWithoutSun();
-      if (d >= 0 && n < 160) snprintf(reply + n, 160 - n, ", no sun %d.%dd", (int)d, (int)(d * 10) % 10);
+      int d10 = (int)(d * 10.0f + 0.5f);
+      if (d >= 0) BATT_ADD(", no sun %d.%dd", d10 / 10, d10 % 10);
     }
     return;
   }
@@ -3771,7 +3773,7 @@ void MyMesh::handleBatteryCommand(char* args, char* reply) {
 #if GAUGE_ESTIMATE
       if (g->estimateSamples() > 0) {
         bool low = g->estimateSamples() >= 2 && g->estimate() * 10UL < g->capacity() * 7UL;   // under 70 %
-        n += snprintf(reply + n, 160 - n, ", est %u%s", g->estimate(), low ? " CHECK CELLS" : "");
+        BATT_ADD(", est %u%s", g->estimate(), low ? " CHECK CELLS" : "");
       }
     } else if (g->estimateSamples() > 0) {
       n += sprintf(reply + n, ", cap ~%u est", g->estimate());
@@ -3781,7 +3783,8 @@ void MyMesh::handleBatteryCommand(char* args, char* reply) {
     }
 #if GAUGE_ESTIMATE
     float d = g->daysWithoutSun();
-    if (d >= 0 && n < 160) snprintf(reply + n, 160 - n, ", no sun %d.%dd", (int)d, (int)(d * 10) % 10);
+    int d10 = (int)(d * 10.0f + 0.5f);
+    if (d >= 0) BATT_ADD(", no sun %d.%dd", d10 / 10, d10 % 10);
 #endif
   } else if (mv >= 2000) {
     sprintf(reply + n, ", ~%d%% (by voltage)", gaugeVoltagePercent(mv));
@@ -4402,7 +4405,8 @@ void MyMesh::formatSelfTest(char* reply) {
     ST_ADD(" day=+%d/-%d", g->inToday(), g->outToday());
 #if GAUGE_ESTIMATE
     float d = g->daysWithoutSun();
-    if (d >= 0) ST_ADD(" nosun=%d.%dd", (int)d, (int)(d * 10) % 10);
+    int d10 = (int)(d * 10.0f + 0.5f);
+    if (d >= 0) ST_ADD(" nosun=%d.%dd", d10 / 10, d10 % 10);
 #endif
   }
 #ifdef WITH_MAILBOX
