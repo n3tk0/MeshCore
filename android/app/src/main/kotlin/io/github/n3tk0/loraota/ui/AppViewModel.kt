@@ -663,6 +663,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- a Wio Tracker L2 Pro: it updates repeaters by itself, this phone prepares or downloads for it ----
 
+    /** A small map for it, over Wi-Fi. */
+    val mapArea by lazy {
+        MapAreaController(ctx, viewModelScope, { id, args -> str(id, *args) }) { on, text ->
+            areaText = if (on) text else null
+            if (phase == null && !busy && l2Job?.isActive != true) endService() else serviceLater = true   // whoever works now does it at the end
+        }
+    }
+    private var areaText: String? = null
+    private var serviceLater = false
+
+    /** The notification is not needed by the work that ends: the map area may still need it. */
+    private fun endService() {
+        serviceLater = false
+        val t = areaText
+        if (t != null) OtaService.start(ctx, str(R.string.area_title), t) else OtaService.stop(ctx)
+    }
+
     /** The connected companion is an L2 Pro whose interface takes prepared updates. */
     var l2pro by mutableStateOf(false)
         private set
@@ -734,7 +751,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 if (l2Job === coroutineContext[Job]) {   // else a newer wish has them
                     l2Note = ""
-                    if (own && phase == null && !busy) OtaService.stop(ctx)
+                    if ((own || serviceLater) && phase == null && !busy) endService()
                 }
             }
         }
@@ -811,7 +828,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         } finally {
-            OtaService.stop(ctx)
+            endService()
         }
         message = (listOfNotNull(if (done > 0) str(R.string.l2_done, done) else null) + left).joinToString("\n")
         messageIsError = done == 0
@@ -1071,6 +1088,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 messageIsError = true
             } finally {
                 busy = false
+                if (serviceLater && phase == null && l2Job?.isActive != true) endService()
                 working = ""
                 job = null
             }
@@ -1356,6 +1374,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 clearDeviceSession()
                 busy = false
+                if (serviceLater && phase == null && l2Job?.isActive != true) endService()
                 disconnectingIntentionally = false
             }
             if (step == Step.COMPANION && !scanning && devices.isEmpty()) scan()
@@ -3433,7 +3452,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } finally {
                 phase = null
-                OtaService.stop(ctx)
+                endService()
             }
             resumable = false
             clearPaused(r)
@@ -4263,7 +4282,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             repeater = null
             info = null
             phase = null
-            OtaService.stop(ctx)
+            endService()
         }
         message = str(R.string.q_report, q.count(QueueResult.DONE), q.count(QueueResult.CURRENT),
             q.count(QueueResult.SKIPPED), q.count(QueueResult.FAILED))
@@ -5754,8 +5773,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         message = str(R.string.relogin_done)
     }
 
+    /**
+     * From the Health history: the clock of the page's device (a repeater over the air, the companion by its own
+     * command), then a word on when its history gets real times.
+     */
+    fun syncHistoryClock() {
+        if (healthKind != DeviceKind.COMPANION) { syncRepeaterClock(forHistory = true); return }
+        work {
+            working = str(R.string.qa_clock_sync)
+            try {
+                companion.setDeviceTime(System.currentTimeMillis() / 1000L)
+                message = str(R.string.history_clock_set)
+            } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
+                // its own refusal: a time behind its clock (already set)
+                if (e.errCode == null || e is io.github.n3tk0.loraota.ble.TxOffError) throw e
+                message = str(R.string.qa_clock_already_ahead)
+            }
+        }
+    }
+
     /** Sets repeater UTC clock directly from the phone's epoch time (`time <epoch>`), independent of companion RTC drift. */
-    fun syncRepeaterClock() = work {
+    fun syncRepeaterClock(forHistory: Boolean = false) = work {
         val r = repeater ?: return@work
         if (canReadRepeater == null) {
             canReadRepeater = probeCanReadRepeater()
@@ -5765,7 +5803,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (canReadRepeater != true) {
             companion.sendRemoteCli(r, cmd)
             toolsState.lastClockReply = str(R.string.cli_sent_stock_companion)
-            message = str(R.string.qa_clock_sent)
+            // no reply to check: still say when the history gets its times
+            message = if (forHistory) str(R.string.qa_clock_sent) + " " + str(R.string.history_clock_set_unconfirmed) else str(R.string.qa_clock_sent)
             return@work
         }
         val reply = try {
@@ -5781,7 +5820,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             reply.startsWith("OK", ignoreCase = true) -> {
                 toolsState.lastClockReply = reply
-                message = reply
+                message = if (forHistory) str(R.string.history_clock_set) else reply
             }
             else -> {
                 toolsState.lastClockReply = reply
@@ -7681,7 +7720,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             info = prevInfo
             otaChecked = prevOtaChecked
             routeHops = prevHops
-            OtaService.stop(ctx)
+            endService()
             if (prevRepeater != null && b0.entries.any { it.key == hex(prevRepeater.publicKey) && it.result == io.github.n3tk0.loraota.tools.BatchResult.APPLIED }) {
                 toolsState.settingsLoaded = false   // what the editor shows is no longer what the repeater has
                 settingsCachedMin = null

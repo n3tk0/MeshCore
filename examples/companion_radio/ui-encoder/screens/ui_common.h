@@ -613,7 +613,7 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "Трафик", "Traffic" },
   { "Няма пакети", "No packets" },
   // Display flip, Path hash, Telemetry settings
-  { "Обърни 180°", "Flip 180°" },
+  { "Обърни 180", "Flip 180" },   // no "°": the fonts have no such glyph (it drew a block)
   { "Хеш път", "Path hash" },
   { "Телеметрия", "Telemetry" },
   { "Изкл.", "Off" },

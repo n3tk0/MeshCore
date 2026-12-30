@@ -226,6 +226,7 @@ bool Utils::fromHex(uint8_t* dest, int dest_size, const char *src_hex) {
   while (dp - dest < dest_size) {
     char ch = *src_hex++;
     char cl = *src_hex++;
+    if (!isHexChar(ch) || !isHexChar(cl)) return false;   // a typo is an error, not a 0 nibble
     *dp++ = (hexVal(ch) << 4) | hexVal(cl);
   }
   return true;

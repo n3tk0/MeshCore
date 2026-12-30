@@ -20,7 +20,6 @@
 #define MAILBOX_KEY_SIZE         32     // PUB_KEY_SIZE
 #define MAILBOX_HASH_SIZE         8     // MAX_HASH_SIZE
 #define MAILBOX_PAYLOAD_MAX     184     // MAX_PACKET_PAYLOAD
-#define MAILBOX_RETRY_SECS       30     // same sender and length this soon after = a retry, keep the newest
 #define MAILBOX_DELIVERED_SECS  120     // owner's PATH reply to the sender this soon after = it got the message
 #define MAILBOX_FILE_VER          1
 
@@ -140,15 +139,9 @@ public:
     for (int i = 0; i < _count; i++) {
       if (memcmp(_items[i].hash, pkt_hash, MAILBOX_HASH_SIZE) == 0) return false;   // already kept
     }
-    // a sender retries the same message (other packet hash, same length): keep only the newest
-    for (int i = _count - 1; i >= 0; i--) {
-      const MailboxEntry& e = _items[i];
-      if (e.owner == owner && e.payload[1] == payload[1] && e.len == len
-          && now >= e.stored_at && now - e.stored_at < MAILBOX_RETRY_SECS) {
-        removeAt(i);
-        break;
-      }
-    }
+    // A sender's retry (same message, another packet hash) is kept too: short messages all pad to the
+    // same length, so length and sender cannot tell a retry from a new message. The owner's companion
+    // drops the repeats by their timestamp (and still ACKs them).
     if (_count >= MAILBOX_MAX) removeAt(0);   // full: the oldest goes
 
     MailboxEntry& e = _items[_count++];

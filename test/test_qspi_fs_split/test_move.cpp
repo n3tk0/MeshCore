@@ -473,7 +473,7 @@ static void checkWiped(RamFlash& f, const std::string& what) {
     EXPECT_EQ(256u, h.cfg.block_count) << what;
     EXPECT_TRUE(writeFile(h, "/after", "x")) << what;
   }
-  EXPECT_FALSE(archiveIn(f)) << what;
+  EXPECT_FALSE(archiveIn(f) && what != "magic in the app backup") << what;
   EXPECT_TRUE(sigIn(f)) << what;
   TestHost h(f);                    // the next start: nothing to restore, the new file is there
   ASSERT_TRUE(h.deviceBegin()) << what;
@@ -511,6 +511,15 @@ TEST(QfsMove, WipeLeavesAnEmptySmallFsAndNoArchive) {
     checkWiped(f, "cut at op " + std::to_string(k));
   }
   EXPECT_TRUE(sawArchive);
+  {                                 // app backup bytes that start with the magic, no valid header: kept
+    RamFlash f = base;
+    uint8_t* blk = &f.mem[400 * 4096];
+    memset(blk, 0x5A, 4096);
+    ((uint32_t*)blk)[0] = QFS_ARCH_MAGIC;
+    checkWiped(f, "magic in the app backup");
+    EXPECT_EQ(QFS_ARCH_MAGIC, ((uint32_t*)blk)[0]);
+    EXPECT_EQ(0x5A, blk[100]);
+  }
   RamFlash junk;                    // random bytes everywhere (not a file system)
   for (size_t i = 0; i < junk.mem.size(); i++) junk.mem[i] = (uint8_t)(i * 2654435761u >> 13);
   checkWiped(junk, "junk");

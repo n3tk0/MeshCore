@@ -119,7 +119,9 @@ bool bq_apply(bq_t *b, const settings_t *s, uint8_t chem, bool charge_enable) {
   set16(img, BQ_REG_ICHG, 0x01FF, (uint16_t)(s->ichg_ma / 10));
   // termination at ICHG/10 (40 mA steps, at least 40 mA) instead of the chip's 200 mA
   uint8_t iterm = (uint8_t)((s->ichg_ma / 10 + 20) / 40);
-  set_bits(img, BQ_REG_ITERM, 0x5F, iterm ? iterm : 1);   // REG_RST (bit 6) never, also not from an expert write
+  // STOP_WD_CHG (bit 5): when the watchdog runs out (this MCU stuck) the chip stops charging, instead of going on
+  // at its defaults (4.20 V, 1 A: too much for a LiFePO4 cell, and no DW01A on this board)
+  set_bits(img, BQ_REG_ITERM, 0x7F, 0x20 | (iterm ? iterm : 1));   // REG_RST (bit 6) never, also not from an expert write
   // TS_COOL: a small ICHG keeps its current (20 % of it would be near ITERM), a big one the chip's 20 %
   set_bits(img, BQ_REG_NTC0, 0x06, s->ichg_ma <= BQ_ISETC_FULL_MAX_MA ? 0x06 : 0x02);
   set16(img, BQ_REG_IINDPM, 0x01FF, (uint16_t)(s->iin_ma / 10));

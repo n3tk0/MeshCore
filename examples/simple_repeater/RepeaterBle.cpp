@@ -38,7 +38,7 @@ bool RepeaterBle::start(const char* name) {
   if (_started) return true;
   // all config*() before begin(): the most bandwidth (MTU 247, long events) as for the DFU
   Bluefruit.configPrphBandwidth(BANDWIDTH_MAX);
-  Bluefruit.configPrphConn(247, BLE_GAP_EVENT_LENGTH_MIN, 16, 16);
+  Bluefruit.configPrphConn(247, 100, 16, 16);   // 100 (125 ms) as BANDWIDTH_MAX: MIN here undid its long events
   if (!Bluefruit.begin(1, 0)) return false;
   Bluefruit.autoConnLed(false);   // no blue LED on a repeater up a mast
   Bluefruit.setTxPower(4);

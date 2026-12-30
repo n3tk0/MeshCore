@@ -6,6 +6,7 @@
 #include <helpers/Diagnose.h>
 #include <helpers/IdentityStore.h>
 #include <helpers/SimpleMeshTables.h>
+#include <helpers/FsInfo.h>
 
 #define DIAG_TMP_FILE DIAG_FILE ".tmp"
 
@@ -40,9 +41,6 @@ protected:
 #endif
   }
 
-#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
-  static int countBlock(void* p, lfs_block_t) { (*(lfs_size_t*)p)++; return 0; }
-#endif
 
 public:
   DiagnoseHostBase(mesh::Dispatcher* disp, SimpleMeshTables* tables, mesh::RTCClock* rtc, uint8_t* agc4,
@@ -90,24 +88,7 @@ public:
   uint32_t unixTime() override { return _rtc->getCurrentTime(); }
   uint32_t uptimeS() override { return millis() / 1000; }
 
-  int fsFreeKb() override {
-    if (!_fs) return -1;
-#if defined(ESP32)
-    return (int)((SPIFFS.totalBytes() - SPIFFS.usedBytes()) / 1024);
-#elif defined(RP2040_PLATFORM)
-    FSInfo info;
-    info.totalBytes = info.usedBytes = 0;
-    _fs->info(info);
-    return (int)((info.totalBytes - info.usedBytes) / 1024);
-#elif defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
-    lfs_size_t used = 0;
-    const lfs_config* cfg = _fs->_getFS()->cfg;
-    if (lfs_traverse(_fs->_getFS(), countBlock, &used) != 0 || used > cfg->block_count) return -1;
-    return (int)((cfg->block_count - used) * cfg->block_size / 1024);
-#else
-    return -1;
-#endif
-  }
+  int fsFreeKb() override { return FsInfo::freeKb(_fs); }
 
   void saveResult(const char* text) override {
     if (!_fs) return;

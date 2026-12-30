@@ -30,6 +30,16 @@ void setFlag(void) {
   state |= STATE_INT_READY;
 }
 
+#ifdef RADIO_IRQ_POLL
+// DIO1 is not on a pin of the processor (on the T-Display P4 it hangs on an I2C expander): instead of its interrupt the
+// flags of the chip are asked over SPI, each time somebody wants to know.
+void RadioLibWrapper::pollIrq() {
+  if ((state & STATE_INT_READY) || (state != STATE_RX && state != STATE_TX_WAIT)) return;
+  if (state == STATE_TX_WAIT ? _radio->checkIrq(RADIOLIB_IRQ_TX_DONE) == 1 || _radio->checkIrq(RADIOLIB_IRQ_TIMEOUT) == 1
+                             : _radio->checkIrq(RADIOLIB_IRQ_RX_DONE) == 1) setFlag();
+}
+#endif
+
 void RadioLibWrapper::begin() {
   _radio->setPacketReceivedAction(setFlag);  // this is also SentComplete interrupt
   _preamble_sf = getSpreadingFactor();
@@ -136,14 +146,19 @@ bool RadioLibWrapper::sampleFreqRSSI(float freq, float orig_freq, float bw, uint
   if (_rx_duty) return false;
   if (state != STATE_RX || isReceivingPacket()) return false;
   _radio->standby();
+  state = STATE_IDLE;   // a failed startReceive() below leaves it so, and recvRaw() tries again
   setParams(freq, bw, sf, cr);
-  startRecv();
-  delay(2);
-  rssi = getCurrentRSSI();
+  bool ok = _radio->startReceive() == RADIOLIB_ERR_NONE;   // continuous: never rx power save on the scanned one
+  if (ok) {
+    state = STATE_RX;
+    delay(2);
+    rssi = getCurrentRSSI();
+  }
   _radio->standby();
+  state = STATE_IDLE;
   setParams(orig_freq, bw, sf, cr);
-  startRecv();
-  return true;
+  startRecv();   // back on the channel; rx power save again where it is on
+  return ok;   // false: no reading on that frequency
 }
 
 void RadioLibWrapper::loop() {
@@ -215,6 +230,8 @@ void RadioLibWrapper::suspendRxDuty(bool suspend) {
   if (_rx_duty) {   // re-arm: recvRaw() starts the other receive mode
     _rx_duty = false;
     if (state == STATE_RX) state = STATE_IDLE;
+  } else if (!suspend && state == STATE_RX) {
+    _rxps_rearm = true;   // continuous receive since the suspend: back to duty-cycled once nothing is coming in
   }
 #endif
 }
@@ -304,7 +321,7 @@ bool RadioLibWrapper::isReceiving() {
 void RadioLibWrapper::startRecv() {
   if (tryStartRxDuty()) return;
   #if defined(USE_LR2021)
-  _radio->standby(); // without this LR2021 can throw -706 when calling startReceive after hardware CAD when side detectors are enabled
+  if (chipIsLr2021()) _radio->standby(); // without this LR2021 can throw -706 when calling startReceive after hardware CAD when side detectors are enabled
   #endif
   int err = _radio->startReceive();
   if (err == RADIOLIB_ERR_NONE) {
@@ -320,6 +337,7 @@ bool RadioLibWrapper::isInRecvMode() const {
 
 int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
   int len = 0;
+  pollIrq();
   if (state & STATE_INT_READY) {
     len = _radio->getPacketLength();
     if (len > 0) {
@@ -344,13 +362,14 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
       }
     }
     #if defined(USE_LR2021)
-    // LR2021 stays in continuous Rx after readData, calling startReceive when not in standby throws -706 errors.
-    // A duty-cycled receive ends with the packet (the chip falls back to standby): re-arm it below.
-    state = _rx_duty ? STATE_IDLE : STATE_RX;
-    _radio->clearIrqFlags(RADIOLIB_LR2021_IRQ_RX_DONE);   // upstream PR #3512: never get stuck on a stale RX_DONE
-    #else
-    state = STATE_IDLE;   // need another startReceive()
+    if (chipIsLr2021()) {
+      // LR2021 stays in continuous Rx after readData, calling startReceive when not in standby throws -706 errors.
+      // A duty-cycled receive ends with the packet (the chip falls back to standby): re-arm it below.
+      state = _rx_duty ? STATE_IDLE : STATE_RX;
+      _radio->clearIrqFlags(RADIOLIB_LR2021_IRQ_RX_DONE);   // upstream PR #3512: never get stuck on a stale RX_DONE
+    } else
     #endif
+    state = STATE_IDLE;   // need another startReceive()
   }
 
   if (state != STATE_RX && !tryStartRxDuty()) {
@@ -374,11 +393,11 @@ bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
   _rx_duty = false;    // the transmit ends the receive; recvRaw() re-arms afterwards
   prepareTransmit();   // SPI work in standby, before an external PA/FEM is switched to TX
   _board->onBeforeTransmit();
+  // the state first: a TX_DONE that comes before startTransmit() returns (an interrupt that holds the CPU a few
+  // ms, a short GFSK packet) then still finds its flag; set after, it would wipe it and wait for the timeout
+  state = STATE_TX_WAIT;
   int err = _radio->startTransmit((uint8_t *) bytes, len);
-  if (err == RADIOLIB_ERR_NONE) {
-    state = STATE_TX_WAIT;
-    return true;
-  }
+  if (err == RADIOLIB_ERR_NONE) return true;
   MESH_DEBUG_PRINTLN("RadioLibWrapper: error: startTransmit(%d)", err);
   idle();   // trigger another startRecv()
   _board->onAfterTransmit();
@@ -386,6 +405,7 @@ bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
 }
 
 bool RadioLibWrapper::isSendComplete() {
+  pollIrq();
   if (state & STATE_INT_READY) {
     state = STATE_IDLE;
     n_sent++;

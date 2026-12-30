@@ -472,6 +472,7 @@ public:
   void open() {
     if (_items == NULL) _items = new Item[PICK_MAX];
     _n = 0;
+    if (_items == NULL) { reset(); return; }   // no memory: an empty list rather than a crash
     ContactInfo c;
     TraceTarget t;
     int total = the_mesh.getNumContacts() + MAX_ANON_CONTACTS;

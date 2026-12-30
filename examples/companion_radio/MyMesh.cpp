@@ -524,6 +524,7 @@ void MyMesh::noteRepeaterHeard() {
 
 
 bool MyMesh::sendBackAdvert() {
+  if (radioOnSideChannel()) return false;   // OTA / temp radio / device side channel: not on the mesh now, later
   if (_back_advert_at && millis() - _back_advert_at < BACK_ADVERT_AWAY_MILLIS) return false;   // at most every 10 min
   if (!advert(false)) return false;   // transmit off (antenna not confirmed): tried again later
   _back_advert_at = millis() ? millis() : 1;
@@ -608,6 +609,30 @@ bool MyMesh::uiPushToApp(const uint8_t* data, size_t len) {
   frame[0] = PUSH_CODE_UI_FRAME;
   memcpy(&frame[1], data, len);
   return _serial->writeFrame(frame, 1 + len) > 0;
+}
+
+void MyMesh::uiSetDefaultScope(const char* name) {
+  memset(_prefs.default_scope_name, 0, sizeof(_prefs.default_scope_name));
+  memset(_prefs.default_scope_key, 0, sizeof(_prefs.default_scope_key));
+  if (name && name[0]) {
+    StrHelper::strzcpy(_prefs.default_scope_name, name, sizeof(_prefs.default_scope_name));
+    uiScopeKey(_prefs.default_scope_name, _prefs.default_scope_key);   // of the name as it is kept
+  }
+  savePrefs();
+}
+
+void MyMesh::uiScopeKey(const char* name, uint8_t key[16]) {
+  char tag[34];
+  snprintf(tag, sizeof(tag), "#%s", name);
+  TransportKeyStore temp;
+  TransportKey k;
+  temp.getAutoKeyFor(0, tag, k);
+  memcpy(key, k.key, sizeof(k.key));
+}
+
+int MyMesh::uiSendRequest(const ContactInfo& contact, const uint8_t* data, uint8_t len, uint32_t& tag, uint32_t& est_timeout) {
+  if (!_tx_allowed) return MSG_SEND_FAILED;
+  return sendRequest(contact, data, len, tag, est_timeout);
 }
 
 int MyMesh::uiSendLogin(const ContactInfo& contact, const char* password, uint32_t& est_timeout) {
@@ -741,6 +766,10 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
   }
 
   if (_listener) {
+#ifndef COMPANION_BASIC_LISTENER
+    if (txt_type == TXT_TYPE_SIGNED_PLAIN && extra_len == 4 && from.type == ADV_TYPE_ROOM) _listener->onRoomPostRecv(pkt, from, extra, sender_timestamp, text);
+    else
+#endif
     _listener->onMessageRecv(pkt, from, txt_type, sender_timestamp, text);
     _listener->onQueueSizeChanged(offline_queue_len);
   }
@@ -784,8 +813,14 @@ void MyMesh::sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, ui
   }
 }
 void MyMesh::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis) {
-  // TODO: have per-channel send_scope
-  if (send_unscoped) {
+  TransportKey own = {};
+  uint8_t how = 0;
+#ifndef COMPANION_BASIC_LISTENER
+  if (_listener && !send_unscoped && send_scope.isNull()) how = _listener->channelScope(channel, own.key);
+#endif
+  if (how == 1) {
+    sendFloodScoped(own, pkt, delay_millis);
+  } else if (how == 2 || send_unscoped) {
     sendFlood(pkt, delay_millis, _prefs.path_hash_mode + 1);  // app has explicitly requested un-scoped
   } else {
     TransportKey default_scope;
@@ -1335,10 +1370,11 @@ void MyMesh::signalLoop() {
   unsigned long every = SIG_MINUTES[_prefs.ui_sig % 4] * 60000UL;
   if (_sig_waiting && millisHasNowPassed(_sig_deadline)) {
     _sig_waiting = false;
+    if (radioOnSideChannel()) return;   // no answer because the radio left the mesh: the neighbour is not gone
     if (++_sig_fails >= 2) _sig_known = false;
     forgetNeighbour(_sig_hash);
   }
-  if (_sig_waiting || !signalShown() || powerEconomy() || _deep_sleep) return;
+  if (_sig_waiting || !signalShown() || powerEconomy() || radioOnSideChannel()) return;   // _deep_sleep is in it
   if (_sig_retry_at) {
     if (!millisHasNowPassed(_sig_retry_at)) return;
   } else {
@@ -1577,7 +1613,7 @@ void MyMesh::begin() {
   _prefs.rx_delay_base = constrain(_prefs.rx_delay_base, 0, 20.0f);
   _prefs.tx_delay_factor = constrain(_prefs.tx_delay_factor, 0, 2.0f);
   _prefs.direct_tx_delay_factor = constrain(_prefs.direct_tx_delay_factor, 0, 2.0f);
-  _prefs.airtime_factor = constrain(_prefs.airtime_factor, 0, 9.0f);
+  _prefs.airtime_factor = constrain(_prefs.airtime_factor, 0, 99.0f);
   _prefs.freq = constrain(_prefs.freq, 150.0f, 2500.0f);
   _prefs.bw = constrain(_prefs.bw, 7.8f, 500.0f);
   _prefs.sf = constrain(_prefs.sf, 5, 12);
@@ -1847,6 +1883,9 @@ void MyMesh::handleCmdFrame(size_t len) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
         if (expected_ack) expectAck(expected_ack, recipient);
+#ifndef COMPANION_BASIC_LISTENER
+        if (_listener && txt_type == TXT_TYPE_PLAIN) _listener->onAppMessageSent(*recipient, msg_timestamp, text, expected_ack);
+#endif
 
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
@@ -1876,6 +1915,9 @@ void MyMesh::handleCmdFrame(size_t len) {
       ChannelDetails channel;
       bool success = getChannel(channel_idx, channel);
       if (success && sendGroupMessage(msg_timestamp, channel.channel, _prefs.node_name, text, len - i)) {
+#ifndef COMPANION_BASIC_LISTENER
+        if (_listener) _listener->onAppChannelMessageSent(channel.channel, msg_timestamp, text, len - i);
+#endif
         writeOKFrame();
       } else {
         writeErrFrame(ERR_CODE_NOT_FOUND); // bad channel_idx

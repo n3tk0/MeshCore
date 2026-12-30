@@ -255,6 +255,9 @@ public:
   bool radioOnSideChannel() const;
   void pushContactToApp(const ContactInfo& contact);   // the app gets the changed contact (flags)
   void setContactTelemTrusted(ContactInfo& contact, bool trusted);   // flags bits 1..3 (base/loc/env telemetry)
+  void uiSetDefaultScope(const char* name);   // the region of what we send, without the '#'; "" = none
+  static void uiScopeKey(const char* name, uint8_t key[16]);
+  int uiSendRequest(const ContactInfo& contact, const uint8_t* data, uint8_t len, uint32_t& tag, uint32_t& est_timeout);   // the answer: onUnhandledResponse()
   int uiSendLogin(const ContactInfo& contact, const char* password, uint32_t& est_timeout);
   int uiSendStatusReq(const ContactInfo& contact, uint32_t& tag, uint32_t& est_timeout);
   int uiSendTelemetryReq(const ContactInfo& contact, uint32_t& tag, uint32_t& est_timeout);

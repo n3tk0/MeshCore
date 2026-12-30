@@ -222,7 +222,7 @@ void CommonCLI::sanitisePrefs() {
   _prefs->rx_delay_base = constrain(_prefs->rx_delay_base, 0, 20.0f);
   _prefs->tx_delay_factor = constrain(_prefs->tx_delay_factor, 0, 2.0f);
   _prefs->direct_tx_delay_factor = constrain(_prefs->direct_tx_delay_factor, 0, 2.0f);
-  _prefs->airtime_factor = constrain(_prefs->airtime_factor, 0, 9.0f);
+  _prefs->airtime_factor = constrain(_prefs->airtime_factor, 0, 99.0f);
   _prefs->freq = constrain(_prefs->freq, 150.0f, 2500.0f);
   _prefs->bw = constrain(_prefs->bw, 7.8f, 500.0f);
   _prefs->tz_offset = constrain(_prefs->tz_offset, -12.0f, 14.0f);
@@ -270,8 +270,12 @@ bool CommonCLI::savePrefs(FILESYSTEM* fs) {
       if (check) check.close();
     }
     if (ok && fs->rename("/prefs.json.tmp", "/prefs.json")) return true;
-    fs->remove("/prefs.json.tmp");   // no room for a second copy: rewrite in place below
+    fs->remove("/prefs.json.tmp");
   }
+  // No room for a second copy (flash full) or the copy failed: the old file stays as it is. Rewriting it in
+  // place would remove it first, and a write that then runs out of room leaves no settings at all (a restart
+  // would bring the default password and radio). The caller reports the failure instead.
+  if (fs->exists("/prefs.json")) return false;
 #endif
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
   fs->remove("/prefs.json");
@@ -295,7 +299,7 @@ void CommonCLI::savePrefs() {
   if (_prefs->advert_interval * 2 < MIN_LOCAL_ADVERT_INTERVAL) {
     _prefs->advert_interval = 0;  // turn it off, now that device has been manually configured
   }
-  _callbacks->savePrefs();
+  if (!_callbacks->savePrefsChecked()) _save_failed = true;
   _prefs->clearDirty();
 }
 
@@ -313,6 +317,16 @@ uint8_t CommonCLI::buildAdvertData(uint8_t node_type, uint8_t* app_data) {
 }
 
 void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* reply) {
+  _save_failed = false;
+  handleCommandInner(sender_timestamp, command, reply);
+  if (_save_failed && strncmp(reply, "Err", 3) != 0) {
+    // applied, but /prefs.json was not written (flash full?): it is undone by the next restart
+    strcpy(reply, "Err - set until a restart, not saved (flash full? see `fs`)");
+  }
+  _save_failed = false;
+}
+
+void CommonCLI::handleCommandInner(uint32_t sender_timestamp, char* command, char* reply) {
     if (command == nullptr) {
       strcpy(reply, "Unknown command");
       return;
@@ -428,9 +442,13 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
     } else if (strcmp(command, "password") == 0 || strncmp(command, "password ", 9) == 0) {
       // change admin password
       char pw[sizeof(_prefs->password)];
-      StrHelper::strncpy(pw, command[8] ? &command[9] : "", sizeof(pw));
+      const char* want = command[8] ? &command[9] : "";
+      StrHelper::strncpy(pw, want, sizeof(pw));
       if (pw[0] == 0) {
         strcpy(reply, "Error - password cannot be empty");
+      } else if (strlen(want) >= sizeof(pw)) {
+        // cut to 15 bytes it would no longer match what the admin (and the app) logs in with: no reply at all then
+        sprintf(reply, "Error, max %d bytes", (int)sizeof(pw) - 1);
       } else if (strcmp(pw, _prefs->guest_password) == 0 || (_prefs->ro_password[0] && strcmp(pw, _prefs->ro_password) == 0)) {
         strcpy(reply, "Error, must differ from guest and ro passwords");
       } else {
@@ -679,8 +697,11 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     }
   } else if (strncmp(config, "guest.password", 14) == 0 && (config[14] == 0 || config[14] == ' ')) {
     char pw[sizeof(_prefs->guest_password)];
-    StrHelper::strncpy(pw, config[14] ? &config[15] : "", sizeof(pw));   // no value clears it
-    if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->ro_password) == 0)) {
+    const char* want = config[14] ? &config[15] : "";
+    StrHelper::strncpy(pw, want, sizeof(pw));   // no value clears it
+    if (strlen(want) >= sizeof(pw)) {
+      sprintf(reply, "Error, max %d bytes", (int)sizeof(pw) - 1);
+    } else if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->ro_password) == 0)) {
       strcpy(reply, "Error, must differ from admin and ro passwords");
     } else {
       strcpy(_prefs->guest_password, pw);
@@ -689,8 +710,11 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     }
   } else if (strncmp(config, "ro.password", 11) == 0 && (config[11] == 0 || config[11] == ' ')) {
     char pw[sizeof(_prefs->ro_password)];
-    StrHelper::strncpy(pw, config[11] ? &config[12] : "", sizeof(pw));   // no value clears it
-    if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->guest_password) == 0)) {
+    const char* want = config[11] ? &config[12] : "";
+    StrHelper::strncpy(pw, want, sizeof(pw));   // no value clears it
+    if (strlen(want) >= sizeof(pw)) {
+      sprintf(reply, "Error, max %d bytes", (int)sizeof(pw) - 1);
+    } else if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->guest_password) == 0)) {
       strcpy(reply, "Error, must differ from admin and guest passwords");
     } else {
       strcpy(_prefs->ro_password, pw);   // blank disables read-only logins
@@ -719,9 +743,17 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
       strcpy(reply, "Error, bad chars");
     }
   } else if (strncmp(config, "repeat ", 7) == 0) {
-    _prefs->disable_fwd = strcmp(&config[7], "off") == 0;
-    savePrefs();
-    strcpy(reply, _prefs->disable_fwd ? "OK - repeat is now OFF" : "OK - repeat is now ON");
+    // only on/off (or 1/0): a typo such as "of" used to switch repeat ON on a remote node
+    const char* v = &config[7];
+    bool on = strcmp(v, "on") == 0 || strcmp(v, "1") == 0;
+    bool off = strcmp(v, "off") == 0 || strcmp(v, "0") == 0;
+    if (on || off) {
+      _prefs->disable_fwd = off;
+      savePrefs();
+      strcpy(reply, _prefs->disable_fwd ? "OK - repeat is now OFF" : "OK - repeat is now ON");
+    } else {
+      strcpy(reply, "Error, use: set repeat on|off");
+    }
   } else if (strncmp(config, "lat ", 4) == 0) {
     double lat = 0.0;
     if (!parseDoubleStrict(&config[4], lat) || !(lat >= -90.0 && lat <= 90.0)) {

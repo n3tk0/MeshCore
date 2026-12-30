@@ -125,7 +125,8 @@ MyMesh the_mesh(radio_driver, fast_rng, rtc_clock, tables, store);
 // it, and it hangs again. A flag in .noinit RAM (kept across a watchdog or soft reset, lost at power off)
 // marks the file steps of setup(); after QSPI_FS_RESCUE_HANGS resets in a row inside them the QSPI file
 // system is formatted: contacts, channels and stored adverts are lost, the identity and the settings
-// (internal flash) stay.
+// (internal flash) stay. Any reset inside the window counts, so three presses of RESET during a slow start
+// (the one-time 2 MB -> 1 MB move) do it too: on purpose, it is also a way to clear the flash by hand.
   #ifndef QSPI_FS_RESCUE_HANGS
     #define QSPI_FS_RESCUE_HANGS 3
   #endif
@@ -198,7 +199,7 @@ static void loopDuringDisplayRefresh();
 #endif
 
 void setup() {
-  watchdogFeed();   // still running after a soft or watchdog reset; feeding a stopped one does nothing
+  watchdogFeed();   // still running after a soft reset (a watchdog, pin or power-on reset stops it); a stopped one is not fed
   Serial.begin(115200);
   board.begin();
 
@@ -224,6 +225,12 @@ void setup() {
 
   fast_rng.begin(radio_driver.getRngSeed());
 
+#if defined(NRF52_PLATFORM)
+  // before the file steps: a hang there must restart the companion. A watchdog reset stops the watchdog, so
+  // without this the start after the first hang would wait forever (and the QSPI guard never count to 3).
+  // Every step is fed and short (a format writes two blocks; the QSPI move feeds as it goes).
+  NrfWatchdog::start(COMPANION_WATCHDOG_SECS);
+#endif
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
   if (!InternalFS.begin()) {
     InternalFS.format();
@@ -238,9 +245,12 @@ void setup() {
     #ifdef DISPLAY_CLASS
       if (disp) {
         disp->startFrame();
-        disp->drawTextCentered(disp->width() / 2, 20, "Storage reset");
-        disp->drawTextCentered(disp->width() / 2, 36, "(start kept hanging)");
+        disp->setTextSize(1);
+        disp->drawTextCentered(disp->width() / 2, 12, "Storage reset:");
+        disp->drawTextCentered(disp->width() / 2, 28, "start kept hanging,");
+        disp->drawTextCentered(disp->width() / 2, 44, "contacts erased");
         disp->endFrame();
+        for (int i = 0; i < 40; i++) { watchdogFeed(); delay(100); }   // 4 s, readable before the UI starts
       }
     #endif
       qspi_ok = qspiFsWipe(watchdogFeed);
@@ -259,7 +269,7 @@ void setup() {
       store.disableSecondaryFS();
     }
   #endif
-  watchdogFeed();   // the watchdog keeps running through a reset: slow file steps get a full 60 s each
+  watchdogFeed();   // slow file steps get a full timeout each
   store.begin();
   #if defined(BLOB_GUARD_TEST) && defined(DISPLAY_CLASS)
   if (disp && g_blob_guard_test) {   // test build: the result on screen (Faketec has no USB data)
@@ -431,7 +441,7 @@ void setup() {
 
   board.onBootComplete();
 #if defined(NRF52_PLATFORM)
-  NrfWatchdog::start(COMPANION_WATCHDOG_SECS);   // after setup: a first-boot format may take a while
+  NrfWatchdog::start(COMPANION_WATCHDOG_SECS);   // already running since the file steps (or a board's own): no change
 #endif
 }
 

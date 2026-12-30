@@ -112,14 +112,19 @@ public:
   QfsResult wipe() {
     for (uint32_t b = QFS_ARCH_FIRST; b <= QFS_ARCH_LAST; b++) {
       alignas(4) uint8_t hd[QFS_HDR_SIZE];
-      if (h.rawRead(b * QFS_BLOCK_SIZE, hd, sizeof(hd)) && qfs_get32(hd) == QFS_ARCH_MAGIC) {
+      uint32_t e, n, crc;   // the whole header, not the magic alone: the app backup lies in 304..508 too
+      if (h.rawRead(b * QFS_BLOCK_SIZE, hd, sizeof(hd)) && qfs_hdr_decode(hd, b, &e, &n, &crc)) {
         QFS_LOG("QSPI FS: wipe: archive header at block %u erased", (unsigned)b);
         h.rawErase(b * QFS_BLOCK_SIZE);
       }
       if ((b & 31) == 0) h.feed();
     }
     h.feed();
-    if (!h.formatSmall()) return fail("wipe: format failed");
+    if (!h.formatSmall()) {   // left unmounted: the companion then keeps its files in the internal flash
+      QFS_LOG("QSPI FS: wipe: format failed");
+      h.unmount();
+      return QFS_R_ERROR;
+    }
     if (!ensureSig()) return fail("signature not written");
     return QFS_R_SMALL;
   }
