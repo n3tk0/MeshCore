@@ -368,6 +368,7 @@ bool Card::lay(const char* name, Laid& to) {
 }
 
 // Around FatFs, but never while it is in the middle of a writing of its own: Wi-Fi puts files on the card from another task.
+extern std::atomic<int> card_writing;   // NetFiles.cpp
 extern "C" int ff_mutex_take(int vol); extern "C" void ff_mutex_give(int vol);   // FatFs ffsystem.c
 bool Card::sectors(uint32_t from, int n) {
   FATFS* fs = (FATFS*)_fs;
@@ -377,6 +378,7 @@ bool Card::sectors(uint32_t from, int n) {
     // FatFs R0.15 has no lock in its FATFS any more; its volume lock is ff_mutex_take() (it waits up to 10 s). Counting the
     // free clusters holds it for seconds, but only reads: then the screen does not wait. A reading in the middle of a
     // writing (CMD25 ... CMD12, Wi-Fi from another task) would fail.
+    if (!_counts && card_writing > 0) { _writes = true; return false; }     // tried again later, as on the L2 Pro after 400 ms
     bool ours = !_counts && ff_mutex_take(_drive);
     if (!ours && !_counts) { _writes = true; return false; }
     bool ok = disk_read(_drive, _buf, from, n) == RES_OK;

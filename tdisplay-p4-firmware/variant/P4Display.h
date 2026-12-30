@@ -18,7 +18,7 @@ private:
   int _pw = 0, _ph = 0;                       // the panel's pixels, upright
   uint8_t _rot = 3, _level = 0;
   uint8_t _tp_addr = 0;
-  uint32_t _tp_woke = 0, _tp_at = 0;
+  uint32_t _tp_woke = 0, _tp_at = 0, _off_at = 0;
   int _x = 0, _y = 0;
   const l2::Font* _font = &l2::F18;
 

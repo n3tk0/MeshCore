@@ -61,7 +61,11 @@ bool SerialBLEInterface::build() {
   // pServer last, because everybody looks at that one first
   // Create the BLE Server
   BLEServer* server = BLEDevice::createServer();
+#if defined(CONFIG_NIMBLE_ENABLED)
+  if (server == NULL) { BLEDevice::deinit(false); return false; }
+#else
   if (server == NULL) return false;
+#endif
   server->setCallbacks(this);
 
   // Create the BLE Service

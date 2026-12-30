@@ -3,6 +3,7 @@
 // version straight to the other half of the flash. A file that is not whole yet has another name and goes on later.
 #include "Net.h"
 #include "Card.h"
+#include <atomic>
 #include <WiFi.h>
 #include <algorithm>
 #include <dirent.h>
@@ -39,7 +40,8 @@ static void sweep(const char* end, const std::string& but) {
 }
 static std::string shortened(const std::string& s, size_t n) { if (s.size() <= n) return s; while (n && ((uint8_t)s[n] & 0xC0) == 0x80) n--; return s.substr(0, n); }      // at the end of a letter
 struct Block { uint8_t* p = (uint8_t*)heap_caps_malloc(BLOCK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); ~Block() { heap_caps_free(p); } };   // the card writes straight from it
-static bool writeAll(int f, const uint8_t* p, int n) { while (n > 0) { int k = write(f, p, n); if (k <= 0) return false; p += k; n -= k; } return true; }
+std::atomic<int> card_writing{0};   // Card::sectors() does not wait 10 s for the FatFs lock while this writes
+static bool writeAll(int f, const uint8_t* p, int n) { card_writing++; while (n > 0) { int k = write(f, p, n); if (k <= 0) break; p += k; n -= k; } card_writing--; return n <= 0; }
 
 // ---------------------------------------------------------------- from loop()
 

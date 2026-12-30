@@ -135,6 +135,7 @@ bool P4Display::backlight(uint8_t pwm) {
 
 void P4Display::turnOn() {
   if (!_ready || _on) return;
+  if (uint32_t s = millis() - _off_at; s < 120) delay(120 - s);   // the panel wants its time after SLPIN
   cmd(0x11); delay(120); cmd(0x29);            // sleep out, display on
   _on = true; _all = true;
   _tp_woke = millis() | 1;
@@ -143,7 +144,7 @@ void P4Display::turnOff() {
   if (!_ready || !_on) return;
   backlight(0);
   cmd(0x28); cmd(0x10);                        // display off, sleep in: the DSI link stays, the panel draws next to nothing
-  _on = false;
+  _on = false; _off_at = millis();
 }
 
 // Before "off": the panel sleeps, then the DSI link and its PHY supply (LDO3, 2.5 V) go too. Only a restart brings them back.
@@ -248,6 +249,7 @@ bool P4Display::touch(int& x, int& y) {
   static bool down;
   if (!_tp_addr) { if (_ready && millis() - _tp_at > 5000) { _tp_at = millis(); initTouch(); } return false; }
   if (_tp_woke && millis() - _tp_woke < 60) return down = false;
+  _tp_woke = 0;
   int rx, ry;
   int d = rawTouch(rx, ry);
   uint32_t ms = millis();

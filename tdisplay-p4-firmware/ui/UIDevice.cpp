@@ -64,7 +64,7 @@ extern "C" bool verifyRollbackLater() { return true; }
 bool chipFits(const uint8_t* h) {
   esp_chip_info_t c; esp_chip_info(&c);
   uint16_t lo = h[15] | h[16] << 8, hi = h[17] | h[18] << 8;
-  return h[0] == 0xE9 && h[12] == 18 && c.revision >= lo && c.revision <= hi;
+  return h[0] == 0xE9 && (h[12] | h[13] << 8) == 18 && c.revision >= lo && (!hi || hi == 0xFFFF || c.revision <= hi);   // 0 and FFFF: no upper limit (as the bootloader reads it)
 }
 static bool goodMark(const AppMark& m) { return !memcmp(m.mark, "TDP4FW\0", 8) && memchr(m.version, 0, sizeof(m.version)); }
 bool onTrial() { esp_ota_img_states_t s; return esp_ota_get_state_partition(esp_ota_get_running_partition(), &s) == ESP_OK && s == ESP_OTA_IMG_PENDING_VERIFY; }
@@ -365,8 +365,10 @@ bool UITask::gpsQuiet(uint32_t ms) {
 // Light sleep; a packet (DIO1 is on the expander, whose INT line falls) and BOOT end it at once. Also with Bluetooth
 // on and with USB. Bluetooth is the C6's, but what it hands over waits until we wake: so only 100 ms while it is on.
 void UITask::nap() {
-  if (digitalRead(PIN_EXP_INT) == LOW) { uint16_t v; ((P4Board*)_board)->expRead(v); }      // reading the inputs lets the line go
-  if (!radio_driver.isInRecvMode() || digitalRead(PIN_USER_BTN) == LOW || digitalRead(PIN_EXP_INT) == LOW) { delay(2); return; }
+  // INT low: something changed (a packet's DIO1 among them). Reading the inputs lets the line go, and the expander does not
+  // say it again while DIO1 stays high: so no sleep now, loop() asks the radio first.
+  if (digitalRead(PIN_EXP_INT) == LOW) { uint16_t v; ((P4Board*)_board)->expRead(v); delay(1); return; }
+  if (!radio_driver.isInRecvMode() || digitalRead(PIN_USER_BTN) == LOW) { delay(2); return; }
   ((P4Board*)_board)->lightNap(_bt_down ? 1000 : hasConnection() ? 30 : 100);
 }
 

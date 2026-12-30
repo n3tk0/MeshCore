@@ -22,6 +22,7 @@ static USBMSC* msc = nullptr;
 static struct UsbDiskEarly {
   UsbDiskEarly() {
     if (usb_asked != ASKED) return;
+    usb_asked = 0;                                      // once: a crash before the disk is up must not start it again and again
     msc = new USBMSC();
     msc->vendorID("MeshP4"); msc->productID("microSD"); msc->productRevision("1");
     msc->onRead([](uint32_t at, uint32_t ofs, void* to, uint32_t n) -> int32_t { return !ready || ofs || n % 512 || sdmmc_read_sectors(&disk, to, at, n / 512) != ESP_OK ? -1 : (int32_t)n; });
@@ -45,7 +46,6 @@ const char* UITask::usbDisk() {
 // from UITask::begin(), once the card has been looked at
 void UITask::usbDiskStart() {
   if (!msc) return;
-  usb_asked = 0;                                        // the next start is a usual one, whatever happens now
   if (!_card.in() || !_card.lend(disk)) { _usb = 4; restartSoon(); return; }
   msc->begin(disk.csd.capacity, 512);
   ready = true; msc->mediaPresent(true);
