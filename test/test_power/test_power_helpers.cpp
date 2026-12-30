@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#define BATT_ESTIMATE 1   // the gauge's estimate from rest points is tested here
+
 #include <helpers/BatteryGauge.h>
 #include <helpers/PowerSaver.h>
 #include <helpers/TelemetryHistory.h>

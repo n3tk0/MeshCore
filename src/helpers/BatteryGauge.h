@@ -22,6 +22,14 @@
 // by hand it is shown next to it (a cell that lost contact shows as a much smaller estimate).
 // Days without sun = counted charge above empty / the mean night current x 24 h.
 
+// The estimate from rest points: repeaters and room servers (they have the `battery` CLI), not companions or
+// small-flash builds (-D NO_BATT_ESTIMATE); -D BATT_ESTIMATE forces it (tests).
+#if defined(BATT_ESTIMATE) || (defined(ADMIN_PASSWORD) && !defined(NO_BATT_ESTIMATE))
+#define GAUGE_ESTIMATE 1
+#else
+#define GAUGE_ESTIMATE 0
+#endif
+
 #define GAUGE_NO_CLOCK_DAY 100000UL   // day numbers from here on: uptime days, the clock is not set
 #define GAUGE_FULL_MV          4150    // at or above, with only a trickle going in = full
 #define GAUGE_EMPTY_MV         3300    // at or below while discharging = empty (learning ends here)
@@ -61,7 +69,7 @@ static inline float gaugeVoltagePercentF(float mv) {
   }
   return 100;
 }
-#ifdef NO_BATT_ESTIMATE
+#if !GAUGE_ESTIMATE
 static inline int gaugeVoltagePercent(uint16_t mv) {   // integer only (small flash builds)
   static const uint16_t liion[11] = { 3300, 3600, 3690, 3740, 3770, 3790, 3820, 3870, 3920, 4000, 4150 };
   static const uint16_t lfp[11]   = { 3000, 3150, 3200, 3220, 3250, 3260, 3270, 3280, 3300, 3330, 3400 };
@@ -123,7 +131,7 @@ public:
     _last_ms = 0; _have_last = false; _full_for_ms = 0; _last_mv = 0; _last_ma = 0;
     _capacity_changed = false;
     _charger_full = false;
-#ifndef NO_BATT_ESTIMATE
+#if GAUGE_ESTIMATE
     _q_net = 0; _chg_ms = 0; _win_ms = 0; _win_sum = 0; _win_n = 0;
     _anc = false; _anc_pct = _anc_q = 0; _anc_ms = 0; _anc_mv = 0;
     _night_ma = 0; _have_night = false;
@@ -134,7 +142,7 @@ public:
 
   // the capacity the gauge counts with: set by hand or learnt, else the estimate from rest points
   uint16_t effectiveCapacity() const {
-#ifdef NO_BATT_ESTIMATE
+#if !GAUGE_ESTIMATE
     return _capacity;
 #else
     if (_capacity > 0) return _capacity;
@@ -211,7 +219,7 @@ public:
     _last_ma = discharge_ma;
     uint16_t cap = effectiveCapacity();
     if (_charge < 0 && cap > 0) _charge = (float)cap * gaugeVoltagePercent(mv) / 100.0f;
-#ifndef NO_BATT_ESTIMATE
+#if GAUGE_ESTIMATE
     if (!_have_last) _chg_ms = now_ms;   // the first reading: the cell may just have been charged
 #endif
 
@@ -220,7 +228,7 @@ public:
       if (dt > GAUGE_MAX_GAP_MS) {
         _since_full_valid = false;
         _full_for_ms = 0;
-#ifndef NO_BATT_ESTIMATE
+#if GAUGE_ESTIMATE
         _anc = false;          // the mAh between the points are not known
         _chg_ms = now_ms;      // nor what the cell did: relax again
         _win_n = 0; _win_sum = 0;
@@ -234,7 +242,7 @@ public:
           if (cap > 0 && _charge > cap) _charge = cap;
         }
         if (_since_full_valid) _since_full += mah;
-#ifndef NO_BATT_ESTIMATE
+#if GAUGE_ESTIMATE
         restSample(now_ms, dt, mv, discharge_ma, mah);
 #endif
 
