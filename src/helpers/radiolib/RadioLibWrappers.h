@@ -46,7 +46,9 @@ protected:
   virtual bool radioIsInRx() { return false; }
   float packetScoreInt(float snr, int sf, int packet_len);
   virtual bool isReceivingPacket() =0;
+#if defined(USE_LR2021)   // only there: a vtable slot in every wrapper costs flash that the STM32 builds do not have
   virtual bool chipIsLr2021() const { return false; }   // a firmware may carry the wrappers of more than one chip
+#endif
 #ifdef RADIO_IRQ_POLL
   void pollIrq();
 #else
