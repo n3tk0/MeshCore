@@ -10,8 +10,6 @@
 #define PUSH_TIMEOUT_BASE           4000
 #define PUSH_ACK_TIMEOUT_FACTOR     2000
 
-#define POST_SYNC_DELAY_SECS        6
-
 #define FIRMWARE_VER_LEVEL       1
 
 #define REQ_TYPE_GET_STATUS         0x01 // same as _GET_STATS
@@ -53,6 +51,16 @@ void MyMesh::addSystemPost(const char *postData) {
 }
 
 void MyMesh::storePost(const mesh::Identity &author, const char *postData) {
+#if ROOM_WEB
+  char text[MAX_POST_TEXT_LEN + 1];
+  StrHelper::strncpy(text, postData, sizeof(text));
+  if (!_store.add(author.pub_key, getRTCClock()->getCurrentTimeUnique(), text)) {
+    MESH_DEBUG_PRINTLN("room.post: flash write failed");
+    return;
+  }
+  next_push = futureMillis(PUSH_NOTIFY_DELAY_MILLIS);
+  _num_posted++; // stats
+#else
   int idx = next_post_idx;
   // TODO: suggested postData format: <title>/<descrption>
   posts[idx].author = author; // add to cyclic queue
@@ -66,6 +74,7 @@ void MyMesh::storePost(const mesh::Identity &author, const char *postData) {
   next_push = futureMillis(PUSH_NOTIFY_DELAY_MILLIS);
   _num_posted++; // stats
   MESH_DEBUG_PRINTLN("room.post: next_post_idx=%d num_posted=%d push scheduled", next_post_idx, _num_posted);
+#endif
 }
 
 void MyMesh::pushPostToClient(ClientInfo *client, PostInfo &post) {
@@ -111,12 +120,18 @@ void MyMesh::pushPostToClient(ClientInfo *client, PostInfo &post) {
 
 uint8_t MyMesh::getUnsyncedCount(ClientInfo *client) {
   uint8_t count = 0;
+#if ROOM_WEB
+  for (int k = _store.firstAfter(client->extra.room.sync_since); k < _store.count() && count < 255; k++) {
+    if (!_store.authorIs(k, client->id.pub_key)) count++;
+  }
+#else
   for (int k = 0; k < MAX_UNSYNCED_POSTS; k++) {
     if (posts[k].post_timestamp > client->extra.room.sync_since // is new post for this Client?
         && !posts[k].author.matches(client->id)) {   // don't push posts to the author
       count++;
     }
   }
+#endif
   return count;
 }
 
@@ -127,6 +142,10 @@ bool MyMesh::processAck(const uint8_t *data) {
       client->extra.room.pending_ack = 0; // clear this, so next push can happen
       client->extra.room.push_failures = 0;
       client->extra.room.sync_since = client->extra.room.push_post_timestamp; // advance Client's SINCE timestamp, to sync next post
+#if ROOM_WEB
+      // keep it over a restart, without writing the flash for every ACK
+      if (!dirty_contacts_expiry) dirty_contacts_expiry = futureMillis(10 * 60 * 1000);
+#endif
       return true;
     }
   }
@@ -361,7 +380,25 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
     data[len] = 0;                                        // ensure null terminator
 
     ClientInfo* client = NULL;
-    if (data[8] == 0) {   // blank password, just check if sender is in ACL
+    bool member_login = false;
+#if ROOM_WEB
+    {
+      int m = _members.find(sender.pub_key);
+      if (m >= 0 && _members.list[m].blocked) return;
+      ClientInfo* known = acl.getClient(sender.pub_key, PUB_KEY_SIZE);
+      bool admin_login = strcmp((char *)&data[8], _prefs.password) == 0
+                         || (data[8] == 0 && known && known->isAdmin());
+      if (!admin_login) {
+        if (m >= 0) {
+          member_login = true;   // the key is the invitation, whatever password was typed
+        } else if (_members.invite) {
+          noteHeard(sender.pub_key, NULL, 0, true);   // offered on the web page as "tried to log in"
+          return;
+        }
+      }
+    }
+#endif
+    if (data[8] == 0 && !member_login) {   // blank password, just check if sender is in ACL
       client = acl.getClient(sender.pub_key, PUB_KEY_SIZE);
       if (client == NULL) {
       #if MESH_DEBUG
@@ -374,7 +411,7 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
       if (strcmp((char *)&data[8], _prefs.password) == 0) { // check for valid admin password
         perm = PERM_ACL_ADMIN;
       } else {
-        if (strcmp((char *)&data[8], _prefs.guest_password) == 0) {   // check the room/public password
+        if (member_login || strcmp((char *)&data[8], _prefs.guest_password) == 0) {   // check the room/public password
           perm = PERM_ACL_READ_WRITE;
         } else if (_prefs.allow_read_only) {
           perm = PERM_ACL_GUEST;
@@ -395,6 +432,10 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
       MESH_DEBUG_PRINTLN("Login success!");
       client->last_timestamp = sender_timestamp;
       client->extra.room.sync_since = sender_sync_since;
+#if ROOM_WEB
+      // a first login would else be sent all 30 days of posts over the air
+      if (sender_sync_since == 0) client->extra.room.sync_since = backlogFloor();
+#endif
       client->extra.room.pending_ack = 0;
       client->extra.room.push_failures = 0;
 
@@ -471,6 +512,9 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
   auto client = acl.getClientByIdx(i);
 #ifdef WITH_PACKET_FILTER
   if (filter.isBlocked(client->id.pub_key)) return;   // a blocked key: no posts, no commands, no ACK
+#endif
+#if ROOM_WEB
+  if (!roomAllows(client)) return;   // blocked, or not a member any more
 #endif
   if (type == PAYLOAD_TYPE_TXT_MSG && len > 5) { // a CLI command or new Post
     uint32_t sender_timestamp;
@@ -650,6 +694,9 @@ bool MyMesh::onPeerPathRecv(mesh::Packet *packet, int sender_idx, const uint8_t 
 #ifdef WITH_PACKET_FILTER
     if (filter.isBlocked(client->id.pub_key)) return false;   // a blocked key: its path is not stored
 #endif
+#if ROOM_WEB
+    if (!roomAllows(client)) return false;
+#endif
     client->out_path_len = mesh::Packet::copyPath(client->out_path, path, path_len); // store a copy of path, for sendDirect()
     client->last_activity = getRTCClock()->getCurrentTime();
   } else {
@@ -742,7 +789,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   next_post_idx = 0;
   next_client_idx = 0;
   next_push = 0;
+#if !ROOM_WEB
   memset(posts, 0, sizeof(posts));
+#endif
   _num_posted = _num_post_pushes = 0;
 
   memset(default_scope.key, 0, sizeof(default_scope.key));
@@ -799,6 +848,10 @@ void MyMesh::begin(FILESYSTEM *fs) {
 #if ENV_INCLUDE_GPS == 1
   applyGpsPrefs();
 #endif
+
+#if ROOM_WEB
+  roomBegin();
+#endif
 }
 
 void MyMesh::sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis, uint8_t path_hash_size) {
@@ -853,6 +906,10 @@ bool MyMesh::formatFileSystem() {
 #elif defined(RP2040_PLATFORM)
   return LittleFS.format();
 #elif defined(ESP32)
+#if ROOM_WEB
+  _post_io.close();
+  _store.clear();
+#endif
   return SPIFFS.format();
 #else
 #error "need to implement file system erase"
@@ -1014,6 +1071,10 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   if (diag.handleCli(command, reply)) return;   // `diagnose ...`; any `set ...` or `tempradio` first stops a run
 #endif
 
+#if ROOM_WEB
+  if (handleRoomCommand(sender_timestamp, command, reply)) return;
+#endif
+
   // handle ACL related commands
   if (memcmp(command, "setperm ", 8) == 0) {   // format:  setperm {pubkey-hex} {permissions-int8}
     char* hex = &command[8];
@@ -1113,10 +1174,20 @@ bool MyMesh::DiagHost::sendTrace1(uint8_t hash, uint32_t& tag) {
 bool MyMesh::DiagHost::busyForDiag() {
   return m.set_radio_at || m.revert_radio_at;   // a temporary radio setting
 }
+#endif   // NO_DIAGNOSE
+
+#if !defined(NO_DIAGNOSE) || ROOM_WEB
 
 void MyMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp, const uint8_t* app_data,
                           size_t app_data_len) {
   mesh::Mesh::onAdvertRecv(packet, id, timestamp, app_data, app_data_len);
+#if ROOM_WEB
+  {
+    AdvertDataParser p(app_data, app_data_len);
+    if (p.isValid() && p.hasName()) noteHeard(id.pub_key, p.getName(), p.getType(), false);
+  }
+#endif
+#ifndef NO_DIAGNOSE
   // a repeater heard with no hop between (not via 'Share'): a neighbour a trace can go to
   if (packet->getPathHashCount() != 0) return;
   if (packet->hasTransportCodes() && packet->transport_codes[0] == 0 && packet->transport_codes[1] == 0) return;
@@ -1130,7 +1201,11 @@ void MyMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32
   diag_nbr[slot].hash = id.pub_key[0];
   diag_nbr[slot].snr4 = (int8_t)(packet->getSNR() * 4);
   diag_nbr[slot].heard = millis() ? millis() : 1;
+#endif
 }
+#endif
+
+#ifndef NO_DIAGNOSE
 
 // the answer to a trace this node sent (`diagnose full`): the one hop's SNR out, and how we hear it back
 void MyMesh::onTraceRecv(mesh::Packet* packet, uint32_t tag, uint32_t auth_code, uint8_t flags, const uint8_t* path_snrs,
@@ -1140,6 +1215,9 @@ void MyMesh::onTraceRecv(mesh::Packet* packet, uint32_t tag, uint32_t auth_code,
 #endif   // NO_DIAGNOSE
 
 bool MyMesh::saveFilter(ClientInfo* client) {
+#if ROOM_WEB
+  if (_saved_members && _saved_members->find(client->id.pub_key) >= 0) return true;   // and members
+#endif
   return client->isAdmin();    // only save Admins
 }
 
@@ -1172,10 +1250,20 @@ void MyMesh::loop() {
 #ifdef WITH_PACKET_FILTER
     blocked = filter.isBlocked(client->id.pub_key, false);   // a blocked key gets no posts
 #endif
+#if ROOM_WEB
+    blocked = blocked || !roomAllows(client);
+#endif
     if (!blocked && client->extra.room.pending_ack == 0 && client->last_activity != 0 &&
         client->extra.room.push_failures < 3) { // not already waiting for ACK, AND not evicted, AND retries not max
       MESH_DEBUG_PRINTLN("loop - checking for client %02X", (uint32_t)client->id.pub_key[0]);
       uint32_t now = getRTCClock()->getCurrentTime();
+#if ROOM_WEB
+      PostInfo post;
+      if (nextUnsynced(client, now, post)) {
+        pushPostToClient(client, post);
+        did_push = true;
+      }
+#else
       for (int k = 0, idx = next_post_idx; k < MAX_UNSYNCED_POSTS; k++) {
         auto p = &posts[idx];
         if (now >= p->post_timestamp + POST_SYNC_DELAY_SECS &&
@@ -1189,6 +1277,7 @@ void MyMesh::loop() {
         }
         idx = (idx + 1) % MAX_UNSYNCED_POSTS; // wrap to start of cyclic queue
       }
+#endif
     } else {
       MESH_DEBUG_PRINTLN("loop - skipping busy (or evicted) client %02X", (uint32_t)client->id.pub_key[0]);
     }
@@ -1233,6 +1322,10 @@ void MyMesh::loop() {
     acl.save(_fs, MyMesh::saveFilter);
     dirty_contacts_expiry = 0;
   }
+
+#if ROOM_WEB
+  roomLoop();
+#endif
 
   // TODO: periodically check for OLD/inactive entries in known_clients[], and evict
 

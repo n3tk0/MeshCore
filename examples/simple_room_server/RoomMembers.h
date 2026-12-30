@@ -1,0 +1,87 @@
+#pragma once
+
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+
+// The people invited to a web room server (docs/room_server_web.md), and the recently heard
+// adverts the admin picks them from. No Arduino dependency.
+
+#define ROOM_MAX_MEMBERS   32
+#define ROOM_NAME_SIZE     32
+#define ROOM_HEARD_MAX     32
+
+struct RoomMember {
+  uint8_t key[32];
+  char    name[ROOM_NAME_SIZE];
+  uint8_t blocked;
+};
+static_assert(sizeof(RoomMember) == 65, "member record size is part of the file format");
+
+struct RoomMembers {
+  uint8_t    invite = 1;       // only members (and the admin) may log in
+  uint8_t    count = 0;
+  RoomMember list[ROOM_MAX_MEMBERS];
+
+  int find(const uint8_t* key) const {
+    for (int i = 0; i < count; i++) if (memcmp(list[i].key, key, 32) == 0) return i;
+    return -1;
+  }
+  // Adds or renames. Returns the index, -1 when the list is full.
+  int add(const uint8_t* key, const char* name) {
+    int i = find(key);
+    if (i < 0) {
+      if (count >= ROOM_MAX_MEMBERS) return -1;
+      i = count++;
+      memset(&list[i], 0, sizeof(list[i]));
+      memcpy(list[i].key, key, 32);
+    }
+    if (name && name[0]) {
+      strncpy(list[i].name, name, ROOM_NAME_SIZE - 1);
+      list[i].name[ROOM_NAME_SIZE - 1] = 0;
+    }
+    return i;
+  }
+  bool remove(const uint8_t* key) {
+    int i = find(key);
+    if (i < 0) return false;
+    for (; i < count - 1; i++) list[i] = list[i + 1];
+    count--;
+    return true;
+  }
+};
+
+struct RoomHeard {
+  uint8_t       key[32];
+  char          name[ROOM_NAME_SIZE];
+  uint8_t       type;          // ADV_TYPE_*, 0 = not known
+  uint8_t       tried;         // asked to log in and was refused
+  unsigned long at;            // millis(), 0 = empty slot
+};
+
+struct RoomHeardList {
+  RoomHeard items[ROOM_HEARD_MAX] = {};
+
+  const RoomHeard* find(const uint8_t* key) const {
+    for (int i = 0; i < ROOM_HEARD_MAX; i++) if (items[i].at && memcmp(items[i].key, key, 32) == 0) return &items[i];
+    return nullptr;
+  }
+  // The entry for `key`: the one there is, else an empty one, else the oldest.
+  RoomHeard& put(const uint8_t* key, unsigned long now) {
+    int slot = -1;
+    for (int i = 0; i < ROOM_HEARD_MAX && slot < 0; i++) {
+      if (items[i].at && memcmp(items[i].key, key, 32) == 0) slot = i;
+    }
+    if (slot < 0) {
+      slot = 0;
+      for (int i = 0; i < ROOM_HEARD_MAX; i++) {
+        if (!items[i].at) { slot = i; break; }
+        if (now - items[i].at > now - items[slot].at) slot = i;
+      }
+      memset(&items[slot], 0, sizeof(items[slot]));
+      memcpy(items[slot].key, key, 32);
+    }
+    items[slot].at = now ? now : 1;
+    return items[slot];
+  }
+};
