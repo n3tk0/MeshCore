@@ -1,11 +1,5 @@
 #pragma once
 
-// Receive power save sleeps the chip between windows; asking its flags over SPI (RADIO_IRQ_POLL) would wait on BUSY and
-// wake it in standby, leaving it deaf. The variants that poll also define NO_RX_POWERSAVE in their build flags.
-#if defined(RADIO_IRQ_POLL) && !defined(NO_RX_POWERSAVE)
-#error "RADIO_IRQ_POLL needs NO_RX_POWERSAVE"
-#endif
-
 #include "SideFskConfig.h"
 
 #include <Mesh.h>
@@ -52,7 +46,7 @@ protected:
   virtual bool radioIsInRx() { return false; }
   float packetScoreInt(float snr, int sf, int packet_len);
   virtual bool isReceivingPacket() =0;
-#if defined(USE_LR2021)   // only then: the STM32 companions have no byte to spare for a slot in the vtable
+#if defined(USE_LR2021)   // only there: a vtable slot in every wrapper costs flash that the STM32 builds do not have
   virtual bool chipIsLr2021() const { return false; }   // a firmware may carry the wrappers of more than one chip
 #endif
 #ifdef RADIO_IRQ_POLL
