@@ -61,7 +61,21 @@ static inline float gaugeVoltagePercentF(float mv) {
   }
   return 100;
 }
+#ifdef NO_BATT_ESTIMATE
+static inline int gaugeVoltagePercent(uint16_t mv) {   // integer only (small flash builds)
+  static const uint16_t liion[11] = { 3300, 3600, 3690, 3740, 3770, 3790, 3820, 3870, 3920, 4000, 4150 };
+  static const uint16_t lfp[11]   = { 3000, 3150, 3200, 3220, 3250, 3260, 3270, 3280, 3300, 3330, 3400 };
+  const uint16_t* curve = gaugeChemistry() == 1 ? lfp : liion;
+  if (mv <= curve[0]) return 0;
+  if (mv >= curve[10]) return 100;
+  for (int i = 1; i < 11; i++) {
+    if (mv < curve[i]) return (i - 1) * 10 + (int)(mv - curve[i - 1]) * 10 / (curve[i] - curve[i - 1]);
+  }
+  return 100;
+}
+#else
 static inline int gaugeVoltagePercent(uint16_t mv) { return (int)gaugeVoltagePercentF(mv); }
+#endif
 
 class BatteryGauge {
   uint16_t _capacity;      // mAh, 0 = unknown
@@ -109,17 +123,23 @@ public:
     _last_ms = 0; _have_last = false; _full_for_ms = 0; _last_mv = 0; _last_ma = 0;
     _capacity_changed = false;
     _charger_full = false;
+#ifndef NO_BATT_ESTIMATE
     _q_net = 0; _chg_ms = 0; _win_ms = 0; _win_sum = 0; _win_n = 0;
     _anc = false; _anc_pct = _anc_q = 0; _anc_ms = 0; _anc_mv = 0;
     _night_ma = 0; _have_night = false;
     _est = 0; _est_w = 0; _est_n = 0; _last_sample = 0;
     _est_changed = false;
+#endif
   }
 
   // the capacity the gauge counts with: set by hand or learnt, else the estimate from rest points
   uint16_t effectiveCapacity() const {
+#ifdef NO_BATT_ESTIMATE
+    return _capacity;
+#else
     if (_capacity > 0) return _capacity;
     return _est_n > 0 ? (uint16_t)(_est + 0.5f) : 0;
+#endif
   }
 
   // ---- the estimate from rest points ----
@@ -191,16 +211,20 @@ public:
     _last_ma = discharge_ma;
     uint16_t cap = effectiveCapacity();
     if (_charge < 0 && cap > 0) _charge = (float)cap * gaugeVoltagePercent(mv) / 100.0f;
+#ifndef NO_BATT_ESTIMATE
     if (!_have_last) _chg_ms = now_ms;   // the first reading: the cell may just have been charged
+#endif
 
     if (_have_last) {
       uint32_t dt = now_ms - _last_ms;
       if (dt > GAUGE_MAX_GAP_MS) {
         _since_full_valid = false;
         _full_for_ms = 0;
+#ifndef NO_BATT_ESTIMATE
         _anc = false;          // the mAh between the points are not known
         _chg_ms = now_ms;      // nor what the cell did: relax again
         _win_n = 0; _win_sum = 0;
+#endif
       } else if (dt > 0) {
         float mah = discharge_ma * (float)dt / 3600000.0f;
         if (mah > 0) _out_today += mah; else _in_today -= mah;
@@ -210,7 +234,9 @@ public:
           if (cap > 0 && _charge > cap) _charge = cap;
         }
         if (_since_full_valid) _since_full += mah;
+#ifndef NO_BATT_ESTIMATE
         restSample(now_ms, dt, mv, discharge_ma, mah);
+#endif
 
         float k = (float)dt / 1000.0f / GAUGE_AVG_SECS;
         if (k > 1) k = 1;
