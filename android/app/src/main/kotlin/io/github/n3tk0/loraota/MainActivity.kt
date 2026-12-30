@@ -56,6 +56,8 @@ class MainActivity : ComponentActivity() {
                 permissions.launch(wanted)
             }
         }
+        // phone position for the companion: back on after the app was closed, if it was switched on
+        io.github.n3tk0.loraota.gps.PhoneGpsService.sync(this)
         setContent {
             var themeMode by remember { mutableStateOf(AppPrefs.theme(this)) }
             var dynamicColor by remember { mutableStateOf(AppPrefs.dynamicColor(this)) }

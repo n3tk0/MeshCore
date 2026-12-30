@@ -28,6 +28,7 @@
 #include <RTClib.h>
 #include <helpers/ArduinoHelpers.h>
 #include <helpers/BaseSerialInterface.h>
+#include <helpers/PhoneLocation.h>
 #include <helpers/IdentityStore.h>
 #include <helpers/SimpleMeshTables.h>
 #include <helpers/StaticPoolPacketManager.h>
@@ -224,6 +225,10 @@ protected:
   }
 
 public:
+  // Phone location (our Android app writes it, see src/helpers/PhoneLocation.h): used as our position
+  // when we have no GPS fix of our own. true = there is one; age in seconds since the phone took it.
+  bool phoneFix(double& lat, double& lon, uint32_t& age_s) const;
+
 #ifdef WITH_PACKET_FILTER
   // The receive filter and block list (see docs/packet_filter.md). The UI edits it through these.
   CompanionFilter& filter() { return _cfilter; }
@@ -427,6 +432,16 @@ private:
   bool _iter_started;
   bool _cli_rescue;
   bool _clock_approx;
+  // phone location: the newest accepted fix (RAM) and what was last written to flash
+  bool _phone_valid;
+  int32_t _phone_lat, _phone_lon;
+  unsigned long _phone_at;            // millis() when the phone took it
+  uint8_t _phone_state;               // PHONE_LOC_*
+  unsigned long _phone_saved_at;
+  unsigned long _phone_status_at;
+  void phoneLocationLoop();
+  bool ownGpsFix() const;
+  void publishPhoneStatus();
   uint32_t _clock_cand_ts;            // CLOCK_FROM_ADVERT: an advert's time waiting for a second one
   unsigned long _clock_cand_at;
   uint8_t _clock_cand_key[4];
