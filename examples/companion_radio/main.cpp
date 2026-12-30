@@ -225,10 +225,12 @@ void setup() {
 
   fast_rng.begin(radio_driver.getRngSeed());
 
-#if defined(NRF52_PLATFORM)
+#if defined(NRF52_PLATFORM) && defined(QSPIFLASH)
   // before the file steps: a hang there must restart the companion. A watchdog reset stops the watchdog, so
   // without this the start after the first hang would wait forever (and the QSPI guard never count to 3).
-  // Every step is fed and short (a format writes two blocks; the QSPI move feeds as it goes).
+  // Every step is fed and short (a format writes two blocks; the QSPI move feeds as it goes). QSPI builds
+  // only: others keep starting it after setup (a board's own, e.g. Faketec 30 s; RAK4631 Ethernet's DHCP
+  // can wait 60 s in setup).
   NrfWatchdog::start(COMPANION_WATCHDOG_SECS);
 #endif
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
@@ -441,7 +443,7 @@ void setup() {
 
   board.onBootComplete();
 #if defined(NRF52_PLATFORM)
-  NrfWatchdog::start(COMPANION_WATCHDOG_SECS);   // already running since the file steps (or a board's own): no change
+  NrfWatchdog::start(COMPANION_WATCHDOG_SECS);   // after setup (QSPI builds: running since the file steps, no change)
 #endif
 }
 

@@ -112,7 +112,7 @@ public:
   QfsResult wipe() {
     for (uint32_t b = QFS_ARCH_FIRST; b <= QFS_ARCH_LAST; b++) {
       alignas(4) uint8_t hd[QFS_HDR_SIZE];
-      uint32_t e, n, crc;   // the whole header, not the magic alone: the app backup lies in 304..508 too
+      uint32_t e, n, crc;   // the whole header, not the magic alone: the app backup lies in 304..509 too
       if (h.rawRead(b * QFS_BLOCK_SIZE, hd, sizeof(hd)) && qfs_hdr_decode(hd, b, &e, &n, &crc)) {
         QFS_LOG("QSPI FS: wipe: archive header at block %u erased", (unsigned)b);
         h.rawErase(b * QFS_BLOCK_SIZE);
