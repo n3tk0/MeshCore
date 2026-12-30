@@ -109,6 +109,8 @@ static const uint8_t OTA_NOTHING_SHA[32] = {
 #define OTA_SACK_MAX_CHUNK     168   // the biggest piece LoRa carries; bigger ones (Bluetooth, in order anyway) are not kept
 #define OTA_DEFAULT_TIMEOUT    60    // seconds with nothing from the admin before the session is dropped
 #define OTA_MAX_TIMEOUT        600
+#define OTA_SIDE_FIRST_MS      25000 // after a BEGIN that moves to the side channel: nothing heard there in this long
+                                     // (the admin could not switch, or does not hear us, e.g. GFSK too weak): paused at once
 #define OTA_PAUSE_KEEP_MS      (30 * 60 * 1000UL)   // a paused update can go on for this long
 
 class OtaTarget {
@@ -195,6 +197,7 @@ private:
   uint8_t* _ooo;                      // OTA_SACK_SLOTS pieces that came ahead of _next_seq (NULL: none kept yet)
   uint16_t _ooo_seq[OTA_SACK_SLOTS];  // which piece each slot holds
   uint32_t _ooo_used;                 // bit per slot: holds a piece
+  bool _side_unheard;                 // moved to the side channel by a BEGIN, no request from the admin there yet
 
   static uint32_t getU32(const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return v; }
   static uint16_t getU16(const uint8_t* p) { uint16_t v; memcpy(&v, p, 2); return v; }
@@ -381,6 +384,7 @@ private:
     if (!on) return;
     _side = side;
     _on_side = true;
+    _side_unheard = true;
     _action = ACT_SIDE_RADIO;
   }
 
@@ -591,7 +595,7 @@ public:
                                _enabled(false), _fsk_ok(false), _paused_at(0),
                                _radio_check(NULL), _radio_ctx(NULL), _power_check(NULL), _power_ctx(NULL),
                                _sha_load(NULL), _sha_save(NULL), _sha_drop(NULL), _img_sha_kept(false), _sha_ctx(NULL),
-                               _head(NULL), _head_pos(0), _ooo(NULL), _ooo_used(0) {
+                               _head(NULL), _head_pos(0), _ooo(NULL), _ooo_used(0), _side_unheard(false) {
     memset(_owner, 0, sizeof(_owner));
     memset(&_side, 0, sizeof(_side));
   }
@@ -675,7 +679,9 @@ public:
   // what was received is kept for OTA_PAUSE_KEEP_MS, for the same BEGIN to go on with
   bool checkTimeout(unsigned long now_ms) {
     if (_state == OTA_STATE_RECEIVING) {
-      if ((unsigned long)(now_ms - _last_activity) < _timeout_ms) return false;
+      unsigned long idle = now_ms - _last_activity;
+      if (idle < _timeout_ms && !(_side_unheard && idle >= OTA_SIDE_FIRST_MS)) return false;
+      _side_unheard = false;
       freeOoo();
       _state = OTA_STATE_PAUSED;
       _paused_at = now_ms;
@@ -713,6 +719,7 @@ private:
       return op == OTA_OP_DATA ? 0 : reply(out, op, OTA_ERR_BUSY);
     }
     if (owner && isActive()) _last_activity = now_ms;
+    if (owner && op != OTA_OP_BEGIN) _side_unheard = false;
     if (owner && _state == OTA_STATE_PAUSED) _paused_at = now_ms;
 
     switch (op) {
