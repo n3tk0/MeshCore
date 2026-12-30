@@ -15,7 +15,8 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   BLECharacteristic * pRxCharacteristic;
   BLE2902 * pTxNotify;
   char _dev_name[32+16];
-  bool _advert_ready;             // the advertising object outlives a powerDown()
+  bool _service_started = false;  // NimBLE: start() once for each build()
+  bool _advert_ready;             // the advertising object outlives a powerDown() (Bluedroid; NimBLE makes a new one)
   bool _calm, _modem_sleep;
   bool _restart_calm;             // adv_restart_time starts the slow one
   unsigned long _calm_at;         // when the advertising becomes slower, 0 = it does not
@@ -40,7 +41,7 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   Frame send_queue[FRAME_QUEUE_SIZE];
 
   void clearBuffers();
-  void build();
+  bool build();                   // false: the Bluetooth stack did not start
   void startAdvertising(bool fast);
 
 protected:
@@ -51,6 +52,7 @@ protected:
   bool onSecurityRequest() override;
 #if defined(CONFIG_NIMBLE_ENABLED)   // the NimBLE host of Arduino 3.x, e.g. an ESP32-P4 with its radio in an ESP32-C6 (ESP-Hosted)
   void onAuthenticationComplete(ble_gap_conn_desc* desc) override;
+  void onAuthenticationComplete(ble_gap_conn_desc* desc, int status) override;
 #else
   void onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) override;
 #endif
