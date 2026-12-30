@@ -730,7 +730,11 @@ void SerialBLEInterface::onLocWrite(uint16_t conn_handle, BLECharacteristic* chr
   if (conn_handle == instance->_aux_handle) instance->_aux_active = millis();
   // the SoftDevice keeps the written bytes as the value: a read before loop() handled it must still get
   // the state (the app tells the two apart by the write count in [4])
-  instance->locchr.write(instance->_loc_status, sizeof(instance->_loc_status));
+  uint8_t st[PHONE_LOC_STATUS_LEN];
+  taskENTER_CRITICAL();   // loop() may be half way through a new state
+  memcpy(st, instance->_loc_status, sizeof(st));
+  taskEXIT_CRITICAL();
+  instance->locchr.write(st, sizeof(st));
 #endif
 }
 
@@ -750,7 +754,11 @@ size_t SerialBLEInterface::takePhoneLocation(uint8_t dest[], size_t max) {
 
 void SerialBLEInterface::setPhoneLocationStatus(const uint8_t src[], size_t len) {
   if (len > sizeof(_loc_status)) len = sizeof(_loc_status);
-  memcpy(_loc_status, src, len);   // single writer (loop); onLocWrite only copies it out
-  locchr.write(_loc_status, sizeof(_loc_status));
+  uint8_t st[PHONE_LOC_STATUS_LEN];
+  taskENTER_CRITICAL();   // the BLE task copies it out in onLocWrite: never half old, half new
+  memcpy(_loc_status, src, len);
+  memcpy(st, _loc_status, sizeof(st));
+  taskEXIT_CRITICAL();
+  locchr.write(st, sizeof(st));
 }
 #endif

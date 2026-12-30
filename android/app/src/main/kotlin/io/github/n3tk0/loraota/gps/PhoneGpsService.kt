@@ -44,15 +44,17 @@ object PhoneGpsSender {
     private fun fail(error: String, accM: Int? = null) = PhoneGpsPrefs.Result(System.currentTimeMillis(), false, null, accM, error)
 
     /** Takes a fresh phone fix (no older than [maxAgeMs]) and sends it. */
-    suspend fun sendOnce(ctx: Context, maxAgeMs: Long = 120_000): PhoneGpsPrefs.Result {
+    suspend fun sendOnce(ctx: Context, maxAgeMs: Long = 120_000): PhoneGpsPrefs.Result = lock.withLock {
         val app = ctx.applicationContext
+        // under the lock: the service and the button at the same moment make one fix and one write after another
         val loc = if (PhoneGps.hasPermission(app)) runCatching { PhoneGps.current(app, maxAgeMs) }.getOrNull() else null
-        return send(app, loc)
+        sendLocked(app, loc)
     }
 
     /** Sends [loc] (null: none) to the last companion and keeps the result for the Settings card. */
-    suspend fun send(ctx: Context, loc: Location?): PhoneGpsPrefs.Result = lock.withLock {
-        val app = ctx.applicationContext
+    suspend fun send(ctx: Context, loc: Location?): PhoneGpsPrefs.Result = lock.withLock { sendLocked(ctx.applicationContext, loc) }
+
+    private suspend fun sendLocked(app: Context, loc: Location?): PhoneGpsPrefs.Result {
         val addr = app.getSharedPreferences("companion", Context.MODE_PRIVATE).getString("address", null)
         val r = when {
             addr == null -> fail("no_companion")
@@ -73,7 +75,7 @@ object PhoneGpsSender {
             }
         }
         PhoneGpsPrefs.setLast(app, r)
-        r
+        return r
     }
 }
 
@@ -122,14 +124,17 @@ class PhoneGpsService : Service() {
         val l = LocationListenerCompat { loc -> onFix(loc) }
         listener = l
         val req = LocationRequestCompat.Builder(period)
-            .setQuality(LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY)
+            .setQuality(LocationRequestCompat.QUALITY_HIGH_ACCURACY)   // a real GPS fix outside town (no Wi-Fi); cheap at 2-15 min
             .setMinUpdateIntervalMillis(period / 2)
             .build()
-        val providers = if (Build.VERSION.SDK_INT >= 31) listOf(LocationManager.FUSED_PROVIDER)
-            else listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-        for (p in providers) {
-            if (runCatching { lm.isProviderEnabled(p) }.getOrDefault(false)) {
-                runCatching { LocationManagerCompat.requestLocationUpdates(lm, p, req, ContextCompat.getMainExecutor(this), l) }
+        fun on(p: String) = runCatching { lm.isProviderEnabled(p) }.getOrDefault(false)
+        // fused where it is there; else (older Android, ROMs without it) GPS and network
+        val fused = Build.VERSION.SDK_INT >= 31 && on(LocationManager.FUSED_PROVIDER) && runCatching {
+            LocationManagerCompat.requestLocationUpdates(lm, LocationManager.FUSED_PROVIDER, req, ContextCompat.getMainExecutor(this), l)
+        }.isSuccess
+        if (!fused) {
+            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                if (on(p)) runCatching { LocationManagerCompat.requestLocationUpdates(lm, p, req, ContextCompat.getMainExecutor(this), l) }
             }
         }
         loop?.cancel()

@@ -485,6 +485,8 @@ static const char* const EN[][2] = {
   {"Това е", "This is"}, {"опит %d", "try %d"},
   {"Спри първо записа на пътя", "Stop recording the way first"},
   {"старо място", "an old place"},
+  {"от телефона", "from the phone"},
+  {"От телефона", "From the phone"},
   {" по-рано", " earlier"},
   {"SOS е спрян", "SOS is stopped"},
   {"Първо избери до кого", "First choose to whom"},

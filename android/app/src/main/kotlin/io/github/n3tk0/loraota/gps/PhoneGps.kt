@@ -104,6 +104,7 @@ object PhoneGps {
         var best: Location? = null
         for (p in providers(lm)) {
             val l = ask(ctx, lm, p, if (p == LocationManager.NETWORK_PROVIDER) 10_000 else 20_000) ?: continue
+            if (!l.hasAccuracy()) continue   // accuracy reads 0 then: it would look perfect
             if (best == null || l.accuracy < best.accuracy) best = l
             if (l.accuracy <= MAX_ACCURACY_M) break
         }
