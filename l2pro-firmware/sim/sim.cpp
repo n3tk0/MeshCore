@@ -875,6 +875,8 @@ template <class F> static void tests24(App& a, SimHost& h, MsgStore& st, uint32_
   a.scrollTo(400); shot(a, "x"); h.cots.clear(); reach("Към TAK по Wi-Fi"); CHECK(a.set.tak); run(40); CHECK(h.cots.size() == 4 && h.cots[1].find("callsign=\"Иво\"") != std::string::npos && h.cots[0].find("<point lat=\"42.65") != std::string::npos); shot(a, "RB-group-tak"); from("Иво", 42.6513, 23.3016, 70, true); a.scrollTo(0); shot(a, "RC-group-sos"); tap("На картата"); CHECK(a.screen() == S_MAP); shot(a, "RD-group-map"); a.go(S_TEAM); shot(a, "x");
   // his clock was set back a day: an older time right after a newer one is a late copy, a minute and a half later it is him
   NOW -= 86400; from("Иво", 42.6600, 23.3016, 70, false); run(16); CHECK(h.cots[1].find("lat=\"42.651300\"") != std::string::npos); run(90); from("Иво", 42.6600, 23.3016, 70, false); run(16); CHECK(h.cots[1].find("lat=\"42.660000\"") != std::string::npos); NOW += 86400;
+  // the longest line there is: far away, SOS, a while ago
+  a.scrollTo(0); from("Иво", 43.9900, 26.8000, 100, true); a.go(S_TEAM); shot(a, "RC2-group-far"); run(780); a.go(S_TEAM); shot(a, "RC3-group-far-old"); CHECK(!a.cuts);
   a.scrollTo(900); shot(a, "x"); reach("Спри групата"); CHECK(!a.set.team_on); run(20); CHECK(h.tak_stops == 1); a.set.tak = 0;
   // my repeaters
   h.pw = "abc"; h.card = card0; a.go(S_MORE); shot(a, "x"); a.go(S_BOARD); shot(a, "RE-board-empty"); tap("Добави рипитър"); CHECK(a.screen() == S_REPS); shot(a, "x"); tap("Копитото"); CHECK(a.screen() == S_BOARD && a.set.board[0].kind); shot(a, "x"); a.go(S_HOME);

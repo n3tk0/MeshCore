@@ -169,8 +169,10 @@ void App::dTeam() {
   }
   for (size_t i = 0; i < _mates.size(); i++) {
     const Mate& m = _mates[i]; std::string dir, d = distance(m.lat, m.lon, &dir);
-    std::string s = m.sos ? "SOS, " : ""; if (!d.empty()) s += d + " " + dir + ", "; s += since(m.at);
-    if (m.bat >= 0 && !tall()) { snprintf(b, sizeof(b), ", %d%%", m.bat); s += b; }
+    const int room = _c->w() - 70; std::string head = m.sos ? "SOS, " : "", tail = since(m.at);
+    if (m.bat >= 0 && !tall()) { snprintf(b, sizeof(b), ", %d%%", m.bat); tail += b; }
+    std::string s = d.empty() ? head + tail : shortSide(F14, head + d + " " + dir + ", " + tail, room);
+    { Canvas::Size z(0); if (!d.empty() && Canvas::textW(F14, s.c_str()) > room) s = head + d + ", " + tail; }      // how far and how long ago matter more than where to
     l.push_back({m.sos ? IC_WARN : IC_USER, m.name.c_str(), s, A_TEAM, (int)i, m.sos || m.far || m.silent});
   }
   if (set.team_on && !any) l.push_back({IC_USER, L("Още няма никого"), "", A_NONE, 0, false});

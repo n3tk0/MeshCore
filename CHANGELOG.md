@@ -18,6 +18,8 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 ---
 
+- [l2pro] #141 Bugfixes
+  EN: Bugfixes
 - [app] #139 „Какво е ново“ преди всяко обновяване: виждаш всички промени от версията на устройството до новата.
   EN: "What's new" before every update: you see all the changes from the device's version to the new one.
 - [repeater] #138 По-надеждно запазване на настройките при износена или повредена памет, и по-точна оценка на батерията: студени нощи и случайни ниски показания вече не я объркват.
