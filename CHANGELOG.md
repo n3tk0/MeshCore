@@ -18,6 +18,8 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 ---
 
+- [l2pro] #141 Bugfixes
+  EN: Bugfixes
 - [l2pro] [tdisplay] #140 По-бърз ъпдейт на repeater от устройството: по-големи парчета, повече наведнъж при добра връзка и повторно пращане само на изгубените.
   EN: Faster repeater updates from the device: larger pieces, more at a time on a good link, and only the lost ones are sent again.
 - [room] #137 Нова стая с уеб страница за домашния Wi-Fi (XIAO ESP32-C3 + Wio-SX1262): чат, членове само с покана, до 1000 съобщения за 30 дни и обновяване на firmware от GitHub или от файл.
