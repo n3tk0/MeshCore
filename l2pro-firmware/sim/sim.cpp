@@ -175,7 +175,7 @@ struct SimHost : Host {
     if (!(gsrc.f = fopen((OUT + "/" + n).c_str(), "rb"))) return -1;
     fseek(gsrc.f, 0, SEEK_END); int w = gm.open(&gsrc, ftell(gsrc.f)); if (!w) gm.list(&names); return w;
   }
-  bool fix(Fix& o) override { if (!g) return false; o.lat = lat; o.lon = lon; o.alt = 1810; o.sats = 11; o.live = g == 2; o.age_s = g == 2 ? 0 : 700; return true; }
+  bool fix(Fix& o) override { if (!g) return false; o.lat = lat; o.lon = lon; o.alt = 1810; o.sats = 11; o.live = g == 2; o.age_s = g == 2 ? 0 : 700; o.phone = g == 3; return true; }     // 1 an old place, 2 now, 3 the phone sent it
   void gpsStay(int o) override { stay = o; }
   void savePlaces(const void* p, size_t n) override { places.assign((const char*)p, n); }
   int loadPlaces(void* p, size_t m) override { m = std::min(m, places.size()); memcpy(p, places.data(), m); return (int)m; }
@@ -1093,7 +1093,7 @@ template <class F> static void deviceTests(App& a, SimHost& h, MsgStore& st, uin
   // SOS works without the code, stopping it does not
   a.set.sos_to = key('c', 1); a.screenOff(t += 100); size_t n = h.sent.size(); for (int i = 0; i < 5; i++) a.userPress(t += 250); CHECK(a.screen() == S_SOS && a.screenOn()); shot(a, "DS-sos-soon"); CHECK(h.sent.size() == n); tap("Не пращай"); a.tick(t += 12000); CHECK(h.sent.size() == n && !a.sosRuns());
   for (int i = 0; i < 5; i++) a.userPress(t += 250);
-  int g0 = h.g; h.g = 0; run(6); CHECK(a.sosRuns() && h.sent.size() == n + 1 && h.stay && h.g); a.tick(t += 20); shot(a, "DT-sos"); CHECK(h.sent.back().find("SOS") == 0);
+  int g0 = h.g; h.g = 0; run(6); CHECK(a.sosRuns() && h.sent.size() == n + 1 && h.stay && h.g); a.tick(t += 20); shot(a, "DT-sos"); { const int was = h.g; h.g = 3; shot(a, "DT2-sos-phone"); h.g = was; } CHECK(h.sent.back().find("SOS") == 0);
   h.g = 2; run(31); CHECK(h.sent.size() == n + 2); double x, y; CHECK(findCoords(h.sent.back().c_str(), x, y)); CHECK(h.sent.back().size() <= 150); run(151); CHECK(h.sent.size() == n + 3);
   while (a.screen() != S_SOS) { a.go(S_SOS); } a.userPress(t += 3000); shot(a, "x"); tap("Задръж 3 сек за край"); CHECK(a.sosRuns() && a.screen() == S_SOS); stopSos(2500); CHECK(a.sosRuns() && a.screen() == S_SOS); stopSos(3300); CHECK(a.sosRuns() && a.screen() == S_PIN); shot(a, "x"); pin("1234"); CHECK(a.screen() == S_SOS && a.sosRuns()); shot(a, "DU-sos-code"); a.go(S_HOME); shot(a, "DU-home-sos"); tap("SOS АКТИВЕН"); CHECK(a.screen() == S_SOS); shot(a, "x"); stopSos(3300); CHECK(!a.sosRuns() && !h.stay); shot(a, "x"); h.g = g0;
   { h.jobs = ""; a.go(S_ERASE); a.tick(t += 6000); shot(a, "x"); int y = a.spotY(tr("Задръж 3 сек и изтрий", a.set.lang)); a.touch(t += 300, true, cv.w() / 2, y); for (int i = 0; i < 33; i++) a.tick(t += 100); a.touch(t += 10, false, cv.w() / 2, y); shot(a, "x"); CHECK(a.screen() == S_PIN && h.jobs.empty());      // erasing asks for the code

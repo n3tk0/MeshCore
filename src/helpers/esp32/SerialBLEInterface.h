@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../BaseSerialInterface.h"
+#include "../PhoneLocation.h"
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
@@ -13,9 +14,16 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   BLEService *pService;
   BLECharacteristic * pTxCharacteristic;
   BLECharacteristic * pRxCharacteristic;
+  BLECharacteristic * pLocCharacteristic;   // phone location, see PhoneLocation.h (in the UART service here)
   BLE2902 * pTxNotify;
+  portMUX_TYPE _loc_mux = portMUX_INITIALIZER_UNLOCKED;
+  uint8_t _loc_buf[PHONE_LOC_WRITE_LEN];
+  uint8_t _loc_len;
+  bool _loc_new;
+  uint8_t _loc_status[PHONE_LOC_STATUS_LEN];
   char _dev_name[32+16];
-  bool _advert_ready;             // the advertising object outlives a powerDown()
+  bool _service_started = false;  // NimBLE: start() once for each build()
+  bool _advert_ready;             // the advertising object outlives a powerDown() (Bluedroid; NimBLE makes a new one)
   bool _calm, _modem_sleep;
   bool _restart_calm;             // adv_restart_time starts the slow one
   unsigned long _calm_at;         // when the advertising becomes slower, 0 = it does not
@@ -40,7 +48,7 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   Frame send_queue[FRAME_QUEUE_SIZE];
 
   void clearBuffers();
-  void build();
+  bool build();                   // false: the Bluetooth stack did not start
   void startAdvertising(bool fast);
 
 protected:
@@ -51,6 +59,7 @@ protected:
   bool onSecurityRequest() override;
 #if defined(CONFIG_NIMBLE_ENABLED)   // the NimBLE host of Arduino 3.x, e.g. an ESP32-P4 with its radio in an ESP32-C6 (ESP-Hosted)
   void onAuthenticationComplete(ble_gap_conn_desc* desc) override;
+  void onAuthenticationComplete(ble_gap_conn_desc* desc, int status) override;
 #else
   void onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) override;
 #endif
@@ -77,7 +86,11 @@ public:
   SerialBLEInterface() {
     pServer = NULL;
     pService = NULL;
-    pTxCharacteristic = pRxCharacteristic = NULL;
+    pTxCharacteristic = pRxCharacteristic = pLocCharacteristic = NULL;
+    _loc_len = 0;
+    _loc_new = false;
+    memset(_loc_status, 0, sizeof(_loc_status));
+    _loc_status[0] = 1; _loc_status[2] = _loc_status[3] = 0xFF;
     pTxNotify = NULL;
     _dev_name[0] = 0;
     _advert_ready = _calm = _modem_sleep = _restart_calm = false;
@@ -125,6 +138,10 @@ public:
   bool isWriteBusy() const override;
   size_t writeFrame(const uint8_t src[], size_t len) override;
   size_t checkRecvFrame(uint8_t dest[]) override;
+#ifndef NO_PHONE_LOCATION
+  size_t takePhoneLocation(uint8_t dest[], size_t max) override;
+  void setPhoneLocationStatus(const uint8_t src[], size_t len) override;
+#endif
 };
 
 #if BLE_DEBUG_LOGGING && ARDUINO

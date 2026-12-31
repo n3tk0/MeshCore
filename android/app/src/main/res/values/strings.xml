@@ -1666,4 +1666,34 @@
     <string name="area_nothing">За този район няма готова карта</string>
     <string name="area_no_device">Устройството не отговаря. Телефонът в същата мрежа ли е?</string>
     <string name="area_no_net">Свалянето не стана. Има ли интернет?</string>
+    <!-- phone position for the companion -->
+    <string name="pgps_title">Позиция от телефона за companion</string>
+    <string name="pgps_desc">За companion без GPS (или с изключен GPS / без fix): приложението праща позицията на телефона по Bluetooth в отделна характеристика, без да пречи на приложението за съобщения. Companion-ът я ползва като своя позиция; във флаша я записва само при преместване над 100 м или на 30 мин. Advert не праща сам.</string>
+    <string name="pgps_no_companion">Свържи се веднъж с companion-а от началния екран.</string>
+    <string name="pgps_target">Към: %1$s</string>
+    <string name="pgps_auto">Изпращай автоматично</string>
+    <string name="pgps_interval">На всеки</string>
+    <string name="pgps_minutes">%1$d мин</string>
+    <string name="pgps_send_now">Изпрати сега</string>
+    <string name="pgps_sending">Изпращане…</string>
+    <string name="pgps_last_ok">Изпратена в %1$s (точност %2$d м): %3$s</string>
+    <string name="pgps_last_fail">Неуспех в %1$s: %2$s</string>
+    <string name="pgps_state_used">companion-ът я ползва</string>
+    <string name="pgps_state_own_gps">companion-ът ползва своя GPS (има fix)</string>
+    <string name="pgps_state_rejected">companion-ът я отхвърли</string>
+    <string name="pgps_state_unknown">записана, companion-ът още не е отговорил</string>
+    <string name="pgps_err_bt_permission">няма разрешение за Bluetooth (Устройства наблизо)</string>
+    <string name="pgps_err_permission">няма разрешение за местоположение</string>
+    <string name="pgps_err_no_fix">телефонът няма позиция (включи Местоположение)</string>
+    <string name="pgps_err_inaccurate">позицията е неточна (%1$d м)</string>
+    <string name="pgps_err_not_paired">не е сдвоен: свържи се веднъж от приложението (PIN)</string>
+    <string name="pgps_err_no_support">firmware-ът на companion-а не поддържа позиция от телефона</string>
+    <string name="pgps_err_bluetooth">Bluetooth е изключен</string>
+    <string name="pgps_err_connect">няма връзка с companion-а</string>
+    <string name="pgps_channel">Позиция за companion</string>
+    <string name="pgps_notif_title">Позиция към companion</string>
+    <string name="pgps_notif_waiting">Чака позиция…</string>
+    <string name="pgps_notif_sent">Изпратена в %1$s</string>
+    <string name="pgps_notif_failed">Неуспех в %1$s</string>
+    <string name="distance_from_me">на %1$s %2$s от теб</string>
 </resources>

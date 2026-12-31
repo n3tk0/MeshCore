@@ -106,6 +106,7 @@
 // On temporary radio settings (the OTA side channel, `tempradio`) only the admin's app is there: no one to
 // leave room for, so replies go out at once (the companion is back in rx a few ms after it sent)
 #define TEMP_RADIO_REPLY_DELAY  50
+#define TEMP_RADIO_REPLY_DELAY_FSK 150   // GFSK: a preamble of a few ms, the companion must be listening again by then
 #define TEMP_RADIO_OFF_DELAY    500    // `tempradio off`: then back (the switch also waits for the reply to go out)
 
 #ifndef TXT_ACK_DELAY
@@ -155,6 +156,7 @@
 #define PSAVE_OFF_WAKE_MV          150   // ... this much above the 'off' limit (or external power)
 #define RESCUE_OFF_BELOW_CRIT_MV   150   // the rescue firmware's limit when 'off' is not used: this far under 'critical'
 #define BATT_CAP_FILE            "/batt_cap"
+#define BATT_EST_FILE            "/batt_est"     // the capacity estimate from rest points: mAh, weight, samples
 #define CHARGER_FILE             "/charger"
 #define SOLAR_BOARD_FILE         "/board"        // the solar board kept (SOLAR_BOARD_AUTO), one byte
 #define MPPT_FILE                "/mppt"         // solar panel set-point (SolarMppt.h): auto / off / fixed volts, ichg limit
@@ -2056,7 +2058,8 @@ static bool isValidHex(const char* s, int len) {
 }
 
 uint32_t MyMesh::replyDelay(uint32_t normal_ms) const {
-  return (revert_radio_at && !set_radio_at) ? TEMP_RADIO_REPLY_DELAY : normal_ms;
+  if (!revert_radio_at || set_radio_at) return normal_ms;
+  return pending_sf == 0 ? TEMP_RADIO_REPLY_DELAY_FSK : TEMP_RADIO_REPLY_DELAY;   // pending_*: the settings now in use
 }
 
 #ifdef WITH_LORA_OTA
@@ -2690,6 +2693,16 @@ void MyMesh::loop() {
       uint16_t cap[2] = { g->capacity(), 1 };
       writeSmallFile(_fs, BATT_CAP_FILE, cap, sizeof(cap));
     }
+#if GAUGE_ESTIMATE
+    if (g->takeEstimateChanged()) {   // a new sample from rest points (one or two a day), or cleared
+      if (g->estimateSamples() == 0) {
+        _fs->remove(BATT_EST_FILE);
+      } else {
+        uint16_t est[3] = { g->estimate(), g->estimateWeight(), g->estimateSamples() };
+        writeSmallFile(_fs, BATT_EST_FILE, est, sizeof(est));
+      }
+    }
+#endif
   }
 
   uint32_t curr = getRTCClock()->getCurrentTime();
@@ -3680,22 +3693,70 @@ void MyMesh::loadBatteryCapacity() {
   uint16_t cap[2];   // mAh, learnt
   BatteryGauge* g = sensors.getBatteryGauge();
   if (g && readSmallFile(_fs, BATT_CAP_FILE, cap, sizeof(cap))) g->setCapacity(cap[0], cap[1] != 0);
+#if GAUGE_ESTIMATE
+  uint16_t est[3];   // mAh, weight, samples
+  if (g && readSmallFile(_fs, BATT_EST_FILE, est, sizeof(est))) g->setEstimate(est[0], est[1], (uint8_t)(est[2] > 255 ? 255 : est[2]));
+  if (g) g->takeEstimateChanged();   // just loaded: nothing to save
+#endif
 }
 
 // battery                     voltage, %, hours left, today's and yesterday's mAh in/out (INA219)
-// battery capacity <mAh>      the cell's capacity (0 = learn it from a full charge down to empty)
+// battery capacity <mAh>      the cell's capacity (0 = learn it from a full charge down to empty, estimate meanwhile)
+// the reply goes out with a 3-byte tag in front over BLE: keep it to 155 like the self test
+#define BATT_REPLY_MAX 155
+#define BATT_ADD(...) do { if (n < BATT_REPLY_MAX) { int k = snprintf(reply + n, BATT_REPLY_MAX - n, __VA_ARGS__); if (k > 0) n += k; } } while (0)
+// battery estimate            the capacity estimate from rest points at night, its first point, night current
+// battery estimate reset      forget the estimate (other cells)
 void MyMesh::handleBatteryCommand(char* args, char* reply) {
   while (*args == ' ') args++;
   BatteryGauge* g = sensors.getBatteryGauge();
+#if GAUGE_ESTIMATE
+  if (memcmp(args, "estimate", 8) == 0 && (args[8] == 0 || args[8] == ' ')) {
+    const char* a = &args[8];
+    while (*a == ' ') a++;
+    if (g == NULL) {
+      strcpy(reply, "Err - no current sensor on the battery");
+    } else if (strcmp(a, "reset") == 0) {
+      g->clearEstimate();
+      g->takeEstimateChanged();   // the file goes now, not in loop()
+      strcpy(reply, !_fs->exists(BATT_EST_FILE) || _fs->remove(BATT_EST_FILE) ? "OK - estimate cleared" : "Err - could not remove /batt_est");
+    } else if (*a) {
+      strcpy(reply, "Err - battery estimate [reset]");
+    } else {
+      int n;
+      if (g->estimateSamples() > 0) {
+        n = snprintf(reply, BATT_REPLY_MAX, "est %u mAh from %u (w %u%%)", g->estimate(), g->estimateSamples(), g->estimateWeight());
+      } else {
+        n = snprintf(reply, BATT_REPLY_MAX, "est none yet");
+      }
+      int last = g->lastEstimateSample();
+      if (last > 0) BATT_ADD(", last %d", last);
+      else if (last < 0) BATT_ADD(", last left out");
+      uint16_t amv; uint32_t age;
+      if (g->anchor(&amv, &age)) BATT_ADD(", from %umV/%d%% %luh ago", amv, gaugeVoltagePercent(amv), (unsigned long)(age / 3600000UL));
+      BATT_ADD(g->resting() ? ", rest" : ", not at rest");
+      int nm10 = (int)(g->nightMilliAmps() * 10.0f + 0.5f);
+      if (g->nightMilliAmps() >= 0) BATT_ADD(", night %d.%d mA", nm10 / 10, nm10 % 10);
+      float d = g->daysWithoutSun();
+      int d10 = (int)(d * 10.0f + 0.5f);
+      if (d >= 0) BATT_ADD(", no sun %d.%dd", d10 / 10, d10 % 10);
+    }
+    return;
+  }
+#endif
   if (memcmp(args, "capacity", 8) == 0 && (args[8] == 0 || args[8] == ' ')) {
     unsigned int mah;
     if (g == NULL) {
       strcpy(reply, "Err - no current sensor (INA219) on the battery");
     } else if (sscanf(&args[8], "%u", &mah) == 1 && mah <= 60000) {
-      g->setCapacity(mah, false);
+      g->setCapacity(mah, false);   // the estimate stays (shown next to it; `battery estimate reset` for other cells)
       uint16_t cap[2] = { (uint16_t)mah, 0 };
       strcpy(reply, writeSmallFile(_fs, BATT_CAP_FILE, cap, sizeof(cap)) ? "OK" : "Err - could not save");
     } else {
+#if GAUGE_ESTIMATE
+      if (g->capacity() == 0 && g->estimate() > 0) sprintf(reply, "> 0 mAh (estimate %u from %u)", g->estimate(), g->estimateSamples());
+      else
+#endif
       sprintf(reply, "> %u mAh%s", g->capacity(), g->capacity() == 0 ? " (not known yet)" : g->capacityLearnt() ? " (learnt)" : "");
     }
     return;
@@ -3707,9 +3768,26 @@ void MyMesh::handleBatteryCommand(char* args, char* reply) {
     n += sprintf(reply + n, ", %d%%%s", g->percent(), g->fromCount() ? "" : " (by voltage)");
     if (h == -2) n += sprintf(reply + n, ", charging");
     else if (h >= 0) n += sprintf(reply + n, ", left %dh", h);
-    n += sprintf(reply + n, ", now %d mA, today +%d/-%d mAh, yesterday +%d/-%d, cap %u%s",
-                 (int)g->lastMilliAmps(), g->inToday(), g->outToday(), g->inYesterday(), g->outYesterday(),
-                 g->capacity(), g->capacityLearnt() ? " learnt" : "");
+    n += sprintf(reply + n, ", now %d mA, today +%d/-%d mAh, yesterday +%d/-%d",
+                 (int)g->lastMilliAmps(), g->inToday(), g->outToday(), g->inYesterday(), g->outYesterday());
+    if (g->capacity() > 0) {
+      n += sprintf(reply + n, ", cap %u%s", g->capacity(), g->capacityLearnt() ? " learnt" : "");
+#if GAUGE_ESTIMATE
+      if (g->estimateSamples() > 0) {
+        bool low = g->estimateSamples() >= 2 && g->estimate() * 10UL < g->capacity() * 7UL;   // under 70 %
+        BATT_ADD(", est %u%s", g->estimate(), low ? " CHECK CELLS" : "");
+      }
+    } else if (g->estimateSamples() > 0) {
+      n += sprintf(reply + n, ", cap ~%u est", g->estimate());
+#endif
+    } else {
+      n += sprintf(reply + n, ", cap 0");
+    }
+#if GAUGE_ESTIMATE
+    float d = g->daysWithoutSun();
+    int d10 = (int)(d * 10.0f + 0.5f);
+    if (d >= 0) BATT_ADD(", no sun %d.%dd", d10 / 10, d10 % 10);
+#endif
   } else if (mv >= 2000) {
     sprintf(reply + n, ", ~%d%% (by voltage)", gaugeVoltagePercent(mv));
   }
@@ -4327,6 +4405,11 @@ void MyMesh::formatSelfTest(char* reply) {
     if (h == -2) ST_ADD(" left=chg");
     else if (h >= 0) ST_ADD(" left=%dh", h);
     ST_ADD(" day=+%d/-%d", g->inToday(), g->outToday());
+#if GAUGE_ESTIMATE
+    float d = g->daysWithoutSun();
+    int d10 = (int)(d * 10.0f + 0.5f);
+    if (d >= 0) ST_ADD(" nosun=%d.%dd", d10 / 10, d10 % 10);
+#endif
   }
 #ifdef WITH_MAILBOX
   if (mailbox.isEnabled()) ST_ADD(" mail=%d", mailbox.count());

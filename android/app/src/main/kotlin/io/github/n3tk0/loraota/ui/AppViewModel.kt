@@ -1599,7 +1599,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 repeaterSettings["lon"]?.replace(',', '.')?.toDoubleOrNull(),
             )?.let { return it }
         }
-        companion.selfCoords()?.let { return it }
+        myCoords()?.let { return it }
         for (c in repeaters) {
             c.coords?.let { return it }
         }
@@ -1889,7 +1889,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             candidates = routeCandidates(),
             companionDirectKeys = companionDirectRepeaterKeys(),
             observedNeighbors = fleetState.observedNeighbors,
-            companionCoords = companion.selfCoords(),
+            companionCoords = myCoords(),
         )
 
     fun suggestedRoutes(target: Contact): List<io.github.n3tk0.loraota.tools.SuggestedRoute> {
@@ -1899,7 +1899,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             candidates = routeCandidates(),
             companionDirectKeys = companionDirectRepeaterKeys(),
             observedNeighbors = fleetState.observedNeighbors,
-            companionCoords = companion.selfCoords(),
+            companionCoords = myCoords(),
             targetCoords = target.coords ?: lookupMapCoords(targetHex),
             hashBytes = routeHashSize,
         )
@@ -1913,7 +1913,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         get() = java.util.Objects.hash(
             fleetState.observedVersion, repeaters.size, nearbyRepeaters.size, knownRepeaters.size,
             fleetState.mapDirectory.updatedAtMs, fleetState.mapDirectory.size, fleetState.offlineBackups.size,
-            fleetState.knownDeviceNames.size, companion.selfCoords(),
+            fleetState.knownDeviceNames.size, myCoords(),
         )
 
     suspend fun suggestedRoutesAsync(target: Contact): List<io.github.n3tk0.loraota.tools.SuggestedRoute> =
@@ -1936,7 +1936,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun directRepeaterKeys(): Set<String> = companionDirectRepeaterKeys()
 
-    fun companionCoords(): Pair<Double, Double>? = companion.selfCoords()
+    fun companionCoords(): Pair<Double, Double>? = myCoords()
+
+    /**
+     * Our own position for the map and the distances: the phone's (a fix up to 30 min old, also when the
+     * companion has none), else the companion's advertised one.
+     */
+    fun myCoords(): Pair<Double, Double>? {
+        val now = System.currentTimeMillis()
+        if (now - phoneCoordsAt > 30_000L) {   // asked per list row: the location service only twice a minute
+            phoneCoords = runCatching { io.github.n3tk0.loraota.gps.PhoneGps.forMap(ctx) }.getOrNull()
+            phoneCoordsAt = now
+        }
+        return phoneCoords ?: companion.selfCoords()
+    }
+    @Volatile private var phoneCoords: Pair<Double, Double>? = null
+    @Volatile private var phoneCoordsAt = 0L
+
+    /** Distance and direction from us (see [myCoords]) to a contact that advertises its position. */
+    fun distanceFromMe(c: Contact): io.github.n3tk0.loraota.tools.GeoDistanceBearing? {
+        val me = myCoords() ?: return null
+        val t = c.coords ?: return null
+        return io.github.n3tk0.loraota.tools.MeshGeoTopology.distanceAndBearing(me.first, me.second, t.first, t.second)
+    }
 
     fun buildNetworkMapData(
         focusTarget: Contact? = null,
@@ -2043,7 +2065,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             taken.add(k)
             direct.add(k to nameOf(k, null))
         }
-        val me = companion.selfCoords()
+        val me = myCoords()
         val out = ArrayList<io.github.n3tk0.loraota.tools.MapNode>()
         out += io.github.n3tk0.loraota.tools.ApproxPlacement.ring(center, nbrs, 1.2)
         out += if (me != null) io.github.n3tk0.loraota.tools.ApproxPlacement.ring(me, direct, 0.8)
@@ -2173,7 +2195,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val key = hex(c.publicKey).lowercase(java.util.Locale.ROOT)
         return io.github.n3tk0.loraota.tools.RouteMapLogic.build(
             selfLabel = str(R.string.route_me),
-            selfCoords = companion.selfCoords(),
+            selfCoords = myCoords(),
             hops = hops,
             targetLabel = c.name.ifBlank { key.take(8).uppercase(java.util.Locale.ROOT) },
             targetCoords = pathTargetCoords(c, key),
@@ -7197,7 +7219,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             directory = fleetState.mapDirectory.entriesList,
             names = fleetState.knownDeviceNames.toMap() + repeaterNamePool(),
             exclude = nearbyRepeaters.toList().map { it.pubKeyHex },
-            self = companion.selfCoords(),
+            self = myCoords(),
             reference = referenceCoords(),
         )
     }

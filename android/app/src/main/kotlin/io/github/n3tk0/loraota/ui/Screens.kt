@@ -882,6 +882,10 @@ private fun RepeaterRow(vm: AppViewModel, c: Contact, onClick: () -> Unit, onEdi
         },
         menu = { RepeaterRouteMenu(vm, c) },
         extra = {
+            vm.distanceFromMe(c)?.let { d ->
+                Text(stringResource(R.string.distance_from_me, formatKm(d.distanceKm), d.cardinal),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             val checked = listOfNotNull(rec?.time, vm.knownRepeaters.firstOrNull { it.key == hex(c.publicKey) }?.lastCheckedMs).maxOrNull()
             if (checked != null) {
                 Text(checkedText(checked), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -893,6 +897,10 @@ private fun RepeaterRow(vm: AppViewModel, c: Contact, onClick: () -> Unit, onEdi
         trailing = { if (hasPw) PasswordIcon(onEditPassword, !vm.busy) },
     )
 }
+
+/** Same units as the Nearby list: metres below 1 km, else km with one decimal. */
+internal fun formatKm(km: Double): String =
+    if (km < 1.0) "${(km * 1000).toInt()} m" else String.format(java.util.Locale.ROOT, "%.1f km", km)
 
 /** An update this repeater keeps (cut short earlier): from the app's own record, no radio traffic. */
 @Composable

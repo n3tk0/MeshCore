@@ -86,7 +86,10 @@ class SideProfilesTest {
     fun weakerLinksStepDown() {
         val profiles = SideProfiles.profiles(euMain, 869_470)
         fun pick(dbm: Double) = SideProfiles.recommend(SideProfiles.options(profiles, dbm, canFast = true))?.profile?.radio
-        assertEquals(SideRadio(869_525, 50_000, 0, 0), pick(-95.0))
+        // GFSK with 6 dB to spare (sensitivity ~-104.3 / ~-107.3 dBm), LoRa with 10
+        assertEquals(SideRadio(869_525, 100_000, 0, 0), pick(-98.0))
+        assertEquals(SideRadio(869_525, 50_000, 0, 0), pick(-99.0))
+        assertEquals(SideRadio(869_525, 50_000, 0, 0), pick(-101.0))
         assertEquals(SideRadio(869_525, 250_000, 5, 5), pick(-105.0))
         assertEquals(SideRadio(869_470, 125_000, 7, 5), pick(-113.0))
         assertEquals(SideRadio(869_470, 125_000, 9, 5), pick(-117.0))

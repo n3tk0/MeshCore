@@ -96,6 +96,9 @@ void RadioLibWrapper::doResetAGC() {
 }
 
 void RadioLibWrapper::resetAGC() {
+#ifdef RADIO_IRQ_POLL
+  pollIrq();   // a packet that has just come in must not be lost to the reset
+#endif
   // make sure we're not mid-receive of packet!
   if ((state & STATE_INT_READY) != 0 || isReceivingPacket()) return;
 
