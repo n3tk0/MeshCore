@@ -227,7 +227,7 @@ struct SimHost : Host {
   int upFetching(const char*& n) override { n = fn; return fv; }
   bool upReady(UpPackage& p) override { p = ready; return true; }
   void upVersions(std::vector<std::string>& o) override { o = {"repeaters-v1.19.0-r11", "repeaters-v1.19.0-r10", "repeaters-v1.19.0-r9", "repeaters-v1.18.0-r5"}; }
-  const char* upStart(const ConvKey&, const UpPackage& p, bool place, int ch, bool au, bool fast) override { patch.assign(p.patch_size, 7); link = Link(); link.u = &run; link.p = p; run.start(sim_ms, p, patch.data(), place, 869618, ch, au, fast); return nullptr; }
+  const char* upStart(const ConvKey&, const UpPackage& p, bool place, int ch, bool au, bool fast, bool sack) override { patch.assign(p.patch_size, 7); link = Link(); link.u = &run; link.p = p; run.start(sim_ms, p, patch.data(), place, 869618, ch, au, fast, sack); return nullptr; }
   RepUpdate& upRun() override { return run; }
   uint32_t sim_ms = 0;
   void step(App& a, uint32_t& t, uint32_t ms) { for (uint32_t e = t + ms; t < e;) { t += 20; sim_ms = t; run.step(t, link); link.answer(); a.tick(t); } }

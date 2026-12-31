@@ -58,14 +58,14 @@ struct Flash : OtaTarget {
 struct Case {
   const char* name; int channel = 0; bool automatic = true; int loss = 0;
   int reach = 0;                                        // the first channel that gets through at all
-  bool fsk = true, enabled = true, wrong = false, place = false, low = false, deaf = false;
+  bool fsk = true, sack = true, enabled = true, wrong = false, place = false, low = false, deaf = false;
 };
 
 // time goes in steps of 5 ms; one channel at a time on each side
 struct World : UpLink {
   uint32_t ms = 1000; Flash f; LoraOta* ota; RepUpdate up; const Case& c;
   UpChannel mine{}, his{}; uint32_t his_at = 0; int his_next = 0;   // 1 the side channel, 2 the mesh, 3 it starts anew
-  std::deque<std::pair<uint32_t, Bytes>> to_him, to_me; uint32_t busy = 0, tag = 100, used = 0, limit = 300000, freed = 0, air_total = 0; int data = 0, sides = 0;
+  std::deque<std::pair<uint32_t, Bytes>> to_him, to_me; uint32_t busy = 0, tag = 100, used = 0, limit = 300000, freed = 0, air_total = 0; int data = 0, sides = 0, eat = 0;
   bool low = false, gone = false; uint8_t me[32] = {1, 2, 3, 4, 5, 6, 7, 8}; bool power = true; uint32_t mesh_ms = 0;
   static bool powerOk(void* w) { return !((World*)w)->low; }
   void boot() {
@@ -107,6 +107,7 @@ struct World : UpLink {
       uint8_t out[200]; int n = ota->handleRequest(me, true, b.data() + 4, b.size() - 4, out, ms); act();
       if (!n || !through(mine)) continue;
       Bytes r(b.begin(), b.begin() + 4); r.insert(r.end(), out, out + n); r.resize((r.size() + 15) / 16 * 16);
+      if (eat) { eat--; continue; }
       to_me.push_back({ms + (mine.khz ? 20 : 700), r});
     }
     while (!to_me.empty() && to_me.front().first <= ms) {
@@ -135,7 +136,7 @@ static End play(const Case& c, uint32_t limit_s = 40000, uint32_t hour_ms = 3000
   World w(c); w.f.image = c.wrong ? img_new : img_old; w.boot(); w.low = c.low; w.limit = hour_ms;
   if (c.place) { w.f.max_new = 1000; w.f.max_place = 2000000; }
   uint32_t t0 = w.ms;
-  w.up.start(w.ms, package(), delta.data(), c.place, 869618, c.channel, c.automatic, c.fsk);
+  w.up.start(w.ms, package(), delta.data(), c.place, 869618, c.channel, c.automatic, c.fsk, c.sack);
   while (w.up.runs() && w.ms - t0 < limit_s * 1000) w.run();
   End e{w.up.phase(), w.up.error(), w.up.status(), w.up.channel(), w.up.resumable(), w.f.image == img_new && !c.wrong, (w.ms - t0) / 1000, w.data, w.mesh_ms / 1000};
   CHECK(!w.up.runs()); CHECK(!w.mine.khz);              // always back on the mesh
@@ -243,21 +244,32 @@ int main() {
   { Case c{"updates are off"}; c.enabled = false; e = play(c); CHECK(e.err == UE_REFUSED && e.status == 12 && !e.resumable); }
   { Case c{"another version runs"}; c.wrong = true; e = play(c); CHECK(e.err == UE_REFUSED && e.status == 10); }
   { Case c{"it does not answer"}; c.deaf = true; e = play(c); CHECK(e.err == UE_NO_ANSWER && e.secs < 420); }
+  { Case c{"a repeater that drops what is early"}; c.sack = false; c.channel = 4; c.loss = 10; e = play(c); CHECK(e.ph == RepUpdate::DONE && e.updated); }
+  { Case c{"every tenth is lost, only it again"}; c.channel = 5; c.loss = 10; int with = 0, without = 0; for (int i = 0; i < 5; i++) { c.sack = true; with += play(c).data; c.sack = false; without += play(c).data; } CHECK(with < without); }
+  for (int at = 0; at < 12; at += 5) for (int eat = 0; eat < 4; eat += 2) {   // paused by an older version with pieces of 128 bytes; the answers to our BEGIN get lost
+    Case c{"paused with smaller pieces"}; World w(c); w.f.image = img_old; w.boot(); UpPackage p = package(); uint8_t out[200];
+    Bytes b = {0x40, OTA_OP_BEGIN}; auto n4 = [&](uint32_t v) { for (int i = 0; i < 4; i++) b.push_back(v >> 8 * i); };
+    n4(p.patch_size); n4(p.new_size); b.insert(b.end(), p.new_sha, p.new_sha + 32); b.insert(b.end(), p.old_sha, p.old_sha + 32); b.push_back(128); n4(0); n4(0); b.push_back(0); b.push_back(0); b.push_back(90); b.push_back(0); b.push_back(0);
+    CHECK(w.ota->handleRequest(w.me, true, b.data(), b.size(), out, w.ms) == 3 && !out[1] && out[2] == 128);
+    for (int i = 0; i < at; i++) { Bytes d = {0x40, OTA_OP_DATA, (uint8_t)i, 0}; d.insert(d.end(), delta.begin() + i * 128, delta.begin() + (i + 1) * 128); w.ota->handleRequest(w.me, true, d.data(), d.size(), out, w.ms); }
+    uint8_t q[2] = {0x40, OTA_OP_PAUSE}; w.ota->handleRequest(w.me, true, q, 2, out, w.ms); w.ota->takeAction(); CHECK(w.ota->getState() == OTA_STATE_PAUSED);
+    w.eat = eat; w.up.start(w.ms, p, delta.data(), false, 869618, 4, true, true, true); until(w, [&] { return !w.up.runs(); }, 2000);
+    CHECK(w.up.phase() == RepUpdate::DONE && w.f.image == img_new); CHECK(w.data <= (int)(delta.size() / 128 + 3) - at); }
   { Case c{"in place"}; c.place = true; e = play(c); CHECK(e.ph == RepUpdate::DONE && e.updated); }
-  { Case c{"too big for it"}; World w(c); w.f.image = img_old; w.f.max_new = 1000; w.up.start(w.ms, package(), delta.data(), false, 869618, 0, true, true); until(w, [&] { return !w.up.runs(); }, 100); CHECK(w.up.status() == 2); }
+  { Case c{"too big for it"}; World w(c); w.f.image = img_old; w.f.max_new = 1000; w.up.start(w.ms, package(), delta.data(), false, 869618, 0, true, true, true); until(w, [&] { return !w.up.runs(); }, 100); CHECK(w.up.status() == 2); }
   { Case c{"little time on air"}; c.channel = 5; e = play(c, 40000, 12000); CHECK(e.ph == RepUpdate::DONE && e.updated && e.secs > 3600 && e.mesh > 3000); }
   { Case c{"weak battery"}; c.low = true; c.channel = 0; World w(c); w.f.image = img_old; w.boot(); w.low = true;
-    w.up.start(w.ms, package(), delta.data(), false, 869618, 0, true, true); until(w, [&] { return !w.up.runs(); }, 1000);
+    w.up.start(w.ms, package(), delta.data(), false, 869618, 0, true, true, true); until(w, [&] { return !w.up.runs(); }, 1000);
     CHECK(w.up.status() == 14 && w.up.resumable()); w.low = false; int was = w.data; w.up.resume(w.ms); until(w, [&] { return !w.up.runs(); }, 1000);
     CHECK(w.up.phase() == RepUpdate::DONE && w.f.image == img_new && w.data == was); }
-  { Case c{"pause, another channel, on"}; World w(c); w.f.image = img_old; w.boot(); w.up.start(w.ms, package(), delta.data(), false, 869618, 5, true, true);
+  { Case c{"pause, another channel, on"}; World w(c); w.f.image = img_old; w.boot(); w.up.start(w.ms, package(), delta.data(), false, 869618, 5, true, true, true);
     until(w, [&] { return w.up.sent() > 5000; }, 1000); w.up.pause(w.ms); until(w, [&] { return w.up.phase() == RepUpdate::PAUSED && !w.up.onSide(); }, 60);
     uint32_t at = w.up.sent(); for (int i = 0; i < 100 * 60 * 200; i++) w.run();   // 100 minutes: it is kept
     CHECK(w.up.phase() == RepUpdate::PAUSED && w.ota->getState() == OTA_STATE_PAUSED);
     w.up.setChannel(1, false); w.up.resume(w.ms); until(w, [&] { return w.up.phase() == RepUpdate::SEND; }, 60); CHECK(w.up.sent() >= at && w.up.channel() == 1);
     until(w, [&] { return !w.up.runs(); }, 1000); CHECK(w.up.phase() == RepUpdate::DONE && w.f.image == img_new); }
   for (int when = 0; when < 60; when += 3) {            // pause and stop at any moment
-    Case c{"stop"}; World w(c); w.f.image = img_old; w.boot(); w.up.start(w.ms, package(), delta.data(), false, 869618, 1, true, true);
+    Case c{"stop"}; World w(c); w.f.image = img_old; w.boot(); w.up.start(w.ms, package(), delta.data(), false, 869618, 1, true, true, true);
     for (int i = 0; i < when * 100; i++) w.run();
     if (when % 2) { w.up.pause(w.ms); until(w, [&] { return !w.up.canPause() && !w.up.onSide(); }, 400); if (w.up.phase() != RepUpdate::PAUSED) { CHECK(w.up.phase() == RepUpdate::RESTART || !w.up.runs()); continue; } }
     if (!w.up.canStop()) continue;
@@ -265,7 +277,7 @@ int main() {
     for (int i = 0; i < 1000; i++) w.run();
     CHECK(w.ota->getState() == OTA_STATE_IDLE || w.ota->getState() == OTA_STATE_PAUSED); CHECK(w.f.image == img_old);
   }
-  { Case c{"the repeater goes away and comes back"}; World w(c); w.f.image = img_old; w.boot(); w.up.start(w.ms, package(), delta.data(), false, 869618, 4, true, true);
+  { Case c{"the repeater goes away and comes back"}; World w(c); w.f.image = img_old; w.boot(); w.up.start(w.ms, package(), delta.data(), false, 869618, 4, true, true, true);
     until(w, [&] { return w.up.sent() > 4000; }, 1000); w.gone = true; until(w, [&] { return !w.up.runs(); }, 1000); CHECK(w.up.resumable() && w.up.error() == UE_LOST);
     w.gone = false; uint32_t at = w.up.sent(); w.up.resume(w.ms); until(w, [&] { return w.up.phase() == RepUpdate::SEND; }, 100); CHECK(w.up.sent() >= at); until(w, [&] { return !w.up.runs(); }, 2000); CHECK(w.up.phase() == RepUpdate::DONE); }
   printf(fails ? "update: %d FAILED\n" : "update: all passed\n", fails);
