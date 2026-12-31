@@ -181,6 +181,12 @@ public:
   uint32_t getPacketsSent() const { return n_sent; }
   void resetStats() { n_recv = n_sent = n_recv_errors = 0; }
   uint32_t getTxRepairs() const { return n_tx_repairs; }
+#if defined(STM32_PLATFORM)
+  int busyLine() const { return -1; }
+#else
+  virtual void checkBusyLine() { }                  // at the start (SX126x)
+  virtual int busyLine() const { return -1; }       // 1 works, 0 does not (see SX126xReset.h), -1 not checked on this radio
+#endif
   uint16_t getLastDeviceErrors() const { return _last_dev_errors; }
 
   virtual float getLastRSSI() const override;

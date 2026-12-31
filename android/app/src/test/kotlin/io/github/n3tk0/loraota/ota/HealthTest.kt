@@ -14,6 +14,12 @@ import kotlin.test.assertTrue
 
 class HealthTest {
     @Test
+    fun deadBusyLine() {
+        val t = SelfTest.parse("WARN busy radio=ok rx=1 tx=1 nf=-110 busy=bad i2c=ok ps=normal")!!
+        assertEquals(listOf(HealthWarning.BUSY_LINE), HealthCheck.warnings(t, null))
+    }
+
+    @Test
     fun parsesAGoodSelfTest() {
         val t = SelfTest.parse("ok radio=ok rx=120 tx=40 nf=-112 i2c=ok qspi=ok batt=3987mV/72% left=41h day=+420/-310 mail=3 ota=on ps=normal up=3d04h")!!
         assertTrue(t.ok)

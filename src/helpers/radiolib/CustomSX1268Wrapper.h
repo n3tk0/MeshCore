@@ -84,7 +84,12 @@ public:
   void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); }
 
   // rx power save (receive duty cycle, `set radio.rxps`)
-  bool supportsRxPowerSave() const override { return true; }
+#if !defined(STM32_PLATFORM)
+  void checkBusyLine() override { sx126xCheckBusy((SX126x *)_radio); }
+  int busyLine() const override { return sx126xBusyDead() ? 0 : 1; }
+#endif
+  // without BUSY an SPI access cannot tell a sleeping chip from one that listens
+  bool supportsRxPowerSave() const override { return !sx126xBusyDead(); }
   bool rxDutyInputs(uint8_t& sf, float& bw_khz, uint32_t& transition_us) override {
     sf = ((CustomSX1268 *)_radio)->spreadingFactor;
     bw_khz = ((CustomSX1268 *)_radio)->bandwidthKhz;

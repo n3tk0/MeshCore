@@ -36,6 +36,8 @@ struct MockHost : DiagnoseHost {
   uint16_t agcSecs() override { return agc; }
   void setAgcTemp(uint16_t s) override { agc = s; agc_sets++; }
   int intThresh() override { return 0; }
+  int busy_line = -1;
+  int busyLine() override { return busy_line; }
   uint16_t battMv() override { return tx_now ? mv - tx_mv_drop : mv; }
   bool sendZeroHopAdvert() override { adverts++; return true; }
   int neighbours(DiagNeighbour* out, int max, uint32_t) override {
@@ -79,6 +81,19 @@ static std::string cmd(DiagnoseRunner& r, const char* c) {
   char reply[200] = "";
   bool handled = r.handleCli(c, reply);
   return handled ? reply : "(not ours)";
+}
+
+TEST(Diagnose, DeadBusyLineIsAFlag) {
+  for (int line : { 0, 1 }) {
+    MockHost h;
+    h.busy_line = line;
+    DiagnoseRunner r(h);
+    cmd(r, "diagnose start quick");
+    h.runUntilDone(r, 200000);
+    ASSERT_EQ(r.state(), DIAG_DONE);
+    EXPECT_NE(h.saved.find(line ? " txp=22 busy=1 " : " txp=22 busy=0 "), std::string::npos);
+    EXPECT_EQ(r.hasFlag("busy"), line == 0);
+  }
 }
 
 TEST(Diagnose, QuickRunFillsTheResultAndSavesIt) {

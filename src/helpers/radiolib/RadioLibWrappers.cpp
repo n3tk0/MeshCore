@@ -41,6 +41,9 @@ void RadioLibWrapper::pollIrq() {
 #endif
 
 void RadioLibWrapper::begin() {
+#if !defined(STM32_PLATFORM)
+  if (_board->getStartupReason() != BD_STARTUP_RX_PACKET) checkBusyLine();   // else a packet waits in the chip
+#endif
   _radio->setPacketReceivedAction(setFlag);  // this is also SentComplete interrupt
   _preamble_sf = getSpreadingFactor();
   _radio->setPreambleLength(preambleLengthForSF(_preamble_sf)); // longer preamble for lower SF improves reliability
@@ -127,6 +130,7 @@ void RadioLibWrapper::sleepRadio() {
 
 void RadioLibWrapper::wakeRadio() {
   _radio->standby();
+  if (busyLine() == 0) delay(5);   // awake only a while after this, and nothing says when
   if (_sleep_rx_boost) setRxBoostedGainMode(true);
   doResetAGC();         // SX126x: recalibrates (keeps the RX gain just put back)
   _rx_duty = false;
@@ -208,6 +212,7 @@ bool RadioLibWrapper::tryStartRxDuty() {
 #else
   if (_rxps_level == RXPS_LEVEL_OFF) return false;
   if (_rxps_suspend) return false;   // LoRa side-channel OTA: listen all the time
+  if (busyLine() == 0) return false;   // the BUSY line stopped working: it tells when the chip sleeps
   if (_fsk) return false;   // GFSK side channel (LoRa OTA): the duty timing is LoRa's, listen all the time
 
   RxDutyTiming t;

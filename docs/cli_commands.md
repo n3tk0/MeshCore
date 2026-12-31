@@ -401,9 +401,9 @@ For the xiao-solar-lite **v0.6.4** (CN3791) board in `Xiao_nrf52_solar_repeater`
 **Example reply:** `ok radio=ok rx=120 tx=40 nf=-112 i2c=ok qspi=ok fs=16K ota=on ps=normal up=3d04h batt=3987mV/72% left=41h day=+420/-310 mail=3`
 
 **Notes:**
-- `ok`, or `WARN` with what is wrong first (`radio`, `i2c`, `qspi`, `fs`, `batt`).
+- `ok`, or `WARN` with what is wrong first (`radio`, `busy`, `i2c`, `qspi`, `fs`, `batt`).
 - `fs=16K`: free KB in the internal flash. `fs=bad`: its file system is damaged (littlefs cannot walk it, every save fails): `fs repair`, or a restart (the start repairs it, see `fs`). `fs=ram`: the internal flash can be neither mounted nor formatted; the repeater runs on a file system in RAM filled from the safe copy (changes reach the safe copy, nothing else survives a restart). `,fixed`: it was damaged and the start repaired it. `,err`: a flash page write failed since the start. `WARN fs` also under 3 KB free.
-- `radio=bad`: the noise floor is not between -140 and -60 dBm. `i2c=off:N` / `i2c=stuck`. `qspi` only on boards with QSPI storage. `left=chg`: charging. `ota=on,new`: new firmware not confirmed yet; `ota=on,fresh`: it was confirmed in the last hour (a login or a console command does it, so a self test over the air shows `fresh`). `ps`: the power step.
+- `radio=bad`: the noise floor is not between -140 and -60 dBm. `busy=bad` (only shown then): the BUSY line between an SX126x radio and the processor does not work, usually a bad solder joint; the firmware waits by the clock instead and keeps `radio.rxps` off. Checked at the start and at each AGC reset. `i2c=off:N` / `i2c=stuck`. `qspi` only on boards with QSPI storage. `left=chg`: charging. `ota=on,new`: new firmware not confirmed yet; `ota=on,fresh`: it was confirmed in the last hour (a login or a console command does it, so a self test over the air shows `fresh`). `ps`: the power step.
 - The LoRa OTA app reads it for its Health page and keeps every result on the phone.
 - The app also reads `battsave` and, when `day=` shows an INA219, `battery capacity` for its battery card.
 - `qspi=bad` adds `qe=` with where the boot probe failed: `init:N` (nrfx error of the init, 5 = timeout), `xfer:N` (the ID read failed), `id:XXXXXX` (wrong or no JEDEC ID), `qe:XXXXXX` (the chip answered with this ID but its Quad Enable bit could not be set; Puya, Zetta and Macronix get QE set once at boot so WP#/HOLD# cannot put the flash on hold).
@@ -446,7 +446,7 @@ A measuring run that tells why a node hears or reaches badly. It never blocks th
 - `diagnose result [page]`: `d<page>/<pages>|k=v k=v ...`, every reply at most 150 characters, whole `k=v` words only; page 1 by default. `Err - no result`, `Err - running (progress 42%)` (a run is under way; the percent is how far it is), `Err - bad page`
 - `diagnose stop`: `OK - stopped`
 
-**Example:** `diagnose result` gives `d1/3|v=1 m=f t=1799990000 up=86400 rr=power-on_reset clk=1 fs=84 bm=4012 btx=3880 sag=132 de=0 txr=0 txp=22 rxg=1 agc=0 it=0 nfn=-117 nfa=-113 nfx=-99`, then pages 2 and 3.
+**Example:** `diagnose result` gives `d1/3|v=1 m=f t=1799990000 up=86400 rr=power-on_reset clk=1 fs=84 bm=4012 btx=3880 sag=132 de=0 txr=0 txp=22 busy=1 rxg=1 agc=0 it=0 nfn=-117 nfa=-113 nfx=-99`, then pages 2 and 3.
 
 **Result keys** (`v=1`, a key that is unknown or not available on the device is left out):
 
@@ -456,6 +456,7 @@ A measuring run that tells why a node hears or reaches badly. It never blocks th
 | `rr` `clk` `fs` | reset reason (short); clock valid; free flash in KB |
 | `bm` `btx` `sag` | battery idle, lowest during the advert, difference (mV) |
 | `de` `txr` `txp` | radio device errors (hex), TX repairs, tx power (dBm) |
+| `busy` | the radio's BUSY line: 1 works, 0 does not (SX126x radios only) |
 | `rxg` `agc` `it` | rxgain (0/1, only where the radio has it), agc interval (s), int.thresh |
 | `nfn` `nfa` `nfx` | idle RSSI of the minute: lowest, average, highest (dBm) |
 | `rx` `ce` `dup` `win` | received, CRC errors, duplicates in the window; window (s) |
@@ -467,7 +468,7 @@ A measuring run that tells why a node hears or reaches badly. It never blocks th
 | `x` | the self test pieces without spaces: `i2c:ok,qspi:ok,mail:3,ota:on,ps:normal` (repeater only) |
 | `w` | the firmware's own short flags, or `-` |
 
-**Flags in `w`:** `noise` (nfa above -95 dBm), `power` (sag over 300 mV, or a brownout reset), `tx` (txr over 0 or de not 0), `txlink` (on most traces we are heard 10 dB or more worse there than we hear back), `antenna` (1 neighbour or none, or a median SNR under -5 dB with both directions of most traces under -5 dB), `agc` / `rxgain` (the arm with the feature on got 20 % and at least 10 packets more than the arm with it off), `clock` (no valid clock), `i2c`, `qspi`, `batt` (from `x`). The app has its own thresholds and texts.
+**Flags in `w`:** `noise` (nfa above -95 dBm), `power` (sag over 300 mV, or a brownout reset), `tx` (txr over 0 or de not 0), `txlink` (on most traces we are heard 10 dB or more worse there than we hear back), `antenna` (1 neighbour or none, or a median SNR under -5 dB with both directions of most traces under -5 dB), `agc` / `rxgain` (the arm with the feature on got 20 % and at least 10 packets more than the arm with it off), `clock` (no valid clock), `i2c`, `qspi`, `batt` (from `x`), `busy` (the BUSY line between the radio and the processor does not work, usually a bad solder joint: the firmware then waits by the clock and keeps `radio.rxps` off). The app has its own thresholds and texts.
 
 **Notes:**
 - Needs `neighbors` data: a repeater or room server hears neighbours from their zero-hop adverts; a companion from adverts and flood traffic. Without a battery reading (`bm` missing) no advert is sent for the sag.

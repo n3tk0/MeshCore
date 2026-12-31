@@ -16,6 +16,7 @@
 // 100 kbps takes ~170 kHz, so it fits the 250 kHz of 869.40-869.65 MHz centred on 869.525.
 
 #include "SideFskConfig.h"
+#include "SX126xReset.h"
 
 #define SIDE_FSK_MIN_KBPS       4.8f
 #define SIDE_FSK_MAX_KBPS       250.0f   // SX126x needs deviation + bit rate / 2 <= 250 kHz: 0.85 x 250 = 212
@@ -35,28 +36,12 @@ inline bool sideFskParamsValid(float freq, float kbps) {
   return SIDE_FSK && freq >= 150.0f && freq <= 960.0f && kbps >= SIDE_FSK_MIN_KBPS - 0.01f && kbps <= SIDE_FSK_MAX_KBPS + 0.01f;
 }
 
-// After a calibration (all blocks ~3.5 ms, plus 5 ms for the TCXO to start) the chip ignores commands until BUSY goes
-// low. On a board whose BUSY line does not work (it reads low all the time) every setting sent meanwhile is lost: a
-// Faketec sent GFSK at the same rate whatever was set, and stayed deaf on LoRa after it. So wait it out by the clock too.
-#define SX126X_CAL_SETTLE_MS    12
-
+// Always by the clock, also with a good BUSY line: a switch is rare and a lost setting costs the whole stay.
 inline int16_t sx126xCalImageSettled(SX126x* r, float freq) {
   r->mod->hal->delay(SX126X_CAL_SETTLE_MS);
   int16_t st = r->calibrateImage(freq);
   r->mod->hal->delay(SX126X_CAL_SETTLE_MS);
   return st;
-}
-
-// How long BUSY stays high for a calibration of all blocks, in us: 0 = the line does not work. The chip must be in
-// standby; the caller sets the frequency again.
-inline uint32_t sx126xBusyTestUs(SX126x* r, float freq) {
-  uint8_t cal = RADIOLIB_SX126X_CALIBRATE_ALL;
-  r->mod->SPIwriteStream(RADIOLIB_SX126X_CMD_CALIBRATE, &cal, 1, false, false);
-  r->mod->hal->delayMicroseconds(5);
-  uint32_t start = micros(), us = 0;
-  while (us < 50000 && r->mod->hal->digitalRead(r->mod->getGpio())) us = micros() - start;
-  sx126xCalImageSettled(r, freq);
-  return us;
 }
 
 // From LoRa (or GFSK at other settings) to GFSK. The chip must be in standby. False: some setting failed

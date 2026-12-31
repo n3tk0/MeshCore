@@ -56,7 +56,11 @@ public:
   }
   bool leaveFsk() override { return sx126xLeaveFsk((SX126x *)_radio); }
 #if SIDE_FSK_TEST
-  uint32_t busyTestUs() override { return sx126xBusyTestUs((SX126x *)_radio, ((CustomSX1262 *)_radio)->freqMHz); }
+  uint32_t busyTestUs() override {
+    uint32_t us = sx126xBusyUs((SX126x *)_radio);
+    sx126xCalImageSettled((SX126x *)_radio, ((CustomSX1262 *)_radio)->freqMHz);
+    return us;
+  }
 #endif
   bool chipState(uint16_t& irq, uint8_t& status, uint16_t& errs) override {
     irq = ((CustomSX1262 *)_radio)->getIrqFlags();
@@ -96,7 +100,12 @@ public:
   void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); }
 
   // rx power save (receive duty cycle, `set radio.rxps`)
-  bool supportsRxPowerSave() const override { return true; }
+#if !defined(STM32_PLATFORM)
+  void checkBusyLine() override { sx126xCheckBusy((SX126x *)_radio); }
+  int busyLine() const override { return sx126xBusyDead() ? 0 : 1; }
+#endif
+  // without BUSY an SPI access cannot tell a sleeping chip from one that listens
+  bool supportsRxPowerSave() const override { return !sx126xBusyDead(); }
   bool rxDutyInputs(uint8_t& sf, float& bw_khz, uint32_t& transition_us) override {
     sf = ((CustomSX1262 *)_radio)->spreadingFactor;
     bw_khz = ((CustomSX1262 *)_radio)->bandwidthKhz;

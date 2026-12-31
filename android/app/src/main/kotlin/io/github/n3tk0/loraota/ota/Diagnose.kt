@@ -134,6 +134,8 @@ class DiagResult(val values: Map<String, String>) {
     /** The radio chip's error bits (hex in the line), 0 for none. */
     val deviceErrors: Int? get() = values["de"]?.toIntOrNull(16)
     val txRepairs: Int? get() = int("txr")
+    /** The BUSY line between the radio and the processor: false = it does not work, null = not checked. */
+    val busyWorks: Boolean? get() = int("busy")?.let { it != 0 }
     val txPowerDbm: Int? get() = int("txp")
     val rxGain: Boolean? get() = int("rxg")?.let { it != 0 }
     val agcSecs: Int? get() = int("agc")
@@ -438,6 +440,7 @@ object DiagRules {
     }
 
     private fun hardware(r: DiagResult, out: MutableList<DiagFinding>) {
+        if (r.busyWorks == false) out += DiagFinding("busy", DiagGroup.HARDWARE, DiagSeverity.BAD, R.string.diag_f_busy_t, R.string.diag_f_busy_x)
         val de = r.deviceErrors
         if (de != null && de != 0) {
             out += DiagFinding("chip", DiagGroup.HARDWARE, DiagSeverity.BAD, R.string.diag_f_chip_t, R.string.diag_f_chip_x, listOf(Integer.toHexString(de)))

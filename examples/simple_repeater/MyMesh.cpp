@@ -4362,6 +4362,8 @@ void MyMesh::formatSelfTest(char* reply) {
   bool radio_ok = nf < -60 && nf > -140;
   uint32_t rx = radio_driver.getPacketsRecv(), tx = radio_driver.getPacketsSent();
   if (!radio_ok) strcat(warn, "radio,");
+  bool busy_bad = radio_driver.busyLine() == 0;
+  if (busy_bad) strcat(warn, "busy,");
   int i2c_off = i2cOffCount();
   bool i2c_stuck = i2cAnyBusStuck();
   if (i2c_off || i2c_stuck) strcat(warn, "i2c,");
@@ -4385,6 +4387,7 @@ void MyMesh::formatSelfTest(char* reply) {
   int n = 0;
   ST_ADD("%s%s radio=%s rx=%lu tx=%lu nf=%d", warn[0] ? "WARN " : "ok", warn,
          radio_ok ? "ok" : "bad", (unsigned long)rx, (unsigned long)tx, nf);
+  if (busy_bad) ST_ADD(" busy=bad");
   if (i2c_stuck) ST_ADD(" i2c=stuck");
   else if (i2c_off) ST_ADD(" i2c=off:%d", i2c_off);
   else ST_ADD(" i2c=ok");
