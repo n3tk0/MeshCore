@@ -116,7 +116,7 @@ object WhatsNew {
         return own.changes
     }
 
-    private val PR = Regex("""\s*\(#\d+\)$""")
+    private val PR = Regex("""\s*\(#\d+(, #\d+)*\)$""")
 
     /**
      * The changes in the text of one of this app's releases: the bullets under "Какво е ново" and "What's new"

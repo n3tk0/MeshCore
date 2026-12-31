@@ -87,6 +87,12 @@ class ChangelogTest(unittest.TestCase):
         b = c.body("boards-1", ["repeater", "companion"])
         self.assertEqual(b, "## Какво е ново\n\n- b (#2)\n- a (#1)\n\n## What's new\n\n- b en (#2)\n- a en (#1)")
 
+    def test_bugfixes_of_several_prs_are_one_line_at_the_end(self):
+        fixes = [f"- [repeater] #{n} Bugfixes\n  EN: Bugfixes\n" for n in (3, 1)]
+        self.commit(fixes[0] + line(2, "repeater", "b") + fixes[1])
+        self.assertTrue(c.body("boards-1", ["repeater"]).startswith("## Какво е ново\n\n- b (#2)\n- Bugfixes (#3, #1)\n\n"))
+        self.assertEqual([x["bg"] for x in c.as_json("boards-1", ["repeater"])["repeater"][0]["changes"]], ["b", "Bugfixes"])
+
     def test_check(self):
         old = line(1, "repeater", "a")
         self.commit(old)

@@ -129,27 +129,35 @@ def need_history():
         raise SystemExit("changelog: a shallow clone has no earlier releases to compare with (fetch-depth: 0)")
 
 
+def merged(entries):
+    """[([PR numbers], bg, en)]: the same text of several PRs ("Bugfixes") once, after the described changes."""
+    by_text = {}
+    for e in entries:
+        prs = by_text.setdefault((e.bg, e.en), [])
+        if e.pr not in prs:
+            prs.append(e.pr)
+    out = [(prs, bg, en) for (bg, en), prs in by_text.items()]
+    return sorted(out, key=lambda x: x[2].rstrip(".").lower() == "bugfixes")
+
+
 def body(tag, parts):
-    seen, new, previous = set(), [], []
+    new, previous = [], []
     for part in parts:
         s = sections(part, tag, 1)
         previous += release_tags(part, tag)[:1]
-        for e in s[0][1]:
-            if (e.pr, e.bg) not in seen:
-                seen.add((e.pr, e.bg))
-                new.append(e)
-    new.sort(key=lambda e: -e.pr)
+        new += s[0][1]
+    new = [(", ".join(f"#{n}" for n in prs), bg, en) for prs, bg, en in merged(sorted(new, key=lambda e: -e.pr))]
     since = ", ".join(dict.fromkeys(previous))
     out = ["## Какво е ново", ""]
-    out += [f"- {e.bg} (#{e.pr})" for e in new] or ["Няма описани промени" + (f" след {since}." if since else ".")]
+    out += [f"- {bg} ({prs})" for prs, bg, _ in new] or ["Няма описани промени" + (f" след {since}." if since else ".")]
     out += ["", "## What's new", ""]
-    out += [f"- {e.en} (#{e.pr})" for e in new] or ["No changes described" + (f" since {since}." if since else ".")]
+    out += [f"- {en} ({prs})" for prs, _, en in new] or ["No changes described" + (f" since {since}." if since else ".")]
     return "\n".join(out)
 
 
 def as_json(tag, parts):
     return {part: [{"version": version_of(name),
-                    "changes": [{"pr": e.pr, "bg": e.bg, "en": e.en} for e in new]}
+                    "changes": [{"pr": prs[0], "bg": bg, "en": en} for prs, bg, en in merged(new)]}
                    for name, new in sections(part, tag)] for part in parts}
 
 

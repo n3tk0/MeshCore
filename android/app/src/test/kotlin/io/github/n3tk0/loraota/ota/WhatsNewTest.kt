@@ -84,7 +84,7 @@ class WhatsNewTest {
         assertEquals(1, got.size)
     }
 
-    private val text = "## Какво е ново\n\n- Карта (#124)\n- Две (#126)\n\n## What's new\n\n- A map (#124)\n- Two (#126)\n\n**[Guide](x)**\n\n- not a change"
+    private val text = "## Какво е ново\n\n- Карта (#124)\n- Две (#126, #125)\n\n## What's new\n\n- A map (#124)\n- Two (#126, #125)\n\n**[Guide](x)**\n\n- not a change"
 
     @Test
     fun appReleaseText() {

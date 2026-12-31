@@ -27,7 +27,7 @@ the following:
 - **Build a track record with small fixes first.** First-time contributors were merged 31% of the time, rising to 74% after 10 merged PRs.
 - **Open the PR when it is ready for review, not as a draft.**
 
-**In this fork (n3tk0/MeshCore)** every PR adds a line at the top of the list in [`CHANGELOG.md`](./CHANGELOG.md): what changes for the user, in Bulgarian and English, with its parts and the PR's number. When nothing changes for the user, write `Changelog: none` (or `няма`) in the PR's description. The *Changelog Check* fails otherwise.
+**In this fork (n3tk0/MeshCore)** every PR adds a line at the top of the list in [`CHANGELOG.md`](./CHANGELOG.md): what changes for the user, in Bulgarian and English, with its parts and the PR's number. Only serious fixes are described; for small bugs and edge cases the line is just `Bugfixes`. When nothing changes for the user, write `Changelog: none` (or `няма`) in the PR's description. The *Changelog Check* fails otherwise.
 
 #### Small fixes (typos, comments, examples, small bug fixes)
 → Just open a pull request — no prior issue needed

@@ -13,6 +13,7 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 - **Етикети / Parts:** `[repeater]`, `[companion]`, `[room]`, `[app]`, `[bootloader]`, `[l2pro]`, `[tdisplay]`, `[mppt]`. Един PR може да има няколко реда. / One PR may have several lines.
 - **#N** е номерът на PR-а / is the PR's number.
+- **Поправки:** описва се само сериозна поправка. За дребни бъгове и крайни случаи редът е само `Bugfixes`, на двата езика; няколко такива в едно издание излизат като един. / **Fixes:** only a serious one is described. For small bugs and edge cases the line is just `Bugfixes`, in both languages; several in one release show as one.
 - Няма нищо за потребителя? Напиши `Changelog: няма` в описанието на PR-а. / Nothing for the user? Write `Changelog: none` in the PR's description.
 
 ---
