@@ -149,7 +149,8 @@ void App::dUpAsk() {
   const char* warn = !_ui.enabled() ? "Обновяването е изключено там" : !fits && !place ? "Файлът е твърде голям за него" : weak ? "Батерията му е слаба, може да не завърши" : place ? "Ако токът му спре накрая, остава без firmware" : nullptr;
   int y = top + 8, sk;
   auto line = [&](const char* a, const std::string& b, uint16_t col) { Canvas::Size z(Canvas::both(F15, a, F16B, b.c_str(), w - 42)); _c->text(F15, 16, y, a, T.mu); int r = w - 32 - Canvas::textW(F15, a) - 10, tw = Canvas::textW(F16B, b.c_str()); _c->text(F16B, w - 16 - (tw < r ? tw : r), y - 1, b.c_str(), col, r); y += 24; };
-  line(L("За пращане"), kb(_up.patch_size) + ", " + minutes(upSeconds(c, _up.patch_size, _ui.sack())), T.ink);
+  uint32_t took = upSeconds(c, _up.patch_size, _ui.sack());
+  line(L("За пращане"), kb(_up.patch_size) + ", " + (tall() && took < 55 ? "<" + minutes(60) : minutes(took)), T.ink);   // "under a minute" has no room upright
   line(L("Връзка"), upLink(), T.ink);
   if (_rst_ok && _rst.mv && (tall() || !warn || weak)) line(L("Батерията му"), num("%.2f V", _rst.mv / 1000.), weak ? T.er : T.ink);
   int cy = y + 2; bool p = pressed(A_GO, S_UP_CHANNEL);
