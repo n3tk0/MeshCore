@@ -294,8 +294,7 @@ class OtaSession(
         } catch (e: OtaFailed) {
             // our companion's radio refused GFSK (it says so with firmware from 2026-12-31): the repeater is there alone
             if (!radio.isFsk || fallback == null || e.args.none { "GFSK" in it.toString() }) throw e
-            log("the companion's radio refused GFSK")
-            return fskLost()
+            return fskLost("the companion's radio refused GFSK")
         }
         onSide = true
         log("side channel ${radio.cliArgs()}")
@@ -542,9 +541,9 @@ class OtaSession(
      * after [SESSION_TIMEOUT_SECS] and goes back to the normal channel; once it says PAUSED there, the same BEGIN
      * goes on from where it stopped on [fallback].
      */
-    private suspend fun fskLost(): OtaProtocol.Status {
+    private suspend fun fskLost(why: String = "no answer on GFSK"): OtaProtocol.Status {
         normalRadio()
-        useFallback("no answer on GFSK")
+        useFallback(why)
         log("waiting for the repeater to pause the update on the normal channel")
         phase(Phase.FALLBACK, System.currentTimeMillis() + FSK_FALLBACK_WAIT_MS)
         val until = System.currentTimeMillis() + FSK_FALLBACK_WAIT_MS

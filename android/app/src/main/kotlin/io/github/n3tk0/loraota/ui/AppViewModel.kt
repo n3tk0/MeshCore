@@ -3708,7 +3708,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun flashCandidates(): List<FirmwareFile> {
         dfuTarget?.let { return dfuCandidates(it) }
         val platform = info?.platform
-        val running = oldImage?.env
+        val running = runningEnv()
         val offlineFlash = flashTarget == FlashTarget.COMPANION && flashCompanionDevice == null
         val selectedEnv = flashImage?.env
         return (if (flashUpstream) upstream else allFirmware).filter {
@@ -3954,7 +3954,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             OtaProtocol.PLATFORM_ESP32 -> if (img.isZip) throw Exception(str(R.string.err_flash_need_bin))
         }
         if (env != null && BoardCheck.role(env) != Role.REPEATER) warnings.add(str(R.string.warn_not_repeater, env))
-        val running = oldImage?.env
+        val running = runningEnv()
         if (env != null && running != null && env != running) warnings.add(str(R.string.warn_not_running, running, env))
         if (img.isZip) {
             // the battery from a sensor when there is one (a stock board's own reading can be bogus), else the status;
@@ -5696,7 +5696,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return choices.firstOrNull { BoardCheck.fitsCompanion(it) && BoardCheck.matches(it, companionModel) == true } ?: ""
         }
         val sha = info?.imageSha?.let { hex(it) }
-        val env = oldImage?.env ?: allFirmware.firstOrNull { it.sha256 == sha || it.sha256 == oldImage?.sha }?.env
+        val env = oldImage?.env ?: allFirmware.firstOrNull { it.sha256 == sha }?.env ?: runningEnv()
         return env?.takeIf { it in choices } ?: ""
     }
 

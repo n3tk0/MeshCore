@@ -53,6 +53,10 @@ inline bool sx126xEnterFsk(SX126x* r, float freq, float kbps) {
   r->frequencyDev = 17616;                             // 16.8 kHz
   r->rxBandwidth = RADIOLIB_SX126X_GFSK_RX_BW_117_3;
   r->pulseShape = RADIOLIB_SX126X_GFSK_FILTER_GAUSS_0_5;
+  // the same for the packet settings, sent whole from setSyncWord() on (a preamble of 0 bits is not valid either)
+  r->preambleLengthFSK = SIDE_FSK_PREAMBLE_BITS;
+  r->crcTypeFSK = RADIOLIB_SX126X_GFSK_CRC_2_BYTE_INV;
+  r->packetType = RADIOLIB_SX126X_GFSK_PACKET_VARIABLE;
   int16_t st = r->config(RADIOLIB_SX126X_PACKET_TYPE_GFSK);
   // config() calibrates all blocks, the image for 902-928 MHz; setFrequency() alone does it again only after a
   // jump of 20 MHz

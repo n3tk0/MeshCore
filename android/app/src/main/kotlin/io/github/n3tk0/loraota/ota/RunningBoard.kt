@@ -11,7 +11,7 @@ object RunningBoard {
         return if (board.isEmpty()) null else envs.firstOrNull { it.equals(board, ignoreCase = true) }
     }
 
-    /** The env a file name starts with ("<env>-<version>.bin"), the longest known one that does. */
+    /** The env a file name starts with ("<env>-<version>.bin", "<env>.bin"), the longest known one that does. */
     fun ofFileName(name: String, envs: List<String>): String? =
-        envs.filter { it.isNotEmpty() && name.startsWith("$it-", ignoreCase = true) }.maxByOrNull { it.length }
+        envs.filter { it.isNotEmpty() && (name.startsWith("$it-", ignoreCase = true) || name.startsWith("$it.", ignoreCase = true)) }.maxByOrNull { it.length }
 }

@@ -18,6 +18,7 @@ class RunningBoardTest {
     fun theFileNameNamesTheEnv() {
         assertEquals("Xiao_nrf52_repeater", RunningBoard.ofFileName("Xiao_nrf52_repeater-v1.19.0-r12-e68eee8.bin", envs))
         assertEquals("Xiao_nrf52_solar_repeater", RunningBoard.ofFileName("Xiao_nrf52_solar_repeater-lite-main-934d2da.bin", envs))
+        assertEquals("Xiao_nrf52_repeater", RunningBoard.ofFileName("Xiao_nrf52_repeater.bin", envs))
         assertNull(RunningBoard.ofFileName("firmware.bin", envs))
     }
 }
