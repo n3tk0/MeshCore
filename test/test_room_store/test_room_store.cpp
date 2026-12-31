@@ -226,6 +226,17 @@ TEST(RoomAirtime, FivePercentOfARollingHour) {
   EXPECT_EQ(a.used(500), 0u);
 }
 
+TEST(RoomAirtime, RetriesGetRarer) {
+  const uint32_t min = 60000;
+  EXPECT_EQ(roomRetryWait(0), 0u);
+  EXPECT_EQ(roomRetryWait(2), 0u);
+  EXPECT_EQ(roomRetryWait(3), 15 * min);
+  EXPECT_EQ(roomRetryWait(4), 60 * min);
+  EXPECT_EQ(roomRetryWait(5), 240 * min);
+  EXPECT_EQ(roomRetryWait(ROOM_PUSH_FAILS_MAX), 720 * min);
+  EXPECT_EQ(roomRetryWait(255), 720 * min);
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

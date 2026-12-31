@@ -249,8 +249,8 @@ bool MyMesh::nextUnsynced(ClientInfo* client, uint32_t now, PostInfo& post) {
   char lines[MAX_POST_TEXT_LEN + 1];
   size_t len = 0;
   int num = 0;
-  // after two lost pushes the old way, in case the member has other firmware now
-  bool split = textCap(client) >= TEXT_CAP_MULTI && client->extra.room.push_failures < 2;
+  // the third try goes the old way, in case the member has other firmware now
+  bool split = textCap(client) >= TEXT_CAP_MULTI && client->extra.room.push_failures != 2;
   RoomMultiWriter multi;
   multi.begin(self_id.pub_key);
   post.multi_len = 0;

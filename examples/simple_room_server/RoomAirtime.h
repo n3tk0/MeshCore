@@ -13,6 +13,18 @@
 
 #define ROOM_HOUR_MS   3600000UL
 
+// A member who did not answer is tried ROOM_PUSH_TRIES times in a row, then once after each of these waits
+// (the last one again and again), until heard: a companion sends no adverts by itself.
+#define ROOM_PUSH_TRIES       3
+#define ROOM_PUSH_FAILS_MAX   (ROOM_PUSH_TRIES + 3)    // counting further changes nothing
+
+inline uint32_t roomRetryWait(uint8_t failures) {   // ms since the last failure
+  if (failures < ROOM_PUSH_TRIES) return 0;
+  static const uint32_t wait[] = { ROOM_HOUR_MS / 4, ROOM_HOUR_MS, 4 * ROOM_HOUR_MS, 12 * ROOM_HOUR_MS };
+  int i = failures - ROOM_PUSH_TRIES;
+  return wait[i < 3 ? i : 3];
+}
+
 class RoomAirtime {
   // one sum per minute. One more than 60, so a whole hour is always covered (up to 61 minutes)
   static const int SLOTS = 61;

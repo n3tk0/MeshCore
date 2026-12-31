@@ -90,8 +90,9 @@ and the room may have no way back. The app then sends the path in a packet of it
 acknowledged. If there is still no path 15 s after such a login and a post is waiting, that one post
 is flooded (once per login, within the airtime limit below); the member's answer brings the path. If
 that is lost too, their posts wait for an advert or a message. `-D ROOM_LOGIN_FLOOD_PUSH=0` never
-floods a post. After three unanswered tries the room stops until it hears the member
-again (login, message, keep-alive or advert).
+floods a post. After three unanswered tries the room tries once more after 15 minutes,
+1 hour, 4 hours and then every 12 hours; it goes on at once when it hears the member again (login,
+message, keep-alive or advert).
 
 After a push the room leaves the air free for the post and its ACK (longer for a member further away)
 before it sends to the next member. After a restart it goes on with the members whose path is saved.

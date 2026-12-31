@@ -99,10 +99,10 @@ bool MyMesh::pushPostToClient(ClientInfo *client, PostInfo &post) {
   const uint8_t* text = (const uint8_t*)post.text;
   int text_len = strlen(post.text);
 #if ROOM_WEB
-  // one byte per Cyrillic letter for a member whose firmware reads it; after two lost pushes plain again,
+  // one byte per Cyrillic letter for a member whose firmware reads it; the third try goes out plain,
   // in case it has other firmware now
   uint8_t packed[MAX_POST_TEXT_LEN + 1];
-  if (!post.multi_len && textCap(client) >= TEXT_CAP_PACKED && client->extra.room.push_failures < 2) {
+  if (!post.multi_len && textCap(client) >= TEXT_CAP_PACKED && client->extra.room.push_failures != 2) {
     int n = textPack(post.text, packed, sizeof(packed));
     if (n >= 0 && n < text_len) {
       txt_type = TXT_TYPE_SIGNED_PACKED;
@@ -1356,7 +1356,12 @@ void MyMesh::loop() {
     for (int i = 0; i < acl.getNumClients(); i++) {
       auto c = acl.getClientByIdx(i);
       if (c->extra.room.pending_ack && millisHasNowPassed(c->extra.room.ack_timeout)) {
+#if ROOM_WEB
+        if (c->extra.room.push_failures < ROOM_PUSH_FAILS_MAX) c->extra.room.push_failures++;
+        c->extra.room.push_failed_at = millis();
+#else
         c->extra.room.push_failures++;
+#endif
         c->extra.room.pending_ack = 0; // reset  (TODO: keep prev expected_ack's in a list, incase they arrive LATER, after we retry)
         MESH_DEBUG_PRINTLN("pending ACK timed out: push_failures: %d", (uint32_t)c->extra.room.push_failures);
       }
@@ -1374,12 +1379,14 @@ void MyMesh::loop() {
     // no path: wait until heard (but for the one flooded push after a login)
     blocked = blocked || (client->out_path_len == OUT_PATH_UNKNOWN && !floodPushDue(client));
     _push_over_budget = false;
+    bool may_try = millis() - client->extra.room.push_failed_at >= roomRetryWait(client->extra.room.push_failures);
     bool active = true;    // the path is known and saved: after a restart posts go out without waiting to hear them
 #else
+    bool may_try = client->extra.room.push_failures < 3;
     bool active = client->last_activity != 0;
 #endif
     if (!blocked && client->extra.room.pending_ack == 0 && active &&
-        client->extra.room.push_failures < 3) { // not already waiting for ACK, AND not evicted, AND retries not max
+        may_try) { // not already waiting for ACK, AND not evicted, AND retries not max
       MESH_DEBUG_PRINTLN("loop - checking for client %02X", (uint32_t)client->id.pub_key[0]);
       uint32_t now = getRTCClock()->getCurrentTime();
 #if ROOM_WEB
