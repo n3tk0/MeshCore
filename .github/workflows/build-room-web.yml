@@ -52,7 +52,7 @@ jobs:
           tools/ota-manifest-entry.sh "$TARGET" "$FIRMWARE_VERSION"
           cd out
           # the app slots of partitions_room_web.csv: PlatformIO does not count the padding in the image
-          SIZE=$(stat -c %s "$TARGET-$FIRMWARE_VERSION"-*[0-9a-f].bin)
+          SIZE=$(stat -c %s "$(ls "$TARGET-$FIRMWARE_VERSION"-*.bin | grep -v -- -merged.bin)")
           if [ "$SIZE" -gt $((0x1A0000)) ]; then echo "::error::the image is $SIZE bytes, an app slot is $((0x1A0000))"; exit 1; fi
           jq -s '{files: .}' ./*.ota.json > ota-manifest.json
           rm ./*.ota.json
