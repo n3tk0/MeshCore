@@ -424,6 +424,7 @@ on:
           - WioTrackerL1_room_server
           - wio_wm1110_room_server
           - Xiao_C3_room_server
+          - Xiao_C3_room_server_web
           - Xiao_nrf52_room_server
           - Xiao_rp2040_room_server
           - Xiao_S3_room_server

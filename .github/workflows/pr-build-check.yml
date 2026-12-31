@@ -29,6 +29,8 @@ jobs:
           - Heltec_v3_companion_radio_ble
           - Heltec_v3_repeater
           - Heltec_v3_room_server
+          # ESP32-C3 room server with the web page (docs/room_server_web.md)
+          - Xiao_C3_room_server_web
           # nRF52
           - RAK_4631_companion_radio_ble
           - RAK_4631_companion_radio_ethernet

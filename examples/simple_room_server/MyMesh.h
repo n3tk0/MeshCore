@@ -86,14 +86,58 @@
   #define TXT_ACK_DELAY     200
 #endif
 
+#ifndef POST_SYNC_DELAY_SECS
+  #define POST_SYNC_DELAY_SECS   6
+#endif
+
 #define PACKET_LOG_FILE  "/packet_log"
 
 #define MAX_POST_TEXT_LEN    (160-9)
+
+// room server with a web page on the home Wi-Fi (docs/room_server_web.md): ESP32 only
+#if defined(WITH_ROOM_WEB) && defined(ESP32)
+  #define ROOM_WEB 1
+  #include "RoomPostStore.h"
+  #include "RoomMembers.h"
+  #include "RoomCombine.h"
+  #include "RoomAirtime.h"
+  #include <helpers/TextPack.h>
+  #include <helpers/RoomMulti.h>
+  // one flooded post after a login that left no path to the member (0 = never flood a post). Waits first
+  // for the reciprocal PATH the member's firmware sends to a flooded login answer.
+  #ifndef ROOM_LOGIN_FLOOD_PUSH
+    #define ROOM_LOGIN_FLOOD_PUSH   1
+  #endif
+  #define ROOM_LOGIN_FLOOD_WAIT_MILLIS   15000
+  #define ROOM_ACK_RAW_LEN       12      // an ACK on the air, with a short path
+  #define ROOM_PUSH_QUIET_MAX    15000   // ms
+  static_assert(ROOM_MULTI_TEXT_MAX == MAX_POST_TEXT_LEN, "multi-post text size");
+  static_assert(ROOM_MULTI_MAX_LEN <= MAX_PACKET_PAYLOAD, "multi-post fits reply_data");
+  static_assert(ROOM_POST_TEXT_SIZE == MAX_POST_TEXT_LEN + 1, "post record text size");
+  static_assert(MAX_CLIENTS >= ROOM_MAX_MEMBERS + 4, "members need ACL entries, admins too");
+
+class SpiffsPostIO : public RoomPostIO {
+  File _rd;                 // the segment read last stays open: opening a file is slow on SPIFFS
+  uint32_t _rd_seg = 0;
+  static void path(uint32_t seg, char* out) { sprintf(out, "/p_%lu", (unsigned long)seg); }
+public:
+  void close() { if (_rd) _rd.close(); }
+  int list(uint32_t* out, int max) override;
+  size_t size(uint32_t seg) override;
+  bool read(uint32_t seg, size_t offset, void* buf, size_t len) override;
+  bool append(uint32_t seg, const void* buf, size_t len) override;
+  void remove(uint32_t seg) override;
+};
+#endif
 
 struct PostInfo {
   mesh::Identity author;
   uint32_t post_timestamp;   // by OUR clock
   char text[MAX_POST_TEXT_LEN+1];
+#if ROOM_WEB
+  uint8_t multi_len;                   // not 0: `multi` is what to send, several posts (RoomMulti.h)
+  uint8_t multi[ROOM_MULTI_MAX_LEN];   // post_timestamp is then the last one's
+#endif
 };
 
 class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
@@ -115,7 +159,46 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   uint16_t _num_posted, _num_post_pushes;
   int next_client_idx;  // for round-robin polling
   int next_post_idx;
+#if ROOM_WEB
+  SpiffsPostIO _post_io;
+  RoomPostStore _store;      // the posts: in flash, with a RAM index
+  RoomMembers _members;
+  RoomHeardList _heard;
+  unsigned long _next_expire = 0;
+  RoomAirtime _push_air;
+  bool _clock_synced = false;     // set from the internet, a CLI command or a hardware clock
+  bool _push_over_budget = false;
+  // after a push the air is left to it and its ACK: sending to the next member meanwhile would drown the ACK
+  unsigned long _push_sent_at = 0;
+  uint32_t _push_quiet_ms = 0;    // 0 = not waiting
+
+  uint32_t uptimeMinute() const { return (uint32_t)(uptime_millis / 60000); }
+  void wakeOnAdvert(const mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp);
+  void learnFloodPath(ClientInfo* client, const mesh::Packet* packet);
+  void pathChanged(ClientInfo* client);
+  void oweFloodPush(ClientInfo* client);
+  bool floodPushDue(const ClientInfo* client) const;
+  bool roomSetPerm(const char* args, char* reply);
+
+  void roomBegin();
+  void roomLoop();
+  void saveMembers();
+  void reconcileMembers();
+  void addMemberClient(const uint8_t* key);
+  void removeMemberClient(const uint8_t* key);
+  uint32_t backlogFloor() const;
+  bool roomAllows(const ClientInfo* client) const;
+  bool nextUnsynced(ClientInfo* client, uint32_t now, PostInfo& post);
+  const char* authorName(const uint8_t* key) const;   // "" when not known
+  void appendPost(char* out, size_t& len, const RoomPostRec& r, bool& fits) const;
+  void noteTextCap(ClientInfo* client, const uint8_t* data, size_t len, bool lower_only);
+  int textCap(const ClientInfo* client) const;   // TEXT_CAP_*
+  void noteHeard(const uint8_t* key, const char* name, uint8_t type, bool tried);
+  bool handleRoomCommand(uint32_t sender_timestamp, char* command, char* reply);
+  static const RoomMembers* _saved_members;   // for saveFilter()
+#else
   PostInfo posts[MAX_UNSYNCED_POSTS];   // cyclic queue
+#endif
   CayenneLPP telemetry;
   RegionEntry* load_stack[8];
   RegionEntry* recv_pkt_region;
@@ -154,9 +237,9 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   DiagNbr diag_nbr[8];
 #endif
 
-  void addPost(ClientInfo* client, const char* postData);
-  void storePost(const mesh::Identity& author, const char* postData);
-  void pushPostToClient(ClientInfo* client, PostInfo& post);
+  bool addPost(ClientInfo* client, const char* postData);
+  bool storePost(const mesh::Identity& author, const char* postData);   // false: not stored (flash)
+  bool pushPostToClient(ClientInfo* client, PostInfo& post);   // false: not sent
   uint8_t getUnsyncedCount(ClientInfo* client);
   bool processAck(const uint8_t *data);
   mesh::Packet* createSelfAdvert();
@@ -192,8 +275,10 @@ protected:
   }
 
   mesh::DispatcherAction onRecvPacket(mesh::Packet* pkt) override;
-#ifndef NO_DIAGNOSE
+#if !defined(NO_DIAGNOSE) || ROOM_WEB
   void onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp, const uint8_t* app_data, size_t app_data_len) override;
+#endif
+#ifndef NO_DIAGNOSE
   void onTraceRecv(mesh::Packet* packet, uint32_t tag, uint32_t auth_code, uint8_t flags, const uint8_t* path_snrs, const uint8_t* path_hashes, uint8_t path_len) override;
 #endif
 
@@ -279,4 +364,16 @@ public:
   void clearStats() override;
   void handleCommand(uint32_t sender_timestamp, char* command, char* reply);
   void loop();
+
+#if ROOM_WEB
+  // for the web page: only ever called from loop() (RoomWeb runs its requests there)
+  void webPosts(String& out, uint32_t since, uint32_t before);
+  void webMembers(String& out);
+  void webStatus(String& out);
+  void webFlush();                                                                       // before a restart
+  void clockSynced();                                                                    // the clock was just set
+  const char* webPost(const char* name, const char* text);                               // NULL = ok, else why not
+  const char* webMember(const char* action, const char* key_hex, const char* name);      // NULL = ok, else why not
+  const char* webSetInvite(bool on);
+#endif
 };
