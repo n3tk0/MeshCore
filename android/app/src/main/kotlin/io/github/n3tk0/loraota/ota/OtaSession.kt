@@ -56,6 +56,8 @@ class OtaSession(
     private var beforeData: (suspend (keepAlive: suspend () -> Unit, radio: SideRadio) -> Unit)? = null,
     /** The repeater's INFO has FLAG_SACK: it keeps pieces out of order (older firmware's STATUS has padding there). */
     private val sackOn: Boolean = false,
+    /** After a lost GFSK, both back on the normal channel: what each end counted there (`get gfsk`), into the log. */
+    private val fskReport: suspend () -> Unit = {},
 ) {
     /** The side channel in use: [fallback] once GFSK gave up. */
     var radio: SideRadio = radio
@@ -555,7 +557,10 @@ class OtaSession(
                 val s = OtaProtocol.parseStatus(r)
                 if (s.state == OtaProtocol.STATE_FAILED) throw OtaFailed(OtaProtocol.statusRes(r.status))
                 // PAUSED: go on from where it stopped. IDLE: it never got the BEGIN, or restarted: BEGIN on LoRa
-                if (s.state == OtaProtocol.STATE_PAUSED || s.state == OtaProtocol.STATE_IDLE) return start()
+                if (s.state == OtaProtocol.STATE_PAUSED || s.state == OtaProtocol.STATE_IDLE) {
+                    fskReport()
+                    return start()
+                }
             }
             delay(5_000)   // also after an answer: still on GFSK for a while (RECEIVING), do not ask in a tight loop
         }

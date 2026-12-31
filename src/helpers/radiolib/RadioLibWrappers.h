@@ -90,6 +90,19 @@ protected:
     _rxps_next_cal = millis();   // duty-cycled receive: measure the floor again at once
 #endif
   }
+#if SIDE_FSK
+  // the last (or current) time on GFSK, for `get gfsk`: whether anything was sent and heard there
+  struct FskStats {
+    float kbps = 0;
+    uint32_t since = 0, ms = 0;
+    uint16_t tx = 0, tx_fail = 0, rx = 0, rx_err = 0, pre = 0, sync = 0, rx_fail = 0;
+    int16_t floor = 0, rssi = 0;
+    bool refused = false;
+  } _fs;
+  uint32_t _fsk_pre_at = 0;         // preamble (or sync word) seen, no packet yet
+  bool _fsk_pre = false, _fsk_sync = false;
+  void fskWatchRx();
+#endif
   // GFSK has no SNR in its packet status: RSSI over the noise floor (a guess before the floor is known)
   float fskSnr(float rssi) const { return rssi - (_noise_floor != 0 ? _noise_floor : -105); }
 
@@ -121,6 +134,9 @@ public:
   bool fskSupported() const { return false; }
 #endif
   bool isFsk() const { return _fsk; }
+#if SIDE_FSK
+  void formatFskStats(char* out, size_t size) const;
+#endif
   // the LoRa bandwidths of the SX126x/SX127x families, in kHz
   static bool isStandardLoRaBandwidth(float bw) {
     static const float BWS[] = { 7.8f, 10.4f, 15.6f, 20.8f, 31.25f, 41.7f, 62.5f, 125.0f, 250.0f, 500.0f };

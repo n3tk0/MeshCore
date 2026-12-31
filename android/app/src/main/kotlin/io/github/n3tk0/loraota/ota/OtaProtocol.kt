@@ -200,8 +200,8 @@ data class SideRadio(val freqKhz: Int, val bwHz: Int, val sf: Int, val cr: Int) 
     fun airtime(bytes: Int): Double {
         if (isFsk) {
             if (bwHz <= 0 || bytes < 0) return 0.0
-            // 32-bit preamble, 32-bit sync word, length byte, payload, CRC-16
-            return (32 + 32 + 8 + 8.0 * bytes + 16) / bwHz
+            // 64-bit preamble (32 before 2026-12-31), 32-bit sync word, length byte, payload, CRC-16
+            return (64 + 32 + 8 + 8.0 * bytes + 16) / bwHz
         }
         if (bwHz <= 0 || sf !in 5..12 || cr !in 5..8 || bytes < 0) return 0.0
         val tsym = 2.0.pow(sf) / bwHz

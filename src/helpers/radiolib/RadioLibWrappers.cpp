@@ -96,6 +96,7 @@ void RadioLibWrapper::doResetAGC() {
 }
 
 void RadioLibWrapper::resetAGC() {
+  if (_fsk) return;   // its warm sleep may lose the GFSK sync word, CRC and whitening registers; the stay is short
 #ifdef RADIO_IRQ_POLL
   pollIrq();   // a packet that has just come in must not be lost to the reset
 #endif
@@ -168,6 +169,9 @@ bool RadioLibWrapper::sampleFreqRSSI(float freq, float orig_freq, float bw, uint
 }
 
 void RadioLibWrapper::loop() {
+#if SIDE_FSK
+  if (_fsk) fskWatchRx();
+#endif
   if (_rxps_rearm && state == STATE_RX && !isReceivingPacket()) {
     _rxps_rearm = false;
     tryStartRxDuty();   // stays in continuous receive if this fails
@@ -362,7 +366,13 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
         MESH_DEBUG_PRINTLN("RadioLibWrapper: error: readData(%d)", err);
         len = 0;
         n_recv_errors++;
+#if SIDE_FSK
+        if (_fsk) _fs.rx_err++;
+#endif
       } else {
+#if SIDE_FSK
+        if (_fsk) { _fs.rx++; _fs.rssi = (int16_t)_radio->getRSSI(); }
+#endif
       //  Serial.print("  readData() -> "); Serial.println(len);
         n_recv++;
       }
@@ -383,6 +393,9 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
     if (err == RADIOLIB_ERR_NONE) {
       state = STATE_RX;
     } else {
+#if SIDE_FSK
+      if (_fsk) _fs.rx_fail++;
+#endif
       MESH_DEBUG_PRINTLN("RadioLibWrapper: error: startReceive(%d)", err);
     }
   }
@@ -403,6 +416,9 @@ bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
   // ms, a short GFSK packet) then still finds its flag; set after, it would wipe it and wait for the timeout
   state = STATE_TX_WAIT;
   int err = _radio->startTransmit((uint8_t *) bytes, len);
+#if SIDE_FSK
+  if (_fsk) { if (err == RADIOLIB_ERR_NONE) _fs.tx++; else _fs.tx_fail++; }
+#endif
   if (err == RADIOLIB_ERR_NONE) return true;
   MESH_DEBUG_PRINTLN("RadioLibWrapper: error: startTransmit(%d)", err);
   idle();   // trigger another startRecv()
@@ -421,6 +437,9 @@ bool RadioLibWrapper::isSendComplete() {
 }
 
 void RadioLibWrapper::onSendFinished() {
+#if SIDE_FSK
+  if (_fsk && state == STATE_TX_WAIT) _fs.tx_fail++;   // no TX_DONE in time
+#endif
   _radio->finishTransmit();
   _board->onAfterTransmit();
   state = STATE_IDLE;
@@ -497,6 +516,12 @@ PacketMillis RadioLibWrapper::calcMaxPacketMillis(uint8_t sf, float bw, uint8_t 
 #if SIDE_FSK
 bool RadioLibWrapper::fskSetParams(float freq, float bw, uint8_t sf, uint8_t cr) {
   if (sf == 0) {
+    if (!_fsk) {   // not a renewed lease
+      _fs = FskStats();
+      _fs.kbps = bw;
+      _fs.since = millis();
+    }
+    _fsk_pre = _fsk_sync = false;
     _fsk = true;   // also when it fails half way: the way back to LoRa then sets the packet type again
     if (fskSupported() && enterFsk(freq, bw)) {
       _fsk_kbps = bw;
@@ -505,6 +530,7 @@ bool RadioLibWrapper::fskSetParams(float freq, float bw, uint8_t sf, uint8_t cr)
       return true;
     }
     MESH_DEBUG_PRINTLN("RadioLibWrapper: GFSK %.3f MHz %.1f kbps refused", freq, bw);
+    _fs.refused = true;
     if (_lora_sf != 0) {
       setParams(_lora_freq, _lora_bw, _lora_sf, _lora_cr);   // leaves GFSK (_fsk was set) and puts LoRa back
     } else {
@@ -515,11 +541,43 @@ bool RadioLibWrapper::fskSetParams(float freq, float bw, uint8_t sf, uint8_t cr)
   }
   _lora_freq = freq; _lora_bw = bw; _lora_sf = sf; _lora_cr = cr;
   if (_fsk) {
+    _fs.ms = millis() - _fs.since;
+    _fs.floor = _noise_floor;
     leaveFsk();
     _fsk = false;
     _fsk_kbps = 0;
     resetNoiseFloor();
   }
   return false;
+}
+
+// A preamble that is only noise (the 16-bit detector finds one now and then) can leave the SX126x receiver holding
+// its gain and bit timing, deaf to the real packet: no sync word soon after it, or no packet after the sync word,
+// and the receive starts afresh. Runs before the chips' own isReceiving(), which only clears the flags.
+void RadioLibWrapper::fskWatchRx() {
+  if (state != STATE_RX) { _fsk_pre = _fsk_sync = false; return; }
+  uint32_t now = millis();
+  if (_radio->checkIrq(RADIOLIB_IRQ_SYNC_WORD_VALID) == 1) {
+    if (!_fsk_sync) { _fsk_sync = true; _fsk_pre_at = now; _fs.sync++; }
+    if (now - _fsk_pre_at < sideFskPayloadMs(_fsk_kbps)) return;
+  } else if (_radio->checkIrq(RADIOLIB_IRQ_PREAMBLE_DETECTED) == 1) {
+    if (!_fsk_pre) { _fsk_pre = true; _fsk_pre_at = now; _fs.pre++; }
+    if (now - _fsk_pre_at < sideFskPreambleMs(_fsk_kbps)) return;
+  } else {
+    _fsk_pre = _fsk_sync = false;
+    return;
+  }
+  _fsk_pre = _fsk_sync = false;
+  if (state != STATE_RX) return;   // the packet came just now
+  _radio->standby();
+  state = STATE_IDLE;              // recvRaw() starts the receive again, in this same loop
+}
+
+void RadioLibWrapper::formatFskStats(char* out, size_t size) const {
+  if (_fs.kbps == 0) { snprintf(out, size, "> not used since the start"); return; }
+  uint32_t ms = _fsk ? millis() - _fs.since : _fs.ms;
+  snprintf(out, size, "> %s%dk %us, tx %u/%u, rx %u/%u, pre %u, sync %u, rxfail %u, nf %d, rssi %d",
+           _fs.refused ? "REFUSED " : "", (int)_fs.kbps, (unsigned)(ms / 1000), _fs.tx, _fs.tx_fail, _fs.rx, _fs.rx_err,
+           _fs.pre, _fs.sync, _fs.rx_fail, _fsk ? _noise_floor : _fs.floor, _fs.rssi);
 }
 #endif

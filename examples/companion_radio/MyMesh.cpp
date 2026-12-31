@@ -3044,6 +3044,12 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
                                               : (OTA_DATA_CMD ? "OK lora data6" : "OK lora"));
     return true;
   }
+#if SIDE_FSK && OTA_DATA_CMD
+  if (strcmp(command, "get gfsk") == 0) {   // the last time on the GFSK side channel: sent, heard, noise
+    radio_driver.formatFskStats(reply, 120);
+    return true;
+  }
+#endif
   if (_ui_side && memcmp(command, "tempradio ", 10) == 0) {
     strcpy(reply, "Error, the radio is in use by the device");
     return true;

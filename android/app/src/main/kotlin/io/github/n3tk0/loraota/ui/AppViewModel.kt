@@ -2953,7 +2953,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             notifyProgress()
         }, companion.bleLink(contact), fallback = if (r.isFsk) SideProfiles.fallback(sideOptions()) else null,
             chunkMax = loraChunk().first, shortData = loraChunk().second, fastGap = fastGap(), beforeData = beforeData,
-            sackOn = info?.sack == true)
+            sackOn = info?.sack == true, fskReport = { logFskReport(contact) })
+    }
+
+    /** What the companion and [r] counted on GFSK (`get gfsk`, firmware from 2026-12-31): tells which direction was lost. */
+    private suspend fun logFskReport(r: Contact) {
+        suspend fun line(who: String, ask: suspend () -> String?) {
+            val a = try { ask() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (a != null && a.startsWith("> ")) log.add("GFSK $who: ${a.drop(2)}")
+        }
+        if (!companionOta) return
+        line("companion") { companion.cli("get gfsk") }
+        line("repeater") {
+            if (!companion.captureCli(30)) return@line null
+            try {
+                companion.sendRemoteCli(r, "gf|get gfsk")
+                companion.awaitCliReply(r, "gf", 12_000)
+            } finally {
+                withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
+            }
+        }
     }
 
     private fun notifyTitle() = str(R.string.notif_title, repeater?.name ?: "")

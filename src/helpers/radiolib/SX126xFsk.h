@@ -10,7 +10,7 @@
 // change: TCXO, regulator, PA, RF switch and RX gain stay as the chip's begin() left them.
 //
 // Settings (both ends must match): Gaussian BT 0.5, deviation 0.35 x bit rate (modulation index 0.7), RX
-// bandwidth with room for the deviation and a 20 kHz crystal error, 32-bit preamble, sync word "MCOT",
+// bandwidth with room for the deviation and a 20 kHz crystal error, 64-bit preamble, sync word "MCOT",
 // variable length up to 255, CRC-16 CCITT, whitening. A MeshCore packet goes in one GFSK packet as it is.
 //
 // 100 kbps takes ~170 kHz, so it fits the 250 kHz of 869.40-869.65 MHz centred on 869.525.
@@ -19,9 +19,6 @@
 
 #define SIDE_FSK_MIN_KBPS       4.8f
 #define SIDE_FSK_MAX_KBPS       250.0f   // SX126x needs deviation + bit rate / 2 <= 250 kHz: 0.85 x 250 = 212
-#define SIDE_FSK_PREAMBLE_BITS  32
-// 32-bit sync word "MCOT": with 16 bits a wide (234 kHz) receiver locks on noise too often
-#define SIDE_FSK_SYNC_LEN       4
 
 inline float sideFskDeviationKhz(float kbps) { return kbps * 0.35f; }
 
@@ -69,7 +66,7 @@ inline bool sx126xEnterFsk(SX126x* r, float freq, float kbps) {
   uint8_t sync[SIDE_FSK_SYNC_LEN] = { 'M', 'C', 'O', 'T' };
   if (st == RADIOLIB_ERR_NONE) st = r->setSyncWord(sync, SIDE_FSK_SYNC_LEN);
   if (st == RADIOLIB_ERR_NONE) st = r->setPreambleLength(SIDE_FSK_PREAMBLE_BITS);
-  // RadioLib makes the preamble detector min(sync word, preamble) = 32 bits, the whole preamble: one bit lost
+  // RadioLib makes the preamble detector min(sync word, preamble) = 32 bits: a few bits lost
   // while the receiver settles and the packet is missed. 16 bits (as GDFU), sent with the packet params by the
   // setters below (RADIOLIB_GODMODE)
   r->preambleDetLength = RADIOLIB_SX126X_GFSK_PREAMBLE_DETECT_16;
@@ -103,8 +100,8 @@ inline bool sx126xLeaveFsk(SX126x* r) {
 // The longest a GFSK packet can be on air, for the "receiving" checks of the Custom* chips (preamble: preamble +
 // sync word bits, the time until SYNC_WORD_VALID can come, plus 5 ms; payload: a 255-byte packet).
 inline uint32_t sideFskPreambleMillis(float kbps) {
-  return (uint32_t)((SIDE_FSK_PREAMBLE_BITS + SIDE_FSK_SYNC_LEN * 8) / kbps) + 5;   // 4.8 kbps: 18 ms, 100: 5 ms
+  return sideFskPreambleMs(kbps);
 }
 inline uint32_t sideFskPayloadMillis(float kbps) {
-  return (uint32_t)((255 + 2 + 4 + 4 + 1) * 8 / kbps) + 10;   // payload + CRC + sync + preamble + length, in ms
+  return sideFskPayloadMs(kbps);
 }

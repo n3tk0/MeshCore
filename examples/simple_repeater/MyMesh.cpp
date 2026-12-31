@@ -2352,6 +2352,10 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     set_radio_at = 0;
     if (revert_radio_at) revert_radio_at = futureMillis(TEMP_RADIO_OFF_DELAY);
     strcpy(reply, "OK");
+#if SIDE_FSK
+  } else if (strcmp(command, "get gfsk") == 0) {   // the last time on the GFSK side channel: sent, heard, noise
+    radio_driver.formatFskStats(reply, 120);
+#endif
   } else if (strcmp(command, "get cfghash") == 0) {
     getAll(sender_timestamp, 0, reply);
   } else if (strcmp(command, "get all") == 0 || memcmp(command, "get all ", 8) == 0) {
