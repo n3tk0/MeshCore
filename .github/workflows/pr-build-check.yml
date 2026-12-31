@@ -44,6 +44,7 @@ jobs:
           # the fullest ones: the first to stop fitting in the flash
           - WioTrackerL1-1W_companion_radio_ble
           - GAT562_30S_Mesh_Kit_companion_radio_ble
+          - LilyGo_TLora_V2_1_1_6_companion_radio_ble
           # RP2040
           - PicoW_repeater
           # STM32
