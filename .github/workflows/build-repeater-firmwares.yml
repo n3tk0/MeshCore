@@ -7,6 +7,9 @@ name: Build Repeater Firmwares
 # - tag "repeater-v1.2.3-n1" or "repeaters-v1.2.3-n1" pushed: the same release, with that tag and the version v1.2.3-n1
 # - manual run, "release" and "add_missing" on, "version" of a published release: builds (from this commit) only the
 #   boards that release has no files of, and adds them to it (tools/release-add.py: text, SHA256SUMS, ota-manifest.json)
+# - manual run, "release" and "replace" on, "version" of a published release: builds every board again from main and puts
+#   the new files, text, sums and manifest in place of the old ones under the same version; the tag moves to the new
+#   commit (tools/release-replace.sh). If a board that the release has does not build, the release is left as it is
 # The release is a normal one but not marked "Latest". It holds the files of the boards that built, SHA256SUMS,
 # ota-manifest.json (read by the LoRa OTA app: with title and description of every board and what is new) and a text
 # (tools/repeater-release-notes.sh): what is new (CHANGELOG.md, tools/changelog.py), the boards that failed, a link to
@@ -31,6 +34,10 @@ on:
         description: 'Само липсващите: компилирай платките, които ги няма във вече публикувания release с тази версия, и ги добави към него (иска и отметката за release)'
         type: boolean
         default: false
+      replace:
+        description: 'Подмяна: компилирай всички платки наново от main и смени файловете във вече публикувания release с тази версия (иска и отметката за release)'
+        type: boolean
+        default: false
   push:
     tags:
       - 'repeater-*'
@@ -46,6 +53,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       skip: ${{ steps.plan.outputs.skip }}
       add: ${{ steps.plan.outputs.add }}
+      replace: ${{ steps.plan.outputs.replace }}
     steps:
       - name: Clone Repo
         uses: actions/checkout@v6
@@ -61,9 +69,12 @@ jobs:
           IN_RELEASE: ${{ inputs.release }}
           IN_VERSION: ${{ inputs.version }}
           IN_ADD: ${{ inputs.add_missing }}
+          IN_REPLACE: ${{ inputs.replace }}
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
         run: |
           ADD=false
+          REPLACE=false
           if [ "$EVENT" = "push" ]; then
             # a pushed tag repeater-v1.2.3-n1 / repeaters-v1.2.3-n1: published as it is, the version is the rest
             RELEASE=true
@@ -94,12 +105,24 @@ jobs:
               echo "::error::'add_missing' adds to a published release: switch 'release' on too"
               exit 1
             fi
-            if [ "$IN_ADD" = "true" ]; then
-              ADD=true
+            if [ "$IN_REPLACE" = "true" ]; then
+              if [ "$RELEASE" != "true" ] || [ "$IN_ADD" = "true" ]; then
+                echo "::error::'replace' goes with 'release' and without 'add_missing'"
+                exit 1
+              fi
+              # the tag moves to this commit: it must be one that later releases contain
+              if [ "$GITHUB_REF" != "$DEFAULT_REF" ]; then
+                echo "::error::'replace' runs on ${DEFAULT_REF#refs/heads/} only"
+                exit 1
+              fi
+            fi
+            if [ "$IN_ADD" = "true" ] || [ "$IN_REPLACE" = "true" ]; then
+              ADD=$IN_ADD
+              REPLACE=$IN_REPLACE
               TAG="repeaters-$IN_VERSION"
               DRAFT=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.draft') || DRAFT=none
               if [ "$DRAFT" != "false" ]; then
-                echo "::error::there is no published release $TAG to add boards to"
+                echo "::error::there is no published release $TAG to change"
                 exit 1
               fi
             elif [ "$RELEASE" = "true" ]; then
@@ -117,6 +140,7 @@ jobs:
           echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
           echo "add=$ADD" >> "$GITHUB_OUTPUT"
+          echo "replace=$REPLACE" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "release=$RELEASE tag=$TAG version=$VERSION"
@@ -275,6 +299,18 @@ jobs:
           python3 tools/release-add.py release-text out "${GITHUB_SHA::7}"
           cat out/SHA256SUMS
 
+      - name: Every Board of the Release Is Here
+        if: needs.targets.outputs.replace == 'true'
+        env:
+          TARGETS: ${{ needs.targets.outputs.targets }}
+          TAG: ${{ needs.targets.outputs.tag }}
+          VERSION: ${{ needs.targets.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "$TARGETS" | jq -r '.[]' > /tmp/targets.txt
+          tools/release-replace.sh check "$TAG" "$VERSION" /tmp/targets.txt out
+
       - name: OTA Manifest
         if: needs.targets.outputs.add != 'true'
         env:
@@ -326,3 +362,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: tools/release-upload.sh "${{ needs.targets.outputs.tag }}" "${{ github.sha }}" "Repeaters ${{ needs.targets.outputs.version }}" release-text/body.md out
+
+      - name: Remove the Replaced Files
+        if: needs.targets.outputs.replace == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: tools/release-replace.sh finish "${{ needs.targets.outputs.tag }}" "${{ github.sha }}" out
