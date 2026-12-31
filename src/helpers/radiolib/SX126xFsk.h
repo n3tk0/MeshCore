@@ -46,7 +46,17 @@ inline bool sx126xEnterFsk(SX126x* r, float freq, float kbps) {
 #else
   uint8_t gain = 0;
   r->readRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);   // the packet type change calibrates: keep the RX gain
+  // every setter below sends all the modulation settings from RadioLib's cache, still zero when beginFSK() never
+  // ran: bit rate 0 and no valid RX bandwidth code, which the chip may refuse ("failed to execute"), and GFSK was
+  // then given up without a word. Valid values first, as beginFSK() does (RADIOLIB_GODMODE)
+  r->bitRate = 21333;                                  // 48 kbps
+  r->frequencyDev = 17616;                             // 16.8 kHz
+  r->rxBandwidth = RADIOLIB_SX126X_GFSK_RX_BW_117_3;
+  r->pulseShape = RADIOLIB_SX126X_GFSK_FILTER_GAUSS_0_5;
   int16_t st = r->config(RADIOLIB_SX126X_PACKET_TYPE_GFSK);
+  // config() calibrates all blocks, the image for 902-928 MHz; setFrequency() alone does it again only after a
+  // jump of 20 MHz
+  if (st == RADIOLIB_ERR_NONE) st = r->calibrateImage(freq);
   if (st == RADIOLIB_ERR_NONE) st = r->setFrequency(freq);
   if (st == RADIOLIB_ERR_NONE) st = r->setDataShaping(RADIOLIB_SHAPING_0_5);
   if (st == RADIOLIB_ERR_NONE) st = r->setBitRate(kbps);
@@ -77,6 +87,7 @@ inline bool sx126xLeaveFsk(SX126x* r) {
   uint8_t gain = 0;
   r->readRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);
   int16_t st = r->config(RADIOLIB_SX126X_PACKET_TYPE_LORA);
+  if (st == RADIOLIB_ERR_NONE) st = r->calibrateImage(r->freqMHz);   // as above: else the normal channel hears worse
   if (st == RADIOLIB_ERR_NONE) st = r->setSyncWord(RADIOLIB_SX126X_SYNC_WORD_PRIVATE);
   if (st == RADIOLIB_ERR_NONE) st = r->setCRC(1);
   if (st == RADIOLIB_ERR_NONE) st = r->explicitHeader();

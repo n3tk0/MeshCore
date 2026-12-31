@@ -66,6 +66,9 @@
     <string name="confirm_backup_note">The settings are backed up first, on the side channel (copied when they match the last backup).</string>
     <string name="phase_send">Sending: %1$d%%, about %2$d min left</string>
     <string name="phase_wait_air">Waiting for the time-on-air limit (10%% an hour): %1$d min more. The repeater works as usual meanwhile.</string>
+    <string name="phase_fallback">No answer on GFSK, going on with LoRa. Waiting for the repeater to come back to the normal channel: usually up to a minute, up to two with older firmware.</string>
+    <string name="fallback_countdown">At most: %1$02d:%2$02d</string>
+    <string name="warn_other_board">Another board! The repeater runs %1$s, the picked file is for %2$s. It may lose functions (such as the charger control) or not start at all.</string>
     <string name="phase_finish">The repeater checks the new firmware…</string>
     <string name="phase_restart">The repeater restarts with the new firmware…</string>
     <string name="st_state">The repeater is not at the right step of the update.</string>

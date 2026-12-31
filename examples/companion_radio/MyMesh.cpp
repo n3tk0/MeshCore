@@ -608,6 +608,10 @@ bool MyMesh::uiSideChannel(float freq, float bw, uint8_t sf, uint8_t cr) {
   _ui_side = true;
   radio_driver.suspendRxDuty(true);
   radio_driver.setParams(freq, bw, sf, cr);
+  if (sf == 0 && !radio_driver.isFsk()) {   // the chip refused GFSK
+    uiMeshChannel();
+    return false;
+  }
   return true;
 }
 
@@ -3069,6 +3073,13 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
         && mins > 0 && mins <= 60 && radio_driver.paramsSupported(freq, bw, (uint8_t)sf, (uint8_t)cr)) {
       radio_driver.suspendRxDuty(true);   // no rx duty cycle while on the side channel (as on repeaters)
       radio_driver.setParams(freq, bw, (uint8_t)sf, (uint8_t)cr);
+      if (sf == 0 && !radio_driver.isFsk()) {   // the chip refused GFSK: it is on LoRa again, say so
+        temp_radio_until = 0;
+        radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+        radio_driver.suspendRxDuty(false);
+        strcpy(reply, "Error, the radio refused GFSK");
+        return true;
+      }
       temp_radio_until = futureMillis(mins * 60000UL);
       sprintf(reply, "OK - temp params for %d mins", mins);
     } else {
