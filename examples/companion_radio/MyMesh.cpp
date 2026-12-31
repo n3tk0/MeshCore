@@ -335,7 +335,7 @@ float MyMesh::getAirtimeBudgetFactor() const {
   // on the LoRa OTA side channel (`tempradio`) the app keeps to the band's duty cycle itself (per hour): the
   // packets of an update go back to back instead of waiting as long again after each one
 #if OTA_DATA_CMD
-  if (temp_radio_until) return 0.0f;
+  if (temp_radio_until || _ui_side) return 0.0f;   // _ui_side: the device's own update of a repeater, it counts its hour too
 #endif
   return _prefs.airtime_factor;
 }

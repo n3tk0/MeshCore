@@ -213,7 +213,7 @@ struct SimHost : Host {
     void answer() {
       if (!op || op == 3 || mute) return;
       uint8_t b[128] = {op, 0}; int n = 16;
-      if (op == 2) { b[2] = 128; state = 1; } else if (op == 4) { b[2] = state; b[3] = next; b[4] = next >> 8; } else if (op == 7) state = 4; else if (op == 5) state = 2;
+      if (op == 2) { b[2] = 160; state = 1; } else if (op == 4) { uint32_t got = std::min<uint32_t>(next * 160, p.patch_size); b[2] = state; b[3] = next; b[4] = next >> 8; memcpy(b + 5, &got, 4); n = 32; } else if (op == 7) state = 4; else if (op == 5) state = 2;
       else if (op == 1) { b[2] = 1; b[4] = 5; memcpy(b + 9, p.new_sha, 32); n = 100; }
       op = 0; u->reply(tag, b, n);
     }
@@ -228,7 +228,7 @@ struct SimHost : Host {
   int upFetching(const char*& n) override { n = fn; return fv; }
   bool upReady(UpPackage& p) override { p = ready; return true; }
   void upVersions(std::vector<std::string>& o) override { o = {"repeaters-v1.19.0-r11", "repeaters-v1.19.0-r10", "repeaters-v1.19.0-r9", "repeaters-v1.18.0-r5"}; }
-  const char* upStart(const ConvKey&, const UpPackage& p, bool place, int ch, bool au, bool fast) override { patch.assign(p.patch_size, 7); link = Link(); link.u = &run; link.p = p; run.start(sim_ms, p, patch.data(), place, 869618, ch, au, fast); return nullptr; }
+  const char* upStart(const ConvKey&, const UpPackage& p, bool place, int ch, bool au, bool fast, bool sack) override { patch.assign(p.patch_size, 7); link = Link(); link.u = &run; link.p = p; run.start(sim_ms, p, patch.data(), place, 869618, ch, au, fast, sack); return nullptr; }
   RepUpdate& upRun() override { return run; }
   uint32_t sim_ms = 0;
   void step(App& a, uint32_t& t, uint32_t ms) { for (uint32_t e = t + ms; t < e;) { t += 20; sim_ms = t; run.step(t, link); link.answer(); a.tick(t); } }

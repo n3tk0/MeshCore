@@ -269,7 +269,7 @@ class UITask : public AbstractUITask, private l2::Host {
   int upFetching(const char*& note) override;
   bool upReady(l2::UpPackage& p) override;
   void upVersions(std::vector<std::string>& out) override;
-  const char* upStart(const l2::ConvKey& k, const l2::UpPackage& p, bool in_place, int channel, bool automatic, bool fast) override;
+  const char* upStart(const l2::ConvKey& k, const l2::UpPackage& p, bool in_place, int channel, bool automatic, bool fast, bool sack) override;
   l2::RepUpdate& upRun() override { return _up; }
   void wifiScan() override { if (!_app.set.wifi_off) _net.look(); }
   int wifiBusy() override { return _net.busy() ? _net.brings() ? 2 : 1 : 0; }

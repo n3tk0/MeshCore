@@ -73,7 +73,7 @@ const char* UITask::look() {
 }
 const char* UITask::upLook(const ConvKey& k) { _look_of = k; _look_try = 1; return look(); }
 
-const char* UITask::upStart(const ConvKey& k, const UpPackage& p, bool in_place, int channel, bool automatic, bool fast) {
+const char* UITask::upStart(const ConvKey& k, const UpPackage& p, bool in_place, int channel, bool automatic, bool fast, bool sack) {
   if (!the_mesh.isTxAllowed()) return "Предаването е изключено";
   if (_up.runs() || _job >= 0 || _restart_at) return "Не стана";
   if (_call_in || _talk_to.kind || the_mesh.radioOnSideChannel()) return "Радиото е заето";
@@ -93,7 +93,7 @@ const char* UITask::upStart(const ConvKey& k, const UpPackage& p, bool in_place,
   if (ok) { sha(_patch, p.patch_size, h); ok = !memcmp(h, p.patch_sha, 32); }
   if (!ok) { heap_caps_free(_patch); _patch = nullptr; return "Файлът пристигна повреден"; }
   _up_key = k;
-  _up.start(millis(), p, _patch, in_place, (uint32_t)lroundf(_prefs->freq * 1000), channel, automatic, fast);
+  _up.start(millis(), p, _patch, in_place, (uint32_t)lroundf(_prefs->freq * 1000), channel, automatic, fast, sack);
   return nullptr;
 }
 

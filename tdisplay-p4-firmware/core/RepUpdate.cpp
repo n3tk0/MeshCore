@@ -61,10 +61,10 @@ int upSlower(int i, uint32_t main_khz, bool fast) {
   for (int k = 2; k < UP_CHANNELS; k++) if (k > i && (fast || !upFast(k)) && upSensitivity(upChannel(k, main_khz)) < now - 2) return k;
   return -1;
 }
-static uint32_t gapMs(const UpChannel& c, int data) { uint32_t t = upAirUs(c, data) * 2 / 1000; return t < 40 ? 40 : t; }   // as long again as it was on air
-uint32_t upSeconds(const UpChannel& c, uint32_t patch) {
-  uint32_t n = (patch + RepUpdate::CHUNK - 1) / RepUpdate::CHUNK, w = n / RepUpdate::WINDOW + 1;
-  return 40 + (uint32_t)((uint64_t)n * gapMs(c, 4 + RepUpdate::CHUNK) / 1000) + (uint32_t)((uint64_t)w * (800 + 4 * upAirUs(c, 34) / 1000) / 1000);
+static uint32_t gapMs(const UpChannel& c, int data) { uint32_t t = upAirUs(c, data) / 20 * 23 / 1000; return t < 40 ? 40 : t; }   // back to back: on the side channel our radio does not wait as long again after a packet
+uint32_t upSeconds(const UpChannel& c, uint32_t patch, bool sack, int chunk) {
+  uint32_t n = (patch + chunk - 1) / chunk, w = n / (sack ? RepUpdate::WINDOW_SACK : RepUpdate::WINDOW_MAX) + 2;   // the first ones are smaller
+  return 40 + (uint32_t)((uint64_t)n * gapMs(c, 4 + chunk) / 1000) + (uint32_t)((uint64_t)w * (800 + 4 * upAirUs(c, 34) / 1000) / 1000);
 }
 
 // ---------------------------------------------------------------- what is read
@@ -119,7 +119,7 @@ void RepUpdate::rq(uint32_t ms, Step st, uint8_t op, uint32_t timeout, int tries
   if (op != OP_BEGIN) return;
   uint8_t* a = _rq + 2;
   UpChannel c = upChannel(_ch, _main);
-  put32(a, _p.patch_size); put32(a + 4, _p.new_size); memcpy(a + 8, _p.new_sha, 32); memcpy(a + 40, _p.old_sha, 32); a[72] = CHUNK;
+  put32(a, _p.patch_size); put32(a + 4, _p.new_size); memcpy(a + 8, _p.new_sha, 32); memcpy(a + 40, _p.old_sha, 32); a[72] = CHUNK;   // always the biggest: one paused with smaller pieces goes on with its own
   put32(a + 73, c.khz); put32(a + 77, c.bw); a[81] = c.sf; a[82] = c.cr; a[83] = SESSION_S; a[84] = 0; a[85] = _place ? 1 : 0;
   _rq_len += 86;
 }
@@ -156,15 +156,15 @@ void RepUpdate::goMesh(UpLink& l) { if (_side) l.side(nullptr); _side = false; }
 
 // ---------------------------------------------------------------- from outside
 
-void RepUpdate::start(uint32_t ms, const UpPackage& p, const uint8_t* patch, bool in_place, uint32_t main_khz, int channel, bool automatic, bool fast) {
+void RepUpdate::start(uint32_t ms, const UpPackage& p, const uint8_t* patch, bool in_place, uint32_t main_khz, int channel, bool automatic, bool fast, bool sack) {
   if (runs()) return;
   *this = RepUpdate();
-  _p = p; _patch = patch; _place = in_place; _main = main_khz; _fast = fast; _auto = automatic; _ch = channel;
-  _chunks = (p.patch_size + CHUNK - 1) / CHUNK;
+  _p = p; _patch = patch; _place = in_place; _main = main_khz; _fast = fast; _auto = automatic; _ch = channel; _sack = sack;
+  pieces(CHUNK);
   begin(ms);
 }
 void RepUpdate::begin(uint32_t ms) {
-  _ph = BEGIN; _err = UE_NONE; _status = 0; _wait_until = 0; _resumable = false;
+  _ph = BEGIN; _sure = false; _kept = 0; _err = UE_NONE; _status = 0; _wait_until = 0; _resumable = false;
   rq(ms, T_BEGIN, OP_BEGIN, MESH_MS, 2);
 }
 void RepUpdate::pause(uint32_t) { if (canPause()) _want_pause = true; }
@@ -175,13 +175,31 @@ void RepUpdate::stop(uint32_t ms) {
   if (!_begun) { _st = T_ABORT_SIDE; _left = 0; _asked = false; _got = false; _at = ms; return; }   // nothing is there to drop
   rq(ms, T_ABORT, OP_ABORT, _side ? statusMs() : MESH_MS, 2);
 }
-void RepUpdate::setChannel(int i, bool automatic) { if (!_side && i >= 0 && i < UP_CHANNELS && (_ph == PAUSED || _ph == FAILED)) { _ch = i; _auto = automatic; } }
+void RepUpdate::setChannel(int i, bool automatic) { if (!_side && i >= 0 && i < UP_CHANNELS && (_ph == PAUSED || _ph == FAILED)) { if (i != _ch) _win = WINDOW; _ch = i; _auto = automatic; } }
 
-uint32_t RepUpdate::sent() const { uint32_t b = _next * CHUNK; return b < _p.patch_size ? b : _p.patch_size; }
+void RepUpdate::pieces(int chunk) {
+  _next = _next * _chunk / chunk; _chunk = chunk;
+  _chunks = (_p.patch_size + chunk - 1) / chunk;
+}
+// STATUS says pieces and bytes: together the size of a piece, also when the answer to BEGIN was lost
+bool RepUpdate::settled(uint32_t next) {
+  uint32_t bytes = u32(_re + 5);
+  if (bytes >= _p.patch_size) { _next = _chunks; _kept = 0; _sure = true; return true; }
+  if (next && bytes % next == 0 && bytes / next > (uint32_t)CHUNK) return false;
+  if (next && bytes % next == 0 && bytes / next >= 16 && bytes / next <= (uint32_t)CHUNK) { if ((int)(bytes / next) != _chunk) pieces(bytes / next); _sure = true; }
+  else if (!next && !_sure) pieces(CHUNK);
+  _next = next < _chunks ? next : _chunks;
+  _kept = _sack && _re_len >= 17 ? u32(_re + 13) : 0;   // older ones have only the padding there
+  return true;
+}
+// It has pieces bigger than LoRa carries (from Bluetooth): it drops them and starts anew with ours. We are both on the side channel here.
+void RepUpdate::drop(uint32_t ms) { _ph = SWITCH; _wait_until = 0; rq(ms, T_DROP, OP_ABORT, statusMs(), 6); }
+
+uint32_t RepUpdate::sent() const { uint32_t b = _next * _chunk; return b < _p.patch_size ? b : _p.patch_size; }
 uint32_t RepUpdate::secondsLeft(uint32_t ms) const {
   if (_ph == DONE || _ph == FAILED || _ph == IDLE) return 0;
   if (_ph == RESTART) return (int32_t)(_at + BOOT_MS - ms) > 0 && _st == T_BOOT ? (_at + BOOT_MS - ms) / 1000 + 5 : 5;
-  return waitLeft(ms) + upSeconds(upChannel(_ch, _main), _p.patch_size - sent());
+  return waitLeft(ms) + upSeconds(upChannel(_ch, _main), _p.patch_size - sent(), _sack, _chunk);
 }
 
 void RepUpdate::fail(UpLink& l, UpError e, bool resumable, uint8_t status) {
@@ -193,8 +211,8 @@ void RepUpdate::fail(UpLink& l, UpError e, bool resumable, uint8_t status) {
 void RepUpdate::lost(uint32_t ms, UpLink& l, UpError e) {
   goMesh(l);
   int s = _auto ? upSlower(_ch, _main, _fast) : -1;
-  if (s < 0 && _next > _lost_at) s = _ch;               // nothing better, but it did get further here: once more
-  _lost_at = _next;
+  if (s < 0 && sent() > _lost_at) s = _ch;              // nothing better, but it did get further here: once more
+  _lost_at = sent(); _win = WINDOW;
   _err = e;
   if (s < 0) { rq(ms, T_LAST_ASK, OP_STATUS, MESH_MS, 1); return; }
   _ch = s; _ph = SLOWER; _lost_until = ms + LOST_MS;
@@ -206,10 +224,17 @@ void RepUpdate::lost(uint32_t ms, UpLink& l, UpError e) {
 void RepUpdate::window(uint32_t ms, UpLink& l) {
   if (_next >= _chunks) { _ph = FINISH; _ends = 0; _ready = false; rq(ms, T_END, OP_END, statusMs(), 2); return; }
   UpChannel c = upChannel(_ch, _main);
-  _n = _chunks - _next < (uint32_t)WINDOW ? _chunks - _next : WINDOW; _i = 0;
-  uint32_t need = 0;
-  for (int k = 0; k < _n; k++) need += upAirUs(c, 4 + chunkLen(_next + k)) / 1000 + 1;
-  need += upAirUs(c, 2) / 1000 + 1;
+  int most = _sure || _next ? _win : 1;                 // the answer to BEGIN was lost: one piece shows which size it takes
+  _n = _i = 0;
+  uint32_t need = 0, ask = upAirUs(c, 2) / 1000 + 1;
+  for (int k = 0; _n < most && k <= WINDOW_SACK && _next + k < _chunks; k++) {
+    if (k && _kept >> (k - 1) & 1) continue;            // it is there already
+    if (_n == WINDOW_SACK) break;
+    uint32_t t = upAirUs(c, 4 + chunkLen(_next + k)) / 1000 + 1;
+    if (_n && need + t + ask > l.airHour()) break;      // more would wait for ever
+    _pend[_n++] = k; need += t;
+  }
+  need += ask;
   uint32_t w = l.airWait(need);
   if (w > LONG_WAIT_MS) {                               // the mesh works in the meantime
     _ph = WAIT_AIR; _wait_until = (ms + w) | 1;
@@ -241,16 +266,26 @@ void RepUpdate::step(uint32_t ms, UpLink& l) {
         }
         if (s) { fail(l, UE_REFUSED, s == RE_LOW_BATTERY, s); return; }
         _begun = true;
-        if (_re_len > 2 && _re[2] != CHUNK) { rq(ms, T_DROP, OP_ABORT, MESH_MS, 2); return; }   // one paused with other pieces: from the start
+        int c = _re_len > 2 ? _re[2] : 0;
+        _big = c < 16 || c > CHUNK;                     // pieces that LoRa does not carry: dropped once we are on the side channel, where it goes now
+        if (!_big) { pieces(c); _sure = true; }         // one paused by an older version goes on with its own
       }
       _tried_side = a > 0;                              // silence may only mean that the answer was lost, or that it is on the side channel already
       _ph = SWITCH; _st = T_SETTLE; _at = ms; _begun = true;
       return;
     }
-    case T_DROP: if (answer(ms, l)) rq(ms, T_BEGIN, OP_BEGIN, MESH_MS, 2); return;
+    case T_DROP: {
+      int a = answer(ms, l);
+      if (!a) return;
+      if (a < 0) { lost(ms, l, UE_LOST); return; }
+      goMesh(l); _next = 0;
+      begin(ms); _at = ms + 1500;                       // it comes back to the mesh channel first
+      return;
+    }
     case T_SETTLE:
       if (ms - _at < SETTLE_MS) return;
       if (!goSide(l)) { fail(l, UE_RADIO, true); return; }
+      if (_big) { _big = false; drop(ms); return; }
       rq(ms, T_FIRST, OP_STATUS, statusMs(), 6);
       return;
     case T_FIRST: case T_STATUS: {
@@ -261,11 +296,24 @@ void RepUpdate::step(uint32_t ms, UpLink& l) {
       if (state == R_FAILED) { fail(l, UE_REFUSED, false, _re[1]); return; }
       if (state == R_READY) { _next = _chunks; window(ms, l); return; }
       if (state != R_RECEIVING) { lost(ms, l, UE_LOST); return; }
-      if (_st == T_STATUS && next <= _next) {
-        _stalled += gapMs(upChannel(_ch, _main), 4 + CHUNK) * _n + (ms - _window_at);
-        if (_stalled >= STALL_MS) { fail(l, UE_NO_PROGRESS, true); return; }
-      } else _stalled = 0;
-      _next = next < _chunks ? next : _chunks;
+      if (_st == T_STATUS) {
+        uint32_t was = _next, had = _kept; int lost = 0;
+        uint32_t chunk = _chunk;
+        bool probe = !_sure && !was;
+        if (!settled(next)) { drop(ms); return; }
+        if (probe && !_sure && ++_probes == 4) { drop(ms); return; }   // it takes no piece of ours, and has none to lose
+        if ((int)chunk == _chunk) for (int k = 0; k < _n; k++) {
+          uint32_t seq = was + _pend[k];
+          if (seq >= _next && !(seq > _next && seq - _next <= 31 && _kept >> (seq - _next - 1) & 1)) lost++;
+        }
+        int most = _sack ? WINDOW_SACK : WINDOW_MAX;
+        if (probe) ;                                    // one piece says nothing about the channel
+        else if (lost) _win = _win / 2 < WINDOW_MIN ? WINDOW_MIN : _win / 2; else _win = _win + WINDOW_STEP > most ? most : _win + WINDOW_STEP;
+        if ((int)chunk == _chunk && _next <= was && (_next < was || !(_kept & ~had))) {
+          _stalled += gapMs(upChannel(_ch, _main), 4 + _chunk) * _n + (ms - _window_at);
+          if (_stalled >= STALL_MS) { fail(l, UE_NO_PROGRESS, true); return; }
+        } else _stalled = 0;
+      } else { if (!settled(next)) { drop(ms); return; } _stalled = 0; }
       window(ms, l);
       return;
     }
@@ -276,10 +324,10 @@ void RepUpdate::step(uint32_t ms, UpLink& l) {
     case T_DATA: {
       if ((int32_t)(ms - _at) < 0) return;
       if (_i >= _n) { rq(ms, T_STATUS, OP_STATUS, statusMs(), 6); return; }
-      uint32_t seq = _next + _i;
+      uint32_t seq = _next + _pend[_i];
       int n = chunkLen(seq);
       uint8_t d[4 + CHUNK] = {0x40, OP_DATA, (uint8_t)seq, (uint8_t)(seq >> 8)};
-      memcpy(d + 4, _patch + seq * CHUNK, n);
+      memcpy(d + 4, _patch + seq * _chunk, n);
       if (!l.ask(d, 4 + n)) { if (ms - _window_at > 60000) { lost(ms, l, UE_LOST); return; } _at = ms + 100; return; }
       UpChannel c = upChannel(_ch, _main);
       l.airUsed(upAirUs(c, 4 + n) / 1000 + 1);
