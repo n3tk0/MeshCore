@@ -316,15 +316,29 @@ void MyMesh::clockSynced() {
 
 /* ------------------------------ member paths ---------------------------- */
 
-void MyMesh::pathChanged() {
+void MyMesh::pathChanged(ClientInfo* client) {
+  client->extra.room.flood_push_at = 0;   // no need to flood
   if (!dirty_contacts_expiry) dirty_contacts_expiry = futureMillis(10 * 60 * 1000);
+}
+
+// A post is flooded to a member only here: once per login, when there is still no path to them (a login
+// sent direct, whose reciprocal PATH got lost). Their ACK to it brings the path back.
+void MyMesh::oweFloodPush(ClientInfo* client) {
+  if (!ROOM_LOGIN_FLOOD_PUSH || client->out_path_len != OUT_PATH_UNKNOWN) return;
+  unsigned long at = futureMillis(ROOM_LOGIN_FLOOD_WAIT_MILLIS);
+  client->extra.room.flood_push_at = at ? at : 1;
+}
+
+bool MyMesh::floodPushDue(const ClientInfo* client) const {
+  return client->out_path_len == OUT_PATH_UNKNOWN && client->extra.room.flood_push_at
+         && millisHasNowPassed(client->extra.room.flood_push_at);
 }
 
 // A member heard by a flood packet while we have no path to them: the same hops back will do.
 void MyMesh::learnFloodPath(ClientInfo* client, const mesh::Packet* packet) {
   if (!packet->isRouteFlood() || client->out_path_len != OUT_PATH_UNKNOWN) return;
   client->out_path_len = roomReversePath(client->out_path, packet->path, packet->path_len);
-  pathChanged();
+  pathChanged(client);
 }
 
 // A member's own advert (the signature was checked by Mesh): they are on the air, so pushes resume.
@@ -342,7 +356,7 @@ void MyMesh::wakeOnAdvert(const mesh::Packet* packet, const mesh::Identity& id, 
   if (packet->getPathHashCount() == 0) {   // heard directly: a neighbour
     if (c->out_path_len != 0) {
       c->out_path_len = 0;
-      pathChanged();
+      pathChanged(c);
     }
   } else {
     // the path is not signed, so a working one is never replaced by the way an advert came; one that

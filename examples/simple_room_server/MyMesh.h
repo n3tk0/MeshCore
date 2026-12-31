@@ -103,6 +103,12 @@
   #include "RoomAirtime.h"
   #include <helpers/TextPack.h>
   #include <helpers/RoomMulti.h>
+  // one flooded post after a login that left no path to the member (0 = never flood a post). Waits first
+  // for the reciprocal PATH the member's firmware sends to a flooded login answer.
+  #ifndef ROOM_LOGIN_FLOOD_PUSH
+    #define ROOM_LOGIN_FLOOD_PUSH   1
+  #endif
+  #define ROOM_LOGIN_FLOOD_WAIT_MILLIS   15000
   static_assert(ROOM_MULTI_TEXT_MAX == MAX_POST_TEXT_LEN, "multi-post text size");
   static_assert(ROOM_MULTI_MAX_LEN <= MAX_PACKET_PAYLOAD, "multi-post fits reply_data");
   static_assert(ROOM_POST_TEXT_SIZE == MAX_POST_TEXT_LEN + 1, "post record text size");
@@ -164,7 +170,9 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   uint32_t uptimeMinute() const { return (uint32_t)(uptime_millis / 60000); }
   void wakeOnAdvert(const mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp);
   void learnFloodPath(ClientInfo* client, const mesh::Packet* packet);
-  void pathChanged();
+  void pathChanged(ClientInfo* client);
+  void oweFloodPush(ClientInfo* client);
+  bool floodPushDue(const ClientInfo* client) const;
   bool roomSetPerm(const char* args, char* reply);
 
   void roomBegin();

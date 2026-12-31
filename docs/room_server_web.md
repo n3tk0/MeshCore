@@ -79,10 +79,17 @@ once a later post, written with the clock set, is 30 days old.
 
 ## When posts are sent
 
-A post is never flooded: it goes only along a known path to the member. The room learns the path when
+A post goes along a known path to the member (but for one case, below). The room learns the path when
 the member logs in, sends a message, or sends an advert (a member heard directly is a neighbour; from
 further away the advert's way back is used when no path is known, or the known one did not work).
-Until then their posts wait. After three unanswered tries the room stops until it hears the member
+Until then their posts wait.
+
+The one flooded post: a member's app that already knows a way to the room sends its login direct,
+and the room may have no way back. The app then sends the path in a packet of its own, which is not
+acknowledged. If there is still no path 15 s after such a login and a post is waiting, that one post
+is flooded (once per login, within the airtime limit below); the member's answer brings the path. If
+that is lost too, their posts wait for an advert or a message. `-D ROOM_LOGIN_FLOOD_PUSH=0` never
+floods a post. After three unanswered tries the room stops until it hears the member
 again (login, message, keep-alive or advert).
 
 Post pushes also take at most 5% of the airtime in any hour (`ROOM_PUSH_AIRTIME_PCT`); over that they

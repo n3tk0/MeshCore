@@ -85,7 +85,8 @@ void MyMesh::storePost(const mesh::Identity &author, const char *postData) {
 bool MyMesh::pushPostToClient(ClientInfo *client, PostInfo &post) {
   MESH_DEBUG_PRINTLN("room.post: pushPostToClient text=%s", post.text);
 #if ROOM_WEB
-  if (client->out_path_len == OUT_PATH_UNKNOWN) return false;   // a post push is never flooded
+  // a post push is not flooded, but for the one owed after a login (oweFloodPush)
+  if (client->out_path_len == OUT_PATH_UNKNOWN && !floodPushDue(client)) return false;
 #endif
   int len = 0;
   memcpy(&reply_data[len], &post.post_timestamp, 4);
@@ -134,7 +135,8 @@ bool MyMesh::pushPostToClient(ClientInfo *client, PostInfo &post) {
 #if ROOM_WEB
   if (reply) {
     // header, path length, path, payload
-    int raw_len = 2 + (client->out_path_len & 63) * ((client->out_path_len >> 6) + 1) + reply->payload_len;
+    bool flood = client->out_path_len == OUT_PATH_UNKNOWN;   // transport codes then, no path yet
+    int raw_len = 2 + (flood ? 4 : (client->out_path_len & 63) * ((client->out_path_len >> 6) + 1)) + reply->payload_len;
     uint32_t air = _radio->getEstAirtimeFor(raw_len);
     if (!_push_air.fits(uptimeMinute(), air)) {
       releasePacket(reply);
@@ -150,6 +152,9 @@ bool MyMesh::pushPostToClient(ClientInfo *client, PostInfo &post) {
       unsigned long delay_millis = 0;
       sendFloodScoped(default_scope, reply, delay_millis, _prefs.path_hash_mode + 1); // REVISIT
       client->extra.room.ack_timeout = futureMillis(PUSH_ACK_TIMEOUT_FLOOD);
+#if ROOM_WEB
+      client->extra.room.flood_push_at = 0;   // that was the one
+#endif
     } else {
       sendDirect(reply, client->out_path, client->out_path_len);
 
@@ -427,6 +432,7 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
     data[len] = 0;                                        // ensure null terminator
 
     ClientInfo* client = NULL;
+    bool fresh_login = true;        // not a blank password one that may be replayed
     bool member_login = false;
     bool shared_login = false;      // may not push a member or an admin out of a full ACL
     bool member_readonly = false;
@@ -451,6 +457,7 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
 #endif
     if (data[8] == 0 && !member_login) {   // blank password, just check if sender is in ACL
       client = acl.getClient(sender.pub_key, PUB_KEY_SIZE);
+      if (client) fresh_login = sender_timestamp > client->last_timestamp;
       if (client == NULL) {
       #if MESH_DEBUG
         MESH_DEBUG_PRINTLN("Login, sender not in ACL");
@@ -510,6 +517,9 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
       learnFloodPath(client, packet);
 #endif
     }
+#if ROOM_WEB
+    if (fresh_login) oweFloodPush(client);   // only if there is no path now
+#endif
 
     uint32_t now = getRTCClock()->getCurrentTimeUnique();
     memcpy(reply_data, &now, 4); // response packets always prefixed with timestamp
@@ -766,7 +776,7 @@ bool MyMesh::onPeerPathRecv(mesh::Packet *packet, int sender_idx, const uint8_t 
 #endif
     client->out_path_len = mesh::Packet::copyPath(client->out_path, path, path_len); // store a copy of path, for sendDirect()
 #if ROOM_WEB
-    pathChanged();   // pushes wait for a known path, also after a restart
+    pathChanged(client);   // pushes wait for a known path, also after a restart
 #endif
     client->last_activity = getRTCClock()->getCurrentTime();
   } else {
@@ -1328,7 +1338,8 @@ void MyMesh::loop() {
 #endif
 #if ROOM_WEB
     blocked = blocked || !roomAllows(client);
-    blocked = blocked || client->out_path_len == OUT_PATH_UNKNOWN;   // wait until heard: no flood pushes
+    // no path: wait until heard (but for the one flooded push after a login)
+    blocked = blocked || (client->out_path_len == OUT_PATH_UNKNOWN && !floodPushDue(client));
     _push_over_budget = false;
 #endif
     if (!blocked && client->extra.room.pending_ack == 0 && client->last_activity != 0 &&
