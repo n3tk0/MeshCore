@@ -20,6 +20,10 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 - [l2pro] #141 Bugfixes
   EN: Bugfixes
+- [room] #137 Нова стая с уеб страница за домашния Wi-Fi (XIAO ESP32-C3 + Wio-SX1262): чат, членове само с покана, до 1000 съобщения за 30 дни и обновяване на firmware от GitHub или от файл.
+  EN: A new room server with a web page on the home Wi-Fi (XIAO ESP32-C3 + Wio-SX1262): chat, invited members only, up to 1000 posts for 30 days, and firmware updates from GitHub or from a file.
+- [companion] #137 Няколко пропуснати съобщения от такава стая идват в един пакет и се показват поотделно, а кирилицата в тях заема почти наполовина по-малко ефир.
+  EN: Several missed posts from such a room come in one packet and show one by one, and Cyrillic in them takes almost half the airtime.
 - [app] #139 „Какво е ново“ преди всяко обновяване: виждаш всички промени от версията на устройството до новата.
   EN: "What's new" before every update: you see all the changes from the device's version to the new one.
 - [repeater] #138 По-надеждно запазване на настройките при износена или повредена памет, и по-точна оценка на батерията: студени нощи и случайни ниски показания вече не я объркват.
