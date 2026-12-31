@@ -5,8 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import io.github.n3tk0.loraota.ota.Change
 import io.github.n3tk0.loraota.ota.HttpError
 import io.github.n3tk0.loraota.ota.Releases
+import io.github.n3tk0.loraota.ota.WhatsNew
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -30,7 +32,20 @@ data class AppRelease(
     val htmlUrl: String,
     val publishedAt: String,
     val apkSha256: String = "",
-)
+    /** The versions of the same page of releases and their texts, newest first: what several updates at once bring. */
+    val history: List<Pair<String, String>> = emptyList(),
+) {
+    /** What is new after [installed], all skipped versions together; null when the text is from before the changelog. */
+    fun changesSince(installed: String): List<Change>? {
+        val own = WhatsNew.fromReleaseText(notes) ?: return null
+        val between = history.filter { it.first != version && AppUpdater.isNewer(it.first, installed) && AppUpdater.isNewer(version, it.first) }
+        // a full release has all since the full one before it (tools/changelog.py), so the test builds
+        // (0.3.2-build.9) before it only repeat its lines, perhaps in an older wording
+        val full = (between.map { it.first } + version).filter { '-' !in it }
+        return (own + between.filter { b -> '-' !in b.first || full.none { AppUpdater.isNewer(it, b.first) } }
+            .flatMap { WhatsNew.fromReleaseText(it.second).orEmpty() }).distinct()
+    }
+}
 
 /**
  * Checks GitHub Releases for newer MeshCore Service Android APK builds and downloads them for installation.
@@ -136,7 +151,8 @@ object AppUpdater {
                 )
             )
         }
-        return found.maxWithOrNull { a, b -> compareVersions(a.version, b.version) }
+        val newest = found.sortedWith { a, b -> compareVersions(b.version, a.version) }
+        return newest.firstOrNull()?.copy(history = newest.map { it.version to it.notes })
     }
 
     /** Searches up to [maxPages] pages of GitHub releases (newest first) until an app release is found. */

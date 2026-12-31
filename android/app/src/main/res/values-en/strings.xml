@@ -1314,6 +1314,9 @@
         <item quantity="other">New firmware for %1$d repeaters</item>
     </plurals>
     <string name="upd_from_to">%1$s → %2$s</string>
+    <string name="whats_new">What\'s new (%1$d)</string>
+    <string name="whats_new_show">Show the changes</string>
+    <string name="whats_new_hide">Hide the changes</string>
     <string name="upd_snooze">Hide for 7 days</string>
     <string name="upd_update">Update</string>
     <string name="upd_show">Show</string>
