@@ -1943,8 +1943,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * companion has none), else the companion's advertised one.
      */
     fun myCoords(): Pair<Double, Double>? {
-        val now = System.currentTimeMillis()
-        if (now - phoneCoordsAt > 30_000L) {   // asked per list row: the location service only twice a minute
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (phoneCoordsAt == 0L || now - phoneCoordsAt > 30_000L) {   // asked per list row: the location service only twice a minute
             phoneCoords = runCatching { io.github.n3tk0.loraota.gps.PhoneGps.forMap(ctx) }.getOrNull()
             phoneCoordsAt = now
         }

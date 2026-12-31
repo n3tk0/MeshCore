@@ -24,6 +24,8 @@ class SerialBLEInterface : public BaseSerialInterface {
   volatile uint8_t _loc_len;
   volatile uint32_t _loc_seq, _loc_taken;
   uint8_t _loc_buf[PHONE_LOC_WRITE_LEN];
+  volatile uint32_t _loc_ver = 0;              // counts the changes of _loc_status
+  void publishLocStatus();
   uint8_t _loc_status[PHONE_LOC_STATUS_LEN];   // what a read returns; put back over each write at once
   uint8_t _max_links;                     // what the SoftDevice was started with (1 or 2)
   // the second link: not the messaging app's. It may write the location; if it sends a UART frame
@@ -36,7 +38,9 @@ class SerialBLEInterface : public BaseSerialInterface {
   bool _isDeviceConnected;
   volatile uint16_t _conn_handle;
   volatile unsigned long _conn_started;   // millis() at connect (or at our disconnect request)
-  volatile uint16_t _pairing_handle;      // link on which pairing started (PIN may be typed)
+  volatile bool _pairing[BLE_MAX_LINKS + 1];   // by connection handle: pairing started there (PIN may be typed)
+  bool isPairing(uint16_t h) const { return h < sizeof(_pairing) && _pairing[h]; }
+  void setPairing(uint16_t h, bool on) { if (h < sizeof(_pairing)) _pairing[h] = on; }
   volatile unsigned long _secured_at;     // millis() when the link got encrypted
   volatile bool _got_frame;               // the phone sent at least one frame on this link
   bool _secure_kick;                      // we asked the SoftDevice to drop an unsecured link
@@ -91,7 +95,7 @@ public:
     _isDeviceConnected = false;
     _conn_handle = BLE_CONN_HANDLE_INVALID;
     _conn_started = 0;
-    _pairing_handle = BLE_CONN_HANDLE_INVALID;
+    for (auto& p : _pairing) p = false;
     _secured_at = 0;
     _got_frame = false;
     _secure_kick = false;

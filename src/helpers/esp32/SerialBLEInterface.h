@@ -21,6 +21,8 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   uint8_t _loc_len;
   bool _loc_new;
   uint8_t _loc_status[PHONE_LOC_STATUS_LEN];
+  uint32_t _loc_ver = 0;      // counts the changes of _loc_status
+  void publishLocStatus();
   char _dev_name[32+16];
   bool _service_started = false;  // NimBLE: start() once for each build()
   bool _advert_ready;             // the advertising object outlives a powerDown() (Bluedroid; NimBLE makes a new one)

@@ -5,16 +5,15 @@
 #if defined(ESP32)
   #include <SPIFFS.h>
 #endif
+#if defined(NRF52_PLATFORM)
+  #include <InternalFileSystem.h>
+#endif
 
 // How full the node's own file system is, and what is in it: the `fs` CLI command and `diagnose` (fs=).
 // On nRF52 the InternalFS is 28 KB (LittleFS, 128-byte blocks): a settings file that cannot be written
 // usually means it is full.
 
 namespace FsInfo {
-
-#if defined(NRF52_PLATFORM)
-  #include <InternalFileSystem.h>
-#endif
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
 // counts the blocks in use; a loop in damaged metadata would walk forever (into the watchdog, at every start):

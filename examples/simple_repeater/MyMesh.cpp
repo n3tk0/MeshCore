@@ -3719,7 +3719,9 @@ void MyMesh::handleBatteryCommand(char* args, char* reply) {
     } else if (strcmp(a, "reset") == 0) {
       g->clearEstimate();
       g->takeEstimateChanged();   // the file goes now, not in loop()
-      strcpy(reply, !_fs->exists(BATT_EST_FILE) || _fs->remove(BATT_EST_FILE) ? "OK - estimate cleared" : "Err - could not remove /batt_est");
+      bool gone = !_fs->exists(BATT_EST_FILE) || (_fs->remove(BATT_EST_FILE) && fsFlushed());
+      if (gone) safeCopySoon();   // the old one must not come back from the safe copy
+      strcpy(reply, gone ? "OK - estimate cleared" : "Err - could not remove /batt_est");
     } else if (*a) {
       strcpy(reply, "Err - battery estimate [reset]");
     } else {
@@ -4831,11 +4833,12 @@ void MyMesh::fsCheckAtBoot(FILESYSTEM* fs, uint16_t batt_mv) {
     return;
   }
   bool ok = fsFormatMounted();
+  if (!ok) ok = in_ram = InternalFS.beginInRam();   // the flash takes no format: littlefs is unmounted, any use of it would crash
   if (ok) fsRepairWriteBack(fs, files, n);
   ok = ok && fsFlushed();   // close() does not report it: a page still in RAM only would be lost at a restart
   free(buf);
   free((void*)rec);
-  fs_boot_state = ok && FsInfo::space(fs, &total, &free_b) ? FS_BOOT_FIXED : FS_BOOT_DAMAGED;
+  fs_boot_state = !ok || !FsInfo::space(fs, &total, &free_b) ? FS_BOOT_DAMAGED : in_ram ? FS_BOOT_RAM : FS_BOOT_FIXED;
   fs_boot_files = from_safe;
   qspiOffAfterBoot();
 #else
@@ -4848,6 +4851,8 @@ void MyMesh::fsRepair(bool confirmed, char* reply) {
 #ifdef WITH_LORA_OTA
   if (lora_ota.isActive()) { strcpy(reply, "Err - OTA in progress"); return; }
 #endif
+  // the file system in RAM would be formatted and "repaired", the flash not touched
+  if (InternalFS.inRam()) { strcpy(reply, "Err - the flash is dead, files are in RAM. `reboot` tries the flash again"); return; }
   uint16_t mv = battMilliVolts();
   if (!extPowered() && mv >= 1000 && mv < 3500) { sprintf(reply, "Err - battery %umV: needs 3500 mV or sun", mv); return; }
   FsRepairFile* files = fs_repair_files;
@@ -4870,6 +4875,8 @@ void MyMesh::fsRepair(bool confirmed, char* reply) {
     return;
   }
   bool ok = fsFormatMounted();   // not formatFileSystem(): that one clears the safe copy as well
+  bool in_ram = false;
+  if (!ok) ok = in_ram = InternalFS.beginInRam();   // as at boot: unmounted, the next save would crash
   if (ok) {
     saveIdentity(self_id);
     ok = savePrefsChecked() && _fs->exists("/_main.id");   // savePrefsChecked: a diagnose test value is not kept
@@ -4894,6 +4901,14 @@ void MyMesh::fsRepair(bool confirmed, char* reply) {
   if (!ok) {
     strcpy(reply, InternalFS.isMounted() ? "Err - format or identity/settings write failed: do NOT restart, try again"
                                          : "Err - flash could not be formatted or mounted: do NOT restart");
+  } else if (in_ram) {
+    fs_boot_state = FS_BOOT_RAM;
+    safeCopySoon();
+#ifdef FS_SAFE_COPY
+    sprintf(reply, "Err - the flash took no format: %d/%d files now in RAM + safe copy", back, n);
+#else
+    sprintf(reply, "Err - the flash took no format: %d/%d files now in RAM, lost at a restart", back, n);
+#endif
   } else {
     if (fs_boot_state == FS_BOOT_DAMAGED && sp) fs_boot_state = FS_BOOT_FIXED;
     int k = sprintf(reply, "OK - repaired, %d/%d back", back, n);
@@ -5190,6 +5205,9 @@ void MyMesh::historyLoop() {
     history_rx = rx; history_tx = tx; history_air = air;
     history.add(s, getRTCClock()->getCurrentTime());
   }
+#ifdef WITH_LORA_OTA
+  if (lora_ota.isActive()) return;   // erasing its sectors stops loop() while the pieces come in; saved after it
+#endif
   if (millisHasNowPassed(history_save_at)) {
     history_save_at = futureMillis(HISTORY_SAVE_EVERY);
     if (history.takeDirty() && !saveHistory()) history.markDirty();

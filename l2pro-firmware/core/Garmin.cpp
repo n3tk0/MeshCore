@@ -143,13 +143,14 @@ bool GarminMap::sheet(Sheet& s, bool& locked) {
   uint32_t lv, lv_n, ext_n; part(s.tre, 0x21, lv, lv_n); part(s.tre, 0x29, s.subs, s.subs_n);
   part(s.tre, 0x7c, s.ext, ext_n); s.ext_rec = rd16(h + 0x84); uint32_t flags = rd32(h + 0x86);
   if (!s.ext_rec || (flags & 7) != 7 || s.ext_rec < 12) ext_n = 0;
-  s.ext_n = ext_n ? ext_n / s.ext_rec : 0;
   if (lv_n < 4 || lv_n > 64 || !s.subs_n) return false;
   uint8_t l[64];
   if (!rd(lv, l, lv_n)) return false;
   uint32_t first = 0;
   for (uint32_t i = 0; i + 4 <= lv_n; i += 4) { Level v; v.bits = l[i + 1]; v.empty = l[i] & 0x80; v.first = first; v.count = rd16(l + i + 2); first += v.count; if (v.bits < 6 || v.bits > 24 || first > 65000) return false; s.levels.insert(s.levels.begin(), v); }
   s.total = first;
+  if (s.ext_rec > 64) ext_n = 0;                    // it is 13 or so; all of the table is read at once
+  s.ext_n = ext_n ? std::min<uint32_t>(ext_n / s.ext_rec, first) : 0;
   if ((s.total - s.levels[0].count) * 16u + s.levels[0].count * 14u > s.subs_n) return false;
 
   if (!head(s.rgn, "GARMIN RGN", 0x1d)) return false;
@@ -158,7 +159,7 @@ bool GarminMap::sheet(Sheet& s, bool& locked) {
   for (int i = 0; i < 4; i++) if (RGN[i] + 8 <= have) { uint32_t n; part(s.rgn, RGN[i], s.r[i].a, n); s.r[i].b = s.r[i].a + n; }
   if (s.lbl && head(s.lbl, "GARMIN LBL", 0x5f)) {
     part(s.lbl, 0x15, s.names, s.names_n); s.names_m = h[0x1d]; s.code = h[0x1e];
-    part(s.lbl, 0x57, s.poi, s.poi_n); s.poi_m = h[0x5f]; if (s.names_m > 8) s.names_n = 0; if (s.poi_m > 8) s.poi_n = 0;
+    part(s.lbl, 0x57, s.poi, s.poi_n); s.poi_m = h[0x5f]; if (s.names_m > 8) s.names_n = s.names_m = 0; if (s.poi_m > 8) s.poi_n = s.poi_m = 0;
     if (rd16(h) >= 0xac && rd16(h + 0xaa)) _cp = rd16(h + 0xaa);
     for (int i = 0; i < 2; i++) { uint32_t o = i ? 0x72 : 0x3b, z = rd16(h + o + 8); if (rd16(h) >= o + 10 && z && rd32(h + o + 4) / z > 255) (i ? s.zip_w : s.city_w) = 2; }      // so many of them that their numbers take two bytes
     if (s.code != 6 && s.code != 9 && s.code != 10) s.names_n = 0;       // packed names are not read
@@ -538,7 +539,7 @@ bool GarminMap::typ(uint32_t at, uint32_t n) {
       } else if (k == 1) {
         static const uint8_t COLORS[8] = {2, 4, 0, 3, 0, 3, 1, 2};
         uint32_t c = p[0] & 7, rows = p[0] >> 3, m = 2 + COLORS[c] * 3; g.color = col(o + 2); bool empty = false;
-        if (rows) { if (o + m + rows * 4 > n) continue; empty = c >= 5; for (uint32_t b = 0; b < rows * 4; b++) empty &= !p[m + b]; m += rows * 4; } else { g.arg = p[m]; m += c == 0 || c == 1 || c == 3 || c == 5 ? 2 : 1; }
+        if (rows) { if (o + m + rows * 4 > n) continue; empty = c >= 5; for (uint32_t b = 0; b < rows * 4; b++) empty &= !p[m + b]; m += rows * 4; } else { if (o + m >= n) continue; g.arg = p[m]; m += c == 0 || c == 1 || c == 3 || c == 5 ? 2 : 1; }
         std::string s = p[1] & 1 && o + m < n ? words(o + m) : ""; q = wordOf(LINE_WORDS, s); g.told = !s.empty();
         g.what = empty ? (uint8_t)L_NONE : q ? q->what : (uint8_t)L_PLAIN; if (g.type == 0x1600 && g.what == L_FOOTWAY) g.what = L_PATH;                   // empty: a road drawn by other lines, here only to be found
       } else {

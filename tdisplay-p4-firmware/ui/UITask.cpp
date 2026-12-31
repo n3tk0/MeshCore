@@ -134,7 +134,8 @@ bool UITask::loadSettings(Settings& s) {
   s.own_map[sizeof(s.own_map) - 1] = 0;
   // since 0.24b; the bytes there were padding or are not in the file
   static constexpr int V24 = offsetof(Settings, sos_else) + sizeof(ConvKey);
-  if (n < (int)sizeof(Settings)) { static const Settings fresh = Settings(); memcpy((uint8_t*)&s + V24, (const uint8_t*)&fresh + V24, sizeof(Settings) - V24); }
+  // only a file from before it: a later one that is just shorter (the next field, a copy from the other device) keeps its own
+  if (n <= V24) { static const Settings fresh = Settings(); memcpy((uint8_t*)&s + V24, (const uint8_t*)&fresh + V24, sizeof(Settings) - V24); }
   for (int i = 0; i < 3; i++) if (s.tabs[i] >= FN_COUNT) s.tabs[i] = i;
   for (int i = 0; i < 4; i++) if (s.favs[i] >= FN_COUNT) s.favs[i] = FN_TALK + i;
   if (s.back_state > 3 || (!s.back_at && s.back_state)) s.back_state = 0;

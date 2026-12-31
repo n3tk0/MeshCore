@@ -394,6 +394,14 @@ void UITask::powerOff() {
   saveAll();
   _audio.stop();
   Serial.printf("off, %u mV\n", _board->getBattMilliVolts());
+  // Wi-Fi and Bluetooth end here: the C6 loses its reset line next, and the link to it must not find it gone
+  _net.halt();
+  for (int i = 0; i < 300 && _net.on(); i++) { esp_task_wdt_reset(); delay(10); }
+  for (int i = 0; i < 300 && _bt_wake == 1; i++) { esp_task_wdt_reset(); delay(10); }
+  if (_bt_wake == 2) _bt_down = false;             // it came up just now
+  _bt_wake = 0;
+  sleepBluetooth();
+  _tilt.sleep();
   _disp->shutdown();                               // the light and the touch chip have power also without us; the DSI link goes
   _board->powerOff();
 }
@@ -402,7 +410,7 @@ void UITask::loopDevice(uint32_t ms) {
   if (ms - _crumb_at >= 1000) { _crumb_at = ms; crumb.up_s = ms / 1000; crumb.epoch = now(); crumb.screen = _app.screen(); crumb.bt_nap = _bt_nap && !_bt_down; }
   loopBluetooth(ms);
   loopGps(ms);
-  ((P4Board*)_board)->batteryLoop(!_screen_on);      // dark nobody sees the 12 ms, and the divider is on for a shorter time
+  ((P4Board*)_board)->batteryLoop(false);            // true would ask the gauge in every loop()
   if (_usb) loopUsb(ms);
   if (_app.telling() || updating()) the_mesh.noteUserActivity();  // the power save of the mesh would stop it
   if (_say && ms > 3000) { _app.say(ms, _say); _say = nullptr; }

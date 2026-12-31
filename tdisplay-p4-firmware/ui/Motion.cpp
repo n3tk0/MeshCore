@@ -86,6 +86,11 @@ bool Tilt::begin() {
   Serial.printf("tilt: %s\n", _chip == 1 ? "ICM20948" : _chip == 2 ? "QMI8658" : "not found");
   return _chip != 0;
 }
+void Tilt::sleep() {
+  if (_chip == 1) { wr(_addr, 0x7F, 0x00); wr(_addr, 0x06, 0x41); }        // PWR_MGMT_1: SLEEP; begin() wakes it
+  else if (_chip == 2) { wr(_addr, 0x08, 0x00); wr(_addr, 0x02, 0x41); }   // sensors off, then CTRL1 sensorDisable
+  _chip = 0;
+}
 int Tilt::read() {
   uint8_t b[6]; int x, y, z;
   if (_chip == 1) { if (!rdn(_addr, 0x2D, b, 6)) return -1; x = (int16_t)(b[0] << 8 | b[1]); y = (int16_t)(b[2] << 8 | b[3]); z = (int16_t)(b[4] << 8 | b[5]); }
