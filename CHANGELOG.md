@@ -18,6 +18,8 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 ---
 
+- [repeater] [companion] [app] #145 GFSK каналът: приемникът вече не остава глух след смущение, а командата `get gfsk` и логът на приложението показват какво е пратила и чула всяка страна.
+  EN: GFSK channel: the receiver no longer stays deaf after interference, and the `get gfsk` command and the app's log show what each end sent and heard.
 - [repeater] [companion] #143 Поправен е бързият канал GFSK за обновяване по LoRa: настройките се подаваха непълни и радиото можеше да откаже тихо. Обнови и companion-а, и repeater-а. След GFSK нормалният канал вече не губи чувствителност.
   EN: Fixed the fast GFSK channel for updates over LoRa: its settings were sent incomplete and the radio could refuse them silently. Update both the companion and the repeater. The normal channel no longer loses sensitivity after GFSK.
 - [app] #143 Предупреждение, когато избраният firmware е за друга платка, и ясен текст, докато repeater-ът се връща от GFSK.
