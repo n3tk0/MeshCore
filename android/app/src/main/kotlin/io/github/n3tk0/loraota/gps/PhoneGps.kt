@@ -115,11 +115,11 @@ object PhoneGps {
         return best ?: lastKnown(ctx, maxAgeMs)
     }
 
-    /** Our own position for the app's map and distances: a good phone fix up to 30 min old. */
-    fun forMap(ctx: Context): Pair<Double, Double>? {
-        val l = lastKnown(ctx, 30 * 60_000L) ?: return null
-        if (!l.hasAccuracy() || l.accuracy > MAX_ACCURACY_M) return null
-        if (!l.latitude.isFinite() || !l.longitude.isFinite() || (l.latitude == 0.0 && l.longitude == 0.0)) return null
-        return l.latitude to l.longitude
-    }
+    /** Precise location allowed: with only the approximate one Android gives fixes off by about 2 km. */
+    fun hasPrecise(ctx: Context): Boolean =
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** Good enough for the app's map and distances. */
+    fun usable(l: Location): Boolean = l.hasAccuracy() && l.accuracy <= MAX_ACCURACY_M &&
+        l.latitude.isFinite() && l.longitude.isFinite() && !(l.latitude == 0.0 && l.longitude == 0.0)
 }

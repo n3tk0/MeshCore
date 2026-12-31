@@ -225,6 +225,7 @@ class RouteMapPickerConfig(
 fun NetworkMapDialog(
     data: NetworkMapData,
     routePicker: RouteMapPickerConfig? = null,
+    myCoords: Pair<Double, Double>? = null,
     onDismiss: () -> Unit,
 ) {
     Dialog(
@@ -236,7 +237,7 @@ fun NetworkMapDialog(
         ),
     ) {
         Surface(Modifier.fillMaxSize()) {
-            NetworkMapContent(data, onDismiss, routePicker)
+            NetworkMapContent(data, onDismiss, routePicker, myCoords = myCoords)
         }
     }
 }
@@ -249,8 +250,11 @@ internal fun NetworkMapContent(
     routePicker: RouteMapPickerConfig? = null,
     schematicPreview: Boolean = false,
     initialSelectedLink: MapLink? = null,
+    /** Our own place, for the 'Me' pin and the distances on the pins; the route picker brings its own. */
+    myCoords: Pair<Double, Double>? = null,
 ) {
     val ctx = LocalContext.current
+    val me = routePicker?.companionCoords ?: myCoords
     val lifecycleOwner = LocalLifecycleOwner.current
     var selected by remember { mutableStateOf(initialSelectedLink) }
     var dl by remember { mutableStateOf<DlState>(DlState.Idle) }
@@ -347,7 +351,7 @@ internal fun NetworkMapContent(
 
         // Links, pins and the companion follow the data (the Offline hub may still be loading when the map opens).
         // The picked route is drawn by the next effect, so a changed draft does not rebuild any of this.
-        LaunchedEffect(mapView, data, routePicker?.companionCoords) {
+        LaunchedEffect(mapView, data, me) {
             InfoWindow.closeAllInfoWindowsOn(mapView)
             mapView.overlays.clear()
             markersByKey.clear()
@@ -374,21 +378,24 @@ internal fun NetworkMapContent(
                 }
                 routeLineHolder[0] = slot
                 mapView.overlays.add(slot)
-                routePicker.companionCoords?.let { cc ->
-                    mapView.overlays.add(
-                        Marker(mapView).apply {
-                            position = GeoPoint(cc.first, cc.second)
-                            title = routePicker.companionLabel
-                            icon = cachedPin(AColor.rgb(0x1E, 0x88, 0xE5), "•", 26)
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        },
-                    )
-                }
+            }
+            me?.let { cc ->
+                mapView.overlays.add(
+                    Marker(mapView).apply {
+                        position = GeoPoint(cc.first, cc.second)
+                        title = routePicker?.companionLabel ?: ctx.getString(R.string.route_me)
+                        icon = cachedPin(AColor.rgb(0x1E, 0x88, 0xE5), "•", 26)
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    },
+                )
             }
             for (n in data.nodes) {
                 val marker = Marker(mapView).apply {
                     position = GeoPoint(n.lat, n.lon)
-                    if (n.snippet.isNotEmpty()) snippet = n.snippet
+                    // a repeater without a position stands on a made-up place: no distance to it
+                    val away = if (n.approx) null else me?.let { MeshGeoTopology.distanceAndBearing(it.first, it.second, n.lat, n.lon) }
+                        ?.let { ctx.getString(R.string.distance_from_me, formatKm(it.distanceKm), it.cardinal) }
+                    listOfNotNull(away, n.snippet.takeIf { it.isNotEmpty() }).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { snippet = it }
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                 }
                 if (routePicker != null) {
