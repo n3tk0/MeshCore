@@ -32,4 +32,4 @@ jobs:
 
       - name: Tests of the tool
         if: always()
-        run: python3 tools/test_changelog.py
+        run: python3 tools/test_changelog.py && python3 tools/test_release_add.py
