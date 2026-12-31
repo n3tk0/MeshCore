@@ -49,7 +49,8 @@ def new_body(body, boards, commit):
 
     note = f"Добавени по-късно / Added later ({commit}): " + ", ".join(f"`{e}`" for e in envs)
     fold = next((i for i, l in enumerate(lines) if l.startswith(FOLD)), len(lines))
-    if note not in lines:
+    again = note in lines
+    if not again:
         lines[fold:fold] = [note, ""]
 
     before = list(lines)
@@ -60,10 +61,14 @@ def new_body(body, boards, commit):
     add_rows(lines, "| Платка | Описание |",
              {b["env"]: f"| {cell(b['title'])} (`{b['env']}`) | {cell(b.get('description_bg'))} |" for b in boards})
     if len("\n".join(lines)) > LIMIT:
-        lines, added = before, 0   # no room: the note above names them, ota-manifest.json describes them
+        lines, added = before, 0 if again else len(boards)   # no room for the rows: the note above names them, ota-manifest.json describes them
+
+    def count(m):   # a board that is new in the repository since the release raises the total too
+        built = int(m[2]) + added
+        return f"{m[1]}{built} / {max(built, int(m[3]))}{m[4]}"
     for i, l in enumerate(lines):
         if l.startswith(FOLD):
-            lines[i] = re.sub(r"(: )(\d+)( / \d+</summary>)", lambda m: f"{m[1]}{int(m[2]) + added}{m[3]}", l)
+            lines[i] = re.sub(r"(: )(\d+) / (\d+)(</summary>)", count, l)
             break
     return "\n".join(lines) + "\n"
 

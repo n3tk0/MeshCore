@@ -134,10 +134,10 @@ jobs:
           LIST=$(bash build.sh get-companion-firmwares-to-build)
           if [ -z "$LIST" ]; then echo "::error::no companion boards found"; exit 1; fi
           if [ "$ADD" = "true" ]; then
-            # only the boards with no file <env>-<version>-* on the release
-            RID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.id')
-            gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RID/assets?per_page=100" --jq '.[].name' > /tmp/assets.txt
-            LIST=$(for e in $LIST; do grep -q "^$e-$VERSION-" /tmp/assets.txt || echo "$e"; done)
+            # only the boards with no file <env>-<version>-* in SHA256SUMS (it goes up last: a board whose upload broke
+            # off counts as missing)
+            gh release download "$TAG" --pattern SHA256SUMS --dir /tmp/release
+            LIST=$(for e in $LIST; do grep -qF "  $e-$VERSION-" /tmp/release/SHA256SUMS || echo "$e"; done)
             if [ -z "$LIST" ]; then echo "::error::$TAG has every board already: nothing to add"; exit 1; fi
           fi
           JSON=$(echo "$LIST" | jq -R -s -c 'split("\n") | map(select(length > 0))')

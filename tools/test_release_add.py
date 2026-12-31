@@ -54,6 +54,17 @@ class ReleaseAddTest(unittest.TestCase):
         self.assertIn("release: 3 / 3</summary>", t)
         self.assertEqual(t, r.new_body(t, [board("b"), board("c")], "abc1234"))
 
+    def test_new_board_and_no_room(self):
+        self.assertIn("release: 4 / 4</summary>", r.new_body(BODY, [board("b"), board("c"), board("d")], "abc1234"))
+        limit, r.LIMIT = r.LIMIT, 10
+        try:
+            t = r.new_body(BODY, [board("b")], "abc1234")
+            self.assertIn("release: 2 / 3</summary>", t)
+            self.assertNotIn("| Board B", t)
+            self.assertEqual(t, r.new_body(t, [board("b")], "abc1234"))
+        finally:
+            r.LIMIT = limit
+
     def test_files(self):
         with tempfile.TemporaryDirectory() as d:
             old, out = os.path.join(d, "old"), os.path.join(d, "out")
