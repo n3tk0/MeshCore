@@ -212,7 +212,7 @@ struct SimHost : Host {
     void answer() {
       if (!op || op == 3 || mute) return;
       uint8_t b[128] = {op, 0}; int n = 16;
-      if (op == 2) { b[2] = 128; state = 1; } else if (op == 4) { b[2] = state; b[3] = next; b[4] = next >> 8; } else if (op == 7) state = 4; else if (op == 5) state = 2;
+      if (op == 2) { b[2] = 160; state = 1; } else if (op == 4) { uint32_t got = std::min<uint32_t>(next * 160, p.patch_size); b[2] = state; b[3] = next; b[4] = next >> 8; memcpy(b + 5, &got, 4); n = 32; } else if (op == 7) state = 4; else if (op == 5) state = 2;
       else if (op == 1) { b[2] = 1; b[4] = 5; memcpy(b + 9, p.new_sha, 32); n = 100; }
       op = 0; u->reply(tag, b, n);
     }

@@ -18,7 +18,7 @@ uint32_t upAirUs(const UpChannel& c, int data);         // microseconds on air f
 float upSensitivity(const UpChannel& c);                // dBm
 int upPick(uint32_t main_khz, float dbm, bool fast);    // the fastest one with 10 dB to spare, else the farthest one
 int upSlower(int i, uint32_t main_khz, bool fast);      // the next LoRa one that reaches farther, -1 = none
-uint32_t upSeconds(const UpChannel& c, uint32_t patch, bool sack); // without waits for time on air
+uint32_t upSeconds(const UpChannel& c, uint32_t patch, bool sack, int chunk = 160); // without waits for time on air
 
 // what a repeater says about itself
 struct UpInfo {
@@ -59,6 +59,7 @@ public:
   virtual bool side(const UpChannel* c) = 0;                 // the whole mesh code changes channel; null = back to the mesh
   virtual uint32_t airWait(uint32_t air_ms) = 0;             // ms until so much more may be sent in this hour
   virtual void airUsed(uint32_t air_ms) = 0;
+  virtual uint32_t airHour() { return 300000; }              // the most in one hour: a window must fit in it
 };
 
 enum UpError : uint8_t { UE_NONE, UE_NO_ANSWER, UE_NO_SIDE, UE_LOST, UE_NO_PROGRESS, UE_REFUSED, UE_AFTER, UE_OLD_RUNS, UE_STOPPED, UE_RADIO, UE_END_LOST };
@@ -102,9 +103,10 @@ private:
                         T_BOOT, T_INFO, T_ABORT, T_ABORT_SIDE };
   UpPackage _p{};
   const uint8_t* _patch = nullptr;
-  bool _place = false, _fast = false, _auto = true, _side = false, _tried_side = false, _resumable = false, _ready = false, _want_pause = false, _want_stop = false, _begun = false, _sack = false, _sure = false;   // _sure: the piece size is the repeater's own
+  bool _place = false, _fast = false, _auto = true, _side = false, _tried_side = false, _resumable = false, _ready = false, _want_pause = false, _want_stop = false, _begun = false, _sack = false, _big = false, _sure = false;   // _sure: the piece size is the repeater's own
   uint32_t _main = 0, _kept = 0;                        // _kept bit i: it has piece _next + 1 + i already
   int _chunk = CHUNK, _win = WINDOW;
+  uint8_t _probes = 0;                                  // single pieces sent to learn the size
   uint8_t _pend[WINDOW_SACK];                           // the pieces of this window, counted from _next
   int _ch = 0;
   Phase _ph = IDLE;
@@ -126,7 +128,8 @@ private:
   void lost(uint32_t ms, UpLink& l, UpError e);
   void window(uint32_t ms, UpLink& l);
   void pieces(int chunk);
-  void settled(uint32_t next);                          // from an answer to STATUS
+  bool settled(uint32_t next);                          // from an answer to STATUS; false = pieces that LoRa does not carry
+  void drop(uint32_t ms);
   int chunkLen(uint32_t seq) const { uint32_t o = seq * _chunk; return _p.patch_size - o < (uint32_t)_chunk ? _p.patch_size - o : _chunk; }
   uint32_t statusMs() const;
   bool readStatus(uint8_t& state, uint32_t& next) const;

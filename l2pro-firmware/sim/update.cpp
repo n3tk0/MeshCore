@@ -76,6 +76,7 @@ struct World : UpLink {
   static bool same(const UpChannel& a, const UpChannel& b) { return a.khz == b.khz && a.bw == b.bw && a.sf == b.sf; }
   int number(const UpChannel& x) { for (int i = 0; i < UP_CHANNELS; i++) if (same(x, upChannel(i, 869618))) return i; return 99; }
   bool through(const UpChannel& x) { return !gone && !(x.khz && number(x) < c.reach) && rand() % 100 >= c.loss; }
+  int row = 0; std::vector<int> rows;                    // pieces in each window
   uint32_t ask(const uint8_t* r, int n) override {
     if (to_him.size() > 4) return 0;
     uint32_t air = mine.khz ? upAirUs(mine, n) / 1000 + 1 : 500;
@@ -83,13 +84,24 @@ struct World : UpLink {
     busy += air; air_total += air;
     Bytes b(4); tag++; memcpy(b.data(), &tag, 4); b.insert(b.end(), r, r + n);
     int pad = (16 - (int)b.size() % 16) % 16; b.resize(b.size() + pad);
-    if (r[1] == OTA_OP_DATA) data++;
+    if (r[1] == OTA_OP_DATA) { data++; row++; } else if (row) { rows.push_back(row); row = 0; }
     to_him.push_back({busy, b});
     return tag;
   }
   bool side(const UpChannel* x) override { to_him.clear(); mine = x ? *x : UpChannel(); if (x) sides++; return true; }
   uint32_t airWait(uint32_t need) override { if (used + need <= limit) return 0; return 3600000 - (ms - freed); }
   void airUsed(uint32_t a) override { used += a; }
+  uint32_t airHour() override { return limit; }
+  // a repeater from before SACK: takes only the piece it waits for, and has padding where the kept ones are said
+  int handle(const uint8_t* r, int n, uint8_t* out) {
+    if (!c.sack && r[1] == OTA_OP_DATA) {
+      uint8_t q[2] = {0x40, OTA_OP_STATUS}, s[200];
+      if (ota->handleRequest(me, true, q, 2, s, ms) < 5 || r[2] != s[3] || r[3] != s[4]) return 0;
+    }
+    int k = ota->handleRequest(me, true, r, n, out, ms);
+    if (!c.sack && r[1] == OTA_OP_STATUS && k > 13) memset(out + 13, 0xA5, k - 13);
+    return k;
+  }
   void run() {
     ms += 5;
     if (ms - freed >= 3600000) { freed = ms; used = 0; }
@@ -104,7 +116,7 @@ struct World : UpLink {
     while (!to_him.empty() && to_him.front().first <= ms) {
       Bytes b = to_him.front().second; to_him.pop_front();
       if (!same(mine, his) || !through(mine) || c.deaf) continue;
-      uint8_t out[200]; int n = ota->handleRequest(me, true, b.data() + 4, b.size() - 4, out, ms); act();
+      uint8_t out[200]; int n = handle(b.data() + 4, b.size() - 4, out); act();
       if (!n || !through(mine)) continue;
       Bytes r(b.begin(), b.begin() + 4); r.insert(r.end(), out, out + n); r.resize((r.size() + 15) / 16 * 16);
       if (eat) { eat--; continue; }
@@ -255,6 +267,16 @@ int main() {
     uint8_t q[2] = {0x40, OTA_OP_PAUSE}; w.ota->handleRequest(w.me, true, q, 2, out, w.ms); w.ota->takeAction(); CHECK(w.ota->getState() == OTA_STATE_PAUSED);
     w.eat = eat; w.up.start(w.ms, p, delta.data(), false, 869618, 4, true, true, true); until(w, [&] { return !w.up.runs(); }, 2000);
     CHECK(w.up.phase() == RepUpdate::DONE && w.f.image == img_new); CHECK(w.data <= (int)(delta.size() / 128 + 3) - at); }
+  for (int got = 0; got < 3; got += 2) for (int eat = 0; eat < 4; eat += 2) {   // it is at work with pieces from Bluetooth, too big for LoRa
+    Case c{"at work with bigger pieces"}; World w(c); w.f.image = img_old; w.boot(); UpPackage p = package(); uint8_t out[200]; UpChannel x = upChannel(4, 869618);
+    Bytes b = {0x40, OTA_OP_BEGIN}; auto n4 = [&](uint32_t v) { for (int i = 0; i < 4; i++) b.push_back(v >> 8 * i); };
+    n4(p.patch_size); n4(p.new_size); b.insert(b.end(), p.new_sha, p.new_sha + 32); b.insert(b.end(), p.old_sha, p.old_sha + 32); b.push_back(200); n4(x.khz); n4(x.bw); b.push_back(x.sf); b.push_back(x.cr); b.push_back(90); b.push_back(0); b.push_back(0);
+    w.ota->handleRequest(w.me, true, b.data(), b.size(), out, w.ms); CHECK(!out[1] && out[2] == 200);
+    for (int i = 0; i < got; i++) { Bytes d = {0x40, OTA_OP_DATA, (uint8_t)i, 0}; d.insert(d.end(), delta.begin() + i * 200, delta.begin() + (i + 1) * 200); w.ota->handleRequest(w.me, true, d.data(), d.size(), out, w.ms); }
+    w.act(); w.eat = eat; uint32_t t0 = w.ms; w.up.start(w.ms, p, delta.data(), false, 869618, 4, true, true, true); until(w, [&] { return !w.up.runs(); }, 2000);
+    printf("  %-34s %d got, %d eaten, %u s\n", c.name, got, eat, (w.ms - t0) / 1000);
+    CHECK(w.up.phase() == RepUpdate::DONE && w.f.image == img_new && w.up.channel() == 4 && w.ms - t0 < 300000); }
+  { Case c{"a window over the hour"}; c.channel = 5; e = play(c, 40000, 4000); CHECK(e.ph == RepUpdate::DONE && e.updated); }
   { Case c{"in place"}; c.place = true; e = play(c); CHECK(e.ph == RepUpdate::DONE && e.updated); }
   { Case c{"too big for it"}; World w(c); w.f.image = img_old; w.f.max_new = 1000; w.up.start(w.ms, package(), delta.data(), false, 869618, 0, true, true, true); until(w, [&] { return !w.up.runs(); }, 100); CHECK(w.up.status() == 2); }
   { Case c{"little time on air"}; c.channel = 5; e = play(c, 40000, 12000); CHECK(e.ph == RepUpdate::DONE && e.updated && e.secs > 3600 && e.mesh > 3000); }
@@ -267,6 +289,7 @@ int main() {
     uint32_t at = w.up.sent(); for (int i = 0; i < 100 * 60 * 200; i++) w.run();   // 100 minutes: it is kept
     CHECK(w.up.phase() == RepUpdate::PAUSED && w.ota->getState() == OTA_STATE_PAUSED);
     w.up.setChannel(1, false); w.up.resume(w.ms); until(w, [&] { return w.up.phase() == RepUpdate::SEND; }, 60); CHECK(w.up.sent() >= at && w.up.channel() == 1);
+    size_t had = w.rows.size(); CHECK(*std::max_element(w.rows.begin(), w.rows.end()) > RepUpdate::WINDOW); until(w, [&] { return w.rows.size() > had; }, 60); CHECK(w.rows[had] == RepUpdate::WINDOW);   // another channel starts small
     until(w, [&] { return !w.up.runs(); }, 1000); CHECK(w.up.phase() == RepUpdate::DONE && w.f.image == img_new); }
   for (int when = 0; when < 60; when += 3) {            // pause and stop at any moment
     Case c{"stop"}; World w(c); w.f.image = img_old; w.boot(); w.up.start(w.ms, package(), delta.data(), false, 869618, 1, true, true, true);
