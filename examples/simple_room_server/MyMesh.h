@@ -102,6 +102,9 @@
   #include "RoomCombine.h"
   #include "RoomAirtime.h"
   #include <helpers/TextPack.h>
+  #include <helpers/RoomMulti.h>
+  static_assert(ROOM_MULTI_TEXT_MAX == MAX_POST_TEXT_LEN, "multi-post text size");
+  static_assert(ROOM_MULTI_MAX_LEN <= MAX_PACKET_PAYLOAD, "multi-post fits reply_data");
   static_assert(ROOM_POST_TEXT_SIZE == MAX_POST_TEXT_LEN + 1, "post record text size");
   static_assert(MAX_CLIENTS >= ROOM_MAX_MEMBERS + 4, "members need ACL entries, admins too");
 
@@ -123,6 +126,10 @@ struct PostInfo {
   mesh::Identity author;
   uint32_t post_timestamp;   // by OUR clock
   char text[MAX_POST_TEXT_LEN+1];
+#if ROOM_WEB
+  uint8_t multi_len;                   // not 0: `multi` is what to send, several posts (RoomMulti.h)
+  uint8_t multi[ROOM_MULTI_MAX_LEN];   // post_timestamp is then the last one's
+#endif
 };
 
 class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
@@ -171,8 +178,8 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   bool nextUnsynced(ClientInfo* client, uint32_t now, PostInfo& post);
   const char* authorName(const uint8_t* key) const;   // "" when not known
   void appendPost(char* out, size_t& len, const RoomPostRec& r, bool& fits) const;
-  void noteTextPack(ClientInfo* client, const uint8_t* data, size_t len);
-  bool readsPacked(const ClientInfo* client) const;
+  void noteTextCap(ClientInfo* client, const uint8_t* data, size_t len);
+  int textCap(const ClientInfo* client) const;   // TEXT_CAP_*
   void noteHeard(const uint8_t* key, const char* name, uint8_t type, bool tried);
   bool handleRoomCommand(uint32_t sender_timestamp, char* command, char* reply);
   static const RoomMembers* _saved_members;   // for saveFilter()

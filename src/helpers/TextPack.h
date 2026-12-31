@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 // One byte per letter for Bulgarian (and most Cyrillic) text, to save airtime: a Cyrillic letter is two
 // bytes in UTF-8. Header only, no Arduino dependency. Only sent to a receiver that says it can read it
@@ -12,10 +13,22 @@
 //   0xC0..      the characters in textPackExtra()
 // Anything else (emoji, other scripts, broken UTF-8) is not packed: the message goes out as UTF-8.
 
-// After the password of a room login: NUL, 'T', 'P', version. A stock server compares the password as a
-// C string and never looks further; the zero padding of the encryption cannot look like this.
-#define TEXT_PACK_CAP       "\0TP\x01"
-#define TEXT_PACK_CAP_LEN   4
+// After the password of a room login: NUL, 'T', 'P', 1 (reads packed text), then the highest level: 2 =
+// also several posts in one message (RoomMulti.h). The 1 stays where it is, as a room server that only
+// knows packed text compares those four bytes. A stock server compares the password as a C string and
+// never looks further; the zero padding of the encryption cannot look like this.
+#define TEXT_PACK_CAP       "\0TP\x01\x02"
+#define TEXT_PACK_CAP_LEN   5
+
+#define TEXT_CAP_NONE       0
+#define TEXT_CAP_PACKED     1
+#define TEXT_CAP_MULTI      2
+
+// What a login says it reads; `p`: the `len` bytes from the password's NUL on
+inline int textPackCapLevel(const uint8_t* p, size_t len) {
+  if (len < 4 || memcmp(p, TEXT_PACK_CAP, 4) != 0) return TEXT_CAP_NONE;
+  return (len >= 5 && p[4] >= TEXT_CAP_MULTI) ? TEXT_CAP_MULTI : TEXT_CAP_PACKED;
+}
 
 // Code point of the single byte code 0xC0 + i, 0 past the end of the table. Append only.
 inline uint16_t textPackExtra(int i) {

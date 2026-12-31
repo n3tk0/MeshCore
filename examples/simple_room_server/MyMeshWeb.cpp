@@ -87,7 +87,9 @@ void MyMesh::saveMembers() {
             // after the records, where an older firmware does not read: who reads packed text
             && f.write((const uint8_t*)&_members.packs, sizeof(_members.packs)) == sizeof(_members.packs)
             // and who may only read
-            && f.write((const uint8_t*)&_members.readonly, sizeof(_members.readonly)) == sizeof(_members.readonly);
+            && f.write((const uint8_t*)&_members.readonly, sizeof(_members.readonly)) == sizeof(_members.readonly)
+            // and who reads several posts in one message
+            && f.write((const uint8_t*)&_members.multis, sizeof(_members.multis)) == sizeof(_members.multis);
   f.close();
   if (!ok) {
     SPIFFS.remove(MEMBERS_TMP);   // keep the old list
@@ -114,7 +116,10 @@ static void loadMembers(RoomMembers& m) {
   uint32_t bits;   // a file of an older firmware ends before these
   if (m.count == hdr[5] && f.read((uint8_t*)&bits, sizeof(bits)) == sizeof(bits)) {
     m.packs = bits;
-    if (f.read((uint8_t*)&bits, sizeof(bits)) == sizeof(bits)) m.readonly = bits;
+    if (f.read((uint8_t*)&bits, sizeof(bits)) == sizeof(bits)) {
+      m.readonly = bits;
+      if (f.read((uint8_t*)&bits, sizeof(bits)) == sizeof(bits)) m.multis = bits;
+    }
   }
 }
 
@@ -139,7 +144,8 @@ void MyMesh::addMemberClient(const uint8_t* key) {
   c = acl.getClient(key, PUB_KEY_SIZE);
   if (c && fresh) c->extra.room.sync_since = backlogFloor();
   // logged in before being invited: keep what that login said
-  if (m >= 0 && c && c->extra.room.text_pack) _members.setPacksText(m, true);
+  if (m >= 0 && c && c->extra.room.text_cap >= TEXT_CAP_PACKED) _members.setPacksText(m, true);
+  if (m >= 0 && c && c->extra.room.text_cap >= TEXT_CAP_MULTI) _members.setReadsMulti(m, true);
   dirty_contacts_expiry = futureMillis(5000);
 }
 
@@ -179,18 +185,24 @@ void MyMesh::noteHeard(const uint8_t* key, const char* name, uint8_t type, bool 
   }
 }
 
-// Did this login say (after the password) that it reads packed text?
-void MyMesh::noteTextPack(ClientInfo* client, const uint8_t* data, size_t len) {
+// What did this login say (after the password) that it reads?
+void MyMesh::noteTextCap(ClientInfo* client, const uint8_t* data, size_t len) {
   size_t end = 8 + strnlen((const char*)&data[8], len - 8);   // timestamp, sync_since, password
-  bool reads = end + TEXT_PACK_CAP_LEN <= len && memcmp(&data[end], TEXT_PACK_CAP, TEXT_PACK_CAP_LEN) == 0;
-  client->extra.room.text_pack = reads;
+  int cap = end < len ? textPackCapLevel(&data[end], len - end) : TEXT_CAP_NONE;
+  client->extra.room.text_cap = cap;
   int m = _members.find(client->id.pub_key);
-  if (m >= 0 && _members.setPacksText(m, reads)) saveMembers();
+  if (m < 0) return;
+  bool changed = _members.setPacksText(m, cap >= TEXT_CAP_PACKED);
+  if (_members.setReadsMulti(m, cap >= TEXT_CAP_MULTI)) changed = true;
+  if (changed) saveMembers();
 }
 
-bool MyMesh::readsPacked(const ClientInfo* client) const {
+int MyMesh::textCap(const ClientInfo* client) const {
+  int cap = client->extra.room.text_cap;
   int m = _members.find(client->id.pub_key);
-  return client->extra.room.text_pack || (m >= 0 && _members.packsText(m));
+  if (m >= 0 && _members.readsMulti(m)) return TEXT_CAP_MULTI;
+  if (m >= 0 && _members.packsText(m)) return max(cap, TEXT_CAP_PACKED);
+  return cap;
 }
 
 const char* MyMesh::authorName(const uint8_t* key) const {
@@ -218,8 +230,9 @@ void MyMesh::appendPost(char* out, size_t& len, const RoomPostRec& r, bool& fits
 }
 
 // What to push to this client next: one post as it is, or, when it is behind by more, as many of the
-// following ones as fit, as lines of one message from the room. The timestamp is the last one included,
-// so that its ACK covers them all.
+// following ones as fit: each as its own post in one datagram (post.multi) for a member whose firmware
+// splits them, else as lines of one message from the room. The timestamp is the last one included, so
+// that its ACK covers them all.
 bool MyMesh::nextUnsynced(ClientInfo* client, uint32_t now, PostInfo& post) {
   uint32_t since = client->extra.room.sync_since;
   int first = _store.firstAfter(since);
@@ -227,6 +240,11 @@ bool MyMesh::nextUnsynced(ClientInfo* client, uint32_t now, PostInfo& post) {
   char lines[MAX_POST_TEXT_LEN + 1];
   size_t len = 0;
   int num = 0;
+  // after two lost pushes the old way, in case the member has other firmware now
+  bool split = textCap(client) >= TEXT_CAP_MULTI && client->extra.room.push_failures < 2;
+  RoomMultiWriter multi;
+  multi.begin(self_id.pub_key);
+  post.multi_len = 0;
   for (int i = first; i < _store.count(); i++) {
     if (_store.authorIs(i, client->id.pub_key)) continue;   // don't push posts to the author
     uint32_t ts = _store.timestampAt(i);
@@ -235,10 +253,15 @@ bool MyMesh::nextUnsynced(ClientInfo* client, uint32_t now, PostInfo& post) {
     RoomPostRec r;
     if (!_store.read(i, r)) continue;
     bool fits;
-    appendPost(lines, len, r, fits);
+    if (split) {
+      fits = multi.add(r.author, r.ts, r.text);
+    } else {
+      appendPost(lines, len, r, fits);
+    }
     if (num == 0) {   // sent like this if nothing joins it
       post.author = mesh::Identity(r.author);
       StrHelper::strncpy(post.text, r.text, sizeof(post.text));
+      post.text[mesh::validUtf8PrefixLength(post.text, strlen(post.text))] = 0;   // cut inside a letter
     } else if (!fits) {
       break;
     }
@@ -246,7 +269,10 @@ bool MyMesh::nextUnsynced(ClientInfo* client, uint32_t now, PostInfo& post) {
     num++;
     if (!fits) break;   // too long to share a message
   }
-  if (num > 1) {
+  if (split && num > 1) {
+    post.multi_len = multi.len;
+    memcpy(post.multi, multi.data, multi.len);
+  } else if (num > 1) {
     post.author = self_id;
     StrHelper::strncpy(post.text, lines, sizeof(post.text));
   }

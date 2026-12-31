@@ -29,7 +29,7 @@ struct ClientInfo {
       uint32_t push_post_timestamp;
       unsigned long ack_timeout;
       uint8_t  push_failures;
-      bool     text_pack;    // said at login that it reads TXT_TYPE_SIGNED_PACKED (not saved)
+      uint8_t  text_cap;     // TEXT_CAP_* (helpers/TextPack.h) it said at login (not saved)
       uint32_t advert_timestamp;   // by THEIR clock, the newest advert heard (not saved)
     } room;
     struct {

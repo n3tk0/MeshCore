@@ -92,14 +92,24 @@ restart.
 
 ## Less airtime
 
-- A member who is behind by several posts gets as many as fit in one message (151 bytes of UTF-8), one
-  `Name: text` line each, shown as from the room. A single post looks as before, from its author.
-- A companion built from this fork says at login that it reads one-byte Cyrillic
-  (`src/helpers/TextPack.h`), and the room then sends it posts that way (about half the bytes for
-  Bulgarian text). Other firmware gets plain UTF-8, as before. After flashing a companion with other
-  firmware, log in to the room again (else the room notices after two unanswered pushes each time).
-- If an ACK is lost and a new post arrives before the retry, the next combined message repeats the
-  lines the member already has, and the app shows them again.
+A companion built from this fork says at login what it can read; other firmware gets posts as before.
+After flashing a companion with other firmware, log in to the room again (else the room notices after
+two unanswered pushes each time).
+
+- **Several posts in one packet** (this fork's companion). A member who is behind by two or more posts
+  gets as many as fit in one radio packet, and the companion takes them apart again: the app and the
+  screen show each as its own post, with its author and time. One ACK covers them all. Up to 176 bytes
+  go in such a packet, about 6 to 9 of them per post besides the text: two posts of 50 Bulgarian
+  letters (three from the same author), four of 27 letters, never more than 16. The format is described
+  in `src/helpers/RoomMulti.h`.
+- **One byte per Cyrillic letter** (`src/helpers/TextPack.h`), also for single posts: about half the
+  bytes for Bulgarian text.
+- **Other firmware** that is behind gets as many posts as fit in one message (151 bytes of UTF-8), one
+  `Name: text` line each, shown as from the room. A single post looks as usual, from its author.
+- If an ACK is lost, the companion does not show posts from a several-posts packet a second time (it
+  remembers the last 16, until a restart). The `Name: text` form repeats the lines the member already
+  has when a new post joined them before the retry.
+- `-D NO_TEXT_PACK` leaves the first two out of a companion (the STM32 LilyGo T3 one, for flash).
 
 ## Commands
 

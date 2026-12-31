@@ -24,6 +24,7 @@ struct RoomMembers {
   RoomMember list[ROOM_MAX_MEMBERS];
   uint32_t   packs = 0;        // bit i: list[i] reads packed text (helpers/TextPack.h), told at login
   uint32_t   readonly = 0;     // bit i: list[i] may read, not post (`setperm <key> 1`)
+  uint32_t   multis = 0;       // bit i: list[i] reads several posts in one message (helpers/RoomMulti.h)
   static_assert(ROOM_MAX_MEMBERS <= 32, "one bit per member");
 
   bool packsText(int i) const { return (packs >> i) & 1; }
@@ -31,6 +32,13 @@ struct RoomMembers {
   bool setPacksText(int i, bool on) {
     if (packsText(i) == on) return false;
     packs ^= 1UL << i;
+    return true;
+  }
+
+  bool readsMulti(int i) const { return (multis >> i) & 1; }
+  bool setReadsMulti(int i, bool on) {
+    if (readsMulti(i) == on) return false;
+    multis ^= 1UL << i;
     return true;
   }
 
@@ -54,6 +62,7 @@ struct RoomMembers {
       memset(&list[i], 0, sizeof(list[i]));
       memcpy(list[i].key, key, 32);
       setPacksText(i, false);
+      setReadsMulti(i, false);
       setReadOnly(i, false);
     }
     if (name && name[0]) {
@@ -68,6 +77,7 @@ struct RoomMembers {
     uint32_t below = (1UL << i) - 1;
     packs = (packs & below) | ((packs >> 1) & ~below);   // the bits move with their members
     readonly = (readonly & below) | ((readonly >> 1) & ~below);
+    multis = (multis & below) | ((multis >> 1) & ~below);
     for (; i < count - 1; i++) list[i] = list[i + 1];
     count--;
     return true;

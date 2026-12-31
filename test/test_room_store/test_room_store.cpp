@@ -175,7 +175,10 @@ TEST(RoomMembers, FlagsMoveWithTheirMember) {
   m.add(c, "c");
   m.setReadOnly(2, true);
   m.setPacksText(1, true);
+  m.setReadsMulti(2, true);
   EXPECT_TRUE(m.remove(KEY_A));
+  EXPECT_TRUE(m.readsMulti(1));
+  EXPECT_FALSE(m.readsMulti(0));
   EXPECT_EQ(m.find(c), 1);
   EXPECT_TRUE(m.isReadOnly(1));
   EXPECT_FALSE(m.isReadOnly(0));
@@ -183,6 +186,7 @@ TEST(RoomMembers, FlagsMoveWithTheirMember) {
   EXPECT_FALSE(m.packsText(1));
   EXPECT_EQ(m.add(KEY_A, NULL), 2);
   EXPECT_FALSE(m.isReadOnly(2));
+  EXPECT_FALSE(m.readsMulti(2));
 }
 
 TEST(RoomMembers, Full) {

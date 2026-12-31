@@ -54,6 +54,7 @@ void MyMesh::storePost(const mesh::Identity &author, const char *postData) {
 #if ROOM_WEB
   char text[MAX_POST_TEXT_LEN + 1];
   StrHelper::strncpy(text, postData, sizeof(text));
+  text[mesh::validUtf8PrefixLength(text, strlen(text))] = 0;   // not cut inside a letter: no one would take it
   if (!_store.add(author.pub_key, getRTCClock()->getCurrentTimeUnique(), text,
                   _clock_synced ? 0 : ROOM_POST_UNSYNCED)) {
     MESH_DEBUG_PRINTLN("room.post: flash write failed");
@@ -96,7 +97,7 @@ bool MyMesh::pushPostToClient(ClientInfo *client, PostInfo &post) {
   // one byte per Cyrillic letter for a member whose firmware reads it; after two lost pushes plain again,
   // in case it has other firmware now
   uint8_t packed[MAX_POST_TEXT_LEN + 1];
-  if (readsPacked(client) && client->extra.room.push_failures < 2) {
+  if (!post.multi_len && textCap(client) >= TEXT_CAP_PACKED && client->extra.room.push_failures < 2) {
     int n = textPack(post.text, packed, sizeof(packed));
     if (n >= 0 && n < text_len) {
       txt_type = TXT_TYPE_SIGNED_PACKED;
@@ -113,6 +114,14 @@ bool MyMesh::pushPostToClient(ClientInfo *client, PostInfo &post) {
 
   memcpy(&reply_data[len], text, text_len);
   len += text_len;
+
+#if ROOM_WEB
+  if (post.multi_len) {   // several posts, built by nextUnsynced(): replaces all of the above
+    memcpy(reply_data, post.multi, post.multi_len);
+    reply_data[4] |= attempt & 3;
+    len = post.multi_len;
+  }
+#endif
 
   // calc expected ACK reply
   mesh::Utils::sha256((uint8_t *)&client->extra.room.pending_ack, 4, reply_data, len, client->id.pub_key, PUB_KEY_SIZE);
@@ -489,7 +498,7 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
 #if ROOM_WEB
     // an old blank password login (not replay checked) may take the ability away, never give it
     if (sender_timestamp >= client->last_timestamp) {
-      noteTextPack(client, data, len);
+      noteTextCap(client, data, len);
     }
 #endif
 
