@@ -19,7 +19,8 @@ class OtaFailed(val res: Int, val args: List<Any> = emptyList(), val resumable: 
 /** Thrown by the backup step of [OtaSession.run] (before the data): [message] says why. */
 class BackupFailed(why: String) : Exception(why)
 
-enum class Phase { START, SWITCH, BACKUP, SEND, WAIT_AIR, FINISH, RESTART }
+/** WAIT_AIR: our own limit of time on air. FALLBACK: GFSK is given up, the repeater has to come back to the normal channel. */
+enum class Phase { START, SWITCH, FALLBACK, BACKUP, SEND, WAIT_AIR, FINISH, RESTART }
 
 /**
  * One update: BEGIN on the normal channel, then both sides go to the side channel, DATA in windows
@@ -288,7 +289,13 @@ class OtaSession(
         // no reply may only mean the reply was lost, or the repeater is still on the side channel
         phase(Phase.SWITCH, 0)
         delay(SIDE_RADIO_DELAY_MS)
-        sideLease()
+        try {
+            sideLease()
+        } catch (e: OtaFailed) {
+            // our companion's radio refused GFSK (it says so with firmware from 2026-12-31): the repeater is there alone
+            if (!radio.isFsk || fallback == null || e.args.none { "GFSK" in it.toString() }) throw e
+            return fskLost("the companion's radio refused GFSK")
+        }
         onSide = true
         log("side channel ${radio.cliArgs()}")
         // GFSK too weak from the first STATUS on: the repeater pauses on its own, go on on LoRa as in the DATA loop
@@ -534,11 +541,11 @@ class OtaSession(
      * after [SESSION_TIMEOUT_SECS] and goes back to the normal channel; once it says PAUSED there, the same BEGIN
      * goes on from where it stopped on [fallback].
      */
-    private suspend fun fskLost(): OtaProtocol.Status {
+    private suspend fun fskLost(why: String = "no answer on GFSK"): OtaProtocol.Status {
         normalRadio()
-        useFallback("no answer on GFSK")
+        useFallback(why)
         log("waiting for the repeater to pause the update on the normal channel")
-        phase(Phase.WAIT_AIR, System.currentTimeMillis() + FSK_FALLBACK_WAIT_MS)
+        phase(Phase.FALLBACK, System.currentTimeMillis() + FSK_FALLBACK_WAIT_MS)
         val until = System.currentTimeMillis() + FSK_FALLBACK_WAIT_MS
         while (System.currentTimeMillis() < until) {
             // a short wait per ask (by the normal channel): the repeater comes back on its own (55 s with firmware from

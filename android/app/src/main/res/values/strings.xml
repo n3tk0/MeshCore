@@ -66,6 +66,9 @@
     <string name="confirm_backup_note">Първо backup на настройките, на страничния канал (ако са същите като в последния backup, само се копира).</string>
     <string name="phase_send">Изпращам: %1$d%%, остават около %2$d мин</string>
     <string name="phase_wait_air">Изчаквам лимита за ефир (10%% на час): още %1$d мин. Рипитърът междувременно работи нормално.</string>
+    <string name="phase_fallback">GFSK не отговори, продължавам на LoRa. Чакам рипитъра да се върне на нормалния канал: обикновено до минута, при по-стар firmware до две.</string>
+    <string name="fallback_countdown">Най-много още: %1$02d:%2$02d</string>
+    <string name="warn_other_board">Друга платка! Рипитърът работи с %1$s, а избраният файл е за %2$s. С него може да загуби функции (например управлението на зарядното) или да не тръгне.</string>
     <string name="phase_finish">Рипитърът проверява новия firmware…</string>
     <string name="phase_restart">Рипитърът се рестартира с новия firmware…</string>
     <string name="st_state">Рипитърът не е в правилния етап на обновяването.</string>

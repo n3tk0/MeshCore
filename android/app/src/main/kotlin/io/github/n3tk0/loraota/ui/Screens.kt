@@ -1371,6 +1371,8 @@ private fun LoraTab(vm: AppViewModel) {
         )
     }
 
+    val otherBoard = vm.otherBoardPicked()
+    if (otherBoard != null) WarningCard(stringResource(R.string.warn_other_board, otherBoard.first, otherBoard.second))
     if (vm.confirmUpdate) {
         val p = vm.patch
         AlertDialog(
@@ -1387,6 +1389,7 @@ private fun LoraTab(vm: AppViewModel) {
                     if (vm.rescueMissing) Text(stringResource(R.string.rescue_missing), color = MaterialTheme.colorScheme.error)
                     if (vm.inPlace()) InPlaceWarning(detail = false)
                     if (vm.nrfCopy()) CopyNote()
+                    otherBoard?.let { (runs, picked) -> WarningCard(stringResource(R.string.warn_other_board, runs, picked)) }
                     if (vm.ignoreAirLimit) Text(stringResource(R.string.ignore_air_limit_warning), color = MaterialTheme.colorScheme.error)
                     vm.updateBackupNote?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (vm.canBackupRepeater()) Text(stringResource(R.string.confirm_backup_note), style = MaterialTheme.typography.bodySmall)
@@ -2183,7 +2186,7 @@ private fun PhaseView(vm: AppViewModel, phase: Phase) {
     }
     val stepIdx = when (phase) {
         Phase.START -> 0
-        Phase.SWITCH -> 1
+        Phase.SWITCH, Phase.FALLBACK -> 1
         Phase.BACKUP -> 2
         Phase.SEND, Phase.WAIT_AIR -> 3
         Phase.FINISH, Phase.RESTART -> 4
@@ -2203,7 +2206,7 @@ private fun PhaseView(vm: AppViewModel, phase: Phase) {
                 shape = MaterialTheme.shapes.small,
             ) {
                 Text(
-                    "${i + 1}. ${stringResource(labelRes)}",
+                    stringResource(labelRes),
                     modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
@@ -2226,6 +2229,7 @@ private fun PhaseView(vm: AppViewModel, phase: Phase) {
         Phase.BACKUP -> stringResource(R.string.phase_backup)
         Phase.SEND -> stringResource(R.string.phase_send, percent, vm.remainingMinutes())
         Phase.WAIT_AIR -> stringResource(R.string.phase_wait_air, minsLeft)
+        Phase.FALLBACK -> stringResource(R.string.phase_fallback)
         Phase.FINISH -> stringResource(R.string.phase_finish)
         Phase.RESTART -> stringResource(R.string.phase_restart)
     }
@@ -2246,9 +2250,9 @@ private fun PhaseView(vm: AppViewModel, phase: Phase) {
         Text(stringResource(R.string.packets_progress, vm.sent, vm.total, percent),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (phase == Phase.WAIT_AIR && secsLeft > 0) {
+    if ((phase == Phase.WAIT_AIR || phase == Phase.FALLBACK) && secsLeft > 0) {
         Text(
-            stringResource(R.string.wait_air_countdown, secsLeft / 60, secsLeft % 60),
+            stringResource(if (phase == Phase.FALLBACK) R.string.fallback_countdown else R.string.wait_air_countdown, secsLeft / 60, secsLeft % 60),
             style = MaterialTheme.typography.titleSmall,
             fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.primary,
