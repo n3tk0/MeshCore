@@ -81,6 +81,7 @@ import io.github.n3tk0.loraota.github.WorkflowInputs
 import io.github.n3tk0.loraota.ota.FirmwareFile
 import io.github.n3tk0.loraota.ota.OtaProtocol
 import io.github.n3tk0.loraota.ota.OtaSession
+import io.github.n3tk0.loraota.ota.RunningBoard
 import io.github.n3tk0.loraota.ota.Releases
 import io.github.n3tk0.loraota.ota.RepeaterStatus
 import io.github.n3tk0.loraota.ota.SideRadio
@@ -3018,6 +3019,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Phase.SWITCH -> str(R.string.phase_switch)
             Phase.BACKUP -> str(R.string.phase_backup)
             Phase.SEND -> str(R.string.phase_send, if (total > 0) sent * 100 / total else 0, remainingMinutes())
+            Phase.FALLBACK -> str(R.string.phase_fallback)
             Phase.WAIT_AIR -> str(R.string.phase_wait_air, ((waitUntil - System.currentTimeMillis()).coerceAtLeast(0) + 59_999) / 60_000)
             Phase.FINISH -> str(R.string.phase_finish)
             Phase.RESTART -> str(R.string.phase_restart)
@@ -3203,9 +3205,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The one entry of [newCandidates] to suggest: the newest for the board (the choice stays the user's). */
     fun recommended(): FirmwareFile? = Releases.recommended(newCandidates())
 
+    /** The build env the repeater runs: of its image, else what the repeater itself says (INFO); null when neither tells. */
+    fun runningEnv(): String? = oldImage?.env ?: allFirmware.firstOrNull { it.sha256 == oldImage?.sha }?.env
+        ?: info?.let { RunningBoard.ofIdent(it.ident, allFirmware.map { f -> f.env }) }
+
+    /** The picked firmware is for another board than the one that runs: running to picked, for the warning; else null. */
+    fun otherBoardPicked(): Pair<String, String>? {
+        val new = newImage ?: return null
+        val running = runningEnv() ?: return null
+        val picked = new.env ?: allFirmware.firstOrNull { it.sha256 == new.sha }?.env
+            ?: RunningBoard.ofFileName(new.name, allFirmware.map { it.env }) ?: return null
+        return if (picked.equals(running, ignoreCase = true)) null else running to picked
+    }
+
     /** Releases for the same board as the one the repeater runs (all when that is not known). */
     fun newCandidates(): List<FirmwareFile> {
-        val env = oldImage?.env ?: allFirmware.firstOrNull { it.sha256 == oldImage?.sha }?.env
+        val env = runningEnv()
         val nrf = info?.platform == OtaProtocol.PLATFORM_NRF52
         return allFirmware.filter {
             // unknown board: at least the same chip family (the repeater also refuses an image for another chip)
@@ -3722,7 +3737,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** How many firmware with LoRa OTA are for other boards than the one the repeater runs (hidden from the list); 0 if its board is unknown. */
     fun otherBoardCount(): Int {
-        val env = oldImage?.env ?: allFirmware.firstOrNull { it.sha256 == oldImage?.sha }?.env ?: return 0
+        val env = runningEnv() ?: return 0
         return allFirmware.count { it.hasLoraOta && it.env != env }
     }
 
@@ -3747,7 +3762,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun flashCandidates(): List<FirmwareFile> {
         dfuTarget?.let { return dfuCandidates(it) }
         val platform = info?.platform
-        val running = oldImage?.env
+        val running = runningEnv()
         val offlineFlash = flashTarget == FlashTarget.COMPANION && flashCompanionDevice == null
         val selectedEnv = flashImage?.env
         return (if (flashUpstream) upstream else allFirmware).filter {
@@ -3993,7 +4008,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             OtaProtocol.PLATFORM_ESP32 -> if (img.isZip) throw Exception(str(R.string.err_flash_need_bin))
         }
         if (env != null && BoardCheck.role(env) != Role.REPEATER) warnings.add(str(R.string.warn_not_repeater, env))
-        val running = oldImage?.env
+        val running = runningEnv()
         if (env != null && running != null && env != running) warnings.add(str(R.string.warn_not_running, running, env))
         if (img.isZip) {
             // the battery from a sensor when there is one (a stock board's own reading can be bogus), else the status;
@@ -5735,7 +5750,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return choices.firstOrNull { BoardCheck.fitsCompanion(it) && BoardCheck.matches(it, companionModel) == true } ?: ""
         }
         val sha = info?.imageSha?.let { hex(it) }
-        val env = oldImage?.env ?: allFirmware.firstOrNull { it.sha256 == sha || it.sha256 == oldImage?.sha }?.env
+        val env = oldImage?.env ?: allFirmware.firstOrNull { it.sha256 == sha }?.env ?: runningEnv()
         return env?.takeIf { it in choices } ?: ""
     }
 

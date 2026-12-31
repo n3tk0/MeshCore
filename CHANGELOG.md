@@ -20,6 +20,10 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 - [app] #144 Картата и разстоянията вече наистина ползват GPS-а на телефона: приложението иска разрешение за местоположение и само търси позиция, докато е на екрана. На общата карта има „Аз“ и разстояние до всеки репийтър, а в Настройки пише откъде е взета позицията.
   EN: The map and the distances now really use the phone's GPS: the app asks for the location permission and looks for a position while it is on screen. The network map shows "Me" and the distance to each repeater, and Settings says where the position comes from.
+- [repeater] [companion] #143 Поправен е бързият канал GFSK за обновяване по LoRa: настройките се подаваха непълни и радиото можеше да откаже тихо. Обнови и companion-а, и repeater-а. След GFSK нормалният канал вече не губи чувствителност.
+  EN: Fixed the fast GFSK channel for updates over LoRa: its settings were sent incomplete and the radio could refuse them silently. Update both the companion and the repeater. The normal channel no longer loses sensitivity after GFSK.
+- [app] #143 Предупреждение, когато избраният firmware е за друга платка, и ясен текст, докато repeater-ът се връща от GFSK.
+  EN: A warning when the picked firmware is for another board, and a clear text while the repeater comes back from GFSK.
 - [companion] #142 Отново има firmware за GAT562 30S, GAT562 Tracker Pro, Wio Tracker L1 1W и LilyGo T-LoRa V2.1 (Bluetooth): беше станал по-голям от паметта им. За да се събере, отпада лазерният сензор VL53L0X, при GAT562 30S и външен I2C GPS (RAK12500), при Wio L1 1W (Bluetooth) позицията от телефона (има свой GPS), а при T-LoRa V2.1 командата `diagnose`.
   EN: Firmware for the GAT562 30S, GAT562 Tracker Pro, Wio Tracker L1 1W and LilyGo T-LoRa V2.1 (Bluetooth) is back: it had outgrown their flash. To make it fit, the VL53L0X laser sensor is left out, on the GAT562 30S also an external I2C GPS (RAK12500), on the Wio L1 1W (Bluetooth) the phone's location (it has its own GPS), and on the T-LoRa V2.1 the `diagnose` command.
 - [l2pro] #141 Bugfixes
