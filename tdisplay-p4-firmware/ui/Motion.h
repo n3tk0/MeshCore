@@ -27,6 +27,7 @@ public:
   bool begin();
   // the rotation (as Settings::rotation) the device is held in now, -1 = lying flat or moving: keep what it is
   int read();
+  void sleep();                          // before "off": its supply stays on
   bool present() const { return _chip != 0; }
 private:
   uint8_t _chip = 0, _addr = 0;          // 1 ICM20948, 2 QMI8658

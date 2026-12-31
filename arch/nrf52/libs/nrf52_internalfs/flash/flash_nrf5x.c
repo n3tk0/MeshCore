@@ -95,9 +95,32 @@ static uint32_t wait_for_async_flash_op_completion(void) {
 //--------------------------------------------------------------------+
 // Application API
 //--------------------------------------------------------------------+
+// MeshCore: one page cache for all: littlefs calls these under its own lock (loop task, and the Bluetooth task when
+// it writes a bond), but the firmware also writes and flushes directly (settings check, LoRa OTA, rescue slot). Two
+// tasks in the cache at once could put one page's data over another. Always taken after littlefs' lock, never before.
+static SemaphoreHandle_t _cache_mutex = NULL;
+static StaticSemaphore_t _cache_mutex_mem;
+
+static void cache_lock (void)
+{
+  if ( _cache_mutex == NULL )   // the first call is the mount at start, before there is another task that writes
+  {
+    _cache_mutex = xSemaphoreCreateMutexStatic(&_cache_mutex_mem);
+  }
+  xSemaphoreTake(_cache_mutex, portMAX_DELAY);
+}
+
+static void cache_unlock (void)
+{
+  xSemaphoreGive(_cache_mutex);
+}
+
 bool flash_nrf5x_flush (void)
 {
-  return flash_cache_flush(&_cache);
+  cache_lock();
+  bool ok = flash_cache_flush(&_cache);
+  cache_unlock();
+  return ok;
 }
 
 int flash_nrf5x_write (uint32_t dst, void const * src, uint32_t len)
@@ -108,30 +131,41 @@ int flash_nrf5x_write (uint32_t dst, void const * src, uint32_t len)
   // Bootloader region
   VERIFY(dst < BOOTLOADER_ADDR, -1);
 
-  return flash_cache_write(&_cache, dst, src, len);
+  cache_lock();
+  int n = flash_cache_write(&_cache, dst, src, len);
+  cache_unlock();
+  return n;
 }
 
 int flash_nrf5x_read (void* dst, uint32_t src, uint32_t len)
 {
-  return flash_cache_read(&_cache, dst, src, len);
+  cache_lock();
+  int n = flash_cache_read(&_cache, dst, src, len);
+  cache_unlock();
+  return n;
 }
 
 bool flash_nrf5x_erase(uint32_t addr)
 {
+  cache_lock();
   // MeshCore: a cached copy of this page would be written back over the erase (or, stuck after a failed
   // write, keep every other write out): it goes with the page
   if ( _cache.cache_addr == (addr & ~(FLASH_CACHE_SIZE - 1)) ) _cache.cache_addr = FLASH_CACHE_INVALID_ADDR;
-  return fal_erase(addr);
+  bool ok = fal_erase(addr);
+  cache_unlock();
+  return ok;
 }
 
 // MeshCore: drop a cached page in [from, to) without writing it (its data is being thrown away, e.g. a format):
 // a page there that keeps failing to write would otherwise stop the format before it starts
 void flash_nrf5x_discard(uint32_t from, uint32_t to)
 {
+  cache_lock();
   if ( _cache.cache_addr != FLASH_CACHE_INVALID_ADDR && _cache.cache_addr >= from && _cache.cache_addr < to )
   {
     _cache.cache_addr = FLASH_CACHE_INVALID_ADDR;
   }
+  cache_unlock();
 }
 
 //--------------------------------------------------------------------+

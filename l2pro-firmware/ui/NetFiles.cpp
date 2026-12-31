@@ -328,10 +328,11 @@ bool Net::answer(WiFiClient& c) {
     n = std::min<uint32_t>(n, left);
     t = millis(); fill += n; left -= n;
     if (fill < (int)BLOCK && left) continue;
-    if (fw && !got && (buf.p[0] != 0xE9 || buf.p[12] != 9)) bad = "Не е версия за L2 Pro";
+    if (fw && !got && (fill < 24 || buf.p[0] != 0xE9 || buf.p[12] != 9 || buf.p[13])) bad = "Не е версия за L2 Pro";
     else if (fw ? esp_ota_write(_ota, buf.p, fill) != ESP_OK : !writeAll(f, buf.p, fill)) bad = NOT_WRITTEN;
     else { got += fill; fill = 0; std::lock_guard<std::mutex> l(_mx); _ws.part = (uint64_t)got * 1000 / q.size; }
   }
+  if (fw && !got) fill = 0;                             // too little to know what it is: it starts over
   if (fill && !bad && !(fw ? esp_ota_write(_ota, buf.p, fill) != ESP_OK : !writeAll(f, buf.p, fill))) got += fill;   // the piece broke off: what came of it stays
   if (f >= 0 && close(f)) bad = NOT_WRITTEN;
   if (fw) _ota_have = got;

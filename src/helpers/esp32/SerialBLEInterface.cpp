@@ -41,7 +41,7 @@ bool SerialBLEInterface::build() {
   BLEDevice::init(_dev_name);
 #endif
   BLEDevice::setSecurityCallbacks(this);
-  BLEDevice::setMTU(MAX_FRAME_SIZE);
+  BLEDevice::setMTU(MAX_FRAME_SIZE + 3);   // a notification or a write carries MTU - 3 bytes
 
 #if defined(CONFIG_NIMBLE_ENABLED)
   BLESecurity::setPassKey(true, _pin_code);
@@ -78,7 +78,7 @@ bool SerialBLEInterface::build() {
   BLECharacteristic* tx = service->createCharacteristic(CHARACTERISTIC_UUID_TX, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY
                                                         | BLECharacteristic::PROPERTY_READ_ENC | BLECharacteristic::PROPERTY_READ_AUTHEN);
   BLE2902* notify = NULL;
-  BLECharacteristic* rx = service->createCharacteristic(CHARACTERISTIC_UUID_RX, BLECharacteristic::PROPERTY_WRITE
+  BLECharacteristic* rx = service->createCharacteristic(CHARACTERISTIC_UUID_RX, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR   // NR: see below
                                                         | BLECharacteristic::PROPERTY_WRITE_ENC | BLECharacteristic::PROPERTY_WRITE_AUTHEN);
   rx->setCallbacks(this);
 #ifndef NO_PHONE_LOCATION
@@ -246,7 +246,7 @@ void SerialBLEInterface::onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) {
 #else
     pServer->disconnect(pServer->getConnId());
 #endif
-    if (_isEnabled) adv_restart_time = millis() + ADVERT_RESTART_DELAY;   // not while BLE is switched off
+    if (_isEnabled) adv_restart_time = (millis() + ADVERT_RESTART_DELAY) | 1;   // not while BLE is switched off
   }
 }
 
@@ -279,7 +279,7 @@ void SerialBLEInterface::onDisconnect(BLEServer* pServer) {
   BLE_DEBUG_PRINTLN("onDisconnect()");
   deviceConnected = false;
   if (_isEnabled) {
-    adv_restart_time = millis() + ADVERT_RESTART_DELAY;
+    adv_restart_time = (millis() + ADVERT_RESTART_DELAY) | 1;
   }
 }
 
@@ -297,14 +297,12 @@ void SerialBLEInterface::onWrite(BLECharacteristic* pCharacteristic, esp_ble_gat
   if (pCharacteristic != NULL && pCharacteristic == pLocCharacteristic) {
     if (len <= 0) return;
     if (len > PHONE_LOC_WRITE_LEN) len = PHONE_LOC_WRITE_LEN;
-    uint8_t st[PHONE_LOC_STATUS_LEN];
     portENTER_CRITICAL(&_loc_mux);
     memcpy(_loc_buf, rxValue, len);
     _loc_len = len;
     _loc_new = true;
-    memcpy(st, _loc_status, sizeof(st));
     portEXIT_CRITICAL(&_loc_mux);
-    pCharacteristic->setValue(st, sizeof(st));   // a read gives the state (the write count tells it is old), not the write
+    onRead(pCharacteristic);   // a read gives the state, not the write
     return;
   }
 #endif
@@ -419,7 +417,7 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
 
       BLE_DEBUG_PRINTLN("SerialBLEInterface -> disconnecting...");
 
-      if (_isEnabled) adv_restart_time = millis() + ADVERT_RESTART_DELAY;   // disable() must stay invisible
+      if (_isEnabled) adv_restart_time = (millis() + ADVERT_RESTART_DELAY) | 1;   // disable() must stay invisible
     } else {
       BLE_DEBUG_PRINTLN("SerialBLEInterface -> stopping advertising");
       BLE_DEBUG_PRINTLN("SerialBLEInterface -> connecting...");
@@ -443,7 +441,7 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
     } else if (deviceConnected) {
       adv_restart_time = 0;   // a real (authenticated) link: no advertising wanted
     } else {
-      adv_restart_time = millis() + ADVERT_RESTART_DELAY;   // a failed-auth peer has not dropped yet: try again
+      adv_restart_time = (millis() + ADVERT_RESTART_DELAY) | 1;   // a failed-auth peer has not dropped yet: try again
       _restart_calm = false;
     }
   }
@@ -481,7 +479,16 @@ void SerialBLEInterface::setPhoneLocationStatus(const uint8_t src[], size_t len)
   portENTER_CRITICAL(&_loc_mux);
   memcpy(_loc_status, src, len);
   portEXIT_CRITICAL(&_loc_mux);
-  BLECharacteristic* c = pLocCharacteristic;
-  if (c != NULL && pServer != NULL) c->setValue((uint8_t*)src, len);
+}
+
+// A read of the location characteristic (Bluetooth task): the state as it is now. Only that task touches the
+// characteristic's value, also with a write: loop() just leaves the new state in _loc_status.
+void SerialBLEInterface::onRead(BLECharacteristic* pCharacteristic) {
+  if (pCharacteristic == NULL || pCharacteristic != pLocCharacteristic) return;
+  uint8_t st[PHONE_LOC_STATUS_LEN];
+  portENTER_CRITICAL(&_loc_mux);
+  memcpy(st, _loc_status, sizeof(st));
+  portEXIT_CRITICAL(&_loc_mux);
+  pCharacteristic->setValue(st, sizeof(st));
 }
 #endif
