@@ -707,6 +707,7 @@ void App::dWhere() {
   if (_me_ok) {
     l.insert(l.begin(), {IC_GPS, L("Място"), coords(_me), A_NONE, 0, false});
     if (_fix.live) { snprintf(b, sizeof(b), L("%d м"), (int)_fix.alt); l.push_back({IC_PEAK, L("Височина"), b, A_NONE, 0, false}); }
+    else if (_fix.phone) l.push_back({IC_RANGE, L("От телефона"), _fix.age_s < 60 ? std::string(L("сега")) : span(_fix.age_s), A_NONE, 0, false});
     else l.push_back({IC_RANGE, L("Последно от GPS"), _fix.age_s == 0xFFFFFFFF ? L("няма") : span(_fix.age_s), A_NONE, 0, false});
     l.push_back({IC_CHAT, L("Прати мястото си"), "", A_ROW, D_SEND_ME, false}); l.push_back({IC_FLAG, L("Запази мястото"), "", A_ROW, D_KEEP_ME, false});
     if (!_h.gps()) l.push_back({IC_SUN, L("Включи GPS"), "", A_GPS, 1, false});

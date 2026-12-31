@@ -339,10 +339,21 @@ class StandbyScreen : public UIScreen {
     double lat = 0, lon = 0;
     long alt = 0;
     const char* tag = NULL;
+    double plat, plon;
+    uint32_t page = UINT32_MAX;
+#ifdef NO_PHONE_LOCATION
+    bool phone = false;
+#else
+    bool phone = !live && the_mesh.phoneFix(plat, plon, page) && !(last.valid && nmea->getLastFixAge() < page);
+#endif
     if (live) {
       lat = nmea->getLatitude() / 1000000.0;
       lon = nmea->getLongitude() / 1000000.0;
       alt = nmea->getAltitude() / 1000;
+    } else if (phone) {   // from the phone (our app): newer than our last fix
+      lat = plat;
+      lon = plon;
+      tag = T(S_POS_PHONE);
     } else if (last.valid) {
       lat = last.latitude / 1000000.0;
       lon = last.longitude / 1000000.0;
@@ -361,7 +372,7 @@ class StandbyScreen : public UIScreen {
       ui::maidenhead(grid, sizeof(grid), lat, lon);
       snprintf(buf, sizeof(buf), T(S_GRID_FMT), grid);
       d.setCursor(0, rowY(0) + TEXT_DY); d.print(buf);
-      if (live || last.valid) {
+      if (live || (last.valid && !phone)) {
         snprintf(buf, sizeof(buf), T(S_ALT_FMT), (int)alt);
         if (last.fixMode == 2 || last.fixMode == 3) snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " %uD", last.fixMode);
       } else {
@@ -369,7 +380,11 @@ class StandbyScreen : public UIScreen {
       }
       d.setCursor(0, rowY(1) + TEXT_DY); d.print(buf);
       uint32_t age = nmea ? nmea->getLastFixAge() : UINT32_MAX;
-      if (age != UINT32_MAX) {
+      if (phone) {
+        char ab[12];
+        formatAge(ab, sizeof(ab), page);
+        snprintf(buf, sizeof(buf), T(S_FROM_PHONE_FMT), ab);
+      } else if (age != UINT32_MAX) {
         char ab[12];
         formatAge(ab, sizeof(ab), age);
         snprintf(buf, sizeof(buf), T(S_FIX_AGE_FMT), ab);

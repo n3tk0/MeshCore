@@ -269,6 +269,8 @@ enum StrId {
   S_STORAGE_FULL,
   // review of PR #116 (Petko 2026-12-19)
   S_BAND_STOPPED, S_BAND_SIDE, S_RX_PAUSE, S_SET_LOC, S_TRUSTED_NEEDS,
+  // position from the phone (our Android app)
+  S_FROM_PHONE_FMT, S_POS_PHONE,
   S_COUNT
 };
 
@@ -651,6 +653,9 @@ static const char* const STRINGS[S_COUNT][2] = {
   { "RX пауза", "RX paused" },
   { "Локация", "Location" },
   { "иска Телеметрия: Доверени", "needs Telemetry: Trusted" },
+  // position from the phone
+  { "от тел. %s", "phone %s" },
+  { "(ТЕЛ)", "(PHONE)" },
 };
 
 // built-in quick replies, used until the user edits one in Settings

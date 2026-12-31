@@ -142,14 +142,20 @@ bool UITask::fix(Fix& f) {
   LocationProvider* l = _sensors->getLocationProvider();
   LocationProvider::LastFix p;
   if (l) p = l->getLastFix();
-  if (!p.valid) {                                   // the last one of an earlier day, or the place set from the phone
+  // the phone's position (our Android app, see src/helpers/PhoneLocation.h) when our GPS has none now
+  // and the phone's is newer than our last fix
+  double plat, plon; uint32_t page;
+  bool phone = the_mesh.phoneFix(plat, plon, page);
+  if (!p.valid) {                                   // the phone's, the last one of an earlier day, or the place set in the app
     f = Fix();
+    if (phone) { f.lat = plat; f.lon = plon; f.age_s = page; f.phone = true; return true; }
     if (_sensors->node_lat == 0 && _sensors->node_lon == 0) return false;
     f.lat = _sensors->node_lat; f.lon = _sensors->node_lon;
     return true;
   }
   f.lat = p.latitude / 1e6; f.lon = p.longitude / 1e6; f.alt = p.altitude / 1000.f; f.sats = p.satellites; f.age_s = l->getLastFixAge();
   f.live = _prefs->gps_enabled && f.age_s < (l->getGpsPeriod() ? l->getGpsPeriod() + 90 : _gps_how < 2 ? step + 9 : 10);
+  if (!f.live && phone && page < f.age_s) { f = Fix(); f.lat = plat; f.lon = plon; f.age_s = page; f.phone = true; return true; }
   _fix_kept = f; _fix_kept_at = ms;
   return true;
 }

@@ -129,7 +129,7 @@ struct Air {
 };
 struct Packet { uint32_t at; bool tx; uint8_t type, hops; uint16_t len; int8_t rssi, snr4; };   // at: millis; hops 0xFF = direct route
 struct RepStats { uint16_t mv; int16_t noise, rssi, snr4; uint32_t up_s, air_s, rx_air_s, sent, received, errors; };
-struct Fix { double lat = 0, lon = 0; float alt = 0; int sats = 0; uint32_t age_s = 0xFFFFFFFF; bool live = false; };   // live: the GPS has it now
+struct Fix { double lat = 0, lon = 0; float alt = 0; int sats = 0; uint32_t age_s = 0xFFFFFFFF; bool live = false, phone = false; };   // live: the GPS has it now; phone: sent by our Android app
 struct Saved { int32_t x, y; char name[40]; };   // a place of ours, in world units; saved as is
 struct Health {             // what the check of the hardware shows
   bool card_bad = false, expander = false, touch = false, speaker = false, mic = false, radio = false, card = false, map = false, gps_on = false, gps_talks = false, fix = false;
