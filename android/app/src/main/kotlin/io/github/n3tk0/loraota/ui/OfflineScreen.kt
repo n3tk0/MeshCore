@@ -1191,7 +1191,7 @@ private fun OfflineAuditAndMeshTab(
             }
             value = vm.buildNetworkMapDataAsync(null, snippets)
         }
-        NetworkMapDialog(mapData) { showMap = false }
+        NetworkMapDialog(mapData, myCoords = vm.myCoords()) { showMap = false }
     }
 
     // 3. Mesh Link Topology & SNR Asymmetry Matrix

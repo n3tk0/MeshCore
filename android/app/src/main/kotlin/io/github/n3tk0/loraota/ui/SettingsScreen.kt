@@ -345,7 +345,8 @@ fun SettingsScreen(
         }
     }
 
-    // ---- 2b. Phone position for a companion without GPS ----
+    // ---- 2b. Our own place (the phone's), then the same for a companion without GPS ----
+    MyPositionCard(vm)
     PhoneGpsCard(vm.lastCompanionName ?: vm.lastCompanionAddress)
 
     // ---- 3. GitHub token ----

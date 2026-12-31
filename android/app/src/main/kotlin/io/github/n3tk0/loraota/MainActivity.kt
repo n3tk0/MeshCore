@@ -26,9 +26,14 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.n3tk0.loraota.theme.AccentTheme
 import io.github.n3tk0.loraota.ui.AppScreen
 import io.github.n3tk0.loraota.ui.AppViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -44,7 +49,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            val wanted = if (Build.VERSION.SDK_INT >= 33) {
+            var wanted = if (Build.VERSION.SDK_INT >= 33) {
                 // notifications: the update's progress while the app is not on screen
                 arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
             } else if (Build.VERSION.SDK_INT >= 31) {
@@ -52,12 +57,26 @@ class MainActivity : ComponentActivity() {
             } else {
                 arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
             }
+            // on Android 12+ Bluetooth needs no location, but the map and the distances from us do
+            if (Build.VERSION.SDK_INT >= 31 && !io.github.n3tk0.loraota.gps.PhoneGps.hasPermission(this)) {
+                wanted += arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
             if (wanted.any { androidx.core.content.ContextCompat.checkSelfPermission(this, it) != android.content.pm.PackageManager.PERMISSION_GRANTED }) {
                 permissions.launch(wanted)
             }
         }
         // phone position for the companion: back on after the app was closed, if it was switched on
         io.github.n3tk0.loraota.gps.PhoneGpsService.sync(this)
+        // our own place for the map and the distances: asked for only while the app is on screen
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    vm.refreshPhoneFix()
+                    // without the permission nothing is asked: look again soon, it may just have been given
+                    delay(if (io.github.n3tk0.loraota.gps.PhoneGps.hasPermission(this@MainActivity)) 60_000L else 3_000L)
+                }
+            }
+        }
         setContent {
             var themeMode by remember { mutableStateOf(AppPrefs.theme(this)) }
             var dynamicColor by remember { mutableStateOf(AppPrefs.dynamicColor(this)) }

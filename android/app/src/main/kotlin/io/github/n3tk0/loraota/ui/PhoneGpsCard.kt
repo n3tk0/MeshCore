@@ -1,6 +1,13 @@
 package io.github.n3tk0.loraota.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import io.github.n3tk0.loraota.R
 import io.github.n3tk0.loraota.gps.PhoneGps
 import io.github.n3tk0.loraota.gps.PhoneGpsPrefs
@@ -38,6 +46,73 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
+
+/** Settings card: where the app takes our own place from (map, distances), and what is missing when it can't. */
+@Composable
+internal fun MyPositionCard(vm: AppViewModel) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var allowed by remember { mutableStateOf(PhoneGps.hasPermission(ctx)) }
+    var precise by remember { mutableStateOf(PhoneGps.hasPrecise(ctx)) }
+    var now by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(Unit) {   // also after a visit to the phone's settings
+        while (true) {
+            allowed = PhoneGps.hasPermission(ctx)
+            precise = PhoneGps.hasPrecise(ctx)
+            now = SystemClock.elapsedRealtime()
+            delay(2_000)
+        }
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        allowed = PhoneGps.hasPermission(ctx)
+        precise = PhoneGps.hasPrecise(ctx)
+        if (precise) scope.launch { vm.refreshPhoneFix() }
+        else if (res.isNotEmpty()) {
+            // refused before: Android no longer asks, only the app's page in the phone's settings can allow it
+            val act = ctx.findActivity()
+            if (act == null || !ActivityCompat.shouldShowRequestPermissionRationale(act, Manifest.permission.ACCESS_FINE_LOCATION)) {
+                runCatching {
+                    ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)))
+                }
+            }
+        }
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.mypos_title), style = MaterialTheme.typography.titleMedium)
+            val poor = vm.phoneFixPoorM
+            val fallback = stringResource(if (vm.myCoords() != null) R.string.mypos_from_companion else R.string.mypos_none)
+            val text = when {
+                vm.myCoordsFromPhone -> stringResource(
+                    R.string.mypos_from_phone, vm.phoneFixAccM, ((now - vm.phoneFixAt) / 60_000L).coerceAtLeast(0L).toInt(),
+                )
+                !allowed -> stringResource(R.string.mypos_no_permission) + " " + fallback
+                !precise -> stringResource(R.string.mypos_only_approx) + " " + fallback
+                vm.phoneFixSearching -> stringResource(R.string.mypos_searching) + " " + fallback
+                poor != null -> stringResource(R.string.mypos_poor, poor) + " " + fallback
+                else -> stringResource(R.string.mypos_no_fix) + " " + fallback
+            }
+            Text(text, style = MaterialTheme.typography.bodySmall,
+                color = if (vm.myCoordsFromPhone || (precise && vm.phoneFixSearching)) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.error)
+            if (!precise) {
+                OutlinedButton(onClick = {
+                    launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }) { Text(stringResource(R.string.mypos_allow)) }
+            } else {
+                OutlinedButton(onClick = { scope.launch { vm.refreshPhoneFix() } }, enabled = !vm.phoneFixSearching) {
+                    Text(stringResource(R.string.mypos_refresh))
+                }
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 /** Settings card: the phone's position for a companion without GPS (sent by a background service). */
 @Composable

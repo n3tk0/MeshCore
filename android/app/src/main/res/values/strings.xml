@@ -1676,6 +1676,17 @@
     <string name="area_no_device">Устройството не отговаря. Телефонът в същата мрежа ли е?</string>
     <string name="area_no_net">Свалянето не стана. Има ли интернет?</string>
     <!-- phone position for the companion -->
+    <string name="mypos_title">Моята позиция (карта и разстояния)</string>
+    <string name="mypos_from_phone">От GPS-а на телефона: точност %1$d м, преди %2$d мин.</string>
+    <string name="mypos_from_companion">Засега се ползва позицията на companion-а.</string>
+    <string name="mypos_none">Разстоянията и „Аз“ на картата не се показват.</string>
+    <string name="mypos_no_permission">Няма разрешение за местоположение.</string>
+    <string name="mypos_only_approx">Разрешено е само приблизително местоположение (грешка около 2 км). Избери „Точно“.</string>
+    <string name="mypos_searching">Търси позиция…</string>
+    <string name="mypos_poor">Позицията на телефона е неточна (%1$d м).</string>
+    <string name="mypos_no_fix">Телефонът няма позиция. Включи Местоположение.</string>
+    <string name="mypos_allow">Разреши</string>
+    <string name="mypos_refresh">Обнови</string>
     <string name="pgps_title">Позиция от телефона за companion</string>
     <string name="pgps_desc">За companion без GPS (или с изключен GPS / без fix): приложението праща позицията на телефона по Bluetooth в отделна характеристика, без да пречи на приложението за съобщения. Companion-ът я ползва като своя позиция; във флаша я записва само при преместване над 100 м или на 30 мин. Advert не праща сам.</string>
     <string name="pgps_no_companion">Свържи се веднъж с companion-а от началния екран.</string>

@@ -1943,16 +1943,70 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Our own position for the map and the distances: the phone's (a fix up to 30 min old, also when the
      * companion has none), else the companion's advertised one.
      */
-    fun myCoords(): Pair<Double, Double>? {
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (phoneCoordsAt == 0L || now - phoneCoordsAt > 30_000L) {   // asked per list row: the location service only twice a minute
-            phoneCoords = runCatching { io.github.n3tk0.loraota.gps.PhoneGps.forMap(ctx) }.getOrNull()
-            phoneCoordsAt = now
+    fun myCoords(): Pair<Double, Double>? = phoneCoords ?: companion.selfCoords()
+
+    /** The phone's place for the map and the distances; kept while we stand still, so that lists and maps are not rebuilt. */
+    private var phoneCoords by mutableStateOf<Pair<Double, Double>?>(null)
+    /** The last good phone fix ([android.os.SystemClock.elapsedRealtime] time) and its accuracy, for the Settings card. */
+    var phoneFixAt by mutableStateOf(0L)
+        private set
+    var phoneFixAccM by mutableStateOf(0)
+        private set
+    /** Accuracy of a fix that was too poor to use, while there is no good one. */
+    var phoneFixPoorM by mutableStateOf<Int?>(null)
+        private set
+    var phoneFixSearching by mutableStateOf(false)
+        private set
+    /** The place in use is the phone's; false: the companion's, or none. */
+    val myCoordsFromPhone: Boolean get() = phoneCoords != null
+
+    /** Asks the phone where it is (the activity calls this again and again while the app is on screen). */
+    suspend fun refreshPhoneFix() {
+        val gps = io.github.n3tk0.loraota.gps.PhoneGps
+        if (phoneFixSearching) return
+        if (!gps.hasPermission(ctx)) {
+            phoneCoords = null
+            phoneFixPoorM = null
+            return
         }
-        return phoneCoords ?: companion.selfCoords()
+        dropOldPhoneFix()   // back after hours in the background: not the old place while the search runs
+        phoneFixSearching = true
+        try {
+            // what the phone already knows, at once; then a new fix (up to about 50 s indoors)
+            runCatching { gps.lastKnown(ctx, PHONE_FIX_MAX_AGE_MS) }.getOrNull()?.let { takePhoneFix(it) }
+            val l = try {
+                gps.current(ctx, 60_000L)
+            } catch (e: SecurityException) {
+                null
+            }
+            if (l != null) takePhoneFix(l)
+        } finally {
+            phoneFixSearching = false
+        }
+        dropOldPhoneFix()
     }
-    @Volatile private var phoneCoords: Pair<Double, Double>? = null
-    @Volatile private var phoneCoordsAt = 0L
+
+    private fun dropOldPhoneFix() {
+        if (phoneCoords != null && android.os.SystemClock.elapsedRealtime() - phoneFixAt > PHONE_FIX_MAX_AGE_MS) phoneCoords = null
+    }
+
+    private fun takePhoneFix(l: android.location.Location) {
+        val gps = io.github.n3tk0.loraota.gps.PhoneGps
+        if (!gps.usable(l)) {
+            phoneFixPoorM = if (l.hasAccuracy()) l.accuracy.toInt() else null
+            return
+        }
+        val at = android.os.SystemClock.elapsedRealtime() - gps.ageMs(l)
+        if (phoneCoords != null && at < phoneFixAt) return   // older than the one in use
+        phoneFixAt = at
+        phoneFixAccM = l.accuracy.toInt()
+        phoneFixPoorM = null
+        val old = phoneCoords
+        val movedKm = old?.let {
+            io.github.n3tk0.loraota.tools.MeshGeoTopology.distanceAndBearing(it.first, it.second, l.latitude, l.longitude)?.distanceKm
+        }
+        if (movedKm == null || movedKm >= 0.03) phoneCoords = l.latitude to l.longitude
+    }
 
     /** Distance and direction from us (see [myCoords]) to a contact that advertises its position. */
     fun distanceFromMe(c: Contact): io.github.n3tk0.loraota.tools.GeoDistanceBearing? {
@@ -8585,6 +8639,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val FAR_SCAN_MAX = 8
         /** The path picker places at most this many neighbours of other repeaters on rings. */
         const val APPROX_EXTRA_MAX = 60
+        /** An older phone fix is not used for the map and the distances. */
+        private const val PHONE_FIX_MAX_AGE_MS = 30 * 60_000L
     }
 
     // ---- the repeater's battery chemistry, for the status card's bar (kept per repeater) ----
