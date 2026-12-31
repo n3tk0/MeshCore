@@ -55,7 +55,9 @@ public:
     return true;
   }
   bool leaveFsk() override { return sx126xLeaveFsk((SX126x *)_radio); }
+#if SIDE_FSK_TEST
   uint32_t busyTestUs() override { return sx126xBusyTestUs((SX126x *)_radio, ((CustomSX1262 *)_radio)->freqMHz); }
+#endif
   bool chipState(uint16_t& irq, uint8_t& status, uint16_t& errs) override {
     irq = ((CustomSX1262 *)_radio)->getIrqFlags();
     status = ((SX126x *)_radio)->getStatus();

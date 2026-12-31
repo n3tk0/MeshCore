@@ -12,6 +12,11 @@
   #endif
 #endif
 
+// `gfsk test` on the companion, to check a board's GFSK and BUSY line: ~1 KB, only where the env asks for it
+#ifndef SIDE_FSK_TEST
+  #define SIDE_FSK_TEST 0
+#endif
+
 // 64-bit preamble (32 until 2026-12-31; both understand each other): time for the receiver's gain to settle
 #define SIDE_FSK_PREAMBLE_BITS  64
 // 32-bit sync word "MCOT": with 16 bits a wide (234 kHz) receiver locks on noise too often

@@ -3049,6 +3049,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     radio_driver.formatFskStats(reply, 150);
     return true;
   }
+#if SIDE_FSK_TEST
   if (strcmp(command, "gfsk test") == 0) {   // does the radio finish a GFSK packet: no repeater needed, normal settings after it
     if (temp_radio_until || _ui_side || _deep_sleep) {
       strcpy(reply, "Error, the radio is in use");
@@ -3060,6 +3061,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     }
     return true;
   }
+#endif
 #endif
   if (_ui_side && memcmp(command, "tempradio ", 10) == 0) {
     strcpy(reply, "Error, the radio is in use by the device");

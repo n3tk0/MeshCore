@@ -587,6 +587,7 @@ void RadioLibWrapper::formatFskStats(char* out, size_t size) const {
   if (_fs.mode && n < size) snprintf(out + n, size - n, ", m%u i%x e%x", _fs.mode, _fs.irq, _fs.errs);
 }
 
+#if SIDE_FSK_TEST
 // Per try: "<name> <ms until the chip said it sends>/<ms until TX_DONE, - none in 250 ms> m<mode> i<irq> e<errors>",
 // the last three before the send is ended. Modes: 2 standby RC, 3 standby XOSC, 4 FS, 5 RX, 6 TX.
 void RadioLibWrapper::fskSelfTest(char* out, size_t size) {
@@ -620,4 +621,5 @@ void RadioLibWrapper::fskSelfTest(char* out, size_t size) {
     n += snprintf(out + n, size - n, " m%u i%x e%x;", (st >> 4) & 7, irq, errs);
   }
 }
+#endif
 #endif
