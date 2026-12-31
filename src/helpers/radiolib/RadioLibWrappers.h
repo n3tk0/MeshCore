@@ -97,6 +97,8 @@ protected:
     uint32_t since = 0, ms = 0;
     uint16_t tx = 0, tx_fail = 0, rx = 0, rx_err = 0, pre = 0, sync = 0, rx_fail = 0;
     int16_t floor = 0, rssi = 0;
+    uint16_t irq = 0, errs = 0;   // the chip's state at the last send without TX_DONE
+    uint8_t mode = 0;
     bool refused = false;
   } _fs;
   uint32_t _fsk_pre_at = 0;         // preamble (or sync word) seen, no packet yet
@@ -136,6 +138,11 @@ public:
   bool isFsk() const { return _fsk; }
 #if SIDE_FSK
   void formatFskStats(char* out, size_t size) const;
+  // `gfsk test`: one packet on LoRa SF5 / 250 kHz and on GFSK 50, 10 and 100 kbps, no other device needed. Blocks for
+  // up to ~1 s; leaves the radio on the last settings (the caller sets its own again)
+  void fskSelfTest(char* out, size_t size);
+  // IRQ flags, status byte and device errors of the chip; false: not read on this chip
+  virtual bool chipState(uint16_t& irq, uint8_t& status, uint16_t& errs) { return false; }
 #endif
   // the LoRa bandwidths of the SX126x/SX127x families, in kHz
   static bool isStandardLoRaBandwidth(float bw) {

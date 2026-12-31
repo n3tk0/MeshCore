@@ -438,7 +438,11 @@ bool RadioLibWrapper::isSendComplete() {
 
 void RadioLibWrapper::onSendFinished() {
 #if SIDE_FSK
-  if (_fsk && state == STATE_TX_WAIT) _fs.tx_fail++;   // no TX_DONE in time
+  if (_fsk && state == STATE_TX_WAIT) {   // no TX_DONE in time
+    _fs.tx_fail++;
+    uint8_t st = 0;
+    if (chipState(_fs.irq, st, _fs.errs)) _fs.mode = (st >> 4) & 7;
+  }
 #endif
   _radio->finishTransmit();
   _board->onAfterTransmit();
@@ -579,5 +583,40 @@ void RadioLibWrapper::formatFskStats(char* out, size_t size) const {
   snprintf(out, size, "> %s%dk %us, tx %u/%u, rx %u/%u, pre %u, sync %u, rxfail %u, nf %d, rssi %d",
            _fs.refused ? "REFUSED " : "", (int)_fs.kbps, (unsigned)(ms / 1000), _fs.tx, _fs.tx_fail, _fs.rx, _fs.rx_err,
            _fs.pre, _fs.sync, _fs.rx_fail, _fsk ? _noise_floor : _fs.floor, _fs.rssi);
+  size_t n = strlen(out);
+  if (_fs.mode && n < size) snprintf(out + n, size - n, ", m%u i%x e%x", _fs.mode, _fs.irq, _fs.errs);
+}
+
+// Per try: "<name> <ms until the chip said it sends>/<ms until TX_DONE, - none in 250 ms> m<mode> i<irq> e<errors>",
+// the last three before the send is ended. Modes: 2 standby RC, 3 standby XOSC, 4 FS, 5 RX, 6 TX.
+void RadioLibWrapper::fskSelfTest(char* out, size_t size) {
+  static const struct { const char* name; float bw; uint8_t sf, cr; } TRIES[] = {
+    { "SF5", 250, 5, 5 }, { "50k", 50, 0, 0 }, { "10k", 10, 0, 0 }, { "100k", 100, 0, 0 } };
+  uint8_t pkt[32];
+  memset(pkt, 0xFF, sizeof(pkt));   // not a version any node takes
+  size_t n = snprintf(out, size, ">");
+  for (auto& t : TRIES) {
+    if (n >= size) return;
+    setParams(869.525f, t.bw, t.sf, t.cr);
+    if (t.sf == 0 && !_fsk) { n += snprintf(out + n, size - n, " %s refused;", t.name); continue; }
+    uint32_t start = micros();
+    if (!startSendRaw(pkt, sizeof(pkt))) { n += snprintf(out + n, size - n, " %s no start;", t.name); continue; }
+    uint32_t sending = micros() - start, done = 0;
+    while (done < 250000) {
+      pollIrq();
+      if (state & STATE_INT_READY) break;
+      done = micros() - start;
+    }
+    bool ok = (state & STATE_INT_READY) != 0;
+    uint16_t irq = 0, errs = 0; uint8_t st = 0;
+    chipState(irq, st, errs);
+    if (ok) state = STATE_IDLE;
+    onSendFinished();
+    n += snprintf(out + n, size - n, " %s %u/", t.name, (unsigned)(sending / 1000));
+    if (n >= size) return;
+    if (ok) n += snprintf(out + n, size - n, "%u", (unsigned)(done / 1000)); else n += snprintf(out + n, size - n, "-");
+    if (n >= size) return;
+    n += snprintf(out + n, size - n, " m%u i%x e%x;", (st >> 4) & 7, irq, errs);
+  }
 }
 #endif

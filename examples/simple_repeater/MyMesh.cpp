@@ -2354,7 +2354,7 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     strcpy(reply, "OK");
 #if SIDE_FSK
   } else if (strcmp(command, "get gfsk") == 0) {   // the last time on the GFSK side channel: sent, heard, noise
-    radio_driver.formatFskStats(reply, 120);
+    radio_driver.formatFskStats(reply, 150);
 #endif
   } else if (strcmp(command, "get cfghash") == 0) {
     getAll(sender_timestamp, 0, reply);

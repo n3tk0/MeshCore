@@ -55,6 +55,12 @@ public:
     return true;
   }
   bool leaveFsk() override { return sx126xLeaveFsk((SX126x *)_radio); }
+  bool chipState(uint16_t& irq, uint8_t& status, uint16_t& errs) override {
+    irq = ((CustomSX1262 *)_radio)->getIrqFlags();
+    status = ((SX126x *)_radio)->getStatus();
+    errs = ((SX126x *)_radio)->getDeviceErrors();
+    return true;
+  }
 #endif
 
   float packetScore(float snr, int packet_len) override {
