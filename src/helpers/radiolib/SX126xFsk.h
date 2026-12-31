@@ -35,6 +35,30 @@ inline bool sideFskParamsValid(float freq, float kbps) {
   return SIDE_FSK && freq >= 150.0f && freq <= 960.0f && kbps >= SIDE_FSK_MIN_KBPS - 0.01f && kbps <= SIDE_FSK_MAX_KBPS + 0.01f;
 }
 
+// After a calibration (all blocks ~3.5 ms, plus 5 ms for the TCXO to start) the chip ignores commands until BUSY goes
+// low. On a board whose BUSY line does not work (it reads low all the time) every setting sent meanwhile is lost: a
+// Faketec sent GFSK at the same rate whatever was set, and stayed deaf on LoRa after it. So wait it out by the clock too.
+#define SX126X_CAL_SETTLE_MS    12
+
+inline int16_t sx126xCalImageSettled(SX126x* r, float freq) {
+  r->mod->hal->delay(SX126X_CAL_SETTLE_MS);
+  int16_t st = r->calibrateImage(freq);
+  r->mod->hal->delay(SX126X_CAL_SETTLE_MS);
+  return st;
+}
+
+// How long BUSY stays high for a calibration of all blocks, in us: 0 = the line does not work. The chip must be in
+// standby; the caller sets the frequency again.
+inline uint32_t sx126xBusyTestUs(SX126x* r, float freq) {
+  uint8_t cal = RADIOLIB_SX126X_CALIBRATE_ALL;
+  r->mod->SPIwriteStream(RADIOLIB_SX126X_CMD_CALIBRATE, &cal, 1, false, false);
+  r->mod->hal->delayMicroseconds(5);
+  uint32_t start = micros(), us = 0;
+  while (us < 50000 && r->mod->hal->digitalRead(r->mod->getGpio())) us = micros() - start;
+  sx126xCalImageSettled(r, freq);
+  return us;
+}
+
 // From LoRa (or GFSK at other settings) to GFSK. The chip must be in standby. False: some setting failed
 // (the caller goes back to LoRa).
 inline bool sx126xEnterFsk(SX126x* r, float freq, float kbps) {
@@ -57,7 +81,7 @@ inline bool sx126xEnterFsk(SX126x* r, float freq, float kbps) {
   int16_t st = r->config(RADIOLIB_SX126X_PACKET_TYPE_GFSK);
   // config() calibrates all blocks, the image for 902-928 MHz; setFrequency() alone does it again only after a
   // jump of 20 MHz
-  if (st == RADIOLIB_ERR_NONE) st = r->calibrateImage(freq);
+  if (st == RADIOLIB_ERR_NONE) st = sx126xCalImageSettled(r, freq);
   if (st == RADIOLIB_ERR_NONE) st = r->setFrequency(freq);
   if (st == RADIOLIB_ERR_NONE) st = r->setDataShaping(RADIOLIB_SHAPING_0_5);
   if (st == RADIOLIB_ERR_NONE) st = r->setBitRate(kbps);
@@ -88,7 +112,7 @@ inline bool sx126xLeaveFsk(SX126x* r) {
   uint8_t gain = 0;
   r->readRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);
   int16_t st = r->config(RADIOLIB_SX126X_PACKET_TYPE_LORA);
-  if (st == RADIOLIB_ERR_NONE) st = r->calibrateImage(r->freqMHz);   // as above: else the normal channel hears worse
+  if (st == RADIOLIB_ERR_NONE) st = sx126xCalImageSettled(r, r->freqMHz);   // as above: else the normal channel hears worse
   if (st == RADIOLIB_ERR_NONE) st = r->setSyncWord(RADIOLIB_SX126X_SYNC_WORD_PRIVATE);
   if (st == RADIOLIB_ERR_NONE) st = r->setCRC(1);
   if (st == RADIOLIB_ERR_NONE) st = r->explicitHeader();

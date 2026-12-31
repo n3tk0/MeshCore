@@ -141,6 +141,7 @@ public:
   // `gfsk test`: one packet on LoRa SF5 / 250 kHz and on GFSK 50, 10 and 100 kbps, no other device needed. Blocks for
   // up to ~1 s; leaves the radio on the last settings (the caller sets its own again)
   void fskSelfTest(char* out, size_t size);
+  virtual uint32_t busyTestUs() { return 0; }   // how long BUSY is high for a calibration; 0: the line does not work
   // IRQ flags, status byte and device errors of the chip; false: not read on this chip
   virtual bool chipState(uint16_t& irq, uint8_t& status, uint16_t& errs) { return false; }
 #endif

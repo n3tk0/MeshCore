@@ -594,7 +594,8 @@ void RadioLibWrapper::fskSelfTest(char* out, size_t size) {
     { "SF5", 250, 5, 5 }, { "50k", 50, 0, 0 }, { "10k", 10, 0, 0 }, { "100k", 100, 0, 0 } };
   uint8_t pkt[32];
   memset(pkt, 0xFF, sizeof(pkt));   // not a version any node takes
-  size_t n = snprintf(out, size, ">");
+  idle();
+  size_t n = snprintf(out, size, "> busy %uus;", (unsigned)busyTestUs());
   for (auto& t : TRIES) {
     if (n >= size) return;
     setParams(869.525f, t.bw, t.sf, t.cr);
