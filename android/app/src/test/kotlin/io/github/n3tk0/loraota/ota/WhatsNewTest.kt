@@ -1,5 +1,6 @@
 package io.github.n3tk0.loraota.ota
 
+import io.github.n3tk0.loraota.github.AppRelease
 import io.github.n3tk0.loraota.github.AppUpdater
 import io.github.n3tk0.loraota.github.BuildWatcher
 import org.json.JSONArray
@@ -38,6 +39,10 @@ class WhatsNewTest {
         assertEquals(listOf("c", "d", "b"), en(r13, "v1.19.0-r11-883441b"))
         assertEquals(listOf("c", "d"), en(r13, "v1.19.0-r12"))
         assertEquals(emptyList(), en(r13, "v1.19.0-r13"))
+        // the end of a companion's version is cut off
+        assertEquals(listOf("c", "d", "b"), en(r13, "v1.19.0-r11-88344"))
+        // a release of a few boards is not the full one with the same version
+        assertEquals(emptyList(), en(fw("xiao-repeater-v1.19.0-r13"), "v1.19.0-r12"))
         // unknown, stock, or before the list: only its own
         for (v in listOf(null, "", "v1.19.0", "main-883441b", "v1.18.0-r4")) assertEquals(listOf("c", "d"), en(r13, v), "$v")
         assertEquals(listOf("b"), en(fw("repeaters-v1.19.0-r12"), "v1.19.0-r11"))
@@ -56,11 +61,11 @@ class WhatsNewTest {
         assertEquals(listOf("c", "fixed"), en(fw("r3"), "r1"))
         WhatsNew.save(dir)
         WhatsNew.load(Files.createTempDirectory("wn2").toFile())
-        val copy = Files.createTempDirectory("wn3").toFile()
-        File(dir, "whats-new.json").copyTo(File(copy, "whats-new.json"))
+        val kept = File(dir, "whats-new.json").readBytes()
         WhatsNew.clear(dir)
         assertEquals(emptyList(), en(fw("r3"), "r1"))
-        WhatsNew.load(copy)
+        File(dir, "whats-new.json").writeBytes(kept)
+        WhatsNew.load(dir)
         assertEquals(listOf("c", "fixed"), en(fw("r3"), "r1"))
     }
 
@@ -91,6 +96,25 @@ class WhatsNewTest {
         assertEquals(listOf(Change("Карта", "A map"), Change("Две", "Two")), WhatsNew.fromReleaseText(text))
         assertEquals(emptyList(), WhatsNew.fromReleaseText("## Какво е ново\n\nНяма описани промени.\n\n## What's new\n\nNo changes described."))
         assertNull(WhatsNew.fromReleaseText("MeshCore Service Android app v0.3.1\n- Updates repeaters"))
+    }
+
+    @Test
+    fun aNewListIsSeenByTheScreens() {
+        var seen = 0
+        val state = androidx.compose.runtime.snapshots.Snapshot.takeSnapshot { seen++ }
+        state.enter { en(fw("r3"), "r1") }
+        state.dispose()
+        assertEquals(true, seen > 0)
+    }
+
+    @Test
+    fun appTestBuildsBeforeAFullReleaseDoNotRepeat() {
+        fun rel(v: String, t: String) = v to "## What's new\n- $t"
+        val h = listOf(rel("0.3.3-build.8", "new"), rel("0.3.2", "fixed text"), rel("0.3.2-build.7", "typo"), rel("0.3.1", "old"))
+        fun app(v: String, l: List<Pair<String, String>>) = AppRelease("t", v, "n", l.first().second, "a", "u", 1, "h", "d", "", l)
+        assertEquals(listOf("fixed text"), app("0.3.2", h.drop(1)).changesSince("0.3.1")!!.map { it.en })
+        assertEquals(listOf("new", "fixed text"), app("0.3.3-build.8", h).changesSince("0.3.1")!!.map { it.en })
+        assertEquals(listOf("newer", "new"), app("0.3.3-build.9", listOf(rel("0.3.3-build.9", "newer")) + h).changesSince("0.3.2")!!.map { it.en })
     }
 
     @Test

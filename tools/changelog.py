@@ -10,7 +10,7 @@
 A release's changes are the lines that CHANGELOG.md did not have at the previous release tag of the same part, so
 nothing in the file has to be moved or renamed when a release is made. A line is told by its PR number and part: a
 corrected text does not come out again as new. <tag> is the release being made (it may not exist yet) or, for the
-builds by hand, their name (boards-56): their changes are those since the last full release.
+builds by hand, their name (boards-56) and for a few boards theirs (xiao-repeater-v1.2): their changes are those since the last full release.
 Needs the tags and their history: actions/checkout with fetch-depth: 0.
 """
 import argparse
@@ -21,10 +21,11 @@ import subprocess
 import sys
 
 FILE = "CHANGELOG.md"
-# part -> the tags of its releases (git for-each-ref patterns)
+# part -> the tags of its releases (git for-each-ref patterns). Only those of all its boards: xiao-repeater-* and
+# faketec-* (a few boards) have the changes since the last full release, but the next full one must not count from them
 PARTS = {
-    "repeater": ["repeaters-v*", "repeater-v*", "xiao-repeater-*"],
-    "companion": ["companions-v*", "companion-v*", "faketec-*"],
+    "repeater": ["repeaters-v*", "repeater-v*"],
+    "companion": ["companions-v*", "companion-v*"],
     "room": ["room-server-*"],
     "app": ["lora-ota-app-v*"],
     "bootloader": ["bootloader-v*"],
@@ -87,14 +88,17 @@ def entries_at(ref):
 
 
 def version_of(tag):
-    """repeaters-v1.19.0-r12 -> v1.19.0-r12, as the firmware says it; a name with no version stays."""
+    """repeaters-v1.19.0-r12 -> v1.19.0-r12, as the firmware says it; a name with no version stays, and so does the tag of a
+    release of a few boards (its version may be a full release's too; the app does the same, WhatsNew.version)."""
+    if re.match(r"(xiao-repeater|faketec)-", tag):
+        return tag
     m = re.search(r"-(v\d.*)$", tag)
     return m.group(1) if m else tag
 
 
 def release_tags(part, tag):
     """The earlier releases of a part that this commit contains, newest first."""
-    out = git("for-each-ref", "--merged", "HEAD", "--sort=-version:refname", "--sort=-creatordate",
+    out = git("-c", "versionsort.suffix=-", "for-each-ref", "--merged", "HEAD", "--sort=-version:refname", "--sort=-creatordate",
               "--format=%(refname:strip=2)", *[f"refs/tags/{p}" for p in PARTS[part]])
     tags = [t for t in out.split() if t != tag]
     if part == "app" and "-" not in version_of(tag):

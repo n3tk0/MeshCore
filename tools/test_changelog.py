@@ -72,6 +72,19 @@ class ChangelogTest(unittest.TestCase):
         self.assertEqual(self.prs("app", "lora-ota-app-v0.3.2")[0][1], [2, 1])
         self.assertEqual(self.prs("app", "lora-ota-app-v0.3.1-build.10")[0][1], [2])
 
+    def test_a_release_of_a_few_boards_is_no_step_for_the_full_ones(self):
+        self.commit(None, "repeaters-v1.0-r1")
+        self.commit(line(1, "repeater", "a"), "xiao-repeater-v1.0-r2")
+        self.commit(line(2, "repeater", "b") + line(1, "repeater", "a"))
+        self.assertEqual(self.prs("repeater", "repeaters-v1.0-r2"), [("repeaters-v1.0-r2", [2, 1]), ("repeaters-v1.0-r1", [])])
+        self.assertEqual(self.prs("repeater", "xiao-repeater-v1.0-r3")[0], ("xiao-repeater-v1.0-r3", [2, 1]))
+        self.assertEqual(c.as_json("xiao-repeater-v1.0-r3", ["repeater"])["repeater"][0]["version"], "xiao-repeater-v1.0-r3")
+
+    def test_the_final_release_is_newer_than_its_test_builds(self):
+        self.commit(None, "lora-ota-app-v0.3.1", "lora-ota-app-v0.3.1-build.9", "lora-ota-app-v0.3.0")
+        self.assertEqual(c.release_tags("app", "lora-ota-app-v0.3.2-build.1"),
+                         ["lora-ota-app-v0.3.1", "lora-ota-app-v0.3.1-build.9", "lora-ota-app-v0.3.0"])
+
     def test_json_goes_back_a_fixed_number_of_releases(self):
         text = ""
         for n in range(1, c.MAX_RELEASES + 4):

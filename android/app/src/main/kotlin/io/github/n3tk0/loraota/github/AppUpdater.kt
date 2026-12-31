@@ -38,7 +38,11 @@ data class AppRelease(
     /** What is new after [installed], all skipped versions together; null when the text is from before the changelog. */
     fun changesSince(installed: String): List<Change>? {
         val own = WhatsNew.fromReleaseText(notes) ?: return null
-        return (own + history.filter { it.first != version && AppUpdater.isNewer(it.first, installed) && AppUpdater.isNewer(version, it.first) }
+        val between = history.filter { it.first != version && AppUpdater.isNewer(it.first, installed) && AppUpdater.isNewer(version, it.first) }
+        // a full release has all since the full one before it (tools/changelog.py), so the test builds
+        // (0.3.2-build.9) before it only repeat its lines, perhaps in an older wording
+        val full = (between.map { it.first } + version).filter { '-' !in it }
+        return (own + between.filter { b -> '-' !in b.first || full.none { AppUpdater.isNewer(it, b.first) } }
             .flatMap { WhatsNew.fromReleaseText(it.second).orEmpty() }).distinct()
     }
 }

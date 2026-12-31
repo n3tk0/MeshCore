@@ -42,7 +42,8 @@ internal fun WhatsNewList(changes: List<Change>, modifier: Modifier = Modifier, 
     var open by rememberSaveable(changes) { mutableStateOf(false) }
     val more = changes.size > preview
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        val head = if (more) Modifier.clickable(role = Role.Button) { open = !open } else Modifier
+        // the whole row: beside the text a tap would reach the card below, which starts the update
+        val head = if (more) Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open } else Modifier
         Row(head.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.whats_new, changes.size), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             if (more) Icon(

@@ -99,7 +99,9 @@ fi
 if [ ${#table} -gt "$room" ]; then
   # still too long: cut the table at a whole row
   note=$'\n\n... (cut: the release text is too long, see ota-manifest.json for every board) / (съкратено, вижте ota-manifest.json)'
-  table="${table:0:$((room - ${#note}))}"
+  keep=$((room - ${#note}))
+  [ "$keep" -lt 0 ] && keep=0   # a negative length would cut from the end instead
+  table="${table:0:$keep}"
   table="${table%$'\n'*}$note"
 fi
 printf '%s\n' "$top$table$end"

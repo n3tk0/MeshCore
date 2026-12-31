@@ -1,5 +1,9 @@
 package io.github.n3tk0.loraota.ota
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
+import androidx.compose.runtime.setValue
 import io.github.n3tk0.loraota.flash.BoardCheck
 import io.github.n3tk0.loraota.flash.Role
 import io.github.n3tk0.loraota.tools.RepeaterUpdates
@@ -22,12 +26,15 @@ data class Change(val bg: String, val en: String) {
 object WhatsNew {
     private const val FILE = "whats-new.json"
     private const val MAX_KEPT = 300
-    private val COMMIT = Regex("-[0-9a-f]{7,40}$")
+    private val COMMIT = Regex("[0-9a-f]{4,40}")
+    // releases of a few boards only: not a step between two full releases, and their version may be one's too
+    private val PARTIAL = Regex("^(xiao-repeater|faketec)-.*")
 
     private class Entry(val prev: String, val changes: List<Change>)
 
-    // "<part>/<version>"; the whole map is replaced on a change, so a reader needs no lock
-    @Volatile private var entries: Map<String, Entry> = emptyMap()
+    // "<part>/<version>"; the whole map is replaced on a change, so a reader needs no lock. Compose state: the
+    // screens that call [of] are drawn again when only the changes are new and the list of releases is the same
+    private var entries: Map<String, Entry> by mutableStateOf(emptyMap(), referentialEqualityPolicy())
     private var loadedFrom: File? = null
 
     /** The list kept on the phone, read once. */
@@ -78,6 +85,7 @@ object WhatsNew {
     @Synchronized
     fun clear(dir: File) {
         entries = emptyMap()
+        loadedFrom = null
         File(dir, FILE).delete()
     }
 
@@ -90,7 +98,13 @@ object WhatsNew {
 
     /** The name of [f]'s release in the lists; a build from the app (build-56) is the run boards-56. */
     private fun version(f: FirmwareFile): String =
-        if (f.isBuild) "boards-" + f.release.removePrefix(FirmwareFile.BUILD_PREFIX) else RepeaterUpdates.releaseLabel(f)
+        if (f.isBuild) "boards-" + f.release.removePrefix(FirmwareFile.BUILD_PREFIX)
+        else if (PARTIAL.matches(f.release)) f.release
+        else RepeaterUpdates.releaseLabel(f)
+
+    /** Whether a device that says [running] has [release]: the same, or with its commit behind (a companion's version is cut at 19 characters). */
+    private fun runs(running: String, release: String): Boolean =
+        running == release || release.isNotEmpty() && running.startsWith("$release-") && COMMIT.matches(running.substring(release.length + 1))
 
     /**
      * What [f] brings to a device that runs [running] ("v1.19.0-r11", also with its commit behind): the changes of
@@ -100,9 +114,9 @@ object WhatsNew {
     fun of(f: FirmwareFile, running: String? = null): List<Change> {
         val part = part(f.env) ?: return emptyList()
         val all = entries
-        val runs = running.orEmpty().trim().replace(COMMIT, "")
+        val runs = running.orEmpty().trim()
         var at = version(f)
-        if (at == runs) return emptyList()
+        if (runs(runs, at) || runs(runs, RepeaterUpdates.releaseLabel(f))) return emptyList()
         val own = all["$part/$at"] ?: return emptyList()
         if (runs.isEmpty()) return own.changes
         val sum = ArrayList<Change>()
@@ -110,7 +124,7 @@ object WhatsNew {
         while (seen.add(at)) {
             val e = all["$part/$at"] ?: break
             sum.addAll(e.changes)
-            if (e.prev == runs) return sum.distinct()
+            if (runs(runs, e.prev)) return sum.distinct()
             at = e.prev
         }
         return own.changes
