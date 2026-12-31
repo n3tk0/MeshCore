@@ -17,6 +17,8 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 ---
 
+- [app] #139 „Какво е ново“ преди всяко обновяване: виждаш всички промени от версията на устройството до новата.
+  EN: "What's new" before every update: you see all the changes from the device's version to the new one.
 - [companion] [l2pro] [app] #136 Companion без GPS може да ползва позицията на телефона: приложението я изпраща по Bluetooth, автоматично или с бутон.
   EN: A companion without GPS can use the phone's position: the app sends it over Bluetooth, automatically or with a button.
 - [repeater] [app] #135 LoRa OTA: ако на бързия GFSK канал не се чува нищо, връщането към LoRa става за около минута вместо за 3 минути. Приложението предлага GFSK и при малко по-слаб сигнал.
