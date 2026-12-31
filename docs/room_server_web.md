@@ -31,7 +31,28 @@ a previous firmware are not kept.
 esptool.py --chip esp32c3 write_flash 0x0 Xiao_C3_room_server_web-merged.bin
 ```
 
-Later updates: `Xiao_C3_room_server_web.bin` over `start ota` (admin command), or at `0x10000`.
+Later updates: from the page (below). Without Wi-Fi: `Xiao_C3_room_server_web.bin` over `start ota`
+(admin command), or at `0x10000` by cable.
+
+## Updating from the page
+
+Tab "Админ", "Фърмуер". Posts, members and settings stay; everybody logs in to the page again.
+
+- **From GitHub.** The room looks for the newest `room-web-<version>` release of this repository when
+  somebody opens the page (at most every 12 hours) and when "Провери" is pressed. A red dot on the menu
+  means there is a newer one; it is installed only when you press the button. The room itself downloads
+  it over HTTPS, with GitHub's certificate checked, and compares the SHA-256 from the release's
+  `ota-manifest.json`. A room that runs a test build is offered the release without the dot.
+- **From a file**, for a test build: the `.bin` without `merged` in its name.
+
+Either way the image goes to the second app slot, and only an image of this very firmware is taken (not
+another board's, a repeater's or a `-merged.bin`; images from before this function are refused too). The
+mesh works meanwhile. If the download breaks off, the room stays as it was. The new firmware is kept once
+somebody logs in to its page, after a minute on the home network, or after ten minutes without one; a
+restart before that, such as a crash, goes back to the old firmware.
+
+Releases are made by the workflow "Build Web Room Server" (a run with a version such as `v1.19.0-r1`, or a
+pushed tag `room-web-v1.19.0-r1`).
 
 ## First setup
 
@@ -48,6 +69,8 @@ network again every 5 minutes, so a router that was slow to come back after a po
 Once connected it never falls back to the access point; it keeps reconnecting. The mesh works all the
 time, with or without Wi-Fi.
 
+The tabs are in the menu at the top right on a phone, and on the left on a computer.
+
 Set the radio settings (tab "Админ" or `set radio`) to those of your mesh, then restart.
 
 Change the admin password (`password <new>` as admin, or over USB): the build default is `password`.
@@ -58,8 +81,9 @@ browser out).
 
 Only members and the admin (admin password) can log in while invite-only is on (the default).
 
-- Tab "Членове", "Наскоро чути": the adverts heard since the start, and keys that tried to log in.
-  Ask the person to send an advert from the app, or to try to log in, then press "Добави".
+- Tab "Членове", keys that tried to log in are on top ("Искат да влязат"), the adverts heard since the
+  start under "Наскоро чути". Ask the person to try to log in, or to send an advert from the app, then
+  press "Добави".
 - Or paste their 64 hex digit public key.
 
 A member logs in from the MeshCore app like into any room; the password field can hold anything (the

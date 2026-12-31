@@ -1,0 +1,81 @@
+name: Build Web Room Server
+
+# The room server with a web page (docs/room_server_web.md). Its page looks for the releases made here:
+# tags room-web-<version>, each with an ota-manifest.json.
+# - manual run: the files go to the run (Actions > run > Artifacts)
+# - manual run with a "version" such as v1.19.0-r1: also publishes the GitHub release room-web-v1.19.0-r1
+# - tag "room-web-v1.19.0-r1" pushed: the same release
+
+permissions:
+  contents: write
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия за издание, напр. v1.19.0-r1 (празно: само файлове към изпълнението)'
+        type: string
+        default: ''
+  push:
+    tags:
+      - 'room-web-v*'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      TARGET: Xiao_C3_room_server_web
+    steps:
+      - name: Clone Repo
+        uses: actions/checkout@v6
+
+      - name: Setup Build Environment
+        uses: ./.github/actions/setup-build-environment
+
+      - name: Version
+        env:
+          INPUT: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/room-web-* ]]; then VERSION="${GITHUB_REF#refs/tags/room-web-}"; else VERSION="$INPUT"; fi
+          # the page tells releases by this form, and the newest by its numbers
+          if [ -n "$VERSION" ] && ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$ ]]; then
+            echo "::error::The version must look like v1.19.0-r1, not '$VERSION'"; exit 1
+          fi
+          echo "RELEASE=$VERSION" >> "$GITHUB_ENV"
+          echo "FIRMWARE_VERSION=${VERSION:-test}" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: bash build.sh build-firmware "$TARGET"
+
+      - name: Manifest and Checksums
+        run: |
+          tools/ota-manifest-entry.sh "$TARGET" "$FIRMWARE_VERSION"
+          cd out
+          # the app slots of partitions_room_web.csv: PlatformIO does not count the padding in the image
+          SIZE=$(stat -c %s "$TARGET-$FIRMWARE_VERSION"-*[0-9a-f].bin)
+          if [ "$SIZE" -gt $((0x1A0000)) ]; then echo "::error::the image is $SIZE bytes, an app slot is $((0x1A0000))"; exit 1; fi
+          jq -s '{files: .}' ./*.ota.json > ota-manifest.json
+          rm ./*.ota.json
+          jq -e '.files[0].dfu_sha256' ota-manifest.json
+          sha256sum -- *.bin ota-manifest.json > SHA256SUMS
+
+      - name: Upload Workflow Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.TARGET }}
+          path: out
+
+      - name: Create Release
+        if: env.RELEASE != ''
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: room-web-${{ env.RELEASE }}
+          target_commitish: ${{ github.sha }}
+          name: "Room server с уеб страница ${{ env.RELEASE }}"
+          make_latest: false
+          fail_on_unmatched_files: true
+          body: |
+            XIAO ESP32-C3 + Wio-SX1262, вижте `docs/room_server_web.md`.
+            - Обновяване: от страницата на стаята, Админ > Фърмуер (или изберете там файла `.bin`).
+            - Първо инсталиране: `-merged.bin` с кабел на адрес 0x0.
+          files: out/*

@@ -90,6 +90,10 @@ private:
   void handleSetup(AsyncWebServerRequest* req);
   void handleScan(AsyncWebServerRequest* req);
   void handleSettings(AsyncWebServerRequest* req);
+
+  AsyncWebServerRequest* _upload = NULL;   // sends a firmware file; only the web server's task
+  void firmwareRoutes();
+  void firmwareBody(AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total);
 };
 
 extern RoomWeb room_web;

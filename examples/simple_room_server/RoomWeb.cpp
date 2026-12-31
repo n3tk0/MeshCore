@@ -9,6 +9,7 @@
 #include <time.h>
 
 #include "RoomJson.h"
+#include "RoomUpdate.h"
 #include "RoomWebPage.h"
 
 #define WIFI_FILE             "/wifi.cfg"
@@ -19,6 +20,7 @@
 #define RETRY_LENGTH_MS       30000
 #define SESSION_MS            (12UL * 60 * 60 * 1000)
 #define MAX_BODY              1536
+#define FIRMWARE_TYPE         "application/octet-stream"
 
 RoomWeb room_web;
 
@@ -183,6 +185,9 @@ void RoomWeb::loop() {
   if (_state == OFF) return;
   runJob();
 
+  room_update.loop(_state == ONLINE && WiFi.status() == WL_CONNECTED);
+  if (room_update.takeDone()) restartSoon();
+
   if (_reboot_at && passed(_reboot_at)) {
     _mesh->webFlush();
     board.reboot();
@@ -243,6 +248,7 @@ void RoomWeb::loop() {
 
 void RoomWeb::stop() {
   if (_state == OFF) return;
+  room_update.cancel();   // the update page writes the same app slot
   if (_state == PORTAL) {
     _dns.stop();
     WiFi.scanDelete();
@@ -441,6 +447,8 @@ static void sendPage(AsyncWebServerRequest* req, const char* page) {
 class RoomBodyGuard : public AsyncWebHandler {
 public:
   bool canHandle(AsyncWebServerRequest* req) const override {
+    // a firmware file is written as it comes, and only this type is not taken for form fields
+    if (req->url() == "/api/fwput" && req->contentType() == FIRMWARE_TYPE) return false;
     return req->contentLength() > MAX_BODY || req->contentType().startsWith("multipart/");
   }
   void handleRequest(AsyncWebServerRequest* req) override {
@@ -469,6 +477,7 @@ void RoomWeb::handleLogin(AsyncWebServerRequest* req) {
     loginFailed();
     return replyError(req, 401, "Грешна парола");
   }
+  room_update.confirm();   // the page works: a restart must not go back to the old firmware
   char token[33];
   newSession(token);
   String cookie = String("rs=") + token + "; Path=/; Max-Age=43200; HttpOnly; SameSite=Strict";
@@ -605,6 +614,68 @@ void RoomWeb::handleSettings(AsyncWebServerRequest* req) {
   reply(req, 200, reboot_needed ? "{\"reboot\":true}" : "{}");
 }
 
+/* ------------------------------- firmware ------------------------------- */
+
+// The file comes in pieces, before the handler of the request runs.
+void RoomWeb::firmwareBody(AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
+  if (index == 0) {
+    if (_state != ONLINE || !req->hasHeader("X-Room") || !authed(req)) return;   // the handler says why
+    const char* err = room_update.beginUpload(total);
+    if (err) {
+      req->_tempObject = strdup(err);
+      return;
+    }
+    _upload = req;
+    req->onDisconnect([this, req]() {
+      if (_upload != req) return;
+      _upload = NULL;
+      room_update.abortUpload("Качването прекъсна");
+    });
+  }
+  if (_upload == req && !room_update.writeUpload(data, len)) _upload = NULL;
+}
+
+void RoomWeb::firmwareRoutes() {
+  _server->on("/api/fw", HTTP_GET, [this](AsyncWebServerRequest* req) {
+    if (_state == PORTAL || !authed(req)) return replyError(req, 401, "login");
+    String out;
+    room_update.json(out);
+    reply(req, 200, out);
+  });
+  _server->on("/api/fwcheck", HTTP_POST, [this](AsyncWebServerRequest* req) {
+    if (!allowPost(req)) return;
+    if (_state == PORTAL || !authed(req)) return replyError(req, 401, "login");
+    if (!room_update.check(param(req, "auto") == "1")) return replyBusy(req);
+    reply(req, 200, "{}");
+  });
+  _server->on("/api/fwget", HTTP_POST, [this](AsyncWebServerRequest* req) {
+    if (!allowPost(req)) return;
+    if (_state == PORTAL || !authed(req)) return replyError(req, 401, "login");
+    if (!room_update.install()) return replyBusy(req);
+    reply(req, 200, "{}");
+  });
+  _server->on(
+    "/api/fwput", HTTP_POST,
+    [this](AsyncWebServerRequest* req) {
+      if (!allowPost(req)) return;
+      if (_state == PORTAL || !authed(req)) return replyError(req, 401, "login");
+      if (_upload == req) {   // all of it is here
+        _upload = NULL;
+        const char* err = room_update.finishUpload();
+        if (err) return replyError(req, 400, err);
+        return reply(req, 200, "{}");
+      }
+      if (req->_tempObject) return replyError(req, 400, (const char*)req->_tempObject);
+      String out;   // stopped on the way: the state says why
+      room_update.json(out);
+      reply(req, 400, out);
+    },
+    NULL,
+    [this](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
+      firmwareBody(req, data, len, index, total);
+    });
+}
+
 void RoomWeb::routes() {
   _server->addHandler(new RoomBodyGuard());
 
@@ -613,7 +684,9 @@ void RoomWeb::routes() {
   });
 
   _server->on("/s.css", HTTP_GET, [](AsyncWebServerRequest* req) {
-    req->send(200, "text/css", (const uint8_t*)ROOM_STYLE, strlen(ROOM_STYLE));
+    AsyncWebServerResponse* res = req->beginResponse(200, "text/css", (const uint8_t*)ROOM_STYLE, strlen(ROOM_STYLE));
+    res->addHeader("Cache-Control", "no-cache");   // a new firmware may bring another one
+    req->send(res);
   });
 
   // ---- setup access point only ----
@@ -700,6 +773,8 @@ void RoomWeb::routes() {
     if (!known) return replyError(req, 400, "?");
     reply(req, 200, "{}");
   });
+
+  firmwareRoutes();
 
   _server->onNotFound([this](AsyncWebServerRequest* req) {
     if (_state == PORTAL) {   // captive portal: every address leads to the setup page
