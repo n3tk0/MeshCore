@@ -18,6 +18,8 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 ---
 
+- [companion] #142 Отново има firmware за GAT562 30S и Wio Tracker L1 1W: беше станал по-голям от паметта им. Лазерният сензор VL53L0X отпада при тях, а при GAT562 30S и външен I2C GPS (RAK12500).
+  EN: Firmware for the GAT562 30S and the Wio Tracker L1 1W is back: it had outgrown their flash. They no longer support the VL53L0X laser sensor, and the GAT562 30S no external I2C GPS (RAK12500).
 - [l2pro] #141 Bugfixes
   EN: Bugfixes
 - [l2pro] [tdisplay] #140 По-бърз ъпдейт на repeater от устройството: по-големи парчета, повече наведнъж при добра връзка и повторно пращане само на изгубените.
