@@ -106,6 +106,7 @@ bool UITask::loadSettings(Settings& s) {
   if (s.nav > 2) s.nav = 0;
   if (s.undo > 2) s.undo = 0;
   if (s.theme > 2) s.theme = 0;
+  if (s.text >= TEXTS) s.text = 0;
   if (s.lock_text > 2) s.lock_text = 0;
   if (s.anim > 2) s.anim = 0;
   if (s.tz > 3) s.tz = 2;

@@ -105,7 +105,8 @@ bool UITask::loadSettings(Settings& s) {
   }
   s.unlock = 2; s.sos_keys = 1;                          // the T-Display P4 has only BOOT: it unlocks, held; no SOS by presses
   if (s.haptic > 2) s.haptic = 2;
-  if (s.rot_lock > 1) s.rot_lock = 0;
+  if (s.rot_lock > 1 || n <= (int)offsetof(Settings, haptic)) s.rot_lock = 0;   // a copy from the L2 Pro ends before haptic: there it is padding
+  if (s.text >= TEXTS) s.text = 0;
   if (s.nav > 2) s.nav = 0;
   if (s.undo > 2) s.undo = 0;
   if (s.theme > 2) s.theme = 0;

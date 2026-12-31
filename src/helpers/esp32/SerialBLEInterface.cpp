@@ -302,7 +302,7 @@ void SerialBLEInterface::onWrite(BLECharacteristic* pCharacteristic, esp_ble_gat
     _loc_len = len;
     _loc_new = true;
     portEXIT_CRITICAL(&_loc_mux);
-    publishLocStatus();   // a read gives the state (the write count tells it is old), not the write
+    onRead(pCharacteristic);   // a read gives the state, not the write
     return;
   }
 #endif
@@ -478,28 +478,17 @@ void SerialBLEInterface::setPhoneLocationStatus(const uint8_t src[], size_t len)
   if (len > sizeof(_loc_status)) len = sizeof(_loc_status);
   portENTER_CRITICAL(&_loc_mux);
   memcpy(_loc_status, src, len);
-  _loc_ver++;
   portEXIT_CRITICAL(&_loc_mux);
-  if (pServer != NULL) publishLocStatus();
 }
 
-// The Bluetooth task (after a write) and loop() both put the state into the characteristic. The one that copied it
-// before a change and writes it after would leave the old one there: it looks again and repeats.
-void SerialBLEInterface::publishLocStatus() {
-  BLECharacteristic* c = pLocCharacteristic;
-  if (c == NULL) return;
+// A read of the location characteristic (Bluetooth task): the state as it is now. Only that task touches the
+// characteristic's value, also with a write: loop() just leaves the new state in _loc_status.
+void SerialBLEInterface::onRead(BLECharacteristic* pCharacteristic) {
+  if (pCharacteristic == NULL || pCharacteristic != pLocCharacteristic) return;
   uint8_t st[PHONE_LOC_STATUS_LEN];
-  uint32_t ver;
-  bool changed;
-  do {
-    portENTER_CRITICAL(&_loc_mux);
-    memcpy(st, _loc_status, sizeof(st));
-    ver = _loc_ver;
-    portEXIT_CRITICAL(&_loc_mux);
-    c->setValue(st, sizeof(st));
-    portENTER_CRITICAL(&_loc_mux);
-    changed = ver != _loc_ver;
-    portEXIT_CRITICAL(&_loc_mux);
-  } while (changed);
+  portENTER_CRITICAL(&_loc_mux);
+  memcpy(st, _loc_status, sizeof(st));
+  portEXIT_CRITICAL(&_loc_mux);
+  pCharacteristic->setValue(st, sizeof(st));
 }
 #endif

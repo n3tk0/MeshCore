@@ -72,6 +72,7 @@ class SerialBLEInterface : public BaseSerialInterface {
   void clearBuffers();
   // called from the BLE task: only frames queued until now are dropped, so the app's first
   // commands after connecting survive a loop() that is late to process the flush
+  bool forgetLink(uint16_t handle);
   void requestFlush() { _flush_upto = recv_tail; __DMB(); _flush_req = true; }
   void shiftSendQueueLeft();
   bool isValidConnection(uint16_t handle, bool requireWaitingForSecurity = false) const;

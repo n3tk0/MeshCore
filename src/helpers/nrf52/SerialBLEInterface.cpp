@@ -124,10 +124,11 @@ void SerialBLEInterface::promoteAux(uint16_t gone) {
   if (aux == BLE_CONN_HANDLE_INVALID || aux == gone) return;
   BLEConnection* c = Bluefruit.Connection(aux);
   if (c == nullptr || !c->connected()) return;
-  bool sec = c->secured();
+  bool sec = c->secured(), promoted = false;
   unsigned long now = millis();
   taskENTER_CRITICAL();
   if (_conn_handle == BLE_CONN_HANDLE_INVALID && _aux_handle == aux) {
+    promoted = true;
     _conn_handle = aux;
     _aux_handle = BLE_CONN_HANDLE_INVALID;
     _conn_started = now;
@@ -137,9 +138,26 @@ void SerialBLEInterface::promoteAux(uint16_t gone) {
     _isDeviceConnected = sec;
   }
   taskEXIT_CRITICAL();
+  if (!promoted) return;   // a new link took the place meanwhile
   BLE_DEBUG_PRINTLN("SerialBLEInterface: second link 0x%04X is now the first (secured=%d)", aux, (int)sec);
   if (sec) requestConnParams(aux);
 #endif
+}
+
+// loop(): the first link is gone and no event said so. False when the event came after all, and maybe a new link with
+// it: then nothing of that one is touched
+bool SerialBLEInterface::forgetLink(uint16_t handle) {
+  taskENTER_CRITICAL();
+  bool ours = _conn_handle == handle;
+  if (ours) {
+    _conn_handle = BLE_CONN_HANDLE_INVALID;
+    _isDeviceConnected = false;
+    _secure_kick = false;
+    requestFlush();   // here: a link that comes right after must not lose its first frames
+  }
+  taskEXIT_CRITICAL();
+  if (ours) promoteAux(handle);   // as the disconnect callback would have
+  return ours;
 }
 
 void SerialBLEInterface::onDisconnect(uint16_t connection_handle, uint8_t reason) {
@@ -540,16 +558,7 @@ void SerialBLEInterface::checkStaleConnection(unsigned long) {
   if (conn == nullptr || !conn->connected()) {
     if (elapsed(now, _conn_started) >= BLE_HEALTH_CHECK_INTERVAL) {
       BLE_DEBUG_PRINTLN("SerialBLEInterface: handle=0x%04X no longer connected, clearing", handle);
-      taskENTER_CRITICAL();
-      if (_conn_handle == handle) {
-        _conn_handle = BLE_CONN_HANDLE_INVALID;
-        _isDeviceConnected = false;
-        _secure_kick = false;
-      }
-      taskEXIT_CRITICAL();
-      requestFlush();
-      promoteAux(handle);       // as the disconnect callback would have
-      _last_health_check = 0;   // check advertising at once
+      if (forgetLink(handle)) _last_health_check = 0;   // check advertising at once
     }
     return;
   }
@@ -589,16 +598,7 @@ void SerialBLEInterface::checkStaleConnection(unsigned long) {
   } else if (_secure_kick && age >= BLE_HEALTH_CHECK_INTERVAL) {
     // the disconnect did not complete (no event in 10 s): give up on this handle
     BLE_DEBUG_PRINTLN("SerialBLEInterface: handle=0x%04X disconnect did not complete, clearing", handle);
-    taskENTER_CRITICAL();
-    if (_conn_handle == handle) {
-      _conn_handle = BLE_CONN_HANDLE_INVALID;
-      _isDeviceConnected = false;
-      _secure_kick = false;
-    }
-    taskEXIT_CRITICAL();
-    requestFlush();
-    promoteAux(handle);
-    _last_health_check = 0;
+    if (forgetLink(handle)) _last_health_check = 0;
   }
 }
 

@@ -398,9 +398,11 @@ void UITask::powerOff() {
   _net.halt();
   for (int i = 0; i < 300 && _net.on(); i++) { esp_task_wdt_reset(); delay(10); }
   for (int i = 0; i < 300 && _bt_wake == 1; i++) { esp_task_wdt_reset(); delay(10); }
-  if (_bt_wake == 2) _bt_down = false;             // it came up just now
-  _bt_wake = 0;
-  sleepBluetooth();
+  if (_bt_wake != 1) {                             // still coming up after 3 s: not under the feet of that task
+    if (_bt_wake == 2) _bt_down = false;           // it came up just now
+    _bt_wake = 0;
+    sleepBluetooth();
+  }
   _tilt.sleep();
   _disp->shutdown();                               // the light and the touch chip have power also without us; the DSI link goes
   _board->powerOff();

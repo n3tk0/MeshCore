@@ -82,10 +82,10 @@ public:
       uint32_t at = HDR + pos;
       if (at + n > r._size) { ok = false; return; }
       while (erased < at + n) {
-        if (!r._q.erase(base + erased)) { ok = false; return; }
+        if (!r._q.erase(base + erased)) { ok = false; r.passOver(); return; }
         erased += QSPI_SECTOR;
       }
-      if (!r._q.write(base + at, p, n)) ok = false;
+      if (!r._q.write(base + at, p, n)) { ok = false; r.passOver(); return; }
       crc = qspiRingCrc(crc, p, n);
       pos += n;
     }
@@ -94,15 +94,15 @@ public:
   // the header last: only now the new record counts
   bool commit(Writer& w) {
     if (!w.ok) return false;
-    if (w.erased == 0 && !_q.erase(w.base)) return false;   // an empty record still needs its header sector
+    if (w.erased == 0 && !_q.erase(w.base)) { passOver(); return false; }   // an empty record still needs its header sector
     uint32_t h[4] = { _magic, _seq + 1, w.pos, w.crc };
-    if (!_q.write(w.base, (const uint8_t*)h, sizeof(h))) return false;
+    if (!_q.write(w.base, (const uint8_t*)h, sizeof(h))) { passOver(); return false; }
     // read back: a worn sector takes a write without an error. Not whole: the one before stays the newest, and the
     // next save tries the slot after this one (with two slots there is no other: this one again)
     uint32_t slot = (w.base - _base) / _size, seq, len, crc;
     if (!valid(slot, &seq, &len, &crc) || seq != h[1] || len != h[2] || crc != h[3]) {
       _q.erase(w.base);   // so that a later start does not take it either, should it read then
-      _skip = _slots > 2 ? (_skip + 1) % (_slots - 1) : 0;   // never onto the newest
+      passOver();
       return false;
     }
     _seq++;
@@ -126,9 +126,10 @@ public:
 private:
   Q& _q;
   uint32_t _base, _size, _slots, _magic, _seq, _cur, _len, _crc;
-  uint32_t _skip = 0;   // slots passed over after _cur: they did not read back
+  uint32_t _skip = 0;   // slots passed over after _cur: they did not take a record (kept by scan(): _cur is the same one)
   bool _found, _scanned, _read_err = false;
 
+  void passOver() { _skip = _slots > 2 ? (_skip + 1) % (_slots - 1) : 0; }   // never onto the newest
   uint32_t slotAddr(uint32_t i) const { return _base + i * _size; }
 
   bool valid(uint32_t i, uint32_t* seq, uint32_t* len, uint32_t* crc_out) {

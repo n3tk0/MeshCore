@@ -157,6 +157,24 @@ TEST(QspiRing, WornSectorIsNotTakenForSaved) {
   }
 }
 
+TEST(QspiRing, SectorThatDoesNotEraseIsPassedOver) {
+  for (uint32_t at : {0x2000u, 0x3000u}) {   // the first or the second sector of slot 1
+    RamQspi q;
+    Ring r(q, 0, 0x2000, 3, 0x31464153);
+    std::string d(5000, 'a'), e(5000, 'b'), f(5000, 'c');
+    ASSERT_TRUE(save(r, d));
+    q.stuck = at;
+    EXPECT_FALSE(save(r, e));
+    EXPECT_EQ(d, load(r));
+    EXPECT_TRUE(save(r, e));                 // slot 2
+    EXPECT_TRUE(save(r, f));                 // slot 0
+    EXPECT_FALSE(save(r, d));
+    Ring again(q, 0, 0x2000, 3, 0x31464153);
+    ASSERT_TRUE(again.scan());
+    EXPECT_EQ(f, load(again));
+  }
+}
+
 TEST(QspiRing, ClearThatFailedDoesNotHideTheNextRecord) {
   RamQspi q;
   Ring r(q, 0, 0x2000, 3, 0x31464153);
