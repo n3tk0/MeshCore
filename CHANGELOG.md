@@ -35,6 +35,8 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
   EN: A companion without GPS can use the phone's position: the app sends it over Bluetooth, automatically or with a button.
 - [repeater] [app] #135 LoRa OTA: ако на бързия GFSK канал не се чува нищо, връщането към LoRa става за около минута вместо за 3 минути. Приложението предлага GFSK и при малко по-слаб сигнал.
   EN: LoRa OTA: when nothing is heard on the fast GFSK channel, it goes back to LoRa in about a minute instead of 3. The app also suggests GFSK at a slightly weaker signal.
+- [l2pro] #133 Първото пускане пита за език, часова зона и мрежа. Настройките с много стойности се избират от списък, часовите зони са 40, а кодът за сдвояване и други дълги текстове вече не се режат.
+  EN: The first start asks for the language, time zone and network. Settings with many values open a list, there are 40 time zones, and the pairing code and other long texts are no longer cut.
 - [repeater] #134 Repeater-ът сам оценява капацитета на батерията през нощта и показва колко дни ще издържи без слънце (команди `battery` и `battery estimate`).
   EN: The repeater estimates its battery capacity at night by itself and shows how many days it can last without sun (`battery` and `battery estimate`).
 - [tdisplay] #131 Първи отворен бета фърмуер за LILYGO T-Display P4.
