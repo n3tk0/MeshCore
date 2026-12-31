@@ -11,6 +11,7 @@ namespace l2 {
 static constexpr uint32_t BACK_WARN_S = 300, BACK_EVERY_MS = 900000, BACK_AGAIN_MS = 60000, BACK_ALL_MS = 15000, TAK_MS = 15000;
 static constexpr int BACK_STEP = 30, BACK_MOST = 24 * 60;
 static constexpr uint32_t TEAM_MS[] = {120000, 300000, 600000, 900000}, TEAM_QUIET_MS[] = {600000, 900000, 1800000, 3600000};
+static constexpr uint32_t TEAM_OLD_MS = 90000;                // less than the shortest step between two places of one person
 static constexpr int TEAM_FAR[] = {200, 300, 500, 1000, 2000};
 static constexpr uint8_t WHERE_FORM = 1; static constexpr int WHERE_LEN = 18, MATES = 24;
 
@@ -94,7 +95,7 @@ App::Mate* App::mate(const std::string& name) {
 void App::mateAt(const std::string& name, double lat, double lon, int bat, bool sos, uint32_t utc) {
   if (name.empty() || name == _h.nodeName() || !(fabs(lat) <= 85) || !(fabs(lon) <= 180) || (!lat && !lon)) return;
   Mate* m = mate(name);
-  if (utc && m->utc && (int32_t)(utc - m->utc) < 0) return;       // an older one that went round
+  if (utc && m->utc && (int32_t)(utc - m->utc) < 0 && _ms - m->at < TEAM_OLD_MS) return;       // an older one that went round; later it is their clock, which was set back
   if (m->silent) { m->silent = false; if (set.team_on) toast((name + L(" се обади пак")).c_str()); }
   m->lat = lat; m->lon = lon; m->bat = bat; m->sos = sos; m->utc = utc; m->at = stamp(); _dirty = true;
 }

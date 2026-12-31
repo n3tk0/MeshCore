@@ -203,6 +203,9 @@ bool InternalFileSystem::beginInRam(void)
   _InternalFSConfig.prog  = _ram_prog;
   _InternalFSConfig.erase = _ram_erase;
   _InternalFSConfig.sync  = _ram_sync;
+  // the page the dead flash did not take: kept, every flash_nrf5x_flush() would try it again and fail, and each
+  // setting saved here would be reported as lost
+  flash_nrf5x_discard(LFS_FLASH_ADDR, LFS_FLASH_ADDR + LFS_FLASH_TOTAL_SIZE);
   _unlockFS();
   _mounted = false;   // format() mounts only what was mounted: done by begin() below
   return Adafruit_LittleFS::format() && Adafruit_LittleFS::begin();

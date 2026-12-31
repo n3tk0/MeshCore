@@ -19,6 +19,18 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 - [app] #139 „Какво е ново“ преди всяко обновяване: виждаш всички промени от версията на устройството до новата.
   EN: "What's new" before every update: you see all the changes from the device's version to the new one.
+- [repeater] #138 По-надеждно запазване на настройките при износена или повредена памет, и по-точна оценка на батерията: студени нощи и случайни ниски показания вече не я объркват.
+  EN: Settings are saved more reliably on worn or damaged flash, and the battery estimate is more accurate: cold nights and stray low readings no longer mislead it.
+- [companion] #138 По-стабилна Bluetooth връзка с телефона и поправки в изпращането на позицията му.
+  EN: A steadier Bluetooth link to the phone, and fixes in how its position is sent.
+- [l2pro] [tdisplay] #138 Член на група с върнат назад часовник вече не изчезва, а повредена Garmin карта не пречи на старта.
+  EN: A group member whose clock was set back no longer disappears, and a damaged Garmin map does not get in the way of the start.
+- [tdisplay] #138 Изключването спира и Wi-Fi, Bluetooth и сензора за наклон.
+  EN: Power off also stops Wi-Fi, Bluetooth and the tilt sensor.
+- [mppt] #138 Температурата от преди изгрев вече не се приема за текуща.
+  EN: The temperature from before sunrise is no longer taken for the current one.
+- [app] #138 Изпращането на позицията на телефона вече не зависи от часовника му.
+  EN: Sending the phone's position no longer depends on the phone's clock.
 - [companion] [l2pro] [app] #136 Companion без GPS може да ползва позицията на телефона: приложението я изпраща по Bluetooth, автоматично или с бутон.
   EN: A companion without GPS can use the phone's position: the app sends it over Bluetooth, automatically or with a button.
 - [repeater] [app] #135 LoRa OTA: ако на бързия GFSK канал не се чува нищо, връщането към LoRa става за около минута вместо за 3 минути. Приложението предлага GFSK и при малко по-слаб сигнал.
