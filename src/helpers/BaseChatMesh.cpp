@@ -339,7 +339,12 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
 #ifdef WITH_TEXT_PACK
     if (flags == TXT_TYPE_SIGNED_PACKED) {   // not UTF-8 on the wire: checked once unpacked
       char text[MAX_TEXT_LEN + 1];
-      int n = len > 9 ? textUnpack(&data[9], strnlen((const char *) &data[9], len - 9), text, sizeof(text)) : -1;
+      int n = -1;
+      if (len > 9) {
+        size_t packed_len = strnlen((const char *) &data[9], len - 9), end = 9 + packed_len;
+        while (end < len && data[end] == 0) end++;   // after the text only the zero padding
+        if (end == len) n = textUnpack(&data[9], packed_len, text, sizeof(text));
+      }
       if (n > 0 && mesh::isValidUtf8TextAndPadding((const uint8_t *) text, n)) {
         onSignedText(from, packet, secret, data, sender_timestamp, text);
       } else {

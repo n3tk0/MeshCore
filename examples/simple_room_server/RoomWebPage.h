@@ -71,8 +71,8 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0}dt{color:va
 const $=id=>document.getElementById(id), enc=new TextEncoder();
 // the room counts UTF-8 bytes (a Cyrillic letter is two), `maxlength` counts characters: a counter and
 // the form's own error message by bytes
-function limit(id,max){const i=$(id),c=el('span','','mut');i.after(c);
-  const check=()=>{const n=enc.encode(i.value.trim()).length,bad=n>max;
+function limit(id,max,raw){const i=$(id),c=el('span','','mut');i.after(c);
+  const check=()=>{const n=enc.encode(raw?i.value:i.value.trim()).length,bad=n>max;
     i.setCustomValidity(bad?'Твърде дълго: '+n+' от '+max+' байта':'');
     c.textContent=n?n+'/'+max+' байта':'';c.className=bad?'bad':'mut'};
   i.addEventListener('input',check);return check}
@@ -165,7 +165,7 @@ $('send').onsubmit=async e=>{e.preventDefault();const text=$('text').value.trim(
 $('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('send').requestSubmit()}};
 $('text').oninput=$('who').oninput=count;$('who').value=localStorage.getItem('who')||'';
 $('older').onclick=()=>chat(true);
-const checkName=limit('aname',31);limit('rname',31);limit('newpw',64);
+const checkName=limit('aname',31);limit('rname',31);limit('newpw',64,true);   // a password is sent as typed
 $('akey').oninput=()=>{$('akey').value=$('akey').value.replace(/\s+/g,'')};
 $('addkey').onsubmit=async e=>{e.preventDefault();if(await act('member',{action:'add',key:$('akey').value.trim(),name:$('aname').value.trim()},'Добавен')){$('akey').value=$('aname').value='';checkName();members()}};
 $('fname').onsubmit=async e=>{e.preventDefault();await act('settings',{name:$('rname').value.trim()},'Записано')};

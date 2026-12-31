@@ -100,6 +100,14 @@ TEST(RoomCombine, NoFakeLinesAndCleanNames) {
   EXPECT_STREQ(out, "a b: hi\n Boss: go");
 }
 
+TEST(RoomCombine, ControlCharactersInTheTextBecomeSpaces) {
+  char out[64];
+  size_t len = 0;
+  EXPECT_TRUE(roomAppendLine(out, len, 63, NULL, "a\x07" "b\rc\td\x1B" "e"));
+  EXPECT_STREQ(out, "a b c d e");
+  EXPECT_EQ(len, strlen(out));
+}
+
 TEST(RoomCombine, Limit) {
   char out[13];
   size_t len = 0;

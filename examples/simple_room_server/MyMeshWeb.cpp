@@ -185,10 +185,11 @@ void MyMesh::noteHeard(const uint8_t* key, const char* name, uint8_t type, bool 
   }
 }
 
-// What did this login say (after the password) that it reads?
-void MyMesh::noteTextCap(ClientInfo* client, const uint8_t* data, size_t len) {
+// What did this login say (after the password) that it reads? `lower_only`: it may be an old one replayed.
+void MyMesh::noteTextCap(ClientInfo* client, const uint8_t* data, size_t len, bool lower_only) {
   size_t end = 8 + strnlen((const char*)&data[8], len - 8);   // timestamp, sync_since, password
   int cap = end < len ? textPackCapLevel(&data[end], len - end) : TEXT_CAP_NONE;
+  if (lower_only) cap = min(cap, textCap(client));
   client->extra.room.text_cap = cap;
   int m = _members.find(client->id.pub_key);
   if (m < 0) return;
@@ -288,7 +289,8 @@ void MyMesh::roomBegin() {
   _saved_members = &_members;
   // a hardware clock that runs on its own battery; asked before the line below moves it
   uint32_t rtc_now = getRTCClock()->getCurrentTime();
-  _clock_synced = autoRtcFound() && rtc_now > RTC_TIME_MIN && rtc_now > _store.lastTimestamp();
+  // (a minute of slack: restarted right after a post, whose unique timestamp may run a little ahead)
+  _clock_synced = autoRtcFound() && rtc_now > RTC_TIME_MIN && rtc_now + 60 >= _store.lastTimestamp();
   // without NTP the clock starts in the past after a power cut: new posts and logins come after the old ones
   if (getRTCClock()->getCurrentTime() <= _store.lastTimestamp()) {
     getRTCClock()->setCurrentTime(_store.lastTimestamp() + 1);
@@ -445,9 +447,9 @@ bool MyMesh::roomSetPerm(const char* args, char* reply) {
   if (m >= 0) {
     _members.list[m].blocked = 0;
     _members.setReadOnly(m, role == PERM_ACL_READ_ONLY);
-    saveMembers();
   }
   addMemberClient(key);   // a new ACL entry starts at the last few posts, not at all of them
+  if (m >= 0) saveMembers();   // after it: it may note what an earlier login said it reads
   return false;
 }
 

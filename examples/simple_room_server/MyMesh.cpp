@@ -55,6 +55,9 @@ void MyMesh::storePost(const mesh::Identity &author, const char *postData) {
   char text[MAX_POST_TEXT_LEN + 1];
   StrHelper::strncpy(text, postData, sizeof(text));
   text[mesh::validUtf8PrefixLength(text, strlen(text))] = 0;   // not cut inside a letter: no one would take it
+  for (char* p = text; *p; p++) {   // nor with a control character (serial `room.post`)
+    if ((uint8_t)*p < 0x20 && *p != '\t' && *p != '\n' && *p != '\r') *p = ' ';
+  }
   if (!_store.add(author.pub_key, getRTCClock()->getCurrentTimeUnique(), text,
                   _clock_synced ? 0 : ROOM_POST_UNSYNCED)) {
     MESH_DEBUG_PRINTLN("room.post: flash write failed");
@@ -497,13 +500,15 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
     client->last_activity = getRTCClock()->getCurrentTime();
 #if ROOM_WEB
     // an old blank password login (not replay checked) may take the ability away, never give it
-    if (sender_timestamp >= client->last_timestamp) {
-      noteTextCap(client, data, len);
-    }
+    noteTextCap(client, data, len, sender_timestamp < client->last_timestamp);
 #endif
 
     if (packet->isRouteFlood()) {
       client->out_path_len = OUT_PATH_UNKNOWN;  // need to rediscover out_path
+#if ROOM_WEB
+      // the way the login came, until the reciprocal PATH (not acknowledged, may be lost) refines it
+      learnFloodPath(client, packet);
+#endif
     }
 
     uint32_t now = getRTCClock()->getCurrentTimeUnique();

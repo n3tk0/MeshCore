@@ -25,7 +25,8 @@ inline bool roomAppendLine(char* out, size_t& len, size_t max, const char* name,
     out[len++] = ' ';
   }
   for (size_t i = 0; i < text_len; i++) {
-    out[len++] = text[i];
+    // a control character would make the receiver refuse the whole message
+    out[len++] = ((uint8_t)text[i] < 0x20 && text[i] != '\n') ? ' ' : text[i];
     if (text[i] == '\n') out[len++] = ' ';
   }
   out[len] = 0;

@@ -178,7 +178,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   bool nextUnsynced(ClientInfo* client, uint32_t now, PostInfo& post);
   const char* authorName(const uint8_t* key) const;   // "" when not known
   void appendPost(char* out, size_t& len, const RoomPostRec& r, bool& fits) const;
-  void noteTextCap(ClientInfo* client, const uint8_t* data, size_t len);
+  void noteTextCap(ClientInfo* client, const uint8_t* data, size_t len, bool lower_only);
   int textCap(const ClientInfo* client) const;   // TEXT_CAP_*
   void noteHeard(const uint8_t* key, const char* name, uint8_t type, bool tried);
   bool handleRoomCommand(uint32_t sender_timestamp, char* command, char* reply);
