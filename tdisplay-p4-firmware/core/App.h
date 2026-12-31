@@ -238,7 +238,7 @@ public:
   virtual int upFetching(const char*& note) = 0;                 // thousandths; 1001 = ready, 1002 = it has the newest, -1 = failed: the note says it
   virtual bool upReady(UpPackage& p) = 0;                        // what the last fetch brought
   virtual void upVersions(std::vector<std::string>& out) = 0;    // after a fetch with list: the newest first
-  virtual const char* upStart(const ConvKey& k, const UpPackage& p, bool in_place, int channel, bool automatic, bool fast) = 0;
+  virtual const char* upStart(const ConvKey& k, const UpPackage& p, bool in_place, int channel, bool automatic, bool fast, bool sack) = 0;
   virtual RepUpdate& upRun() = 0;                                // the one that runs, or the last one
   virtual void wifiScan() = 0;
   virtual bool wifiNets(std::vector<WifiNet>& out) = 0;          // remembered and heard; false = it still looks
