@@ -248,7 +248,6 @@ void RoomWeb::loop() {
 
 void RoomWeb::stop() {
   if (_state == OFF) return;
-  room_update.cancel();   // the update page writes the same app slot
   if (_state == PORTAL) {
     _dns.stop();
     WiFi.scanDelete();
@@ -632,7 +631,12 @@ void RoomWeb::firmwareBody(AsyncWebServerRequest* req, uint8_t* data, size_t len
       room_update.abortUpload("Качването прекъсна");
     });
   }
-  if (_upload == req && !room_update.writeUpload(data, len)) _upload = NULL;
+  if (_upload != req) return;
+  const char* err = room_update.writeUpload(data, len);
+  if (err) {
+    _upload = NULL;
+    req->_tempObject = strdup(err);   // the browser still sends the rest: the state may change until then
+  }
 }
 
 void RoomWeb::firmwareRoutes() {
@@ -666,9 +670,7 @@ void RoomWeb::firmwareRoutes() {
         return reply(req, 200, "{}");
       }
       if (req->_tempObject) return replyError(req, 400, (const char*)req->_tempObject);
-      String out;   // stopped on the way: the state says why
-      room_update.json(out);
-      reply(req, 400, out);
+      replyError(req, 400, "Файлът не е приет");   // empty, or no memory for the reason
     },
     NULL,
     [this](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {

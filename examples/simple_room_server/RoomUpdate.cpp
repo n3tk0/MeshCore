@@ -5,6 +5,7 @@
 #include <esp_http_client.h>
 #include <mbedtls/sha256.h>
 #include <memory>
+#include <new>
 
 #include "RoomJson.h"
 
@@ -16,6 +17,7 @@
 #endif
 
 #define CHECK_EVERY_MS   (12UL * 60 * 60 * 1000)   // when a browser opens the page
+#define CHECK_RETRY_MS   (30UL * 60 * 1000)        // the same, after one that failed (no internet)
 #define ONLINE_PROOF_MS  60000
 #define UPTIME_PROOF_MS  (10UL * 60 * 1000)
 #define TLS_HEAP         60000
@@ -32,18 +34,17 @@ extern "C" bool verifyRollbackLater() { return true; }
 // In every image of this firmware: RoomFwImageCheck looks for it. ('\x01' is only at its start.)
 static const char IMAGE_MARK[] = "\x01" "MeshCore room web: " ROOM_WEB_ENV;
 
-static const char* const ERR_CANCEL = "Прекъснато";
+static const char* const ERR_MEMORY = "Няма достатъчно памет";
 static const char* const ERR_WRONG = "Този файл не е firmware за тази стая";
 
 /* --------------------------------- state -------------------------------- */
 
 bool RoomUpdate::claim(State s) {
   portENTER_CRITICAL(&_mux);
-  bool ok = !_done && _state != CHECKING && _state != DOWNLOADING && _state != UPLOADING && _state != DONE;
+  bool ok = !_closed && idle();
   if (ok) {
     _err = NULL;
     _got = _size = 0;
-    _cancel = false;
     _state = s;
   }
   portEXIT_CRITICAL(&_mux);
@@ -59,6 +60,14 @@ void RoomUpdate::end(const char* err) {
   portEXIT_CRITICAL(&_mux);
 }
 
+bool RoomUpdate::close() {
+  portENTER_CRITICAL(&_mux);
+  if (idle()) _closed = true;
+  bool ok = _closed;
+  portEXIT_CRITICAL(&_mux);
+  return ok;
+}
+
 bool RoomUpdate::takeDone() {
   if (!_done) return false;
   _done = false;   // the state stays DONE: nothing else may start before the restart
@@ -67,13 +76,15 @@ bool RoomUpdate::takeDone() {
 
 void RoomUpdate::confirm() {
   if (_confirmed) return;
-  _confirmed = true;
+  std::lock_guard<std::mutex> lock(_confirming);   // whoever waits here goes on with it written
+  if (_confirmed) return;
   esp_ota_img_states_t st;
   const esp_partition_t* running = esp_ota_get_running_partition();
   if (running && esp_ota_get_state_partition(running, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
-    esp_ota_mark_app_valid_cancel_rollback();
+    if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) return;
     Serial.println("Firmware: the new one is kept");
   }
+  _confirmed = true;
 }
 
 // A minute on the home network, or ten without it (the router may be off): it works well enough to be
@@ -83,7 +94,11 @@ void RoomUpdate::loop(bool online) {
   unsigned long now = millis();
   if (!online) _online_at = 0;
   else if (!_online_at) _online_at = now ? now : 1;
-  if ((_online_at && now - _online_at >= ONLINE_PROOF_MS) || now >= UPTIME_PROOF_MS) confirm();
+  if ((_online_at && now - _online_at >= ONLINE_PROOF_MS) || now >= UPTIME_PROOF_MS) {
+    if (_confirm_at && now - _confirm_at < 10000) return;   // it failed: not at every turn
+    _confirm_at = now;
+    confirm();
+  }
 }
 
 void RoomUpdate::json(String& out) {
@@ -130,7 +145,8 @@ const char* RoomUpdate::openSlot(uint32_t size) {
   if (esp_ota_begin(_part, OTA_WITH_SEQUENTIAL_WRITES, &_handle) != ESP_OK) return "Флаш паметта не може да се запише";
   _open = true;
   delete _image;
-  _image = new RoomFwImageCheck(IMAGE_MARK);
+  _image = new (std::nothrow) RoomFwImageCheck(IMAGE_MARK);
+  if (!_image) return ERR_MEMORY;
   _size = size;
   return NULL;
 }
@@ -170,14 +186,14 @@ const char* RoomUpdate::beginUpload(uint32_t size) {
   return err;
 }
 
-bool RoomUpdate::writeUpload(const uint8_t* data, size_t len) {
-  const char* err = _cancel ? ERR_CANCEL : writeSlot(data, len);
+const char* RoomUpdate::writeUpload(const uint8_t* data, size_t len) {
+  const char* err = writeSlot(data, len);
   if (err) abortUpload(err);
-  return !err;
+  return err;
 }
 
 const char* RoomUpdate::finishUpload() {
-  const char* err = _cancel ? ERR_CANCEL : closeSlot();
+  const char* err = closeSlot();
   if (err) abortUpload(err);
   else end(NULL);
   return err;
@@ -192,15 +208,19 @@ void RoomUpdate::abortUpload(const char* err) {
 
 bool RoomUpdate::start(State s, void (*fn)(void*)) {
   if (!claim(s)) return false;
-  if (xTaskCreate(fn, "room_fw", 10240, this, 1, NULL) != pdPASS) end("Няма достатъчно памет");
+  if (xTaskCreate(fn, "room_fw", 10240, this, 1, NULL) != pdPASS) end(ERR_MEMORY);
   return true;
 }
 
 bool RoomUpdate::check(bool automatic) {
-  if (automatic && _checked && millis() - _checked_at < CHECK_EVERY_MS) return true;
+  if (automatic && idle()) {
+    if (_failed_at ? millis() - _failed_at < CHECK_RETRY_MS : _checked && millis() - _checked_at < CHECK_EVERY_MS) return true;
+  }
   return start(CHECKING, [](void* p) {
     RoomUpdate* u = (RoomUpdate*)p;
-    u->end(u->runCheck());
+    const char* err = u->runCheck();
+    u->_failed_at = err ? millis() | 1 : 0;
+    u->end(err);
     vTaskDelete(NULL);
   });
 }
@@ -232,7 +252,7 @@ public:
   }
 
   const char* open(const char* url) {
-    if (ESP.getFreeHeap() < TLS_HEAP) return "Няма достатъчно памет";
+    if (ESP.getFreeHeap() < TLS_HEAP) return ERR_MEMORY;
     esp_http_client_config_t cfg = {};
     cfg.url = url;
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
@@ -241,7 +261,7 @@ public:
     cfg.buffer_size = 2048;
     cfg.buffer_size_tx = 3072;          // the address of a file is long
     _c = esp_http_client_init(&cfg);
-    if (!_c) return "Няма достатъчно памет";
+    if (!_c) return ERR_MEMORY;
     for (int hop = 0; hop < 5; hop++) {
       if (esp_http_client_open(_c, 0) != ESP_OK || esp_http_client_fetch_headers(_c) < 0) return "Няма връзка с GitHub";
       status = esp_http_client_get_status_code(_c);
@@ -268,7 +288,8 @@ const char* RoomUpdate::runCheck() {
   static const char* const BROKEN = "Връзката с GitHub прекъсна";
   _have = _newer = _same = false;
   const size_t MAX = 4096;
-  std::unique_ptr<char[]> buf(new char[MAX]);
+  std::unique_ptr<char[]> buf(new (std::nothrow) char[MAX]);
+  if (!buf) return ERR_MEMORY;
   RoomFwTags tags;
   {
     Get get;
@@ -276,7 +297,6 @@ const char* RoomUpdate::runCheck() {
     if (err) return err;
     int n;
     while ((n = get.read(buf.get(), 1024)) > 0) {
-      if (_cancel) return ERR_CANCEL;
       tags.feed(buf.get(), n);
     }
     if (n < 0) return BROKEN;
@@ -294,7 +314,6 @@ const char* RoomUpdate::runCheck() {
     int n = 0;
     while (len < MAX - 1 && (n = get.read(buf.get() + len, MAX - 1 - len)) > 0) len += n;
     if (n < 0) return BROKEN;
-    if (_cancel) return ERR_CANCEL;
     buf[len] = 0;
     if (!roomFwManifest(buf.get(), ROOM_WEB_ENV, _file)) continue;
     strcpy(_tag, tags.newest[i]);
@@ -327,14 +346,14 @@ const char* RoomUpdate::runInstall() {
   if (err) return err;
 
   const size_t MAX = 2048;
-  std::unique_ptr<char[]> buf(new char[MAX]);
+  std::unique_ptr<char[]> buf(new (std::nothrow) char[MAX]);
+  if (!buf) return ERR_MEMORY;
   mbedtls_sha256_context sha;
   mbedtls_sha256_init(&sha);
   mbedtls_sha256_starts_ret(&sha, 0);
   int n;
   while (!err && (n = get.read(buf.get(), MAX)) > 0) {
-    if (_cancel) err = ERR_CANCEL;
-    else err = writeSlot((const uint8_t*)buf.get(), n);
+    err = writeSlot((const uint8_t*)buf.get(), n);
     mbedtls_sha256_update_ret(&sha, (const uint8_t*)buf.get(), n);
   }
   uint8_t hash[32];

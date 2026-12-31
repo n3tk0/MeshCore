@@ -12,6 +12,7 @@
 #include <helpers/AutoDiscoverRTCClock.h>
 
 #include "RoomJson.h"
+#include "RoomUpdate.h"
 #include "RoomWeb.h"
 
 #define MEMBERS_FILE      "/room_members"
@@ -411,6 +412,10 @@ bool MyMesh::handleRoomCommand(uint32_t sender_timestamp, char* command, char* r
     webFlush();   // who has read what
     return false;
   } else if (strcmp(command, "start ota") == 0) {
+    if (!room_update.close()) {   // it writes the same app slot
+      strcpy(reply, "Error, the web page is updating the firmware: try again later");
+      return true;
+    }
     webFlush();
     room_web.stop();   // the OTA page takes port 80 over, until a restart
     return false;

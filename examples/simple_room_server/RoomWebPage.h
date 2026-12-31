@@ -235,6 +235,7 @@ $('fwcheck').onclick=async()=>{if(await act('fwcheck',{auto:0}))fw()};
 $('fwget').onclick=async()=>{if(confirm('Да инсталирам '+$('fwget').dataset.tag+'? Съобщенията и настройките остават. Стаята ще се рестартира.')&&await act('fwget',{x:1}))fw()};
 $('fwpick').onclick=()=>$('fwfile').click();
 $('fwfile').onchange=()=>{const f=$('fwfile').files[0];$('fwfile').value='';if(!f)return;
+  if(!f.size){note('Файлът е празен');return}
   if(/merged/i.test(f.name)){note('Това е файлът за първо инсталиране с кабел. Изберете този без „merged“.');return}
   if(!confirm('Да инсталирам '+f.name+'? Съобщенията и настройките остават. Стаята ще се рестартира.'))return;
   clearTimeout(fwTimer);const ver=$('fwver').textContent, x=new XMLHttpRequest(), show=p=>fwShow({state:'put',ver,pct:p});
@@ -242,7 +243,7 @@ $('fwfile').onchange=()=>{const f=$('fwfile').files[0];$('fwfile').value='';if(!
   x.open('POST','/api/fwput');x.setRequestHeader('X-Room','1');x.setRequestHeader('Content-Type','application/octet-stream');
   x.upload.onprogress=e=>show(Math.floor(e.loaded*100/e.total));
   x.onload=()=>{if(x.status===200){fwRestart();return}if(x.status===401){showLogin();return}
-    let j={};try{j=JSON.parse(x.responseText)}catch(e){}fw().then(()=>{$('fwmsg').className='bad';$('fwmsg').textContent=j.error||j.err||'Файлът не е приет'})};
+    let j={};try{j=JSON.parse(x.responseText)}catch(e){}fw().then(()=>{$('fwmsg').className='bad';$('fwmsg').textContent=j.error||'Файлът не е приет'})};
   x.onerror=()=>{$('fwacts').hidden=false;$('fwbar').hidden=true;$('fwmsg').className='bad';$('fwmsg').textContent='Връзката прекъсна. Работи старата версия, опитайте пак.'};
   show(0);x.send(f)};
 function refresh(){if(tab==='members')members();else if(tab==='status')status()}

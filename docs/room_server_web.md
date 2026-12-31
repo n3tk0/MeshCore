@@ -39,7 +39,7 @@ Later updates: from the page (below). Without Wi-Fi: `Xiao_C3_room_server_web.bi
 Tab "Админ", "Фърмуер". Posts, members and settings stay; everybody logs in to the page again.
 
 - **From GitHub.** The room looks for the newest `room-web-<version>` release of this repository when
-  somebody opens the page (at most every 12 hours) and when "Провери" is pressed. A red dot on the menu
+  somebody opens the page (at most every 12 hours, or 30 minutes after a try that failed) and when "Провери" is pressed. A red dot on the menu
   means there is a newer one; it is installed only when you press the button. The room itself downloads
   it over HTTPS, with GitHub's certificate checked, and compares the SHA-256 from the release's
   `ota-manifest.json`. A room that runs a test build is offered the release without the dot.

@@ -8,6 +8,7 @@
 #include <esp_ota_ops.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <mutex>
 
 #include "RoomFirmware.h"
 
@@ -23,7 +24,7 @@ public:
 
   void loop(bool online);          // from RoomWeb::loop()
   void confirm();                  // the running firmware works: keep it
-  void cancel() { _cancel = true; }
+  bool close();                    // for `start ota`: nothing starts here any more. False: an update runs
   bool takeDone();                 // once: installed, restart now
   void json(String& out);
 
@@ -32,14 +33,16 @@ public:
 
   // the web server's task: begin, any number of writes, then finish or abort
   const char* beginUpload(uint32_t size);
-  bool writeUpload(const uint8_t* data, size_t len);
+  const char* writeUpload(const uint8_t* data, size_t len);
   const char* finishUpload();
   void abortUpload(const char* err);
 
 private:
   volatile State _state = IDLE;
-  volatile bool _cancel = false, _done = false;
-  bool _confirmed = false;
+  volatile bool _closed = false, _done = false;
+  volatile bool _confirmed = false;
+  std::mutex _confirming;          // confirm() runs in three tasks
+  unsigned long _confirm_at = 0;
   unsigned long _online_at = 0;
   volatile uint32_t _got = 0, _size = 0;
   const char* volatile _err = NULL;
@@ -48,6 +51,7 @@ private:
   // the last check: only written while CHECKING
   bool _checked = false, _have = false, _newer = false, _same = false;
   unsigned long _checked_at = 0;
+  unsigned long _failed_at = 0;    // 0: the last check went well
   char _tag[ROOM_FW_TAG_LEN] = "";
   RoomFwFile _file = {};
 
@@ -56,6 +60,7 @@ private:
   bool _open = false;
   RoomFwImageCheck* _image = NULL;
 
+  bool idle() const { return _state == IDLE || _state == FAILED; }
   bool claim(State s);
   void end(const char* err);
   bool start(State s, void (*fn)(void*));
