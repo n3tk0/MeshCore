@@ -1673,6 +1673,17 @@ Press \'Check again\' to see the effect.</string>
     <string name="area_no_device">The device does not answer. Is the phone in the same network?</string>
     <string name="area_no_net">The download failed. Is there internet?</string>
     <!-- phone position for the companion -->
+    <string name="mypos_title">My position (map and distances)</string>
+    <string name="mypos_from_phone">From the phone\'s GPS: accuracy %1$d m, %2$d min ago.</string>
+    <string name="mypos_from_companion">The companion\'s position is used for now.</string>
+    <string name="mypos_none">Distances and \"Me\" on the map are not shown.</string>
+    <string name="mypos_no_permission">No location permission.</string>
+    <string name="mypos_only_approx">Only approximate location is allowed (off by about 2 km). Choose \"Precise\".</string>
+    <string name="mypos_searching">Looking for a position…</string>
+    <string name="mypos_poor">The phone\'s position is inaccurate (%1$d m).</string>
+    <string name="mypos_no_fix">The phone has no position. Turn on Location.</string>
+    <string name="mypos_allow">Allow</string>
+    <string name="mypos_refresh">Refresh</string>
     <string name="pgps_title">Phone position for the companion</string>
     <string name="pgps_desc">For a companion without GPS (or with GPS off / no fix): the app sends the phone\'s position over Bluetooth to a characteristic of its own, without getting in the way of the messaging app. The companion uses it as its own position; it writes it to flash only after moving more than 100 m or every 30 min. It sends no advert by itself.</string>
     <string name="pgps_no_companion">Connect to the companion once from the start screen.</string>
