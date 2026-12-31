@@ -20,6 +20,8 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 - [repeater] [companion] [room] [app] #145 Радиото се проверява за прекъсната линия BUSY (лоша спойка). Ако не работи, фърмуерът изчаква по часовник: GFSK каналът работи и на такава платка, а companion-ът не остава глух след него. `diagnose`, `selftest` и приложението предупреждават. Новата команда `get gfsk` и логът на приложението показват какво е пратила и чула всяка страна по GFSK.
   EN: The radio is checked for a broken BUSY line (a bad solder joint). When it does not work, the firmware waits by the clock: the GFSK channel works on such a board too and the companion no longer stays deaf after it. `diagnose`, `selftest` and the app warn about it. The new `get gfsk` command and the app's log show what each end sent and heard over GFSK.
+- [companion] #145 ThinkNode M5 (Bluetooth): отпада позицията от телефона (има свой GPS), за да се събере новият firmware.
+  EN: ThinkNode M5 (Bluetooth): the phone's location (it has its own GPS) is left out to make room for the new firmware.
 - [repeater] [companion] #143 Поправен е бързият канал GFSK за обновяване по LoRa: настройките се подаваха непълни и радиото можеше да откаже тихо. Обнови и companion-а, и repeater-а. След GFSK нормалният канал вече не губи чувствителност.
   EN: Fixed the fast GFSK channel for updates over LoRa: its settings were sent incomplete and the radio could refuse them silently. Update both the companion and the repeater. The normal channel no longer loses sensitivity after GFSK.
 - [app] #143 Предупреждение, когато избраният firmware е за друга платка, и ясен текст, докато repeater-ът се връща от GFSK.
