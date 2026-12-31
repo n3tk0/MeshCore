@@ -109,6 +109,8 @@
     #define ROOM_LOGIN_FLOOD_PUSH   1
   #endif
   #define ROOM_LOGIN_FLOOD_WAIT_MILLIS   15000
+  #define ROOM_ACK_RAW_LEN       12      // an ACK on the air, with a short path
+  #define ROOM_PUSH_QUIET_MAX    15000   // ms
   static_assert(ROOM_MULTI_TEXT_MAX == MAX_POST_TEXT_LEN, "multi-post text size");
   static_assert(ROOM_MULTI_MAX_LEN <= MAX_PACKET_PAYLOAD, "multi-post fits reply_data");
   static_assert(ROOM_POST_TEXT_SIZE == MAX_POST_TEXT_LEN + 1, "post record text size");
@@ -166,6 +168,9 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   RoomAirtime _push_air;
   bool _clock_synced = false;     // set from the internet, a CLI command or a hardware clock
   bool _push_over_budget = false;
+  // after a push the air is left to it and its ACK: sending to the next member meanwhile would drown the ACK
+  unsigned long _push_sent_at = 0;
+  uint32_t _push_quiet_ms = 0;    // 0 = not waiting
 
   uint32_t uptimeMinute() const { return (uint32_t)(uptime_millis / 60000); }
   void wakeOnAdvert(const mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp);
@@ -232,8 +237,8 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   DiagNbr diag_nbr[8];
 #endif
 
-  void addPost(ClientInfo* client, const char* postData);
-  void storePost(const mesh::Identity& author, const char* postData);
+  bool addPost(ClientInfo* client, const char* postData);
+  bool storePost(const mesh::Identity& author, const char* postData);   // false: not stored (flash)
   bool pushPostToClient(ClientInfo* client, PostInfo& post);   // false: not sent
   uint8_t getUnsyncedCount(ClientInfo* client);
   bool processAck(const uint8_t *data);

@@ -18,7 +18,8 @@ XIAO ESP32-S3 kit is used through its header pins). Pins as in `variants/xiao_c3
 | RF switch (RXEN) | D5 |
 | SCK / MISO / MOSI | D8 / D9 / D10 |
 
-Connect the LoRa antenna before powering up.
+Connect the LoRa antenna before powering up. The XIAO C3 has no Wi-Fi antenna on the board: the small
+one from its box must be on its own connector too, or Wi-Fi barely works.
 
 ## Flashing
 
@@ -42,7 +43,7 @@ Later updates: `Xiao_C3_room_server_web.bin` over `start ota` (admin command), o
    IP address from your router or the `wifi` command).
 
 If the saved network cannot be joined within 60 s after a start, the access point comes back; the setup
-page then asks for the web password. While nobody is on the access point the node tries the saved
+page then asks for the web password. While nobody uses the setup page the node tries the saved
 network again every 5 minutes, so a router that was slow to come back after a power cut is picked up.
 Once connected it never falls back to the access point; it keeps reconnecting. The mesh works all the
 time, with or without Wi-Fi.
@@ -91,6 +92,9 @@ is flooded (once per login, within the airtime limit below); the member's answer
 that is lost too, their posts wait for an advert or a message. `-D ROOM_LOGIN_FLOOD_PUSH=0` never
 floods a post. After three unanswered tries the room stops until it hears the member
 again (login, message, keep-alive or advert).
+
+After a push the room leaves the air free for the post and its ACK (longer for a member further away)
+before it sends to the next member. After a restart it goes on with the members whose path is saved.
 
 Post pushes also take at most 5% of the airtime in any hour (`ROOM_PUSH_AIRTIME_PCT`); over that they
 wait. ACKs and answers to a member's own requests are not held back, and what repeaters send on is not

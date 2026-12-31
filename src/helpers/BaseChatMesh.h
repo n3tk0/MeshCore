@@ -83,6 +83,9 @@ class BaseChatMesh : public mesh::Mesh {
   ConnectionInfo connections[MAX_CONNECTIONS];
 #ifdef WITH_TEXT_PACK
   RoomPostSeen room_posts_seen;
+  uint8_t login_room[4] = {};       // the room logged in to last,
+  uint8_t logins_unanswered = 0;    // and how often without an answer
+  void roomAnswered(const ContactInfo& from) { if (memcmp(login_room, from.id.pub_key, 4) == 0) logins_unanswered = 0; }
 #endif
 
   mesh::Packet* composeMsgPacket(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, const char *text, uint32_t& expected_ack);

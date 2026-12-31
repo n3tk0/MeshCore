@@ -227,7 +227,10 @@ void RoomWeb::loop() {
         _deadline = millis() + PORTAL_RETRY_MS;
       }
     } else if (passed(_deadline)) {
-      if (WiFi.softAPgetStationNum() == 0) {   // not while somebody is setting it up
+      // not while somebody is setting it up. A phone that only joined by itself (it remembers the open
+      // network) does not count: it would keep the room off the home network for good
+      if (WiFi.softAPgetStationNum() == 0 || !_setup_used || millis() - _setup_used >= PORTAL_RETRY_MS) {
+        _setup_used = 0;
         WiFi.begin(_cfg.ssid, _cfg.pass[0] ? _cfg.pass : NULL);
         _retry_until = millis() + RETRY_LENGTH_MS;
         if (!_retry_until) _retry_until = 1;
@@ -474,6 +477,7 @@ void RoomWeb::handleLogin(AsyncWebServerRequest* req) {
 
 void RoomWeb::handleScan(AsyncWebServerRequest* req) {
   if (_state != PORTAL) return replyError(req, 404, "not found");
+  _setup_used = millis() | 1;
   bool again = req->hasParam("again");
   String out;
   bool ran = runInLoop([&]() {
@@ -507,6 +511,7 @@ void RoomWeb::handleScan(AsyncWebServerRequest* req) {
 void RoomWeb::handleSetup(AsyncWebServerRequest* req) {
   if (!allowPost(req)) return;
   if (_state != PORTAL) return replyError(req, 404, "not found");
+  _setup_used = millis() | 1;
   if (_configured && loginBlocked()) return replyError(req, 429, "Твърде много опити, изчакайте минута");
   String ssid = param(req, "ssid"), pass = param(req, "pass"), webpw = param(req, "webpw"), auth = param(req, "auth");
   const char* err = NULL;

@@ -290,9 +290,14 @@ SIGNED_TEXT_INLINE void BaseChatMesh::onSignedText(ContactInfo& from, mesh::Pack
   }
   from.lastmod = getRTCClock()->getCurrentTime(); // update last heard time
 #ifdef WITH_TEXT_PACK
-  room_posts_seen.add(from.id.pub_key, &data[5], sender_timestamp);   // may come again with others
-#endif
+  // sent again because our ACK got lost: only ACK it
+  if (!room_posts_seen.has(from.id.pub_key, &data[5], sender_timestamp)) {
+    room_posts_seen.add(from.id.pub_key, &data[5], sender_timestamp);
+    onSignedMessageRecv(from, packet, sender_timestamp, &data[5], text);  // let UI know
+  }
+#else
   onSignedMessageRecv(from, packet, sender_timestamp, &data[5], text);  // let UI know
+#endif
   ackSignedText(from, packet, secret, data, 9 + strlen((const char *)&data[9]));
 }
 
@@ -435,6 +440,9 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
       }
     }
   } else if (type == PAYLOAD_TYPE_RESPONSE && len > 0) {
+#ifdef WITH_TEXT_PACK
+    roomAnswered(from);
+#endif
     onContactResponse(from, data, len);
     if (packet->isRouteFlood() && from.out_path_len != OUT_PATH_UNKNOWN) {
       // we have direct path, but other node is still sending flood response, so maybe they didn't receive reciprocal path properly(?)
@@ -469,6 +477,9 @@ bool BaseChatMesh::onContactPathRecv(ContactInfo& from, uint8_t* in_path, uint8_
       txt_send_timeout = 0;   // matched one we're waiting for, cancel timeout timer
     }
   } else if (extra_type == PAYLOAD_TYPE_RESPONSE && extra_len > 0) {
+#ifdef WITH_TEXT_PACK
+    roomAnswered(from);
+#endif
     onContactResponse(from, extra, extra_len);
   }
   return true;  // send reciprocal path if necessary
@@ -732,8 +743,19 @@ int BaseChatMesh::sendLogin(const ContactInfo& recipient, const char* password, 
 #ifdef WITH_TEXT_PACK
       // asking for everything again (the contact was added anew): show it, even if just seen
       if (recipient.sync_since == 0) room_posts_seen.forget(recipient.id.pub_key);
-      memcpy(&temp[tlen], TEXT_PACK_CAP, TEXT_PACK_CAP_LEN);
-      tlen += TEXT_PACK_CAP_LEN;
+      // a room server that is not strict C may take the marker for a part of the password: after two logins
+      // without an answer one goes without it
+      if (memcmp(login_room, recipient.id.pub_key, 4) != 0) {
+        memcpy(login_room, recipient.id.pub_key, 4);
+        logins_unanswered = 0;
+      }
+      if (logins_unanswered < 2) {
+        logins_unanswered++;
+        memcpy(&temp[tlen], TEXT_PACK_CAP, TEXT_PACK_CAP_LEN);
+        tlen += TEXT_PACK_CAP_LEN;
+      } else {
+        logins_unanswered = 0;
+      }
 #endif
     } else {
       int len = strlen(password); if (len > 15) len = 15;  // max 15 chars currently

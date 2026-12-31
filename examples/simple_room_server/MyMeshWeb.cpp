@@ -173,6 +173,14 @@ bool MyMesh::roomAllows(const ClientInfo* client) const {
 }
 
 void MyMesh::noteHeard(const uint8_t* key, const char* name, uint8_t type, bool tried) {
+  // the list is short and only people log in: in a big mesh the repeaters would push them all out
+  if (type != ADV_TYPE_NONE && type != ADV_TYPE_CHAT) return;
+  char clean[ROOM_NAME_SIZE];
+  if (name) {   // a Cyrillic name is often cut inside a letter by its own advert
+    StrHelper::strncpy(clean, name, sizeof(clean));
+    clean[mesh::validUtf8PrefixLength(clean, strlen(clean))] = 0;
+    name = clean;
+  }
   RoomHeard& h = _heard.put(key, millis());
   if (name && name[0]) StrHelper::strncpy(h.name, name, sizeof(h.name));
   if (type) h.type = type;
@@ -354,7 +362,8 @@ void MyMesh::wakeOnAdvert(const mesh::Packet* packet, const mesh::Identity& id, 
   c->extra.room.advert_timestamp = timestamp;
 
   if (packet->getPathHashCount() == 0) {   // heard directly: a neighbour
-    if (c->out_path_len != 0) {
+    // heard directly just once may be luck: a route that works is kept
+    if (c->out_path_len != 0 && (c->out_path_len == OUT_PATH_UNKNOWN || c->extra.room.push_failures > 0)) {
       c->out_path_len = 0;
       pathChanged(c);
     }
@@ -396,8 +405,13 @@ bool MyMesh::handleRoomCommand(uint32_t sender_timestamp, char* command, char* r
   } else if (strncmp(command, "set web.password ", 17) == 0) {
     const char* err = room_web.setPassword(&command[17]);
     if (!err) room_web.endSessions();
-    strcpy(reply, err ? "Error, password must be 6-64 characters" : "OK");
+    size_t n = strlen(&command[17]);
+    strcpy(reply, !err ? "OK" : (n < 6 || n > 64) ? "Error, password must be 6-64 characters" : "Error, could not save");
+  } else if (strcmp(command, "reboot") == 0) {
+    webFlush();   // who has read what
+    return false;
   } else if (strcmp(command, "start ota") == 0) {
+    webFlush();
     room_web.stop();   // the OTA page takes port 80 over, until a restart
     return false;
   } else if (strcmp(command, "room") == 0) {
@@ -639,9 +653,8 @@ const char* MyMesh::webPost(const char* name, const char* text) {
   char full[MAX_POST_TEXT_LEN + 1];
   int len = name[0] ? snprintf(full, sizeof(full), "%s: %s", name, text) : snprintf(full, sizeof(full), "%s", text);
   if (len >= (int)sizeof(full)) return "Съобщението е твърде дълго";
-  uint32_t last = _store.lastTimestamp();
-  storePost(self_id, full);   // the room's own identity: pushed to every member
-  return _store.lastTimestamp() != last ? NULL : "Записът във флаш паметта не успя";
+  // the room's own identity: pushed to every member
+  return storePost(self_id, full) ? NULL : "Записът във флаш паметта не успя";
 }
 
 const char* MyMesh::webMember(const char* action, const char* key_hex, const char* name) {

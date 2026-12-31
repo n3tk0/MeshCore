@@ -49,6 +49,7 @@ private:
   bool _configured = false;            // set up once: the setup page asks for the password
   unsigned long _deadline = 0;         // CONNECTING: give up; PORTAL: next try of the saved network
   unsigned long _retry_until = 0;      // PORTAL: a try of the saved network is running
+  volatile unsigned long _setup_used = 0;   // PORTAL: when somebody last used the setup page, 0 = not
   unsigned long _reconnect_at = 0;
   unsigned long _reboot_at = 0;
   bool _mdns = false;

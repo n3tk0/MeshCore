@@ -39,9 +39,9 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0}dt{color:va
 <nav><button data-t="chat" class="on">Чат</button><button data-t="members">Членове</button><button data-t="status">Статус</button><button data-t="admin">Админ</button></nav>
 <section id="chat">
 <div class="row" style="justify-content:center"><button id="older" class="s" hidden>По-стари</button></div>
-<div id="log"></div>
-<div class="card" style="margin-top:8px"><div class="row"><input id="who" class="g" placeholder="Вашето име (по желание)" maxlength="24"><span id="left" class="mut"></span></div>
-<form id="send" class="row" style="margin-top:8px"><textarea id="text" class="g" rows="1" placeholder="Съобщение"></textarea><button class="p">Изпрати</button></form></div>
+<div id="log" role="log" aria-label="Съобщения"></div><p id="off" class="bad" hidden>Няма връзка със стаята.</p>
+<div class="card" style="margin-top:8px"><div class="row"><input id="who" class="g" placeholder="Вашето име (по желание)" aria-label="Вашето име" maxlength="24"><span id="left" class="mut"></span></div>
+<form id="send" class="row" style="margin-top:8px"><textarea id="text" class="g" rows="1" placeholder="Съобщение" aria-label="Съобщение"></textarea><button class="p">Изпрати</button></form></div>
 </section>
 <section id="members" hidden>
 <div class="card"><h2>Членове <span id="mcount" class="mut"></span></h2><div id="mlist"></div></div>
@@ -84,7 +84,7 @@ async function api(path,data){
   if(data){o.method='POST';o.body=new URLSearchParams(data)}
   const r=await fetch('/api/'+path,o), j=await r.json().catch(()=>({}));
   if(r.status===401&&path!=='login')showLogin();
-  if(!r.ok)throw new Error(j.error||('HTTP '+r.status));
+  if(!r.ok)throw Object.assign(new Error(j.error||('HTTP '+r.status)),{status:r.status});
   return j;
 }
 async function act(path,data,ok){try{const j=await api(path,data);if(ok)note(ok);return j}catch(e){note(e.message);return null}}
@@ -108,7 +108,8 @@ async function chat(older){
     }
     if(older||!q)$('older').hidden=!j.more;
     else if(j.more)setTimeout(()=>chat(),100);
-  }catch(e){}finally{busy=false}
+    $('off').hidden=true;
+  }catch(e){if(shown&&e.status!==503)$('off').hidden=false}finally{busy=false}
 }
 function count(){const w=$('who').value.trim(),n=enc.encode((w?w+': ':'')+$('text').value).length;
   const nw=enc.encode(w).length;
@@ -138,7 +139,7 @@ async function status(fill,s){
   const u=s.uptime, rows=[['Работи',Math.floor(u/86400)+' д '+Math.floor(u/3600)%24+' ч '+Math.floor(u/60)%60+' мин'],
    ['Часовник',s.clock_ok?new Date(s.clock*1000).toLocaleString('bg'):'не е сверен'],
    ['Ефир за постове',s.air+'% от най-много '+s.air_max+'% (последен час)'],
-   ['Батерия',s.batt?(s.batt/1000).toFixed(2)+' V':'—'],
+   ['Батерия',s.batt>2500?(s.batt/1000).toFixed(2)+' V':'—'],
    ['Радио',s.freq+' MHz, BW '+s.bw+', SF'+s.sf+', CR'+s.cr+', '+s.tx+' dBm'],
    ['Шумов праг',s.noise+' dBm'],['Пакети','приети '+s.rx+', изпратени '+s.sent],
    ['Постове',s.posts+'/'+s.posts_max],['Флаш',kb(s.fs_used)+' от '+kb(s.fs_total)],['Свободна RAM',kb(s.heap)],
@@ -148,7 +149,8 @@ async function status(fill,s){
 }
 function refresh(){if(tab==='members')members();else if(tab==='status')status()}
 async function start(){
-  let s;try{s=await api('status')}catch(e){showLogin();return}
+  let s;try{s=await api('status')}catch(e){
+    if(e.status!==401){note('Няма връзка със стаята, опитвам пак…');setTimeout(start,4000)}return}
   shown=true;$('login').hidden=true;$('app').hidden=false;status(false,s);chat();
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
