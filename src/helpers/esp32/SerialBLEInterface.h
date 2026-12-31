@@ -76,9 +76,6 @@ protected:
   void onDisconnect(BLEServer* pServer) override;
 
   // BLECharacteristicCallbacks methods
-#ifndef NO_PHONE_LOCATION
-  void onRead(BLECharacteristic* pCharacteristic) override;
-#endif
 #if defined(CONFIG_NIMBLE_ENABLED)
   void onWrite(BLECharacteristic* pCharacteristic, ble_gap_conn_desc* desc) override;
 #else

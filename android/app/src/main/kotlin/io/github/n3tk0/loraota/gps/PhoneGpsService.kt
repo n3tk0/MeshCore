@@ -14,7 +14,6 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -63,7 +62,7 @@ object PhoneGpsSender {
             loc == null -> fail("no_fix")
             !loc.hasAccuracy() || loc.accuracy > PhoneGps.MAX_ACCURACY_M -> fail("inaccurate", if (loc.hasAccuracy()) loc.accuracy.roundToInt() else null)
             else -> try {
-                val ageS = PhoneGps.ageMs(loc) / 1000
+                val ageS = ((System.currentTimeMillis() - loc.time) / 1000).coerceAtLeast(0)
                 val payload = PhoneLocationFrame.encode(
                     loc.latitude, loc.longitude, if (loc.hasAltitude()) loc.altitude else null, loc.accuracy, ageS,
                 )
@@ -71,8 +70,6 @@ object PhoneGpsSender {
                 PhoneGpsPrefs.Result(System.currentTimeMillis(), true, st?.state, loc.accuracy.roundToInt(), null)
             } catch (e: PhoneLocationWriter.Failure) {
                 fail(e.error.name.lowercase(), loc.accuracy.roundToInt())
-            } catch (e: IllegalArgumentException) {
-                fail("no_fix")   // a fix with impossible numbers (NaN, out of range): not worth the service
             } catch (e: SecurityException) {
                 fail("no_bt_permission")   // Bluetooth (Nearby devices) taken away; location was checked above
             }
@@ -90,7 +87,7 @@ class PhoneGpsService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var loop: Job? = null
     private var listener: LocationListenerCompat? = null
-    @Volatile private var lastSendAt = Long.MIN_VALUE / 2   // by elapsedRealtime(): a phone clock set back must not stop the sending
+    @Volatile private var lastSendAt = 0L
     private var sending: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -143,24 +140,24 @@ class PhoneGpsService : Service() {
         loop?.cancel()
         loop = scope.launch {
             while (isActive && PhoneGpsPrefs.enabled(this@PhoneGpsService)) {
-                if (SystemClock.elapsedRealtime() - lastSendAt >= period) tick(null)
+                if (System.currentTimeMillis() - lastSendAt >= period) tick(null)
                 delay(period / 2)
             }
             ServiceCompat.stopForeground(this@PhoneGpsService, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
-        if (SystemClock.elapsedRealtime() - lastSendAt >= period) tick(null)   // switched on: at once
+        if (System.currentTimeMillis() - lastSendAt >= period) tick(null)   // switched on: at once
     }
 
     private fun onFix(loc: Location) {
         if (!loc.hasAccuracy() || loc.accuracy > PhoneGps.MAX_ACCURACY_M) return
-        if (SystemClock.elapsedRealtime() - lastSendAt >= period() - 20_000) tick(loc)
+        if (System.currentTimeMillis() - lastSendAt >= period() - 20_000) tick(loc)
     }
 
     /** One send, with the CPU kept awake for it (up to 2 min). */
     private fun tick(loc: Location?) {
         if (sending?.isActive == true) return
-        lastSendAt = SystemClock.elapsedRealtime()
+        lastSendAt = System.currentTimeMillis()
         sending = scope.launch {
             val wake = (getSystemService(POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "loraota:phonegps").apply { acquire(120_000) }

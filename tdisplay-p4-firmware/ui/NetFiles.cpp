@@ -335,7 +335,6 @@ bool Net::answer(WiFiClient& c) {
     else if (fw ? esp_ota_write(_ota, buf.p, fill) != ESP_OK : !writeAll(f, buf.p, fill)) bad = NOT_WRITTEN;
     else { got += fill; fill = 0; std::lock_guard<std::mutex> l(_mx); _ws.part = (uint64_t)got * 1000 / q.size; }
   }
-  if (fw && !got) fill = 0;                             // too little to know what it is: it starts over
   if (fill && !bad && !(fw ? esp_ota_write(_ota, buf.p, fill) != ESP_OK : !writeAll(f, buf.p, fill))) got += fill;   // the piece broke off: what came of it stays
   if (f >= 0 && close(f)) bad = NOT_WRITTEN;
   if (fw) _ota_have = got;

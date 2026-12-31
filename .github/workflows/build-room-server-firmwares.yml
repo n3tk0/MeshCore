@@ -17,3 +17,4 @@ jobs:
     with:
       firmware_type: 'room-server'
       release_title_prefix: 'Room Server Firmware'
+      changelog_part: 'room'

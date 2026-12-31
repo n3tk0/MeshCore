@@ -1943,8 +1943,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * companion has none), else the companion's advertised one.
      */
     fun myCoords(): Pair<Double, Double>? {
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (phoneCoordsAt == 0L || now - phoneCoordsAt > 30_000L) {   // asked per list row: the location service only twice a minute
+        val now = System.currentTimeMillis()
+        if (now - phoneCoordsAt > 30_000L) {   // asked per list row: the location service only twice a minute
             phoneCoords = runCatching { io.github.n3tk0.loraota.gps.PhoneGps.forMap(ctx) }.getOrNull()
             phoneCoordsAt = now
         }
@@ -3670,6 +3670,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun otherBoardCount(): Int {
         val env = oldImage?.env ?: allFirmware.firstOrNull { it.sha256 == oldImage?.sha }?.env ?: return 0
         return allFirmware.count { it.hasLoraOta && it.env != env }
+    }
+
+    /** The release (else the version) the logged-in repeater runs, for "What's new"; null when it did not say. */
+    fun repeaterRunningLabel(): String? = info?.let { i ->
+        val u = io.github.n3tk0.loraota.tools.RepeaterUpdates
+        u.fromIdent(i.ident, hex(i.imageSha), 0L)?.let { u.currentLabel(it, releases) }
+    }
+
+    /** The same for the device the flash screen writes to; null for one found in DFU mode (it does not say). */
+    fun flashRunningLabel(): String? = when {
+        dfuTarget != null || isStandaloneFlash -> null
+        flashTarget == FlashTarget.COMPANION -> companionVersion.takeIf { companionOta }
+        else -> repeaterRunningLabel()
     }
 
     /** Releases that fit: the right role, and for a repeater whose chip is known the right file type. */

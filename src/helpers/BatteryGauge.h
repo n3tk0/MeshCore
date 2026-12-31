@@ -1,7 +1,6 @@
 #pragma once
 
 #include <stdint.h>
-#include <math.h>
 
 // A coulomb counter for a battery with a current sensor in its line (an INA219: battery on Vin+,
 // load and charger on Vin-, so a positive current is the battery discharging).
@@ -21,7 +20,6 @@
 // samples go into an average weighted by their percent difference, older ones fading (GAUGE_EST_W_MAX), so
 // the estimate keeps adjusting. It stands in for the capacity while none is set or learnt, and with one set
 // by hand it is shown next to it (a cell that lost contact shows as a much smaller estimate).
-// Two points at temperatures GAUGE_EST_MAX_DT or more apart are no pair: a cold cell reads lower and gives less.
 // Days without sun = counted charge above empty / the mean night current x 24 h.
 
 // The estimate from rest points: repeater builds (`battery` CLI; room servers compute it but have no CLI for it),
@@ -40,15 +38,12 @@
 #define GAUGE_MAX_GAP_MS     600000    // a reading this long after the last one is not integrated
 #define GAUGE_AVG_SECS        21600    // the discharge average behind 'hours left' (6 h)
 #define GAUGE_REST_MIN_OUT_MA   1.0f  // less than this out (charging, a full cell on a power-path charger, USB): no rest
-#define GAUGE_REST_LOW_N         3    // ... this many readings in a row; charging (as much going in) ends the rest at once
 #define GAUGE_REST_RELAX_MS 7200000UL  // rest only this long after the last charge current (or a gap / boot)
 #define GAUGE_REST_MAX_MA        60    // a sample with more going out (a TX burst) is left out of the rest voltage
 #define GAUGE_REST_POINT_MS 1800000UL  // a rest point every 30 min of rest
 #define GAUGE_REST_MIN_SAMPLES   10    // ... from at least this many samples
 #define GAUGE_EST_MIN_DP         20    // percent between two rest points for a capacity sample
 #define GAUGE_EST_MAX_AGE_MS 864000000UL   // an older first point (10 days: the counted mAh drift) is replaced
-#define GAUGE_EST_MAX_DT      10.0f   // C between the two points: no sample
-#define GAUGE_EST_DT_KEEP_MS 259200000UL   // a first point with a temperature no other comes near to is replaced after 3 days
 #define GAUGE_EST_W_MAX         200    // weight (percent points) the average keeps: older samples fade
 #define GAUGE_EST_MIN_MAH       100
 #define GAUGE_EST_MAX_MAH     60000
@@ -125,10 +120,7 @@ class BatteryGauge {
   bool     _est_changed;
   float    _night_ma;      // mean current out at rest
   bool     _have_night;
-  int32_t  _last_sample;   // the last capacity sample (mAh), 0 none; -1 = one left out, -2 = left out for the temperature
-  uint8_t  _rest_low;      // readings in a row under GAUGE_REST_MIN_OUT_MA
-  float    _temp_c;        // of the box, now (NAN = not known)
-  float    _anc_temp;
+  int32_t  _last_sample;   // the last capacity sample (mAh), 0 none; -1 = one left out
 #endif
 
 public:
@@ -148,7 +140,6 @@ public:
     _night_ma = 0; _have_night = false;
     _est = 0; _est_w = 0; _est_n = 0; _est_rejects = 0; _last_sample = 0;
     _est_changed = false;
-    _rest_low = 0; _temp_c = NAN; _anc_temp = NAN;
 #endif
   }
 
@@ -186,8 +177,6 @@ public:
     *mv = _anc_mv; *age_ms = _anc_age_ms;
     return true;
   }
-  // the temperature by the cell, before the readings it belongs to (only its changes count: the chip's own will do)
-  void setTemperature(float c) { _temp_c = c; }
   bool resting() const { return _have_last && _rest_ms >= GAUGE_REST_RELAX_MS; }
   // mean current at rest (mA), -1 none yet
   float nightMilliAmps() const { return _have_night ? _night_ma : -1; }
@@ -340,11 +329,8 @@ private:
   void restSample(uint32_t dt, uint16_t mv, float discharge_ma, float mah) {
     if (_anc) { _anc_q += mah; _anc_age_ms = addSat(_anc_age_ms, dt); }
     // charging, a charger at the end of its charge (0 mA, the panel feeds the node) or external power: no rest.
-    // At rest the node always takes a few mA out of the cell; one low reading in between is the sensor's noise.
-    if (discharge_ma >= GAUGE_REST_MIN_OUT_MA) _rest_low = 0;
-    else if (discharge_ma <= -GAUGE_REST_MIN_OUT_MA) _rest_low = GAUGE_REST_LOW_N;   // charging
-    else if (_rest_low < GAUGE_REST_LOW_N) _rest_low++;
-    if (_rest_low >= GAUGE_REST_LOW_N) {
+    // At rest the node always takes a few mA out of the cell.
+    if (discharge_ma < GAUGE_REST_MIN_OUT_MA) {
       _rest_ms = 0;
       _win_ms = 0; _win_n = 0; _win_sum = 0;
       return;
@@ -370,12 +356,6 @@ private:
     if (_anc && _anc_age_ms <= GAUGE_EST_MAX_AGE_MS) {
       float dp = _anc_pct - pct, dq = _anc_q;
       if (dp > -GAUGE_EST_MIN_DP && dp < GAUGE_EST_MIN_DP) return;   // too close: keep the first point
-      if (fabsf(_temp_c - _anc_temp) >= GAUGE_EST_MAX_DT) {   // (false when one is not known)
-        _last_sample = -2;
-        if (_anc_age_ms < GAUGE_EST_DT_KEEP_MS) return;   // a cold night: the first point waits for one like its own
-        setAnchor(mv, pct);                               // the weather has changed: from here on
-        return;
-      }
       float w = dp < 0 ? -dp : dp;
       float s = dq * 100.0f / dp;
       bool in_range = s >= GAUGE_EST_MIN_MAH && s <= GAUGE_EST_MAX_MAH;
@@ -403,11 +383,7 @@ private:
         _last_sample = -1;   // wrong sign (the count drifted) or far off: left out
       }
     }
-    setAnchor(mv, pct);
-  }
-
-  void setAnchor(float mv, float pct) {
-    _anc = true; _anc_pct = pct; _anc_q = 0; _anc_age_ms = 0; _anc_mv = (uint16_t)(mv + 0.5f); _anc_temp = _temp_c;
+    _anc = true; _anc_pct = pct; _anc_q = 0; _anc_age_ms = 0; _anc_mv = (uint16_t)(mv + 0.5f);
   }
 #endif
 };

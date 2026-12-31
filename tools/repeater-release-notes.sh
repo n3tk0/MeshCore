@@ -1,46 +1,27 @@
 #!/usr/bin/env bash
 # The body of the "Build Repeater Firmwares" (and "Build Companion Firmwares") release, on stdout:
-#   tools/repeater-release-notes.sh <out-dir> <targets-file> <notes.md> <tag>
+#   tools/repeater-release-notes.sh <out-dir> <targets-file> <tag>
 # - <out-dir>: the downloaded artifacts: the firmware files <env>-<version>.* and <env>.board.json (tools/board-info.sh)
 # - <targets-file>: every env that was to be built, one per line
-# - <notes.md>: the general explanation (docs/release-notes/repeater.md), printed first; its line
-#   <!-- README:repeater --> becomes README.md's text between <!-- release-notes:repeater:start ... --> and
-#   <!-- release-notes:repeater:end --> (headings one level down, relative links made absolute at <tag>),
-#   so what the fork adds is written once, in README.md
-# - <tag>: the release tag, for the heading
-# Then a table of every board that built (title, env, platform, radio, description) with the Bulgarian
-# descriptions folded below, and the boards that did not build (no file <env>-* in <out-dir>).
-# RELEASE_ROLE=companion (default repeater): the markers and the placeholder line are release-notes:companion and
-# <!-- README:companion --> instead.
+# - <tag>: the release tag
+# In this order: what is new since the previous release (CHANGELOG.md, tools/changelog.py), a link to the instructions
+# and the full description (docs/release-notes/repeater.md at the tag), the boards that did not build (no file <env>-*
+# in <out-dir>), and, folded, a table of every board that built (title, env, platform, radio, description) with the
+# Bulgarian descriptions.
+# RELEASE_ROLE=companion (default repeater): the companion's changes and docs/release-notes/companion.md instead.
 # GitHub's limit for a release body is 125000 characters: the result is cut to fit, with a note.
 OUT=$1
 TARGETS=$2
-NOTES=$3
-TAG=$4
-[ -d "$OUT" ] && [ -f "$TARGETS" ] && [ -f "$NOTES" ] || { echo "usage: $0 <out-dir> <targets-file> <notes.md> <tag>" >&2; exit 2; }
+TAG=$3
+[ -d "$OUT" ] && [ -f "$TARGETS" ] && [ -n "$TAG" ] || { echo "usage: $0 <out-dir> <targets-file> <tag>" >&2; exit 2; }
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TSV=${BOARDS_TSV:-$ROOT/docs/release-notes/boards.tsv}
 LIMIT=${BODY_LIMIT:-120000}
-README=${README_MD:-$ROOT/README.md}
 REPO=${GITHUB_REPOSITORY:-n3tk0/MeshCore}
-REF=${TAG:-main}
 ROLE=${RELEASE_ROLE:-repeater}
 case "$ROLE" in repeater|companion) ;; *) echo "repeater-release-notes: RELEASE_ROLE must be repeater or companion" >&2; exit 2 ;; esac
 
-# README.md's part for this role, ready for the release page
-readme_part() {
-  if ! grep -q "^<!-- release-notes:$ROLE:start" "$README" || ! grep -q "^<!-- release-notes:$ROLE:end" "$README"; then
-    echo "repeater-release-notes: the release-notes:$ROLE markers are missing in $README" >&2
-    return 1
-  fi
-  local base="https://github.com/$REPO/blob/$REF"
-  awk -v r="$ROLE" '$0 ~ "^<!-- release-notes:" r ":end" { on = 0 } on { print } $0 ~ "^<!-- release-notes:" r ":start" { on = 1 }' "$README" |
-    sed -E -e 's/^(#{2,5}) /#\1 /' \
-           -e "s|\]\(\./|](${base}/|g" \
-           -e "s|\]\(#|](${base}/README.md#|g"
-}
-part=$(readme_part) || exit 1
-[ -n "$part" ] || { echo "repeater-release-notes: the $ROLE part of $README is empty" >&2; exit 1; }
+changes=$(cd "$ROOT" && python3 tools/changelog.py body --tag "$TAG" --part "$ROLE") || exit 1
 
 built=()
 failed=()
@@ -72,54 +53,53 @@ title_of() {   # the hand-written title of an env (a companion: its board's repe
   printf '%s' "${t:-$1}"
 }
 
-body() {
-  while IFS= read -r line || [ -n "$line" ]; do
-    if [ "$line" = "<!-- README:$ROLE -->" ]; then printf '%s\n' "$part"; else printf '%s\n' "$line"; fi
-  done < "$NOTES"
+# the boards that failed: never cut, and not inside the fold
+not_built() {
+  [ ${#failed[@]} -gt 0 ] || return 0
   echo
-  echo "---"
+  echo "## Not built / Не са компилирани"
   echo
-  echo "## Boards in this release ($TAG) / Платки в това издание"
+  echo "These boards failed to build in this run and have no files here / Тези платки не се компилираха и нямат файлове в това издание:"
   echo
-  echo "${#built[@]} / $(grep -c . "$TARGETS") built / компилирани."
+  for env in "${failed[@]}"; do echo "- $(title_of "$env") (\`$env\`)"; done
+}
+
+head_part() {
+  printf '%s\n' "$changes"
+  echo
+  echo "**[Инструкции и пълно описание / Instructions and full description](https://github.com/$REPO/blob/$TAG/docs/release-notes/$ROLE.md)**"
+  not_built
+  echo
+}
+
+boards_part() {
+  echo "<details><summary>Платки в това издание / Boards in this release: ${#built[@]} / $(grep -c . "$TARGETS")</summary>"
   echo
   echo "| Board | Env | Platform | Radio | Description |"
   echo "|---|---|---|---|---|"
   jq -rs 'sort_by([.platform, (.title | ascii_downcase)]) | .[]
           | "| \(.title | gsub("\\|"; "/")) | `\(.env)` | \(.platform) | \(.radio | gsub("\\|"; "/")) | \(.description | gsub("\\|"; "/")) |"' "$infos"
   if [ "${NO_BG_TABLE:-0}" != "1" ]; then
-  echo
-  echo "<details><summary>Описание на български</summary>"
-  echo
-  echo "| Платка | Описание |"
-  echo "|---|---|"
-  jq -rs 'sort_by([.platform, (.title | ascii_downcase)]) | .[]
-          | "| \(.title | gsub("\\|"; "/")) (`\(.env)`) | \(.description_bg | gsub("\\|"; "/")) |"' "$infos"
-  echo
-  echo "</details>"
-  fi
-  if [ ${#failed[@]} -gt 0 ]; then
     echo
-    echo "## Not built / Не са компилирани"
-    echo
-    echo "These boards failed to build in this run and have no files here / Тези платки не се компилираха и нямат файлове в това издание:"
-    echo
-    for env in "${failed[@]}"; do echo "- $(title_of "$env") (\`$env\`)"; done
+    echo "| Платка | Описание |"
+    echo "|---|---|"
+    jq -rs 'sort_by([.platform, (.title | ascii_downcase)]) | .[]
+            | "| \(.title | gsub("\\|"; "/")) (`\(.env)`) | \(.description_bg | gsub("\\|"; "/")) |"' "$infos"
   fi
 }
 
-text=$(body)
-if [ ${#text} -gt "$LIMIT" ]; then
+top=$(head_part; echo x); top=${top%x}
+table=$(boards_part)
+end=$'\n\n</details>'
+room=$((LIMIT - ${#top} - ${#end}))
+if [ ${#table} -gt "$room" ]; then
   # too long: first leave out the Bulgarian table (the app shows those descriptions from ota-manifest.json)
-  text=$(NO_BG_TABLE=1 body)
+  table=$(NO_BG_TABLE=1 boards_part)
 fi
-if [ ${#text} -gt "$LIMIT" ]; then
-  # still too long: cut the board table, but keep the list of the boards that did not build
-  tail_part=""
-  if [ ${#failed[@]} -gt 0 ]; then tail_part=$'\n## Not built / Не са компилирани\n\n'$(for env in "${failed[@]}"; do echo "- $(title_of "$env") (\`$env\`)"; done); fi
-  note=$'\n\n... (cut: the release text is too long, see ota-manifest.json for every board) / (съкратено, вижте ota-manifest.json)\n'
-  keep=$((LIMIT - ${#tail_part} - ${#note}))
-  text="${text:0:$keep}"
-  text="${text%$'\n'*}$note$tail_part"
+if [ ${#table} -gt "$room" ]; then
+  # still too long: cut the table at a whole row
+  note=$'\n\n... (cut: the release text is too long, see ota-manifest.json for every board) / (съкратено, вижте ota-manifest.json)'
+  table="${table:0:$((room - ${#note}))}"
+  table="${table%$'\n'*}$note"
 fi
-printf '%s\n' "$text"
+printf '%s\n' "$top$table$end"

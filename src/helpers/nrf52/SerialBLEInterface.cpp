@@ -124,11 +124,10 @@ void SerialBLEInterface::promoteAux(uint16_t gone) {
   if (aux == BLE_CONN_HANDLE_INVALID || aux == gone) return;
   BLEConnection* c = Bluefruit.Connection(aux);
   if (c == nullptr || !c->connected()) return;
-  bool sec = c->secured(), promoted = false;
+  bool sec = c->secured();
   unsigned long now = millis();
   taskENTER_CRITICAL();
   if (_conn_handle == BLE_CONN_HANDLE_INVALID && _aux_handle == aux) {
-    promoted = true;
     _conn_handle = aux;
     _aux_handle = BLE_CONN_HANDLE_INVALID;
     _conn_started = now;
@@ -138,26 +137,9 @@ void SerialBLEInterface::promoteAux(uint16_t gone) {
     _isDeviceConnected = sec;
   }
   taskEXIT_CRITICAL();
-  if (!promoted) return;   // a new link took the place meanwhile
   BLE_DEBUG_PRINTLN("SerialBLEInterface: second link 0x%04X is now the first (secured=%d)", aux, (int)sec);
   if (sec) requestConnParams(aux);
 #endif
-}
-
-// loop(): the first link is gone and no event said so. False when the event came after all, and maybe a new link with
-// it: then nothing of that one is touched
-bool SerialBLEInterface::forgetLink(uint16_t handle) {
-  taskENTER_CRITICAL();
-  bool ours = _conn_handle == handle;
-  if (ours) {
-    _conn_handle = BLE_CONN_HANDLE_INVALID;
-    _isDeviceConnected = false;
-    _secure_kick = false;
-    requestFlush();   // here: a link that comes right after must not lose its first frames
-  }
-  taskEXIT_CRITICAL();
-  if (ours) promoteAux(handle);   // as the disconnect callback would have
-  return ours;
 }
 
 void SerialBLEInterface::onDisconnect(uint16_t connection_handle, uint8_t reason) {
@@ -205,7 +187,7 @@ bool SerialBLEInterface::onPairingPasskey(uint16_t connection_handle, uint8_t co
   (void)passkey;
   BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing passkey request match=%d", match_request);
   if (instance) {
-    instance->setPairing(connection_handle, true);   // give the user time to type the PIN
+    instance->_pairing_handle = connection_handle;   // give the user time to type the PIN
     if (instance->_conn_handle == connection_handle) instance->_conn_started = millis();  // from now on
     if (instance->_aux_handle == connection_handle) instance->_aux_active = millis();
   }
@@ -236,10 +218,12 @@ void SerialBLEInterface::onBLEEvent(ble_evt_t* evt) {
   // This runs synchronously in the BLE task, before the queued onConnect() callback, so it keys
   // on the handle and is not reset by onConnect().
   if (evt->header.evt_id == BLE_GAP_EVT_CONNECTED) {
-    instance->setPairing(evt->evt.gap_evt.conn_handle, false);   // a new link starts afresh
+    // a new link on the same handle starts afresh; a second link must not cut the PIN time of the first
+    uint16_t ph = instance->_pairing_handle;
+    if (ph == evt->evt.gap_evt.conn_handle || !linkUp(ph)) instance->_pairing_handle = BLE_CONN_HANDLE_INVALID;
   } else if (evt->header.evt_id == BLE_GAP_EVT_SEC_PARAMS_REQUEST || evt->header.evt_id == BLE_GAP_EVT_PASSKEY_DISPLAY) {
     // pairing has started: the PIN may still have to be typed on the phone
-    instance->setPairing(evt->evt.gap_evt.conn_handle, true);
+    instance->_pairing_handle = evt->evt.gap_evt.conn_handle;
   }
 
   if (evt->header.evt_id == BLE_GAP_EVT_CONN_PARAM_UPDATE_REQUEST) {
@@ -558,7 +542,14 @@ void SerialBLEInterface::checkStaleConnection(unsigned long) {
   if (conn == nullptr || !conn->connected()) {
     if (elapsed(now, _conn_started) >= BLE_HEALTH_CHECK_INTERVAL) {
       BLE_DEBUG_PRINTLN("SerialBLEInterface: handle=0x%04X no longer connected, clearing", handle);
-      if (forgetLink(handle)) _last_health_check = 0;   // check advertising at once
+      taskENTER_CRITICAL();
+      if (_conn_handle == handle) {
+        _conn_handle = BLE_CONN_HANDLE_INVALID;
+        _isDeviceConnected = false;
+        _secure_kick = false;
+      }
+      taskEXIT_CRITICAL();
+      _last_health_check = 0;   // check advertising at once
     }
     return;
   }
@@ -569,7 +560,7 @@ void SerialBLEInterface::checkStaleConnection(unsigned long) {
     if (_got_frame) return;   // an app is talking to us, all good
     stale = elapsed(now, _secured_at) >= BLE_IDLE_SECURED_TIMEOUT_MS;
   } else {
-    stale = age >= (isPairing(handle) ? BLE_PAIRING_TIMEOUT_MS : BLE_SECURE_TIMEOUT_MS);
+    stale = age >= (_pairing_handle == handle ? BLE_PAIRING_TIMEOUT_MS : BLE_SECURE_TIMEOUT_MS);
   }
   if (!_secure_kick && stale) {
     BLE_DEBUG_PRINTLN("SerialBLEInterface: handle=0x%04X idle (secured=%d) after %lu ms, disconnecting",
@@ -598,7 +589,14 @@ void SerialBLEInterface::checkStaleConnection(unsigned long) {
   } else if (_secure_kick && age >= BLE_HEALTH_CHECK_INTERVAL) {
     // the disconnect did not complete (no event in 10 s): give up on this handle
     BLE_DEBUG_PRINTLN("SerialBLEInterface: handle=0x%04X disconnect did not complete, clearing", handle);
-    if (forgetLink(handle)) _last_health_check = 0;
+    taskENTER_CRITICAL();
+    if (_conn_handle == handle) {
+      _conn_handle = BLE_CONN_HANDLE_INVALID;
+      _isDeviceConnected = false;
+      _secure_kick = false;
+    }
+    taskEXIT_CRITICAL();
+    _last_health_check = 0;
   }
 }
 
@@ -705,16 +703,12 @@ void SerialBLEInterface::checkAuxConnection() {
     }
     return;
   }
-  unsigned long lim = isPairing(h) ? BLE_PAIRING_TIMEOUT_MS : BLE_AUX_IDLE_MS;
+  unsigned long lim = _pairing_handle == h ? BLE_PAIRING_TIMEOUT_MS : BLE_AUX_IDLE_MS;
   if (elapsed(now, _aux_active) >= lim) {
     BLE_DEBUG_PRINTLN("SerialBLEInterface: second link 0x%04X idle, disconnecting", h);
     sd_ble_gap_disconnect(h, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
-    taskENTER_CRITICAL();
-    if (_aux_handle == h) {   // not replaced by a new link meanwhile: that one must not be thrown out
-      _aux_kick = true;
-      _aux_kick_at = _aux_retry_at = now;
-    }
-    taskEXIT_CRITICAL();
+    _aux_kick = true;
+    _aux_kick_at = _aux_retry_at = now;
   }
 #endif
 }
@@ -736,7 +730,11 @@ void SerialBLEInterface::onLocWrite(uint16_t conn_handle, BLECharacteristic* chr
   if (conn_handle == instance->_aux_handle) instance->_aux_active = millis();
   // the SoftDevice keeps the written bytes as the value: a read before loop() handled it must still get
   // the state (the app tells the two apart by the write count in [4])
-  instance->publishLocStatus();
+  uint8_t st[PHONE_LOC_STATUS_LEN];
+  taskENTER_CRITICAL();   // loop() may be half way through a new state
+  memcpy(st, instance->_loc_status, sizeof(st));
+  taskEXIT_CRITICAL();
+  instance->locchr.write(st, sizeof(st));
 #endif
 }
 
@@ -756,24 +754,11 @@ size_t SerialBLEInterface::takePhoneLocation(uint8_t dest[], size_t max) {
 
 void SerialBLEInterface::setPhoneLocationStatus(const uint8_t src[], size_t len) {
   if (len > sizeof(_loc_status)) len = sizeof(_loc_status);
+  uint8_t st[PHONE_LOC_STATUS_LEN];
   taskENTER_CRITICAL();   // the BLE task copies it out in onLocWrite: never half old, half new
   memcpy(_loc_status, src, len);
-  _loc_ver++;
+  memcpy(st, _loc_status, sizeof(st));
   taskEXIT_CRITICAL();
-  publishLocStatus();
-}
-
-// The BLE task (after a write) and loop() both put the state into the characteristic. The one that copied it before a
-// change and writes it after would leave the old one there: it looks again and repeats.
-void SerialBLEInterface::publishLocStatus() {
-  uint8_t st[PHONE_LOC_STATUS_LEN];
-  uint32_t ver;
-  do {
-    taskENTER_CRITICAL();
-    memcpy(st, _loc_status, sizeof(st));
-    ver = _loc_ver;
-    taskEXIT_CRITICAL();
-    locchr.write(st, sizeof(st));
-  } while (ver != _loc_ver);
+  locchr.write(st, sizeof(st));
 }
 #endif

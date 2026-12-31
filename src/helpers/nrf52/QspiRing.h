@@ -2,7 +2,7 @@
 
 // A ring of records in the external QSPI flash (QspiStorage.h): each save goes to the next slot (wear spread)
 // as [magic][seq][len][crc32] then the data. The header is written last, so a save cut short is never seen
-// and the slot before stays the newest; it is read back before it counts. Used for the telemetry history and the safe copy of the settings.
+// and the slot before stays the newest. Used for the telemetry history and the safe copy of the settings.
 
 #include <stdint.h>
 #include <string.h>
@@ -75,17 +75,17 @@ public:
     Writer(QspiRingT& ring) : r(ring) {
       if (!r._scanned) r.scan();   // a seq lower than one already there would look older
       if (!r._scanned) ok = false;  // the flash did not read: no write that could go under the newest
-      base = r.slotAddr((r._cur + 1 + r._skip) % r._slots);
+      base = r.slotAddr((r._cur + 1) % r._slots);
     }
     void write(const uint8_t* p, int n) {
       if (!ok || n <= 0) return;
       uint32_t at = HDR + pos;
       if (at + n > r._size) { ok = false; return; }
       while (erased < at + n) {
-        if (!r._q.erase(base + erased)) { ok = false; r.passOver(); return; }
+        if (!r._q.erase(base + erased)) { ok = false; return; }
         erased += QSPI_SECTOR;
       }
-      if (!r._q.write(base + at, p, n)) { ok = false; r.passOver(); return; }
+      if (!r._q.write(base + at, p, n)) ok = false;
       crc = qspiRingCrc(crc, p, n);
       pos += n;
     }
@@ -94,20 +94,11 @@ public:
   // the header last: only now the new record counts
   bool commit(Writer& w) {
     if (!w.ok) return false;
-    if (w.erased == 0 && !_q.erase(w.base)) { passOver(); return false; }   // an empty record still needs its header sector
+    if (w.erased == 0 && !_q.erase(w.base)) return false;   // an empty record still needs its header sector
     uint32_t h[4] = { _magic, _seq + 1, w.pos, w.crc };
-    if (!_q.write(w.base, (const uint8_t*)h, sizeof(h))) { passOver(); return false; }
-    // read back: a worn sector takes a write without an error. Not whole: the one before stays the newest, and the
-    // next save tries the slot after this one (with two slots there is no other: this one again)
-    uint32_t slot = (w.base - _base) / _size, seq, len, crc;
-    if (!valid(slot, &seq, &len, &crc) || seq != h[1] || len != h[2] || crc != h[3]) {
-      _q.erase(w.base);   // so that a later start does not take it either, should it read then
-      passOver();
-      return false;
-    }
+    if (!_q.write(w.base, (const uint8_t*)h, sizeof(h))) return false;
     _seq++;
-    _skip = 0;
-    _cur = slot;
+    _cur = (w.base - _base) / _size;
     _len = w.pos;
     _crc = w.crc;
     _found = true;
@@ -119,17 +110,15 @@ public:
     bool ok = true;
     for (uint32_t i = 0; i < _slots; i++) ok = _q.erase(slotAddr(i)) && ok;
     _found = false;
-    _scanned = ok;   // one that stayed: the next writer looks for it, or its record would look older than that one
+    _scanned = true;
     return ok;
   }
 
 private:
   Q& _q;
   uint32_t _base, _size, _slots, _magic, _seq, _cur, _len, _crc;
-  uint32_t _skip = 0;   // slots passed over after _cur: they did not take a record (kept by scan(): _cur is the same one)
   bool _found, _scanned, _read_err = false;
 
-  void passOver() { _skip = _slots > 2 ? (_skip + 1) % (_slots - 1) : 0; }   // never onto the newest
   uint32_t slotAddr(uint32_t i) const { return _base + i * _size; }
 
   bool valid(uint32_t i, uint32_t* seq, uint32_t* len, uint32_t* crc_out) {

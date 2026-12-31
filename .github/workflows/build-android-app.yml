@@ -46,6 +46,9 @@ jobs:
     steps:
       - name: Clone Repo
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0       # tools/changelog.py compares CHANGELOG.md with the earlier releases (tags)
+          filter: blob:none
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -169,6 +172,18 @@ jobs:
           path: android/out-group
           retention-days: 3
 
+      # the app shows the bullets under "Какво е ново" / "What's new" of every version it is behind (AppUpdater.kt)
+      - name: Release Text
+        if: ${{ startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.release) }}
+        run: |
+          ../tools/changelog.py body --tag "$LORAOTA_RELEASE_TAG" --part app > /tmp/release.md
+          {
+            echo
+            echo "**[Ръководство за приложението / App guide (BG)](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/android-app.bg.md)**"
+            echo
+            echo "Android 7+. versionCode $LORAOTA_VERSION_CODE."
+          } >> /tmp/release.md
+
       - name: Create Release
         if: ${{ startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.release) }}
         uses: softprops/action-gh-release@v3
@@ -177,8 +192,5 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: "MeshCore Service app v${{ env.LORAOTA_VERSION_NAME }}"
           prerelease: ${{ env.LORAOTA_PRERELEASE == 'true' }}
-          body: |
-            MeshCore Service Android app v${{ env.LORAOTA_VERSION_NAME }} (versionCode ${{ env.LORAOTA_VERSION_CODE }}).
-            - Updates repeaters over LoRa (delta OTA, no hop, side channel) and flashes over Bluetooth DFU / ESP32 Wi-Fi.
-            - Includes 4-tab repeater workspace, interactive CLI console, visual settings editor, config profiles, live LoRa airtime calculator, Ping x5 range test, Fleet Health Sweep, 4-tab Offline Hub, and encrypted workspace archive.
+          body_path: /tmp/release.md
           files: android/out/*.apk

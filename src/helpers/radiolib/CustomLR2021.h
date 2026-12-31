@@ -160,7 +160,7 @@ class CustomLR2021 : public LR2021 {
     int16_t startRxDutyCycle(uint32_t rx_us, uint32_t sleep_us) {
       _activityAt = 0; _headerSeen = false;
       standby();
-      mod->setRfSwitchState(isHighFreqPath() ? LR2021::MODE_RX_HF : LR2021::MODE_RX);
+      mod->setRfSwitchState(Module::MODE_RX);
       return LR2021::startReceiveDutyCycle(rx_us, sleep_us,
           RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED), RADIOLIB_IRQ_RX_DEFAULT_MASK);
     }

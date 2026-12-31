@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -287,7 +288,10 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
                         }
-                        if (avail.notes.isNotEmpty()) {
+                        val changes = remember(avail) { avail.changesSince(BuildConfig.VERSION_NAME) }
+                        if (changes != null) {
+                            WhatsNewList(changes, preview = 3)
+                        } else if (avail.notes.isNotEmpty()) {
                             Text(
                                 avail.notes.take(400),
                                 style = MaterialTheme.typography.bodySmall,

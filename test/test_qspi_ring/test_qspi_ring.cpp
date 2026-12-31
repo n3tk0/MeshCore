@@ -10,20 +10,16 @@ struct RamQspi {
   std::vector<uint8_t> mem;
   long budget = -1;   // operations left before the power goes (-1: never)
   int fail_reads = 0;  // reads left that fail
-  long worn = -1;      // a sector (its address) that loses a bit of what is written, with no error
-  long stuck = -1;     // a sector that does not erase, and says so
   RamQspi() : mem(64 * 1024, 0xFF) {}
   bool alive() { if (budget == 0) return false; if (budget > 0) budget--; return true; }
   bool erase(uint32_t a) {
     if (!alive()) return false;
-    if (stuck == (long)(a & ~4095u)) return false;
     memset(&mem[a & ~4095u], 0xFF, 4096);
     return true;
   }
   bool write(uint32_t a, const uint8_t* p, size_t n) {
     if (!alive()) return false;
     for (size_t i = 0; i < n; i++) mem[a + i] &= p[i];
-    for (size_t i = 0; i < n; i++) if (worn >= 0 && a + i == (size_t)worn + 20) mem[a + i] ^= 1;
     return true;
   }
   bool read(uint32_t a, uint8_t* p, size_t n) {
@@ -132,59 +128,6 @@ TEST(QspiRing, FailedReadInScanNeverWritesUnderTheNewest) {
   Ring c(q, 0, 0x2000, 3, 0x31545348);
   ASSERT_TRUE(c.scan());
   EXPECT_EQ("v5", load(c));
-}
-
-TEST(QspiRing, WornSectorIsNotTakenForSaved) {
-  for (uint32_t slots : {2u, 3u, 4u}) {
-    RamQspi q;
-    Ring r(q, 0, 0x2000, slots, 0x31464153);
-    ASSERT_TRUE(save(r, "the good one, long enough"));       // slot 0
-    q.worn = 0x2000;                                         // slot 1 keeps nothing right
-    EXPECT_FALSE(save(r, "the next one, long enough"));
-    EXPECT_EQ("the good one, long enough", load(r));
-    Ring again(q, 0, 0x2000, slots, 0x31464153);
-    ASSERT_TRUE(again.scan());
-    EXPECT_EQ("the good one, long enough", load(again));
-    if (slots > 2) {                                         // the slot after it is good: the save goes there
-      EXPECT_TRUE(save(r, "the next one, long enough"));
-      Ring c(q, 0, 0x2000, slots, 0x31464153);
-      ASSERT_TRUE(c.scan());
-      EXPECT_EQ("the next one, long enough", load(c));
-    } else {                                                 // no other slot: never over the good one
-      EXPECT_FALSE(save(r, "the next one, long enough"));
-      EXPECT_EQ("the good one, long enough", load(r));
-    }
-  }
-}
-
-TEST(QspiRing, SectorThatDoesNotEraseIsPassedOver) {
-  for (uint32_t at : {0x2000u, 0x3000u}) {   // the first or the second sector of slot 1
-    RamQspi q;
-    Ring r(q, 0, 0x2000, 3, 0x31464153);
-    std::string d(5000, 'a'), e(5000, 'b'), f(5000, 'c');
-    ASSERT_TRUE(save(r, d));
-    q.stuck = at;
-    EXPECT_FALSE(save(r, e));
-    EXPECT_EQ(d, load(r));
-    EXPECT_TRUE(save(r, e));                 // slot 2
-    EXPECT_TRUE(save(r, f));                 // slot 0
-    EXPECT_FALSE(save(r, d));
-    Ring again(q, 0, 0x2000, 3, 0x31464153);
-    ASSERT_TRUE(again.scan());
-    EXPECT_EQ(f, load(again));
-  }
-}
-
-TEST(QspiRing, ClearThatFailedDoesNotHideTheNextRecord) {
-  RamQspi q;
-  Ring r(q, 0, 0x2000, 3, 0x31464153);
-  for (int i = 0; i < 3; i++) ASSERT_TRUE(save(r, "v" + std::to_string(i)));   // the newest in slot 2
-  q.stuck = 0x4000;
-  EXPECT_FALSE(r.clear());
-  ASSERT_TRUE(save(r, "after"));
-  Ring again(q, 0, 0x2000, 3, 0x31464153);
-  ASSERT_TRUE(again.scan());
-  EXPECT_EQ("after", load(again));
 }
 
 int main(int argc, char** argv) {

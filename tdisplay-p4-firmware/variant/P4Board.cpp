@@ -13,26 +13,26 @@ static constexpr uint32_t BATT_EVERY_MS = 10000;
 
 // A restart in the middle of a reading leaves a chip that still holds SDA low and waits for its clock: nobody could
 // speak on the bus until the battery is taken out. Nine clocks by hand let it finish.
-static void freeBus(int sda, int scl) {
-  pinMode(sda, INPUT_PULLUP);
-  digitalWrite(scl, HIGH); pinMode(scl, OUTPUT_OPEN_DRAIN | PULLUP);
+static void freeBus() {
+  pinMode(PIN_BOARD_SDA, INPUT_PULLUP);
+  digitalWrite(PIN_BOARD_SCL, HIGH); pinMode(PIN_BOARD_SCL, OUTPUT_OPEN_DRAIN | PULLUP);
   delayMicroseconds(10);
-  if (digitalRead(sda)) return;
-  for (int i = 0; i < 9 && !digitalRead(sda); i++) {
-    digitalWrite(scl, LOW); delayMicroseconds(10);
-    digitalWrite(scl, HIGH); delayMicroseconds(10);
+  if (digitalRead(PIN_BOARD_SDA)) return;
+  for (int i = 0; i < 9 && !digitalRead(PIN_BOARD_SDA); i++) {
+    digitalWrite(PIN_BOARD_SCL, LOW); delayMicroseconds(10);
+    digitalWrite(PIN_BOARD_SCL, HIGH); delayMicroseconds(10);
   }
-  digitalWrite(scl, LOW); delayMicroseconds(5);                       // and a stop
-  digitalWrite(sda, LOW); pinMode(sda, OUTPUT_OPEN_DRAIN | PULLUP); delayMicroseconds(5);
-  digitalWrite(scl, HIGH); delayMicroseconds(10);
-  digitalWrite(sda, HIGH); delayMicroseconds(10);
+  digitalWrite(PIN_BOARD_SCL, LOW); delayMicroseconds(5);                       // and a stop
+  digitalWrite(PIN_BOARD_SDA, LOW); pinMode(PIN_BOARD_SDA, OUTPUT_OPEN_DRAIN | PULLUP); delayMicroseconds(5);
+  digitalWrite(PIN_BOARD_SCL, HIGH); delayMicroseconds(10);
+  digitalWrite(PIN_BOARD_SDA, HIGH); delayMicroseconds(10);
 }
 void P4Board::busTrouble() {
   uint32_t ms = millis();
   if (_bus_at && ms - _bus_at < 3000) return;
   _bus_at = ms ? ms : 1;
   Wire.end();
-  freeBus(PIN_BOARD_SDA, PIN_BOARD_SCL);
+  freeBus();
   Wire.begin(PIN_BOARD_SDA, PIN_BOARD_SCL, 400000);
   Wire.setTimeOut(50);
   Serial.println("I2C: started again");
@@ -53,8 +53,7 @@ void P4Board::begin() {
   esp_task_wdt_config_t wdt = { .timeout_ms = 90000, .idle_core_mask = 0, .trigger_panic = true };
   esp_task_wdt_reconfigure(&wdt);   // a hang restarts the device; UITask::begin() makes it shorter. The start may format two file systems.
   enableLoopWDT();
-  freeBus(PIN_BOARD_SDA, PIN_BOARD_SCL);
-  freeBus(PIN_BOARD_SDA2, PIN_BOARD_SCL2);
+  freeBus();
   ESP32Board::begin();   // starts Wire on PIN_BOARD_SDA / SCL
   Wire.setClock(400000);
   Wire.setTimeOut(50);
@@ -133,7 +132,7 @@ void P4Board::batteryLoop(bool at_once) {
   _mv_at = ms ? ms : 1;
   uint16_t mv, ma, soc;
   if (gaugeRead(0x08, mv) && mv >= 2000 && mv <= 5000) {
-    _mv = _mv ? (_mv * 3 + mv + 2) / 4 : mv; _mv_bad = 0; _gauge = true;
+    _mv = _mv ? (_mv * 3 + mv) / 4 : mv; _mv_bad = 0; _gauge = true;
     if (gaugeRead(0x0C, ma)) _ma = (int16_t)ma;
     if (gaugeRead(0x2C, soc) && soc <= 100) _soc = soc;
   } else if (++_mv_bad >= 3) { _mv = 0; _soc = 0xFF; _mv_bad = 3; }        // one bad reading does not empty the battery
@@ -160,21 +159,12 @@ void P4Board::lightNap(uint32_t ms) {
 // LILYGO warns that after a deep sleep the P4 may start in its download mode, and BOOT is not one of the pins that
 // can wake it from there. So "off" is a light sleep with everything else switched off, until BOOT is held for a second.
 void P4Board::powerOff() {
-#ifdef DISPLAY_CLASS
-  display.shutdown();                                              // done already when it comes from the UI, not from main.cpp's halt()
-#endif
   radio_driver.powerOff();
   _out &= ~(1 << XP_AMP | 1 << XP_GPS_WAKE); _out |= 1 << XP_SD_OFF; _out &= ~(1 << XP_LCD_RST | 1 << XP_TP_RST);
   _dir &= ~(1 << XP_C6_EN); _out &= ~(1 << XP_C6_EN);              // the C6 in reset
   expWrite16(2, _out); expWrite16(6, _dir);
   for (int i = 0; i < 300 && digitalRead(PIN_USER_BTN) == LOW; i++) delay(10);       // let go first
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
-  // still down (pressed by something in a bag, or stuck): it would start again at once. Asleep until it is let go.
-  while (digitalRead(PIN_USER_BTN) == LOW) {
-    esp_task_wdt_reset();
-    esp_sleep_enable_timer_wakeup(1000000);
-    esp_light_sleep_start();
-  }
   for (;;) {
     gpio_wakeup_enable((gpio_num_t)PIN_USER_BTN, GPIO_INTR_LOW_LEVEL);
     esp_sleep_enable_gpio_wakeup();

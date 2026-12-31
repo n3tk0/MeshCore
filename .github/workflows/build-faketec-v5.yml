@@ -73,6 +73,12 @@ jobs:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:
+      - name: Clone Repo
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0       # tools/changelog.py compares CHANGELOG.md with the earlier releases (tags)
+          filter: blob:none
+
       - name: Download All Artifacts
         uses: actions/download-artifact@v8
         with:
@@ -81,16 +87,24 @@ jobs:
 
       - name: OTA Manifest
         run: |
-          jq -s '{files: .}' out/*.ota.json > out/ota-manifest.json
+          python3 tools/changelog.py json --tag "$GITHUB_REF_NAME" --part companion > /tmp/changes.json
+          python3 tools/changelog.py body --tag "$GITHUB_REF_NAME" --part companion > /tmp/release.md
+          jq -s --slurpfile c /tmp/changes.json '{files: ., changes: $c[0]}' out/*.ota.json > out/ota-manifest.json
           rm out/*.ota.json
           cat out/ota-manifest.json
+
+      - name: Release Text
+        run: |
+          cat >> /tmp/release.md <<'EOF'
+
+          Faketec v5 companion firmware (Nice!Nano v2 + HT-RA62, SSD1306, rotary encoder).
+          Copy the `_ble.uf2` (phone over Bluetooth) or `_usb.uf2` file to the bootloader drive
+          (double-tap RST). The `.zip` files are for OTA DFU updates (also from the LoRa OTA app over Bluetooth).
+          EOF
 
       - name: Create Release
         uses: softprops/action-gh-release@v3
         with:
           name: "Faketec v5 Companion ${{ github.ref_name }}"
-          body: |
-            Faketec v5 companion firmware (Nice!Nano v2 + HT-RA62, SSD1306, rotary encoder).
-            Copy the `_ble.uf2` (phone over Bluetooth) or `_usb.uf2` file to the bootloader drive
-            (double-tap RST). The `.zip` files are for OTA DFU updates (also from the LoRa OTA app over Bluetooth).
+          body_path: /tmp/release.md
           files: out/*

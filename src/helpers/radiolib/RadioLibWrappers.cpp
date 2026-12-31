@@ -147,9 +147,6 @@ bool RadioLibWrapper::sampleIdleRSSI(float& rssi) {
 
 bool RadioLibWrapper::sampleFreqRSSI(float freq, float orig_freq, float bw, uint8_t sf, uint8_t cr, float& rssi) {
   if (_rx_duty) return false;
-#ifdef RADIO_IRQ_POLL
-  pollIrq();   // a packet that has just come in must not be lost to the standby
-#endif
   if (state != STATE_RX || isReceivingPacket()) return false;
   _radio->standby();
   state = STATE_IDLE;   // a failed startReceive() below leaves it so, and recvRaw() tries again

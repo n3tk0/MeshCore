@@ -13,6 +13,7 @@ import io.github.n3tk0.loraota.MainActivity
 import io.github.n3tk0.loraota.R
 import io.github.n3tk0.loraota.ota.FirmwareFile
 import io.github.n3tk0.loraota.ota.Releases
+import io.github.n3tk0.loraota.ota.WhatsNew
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -214,6 +215,8 @@ object BuildWatcher {
             try {
                 val files = unzip(zip)
                 val entries = entries(files, FirmwareFile.BUILD_PREFIX + j.runNumber)
+                WhatsNew.load(ctx.filesDir)
+                changes(files)?.let { WhatsNew.put(listOf(it)); WhatsNew.save(ctx.filesDir) }
                 if (entries.isEmpty()) continue
                 Releases.addBuild(ctx.filesDir, entries, files)
                 made += entries.size
@@ -238,6 +241,12 @@ object BuildWatcher {
         }
         return out
     }
+
+    /** What is new in the build: "changes" of its .ota.json files (the same in each, see [WhatsNew]); null in older ones. */
+    internal fun changes(files: Map<String, ByteArray>): org.json.JSONObject? =
+        files.filterKeys { it.endsWith(".ota.json") }.values.firstNotNullOfOrNull { raw ->
+            runCatching { org.json.JSONObject(String(raw)).optJSONObject("changes") }.getOrNull()
+        }
 
     /** The firmware an artifact holds, from its .ota.json files (see tools/ota-manifest-entry.sh). */
     internal fun entries(files: Map<String, ByteArray>, release: String): List<FirmwareFile> =

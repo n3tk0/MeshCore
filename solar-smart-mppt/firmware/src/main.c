@@ -207,14 +207,11 @@ int main(void) {
       if (sun) bq.ship_sent = false;   // VBUS ends ship mode anyway
       bms_step(&bms, &s, chem_active, &in, &o);
       if (o.empty) gauge_empty(&gauge);
-      // the TS reading is of now only when the channel was on before this refresh: bq_apply() turns it on at sunrise,
-      // and until the next refresh the register still holds yesterday's
-      bool ts_was_on = (bq.r[BQ_REG_ADC_CTRL] & 0x80) && !(bq.r[BQ_REG_ADC_DIS0] & 0x04);
       bool applied = bq_apply(&bq, &s, chem_active, o.charge_ok && !o.ship);   // always: ADC, NTC, limits (before go_ship so SFET_PRESENT is set)
       if (o.ship) go_ship(now);
 
       // heater: panel power only (PG and not in HIZ), battery NTC through the BQ25798 TS ADC while enabled; any doubt = off
-      bool ts_valid = ts_was_on && (bq.r[BQ_REG_ADC_CTRL] & 0x80) && !(bq.r[BQ_REG_ADC_DIS0] & 0x04);
+      bool ts_valid = (bq.r[BQ_REG_ADC_CTRL] & 0x80) && !(bq.r[BQ_REG_ADC_DIS0] & 0x04);
       heater_in_t hi = {
         .sun = sun && (bq.r[BQ_REG_STAT0] & 0x08) && !bq.hiz_seen,
         .bq_ok = bq.ok && ts_valid, .bq_fault = in.bq_fault, .ntc_present = bq.ntc_present,

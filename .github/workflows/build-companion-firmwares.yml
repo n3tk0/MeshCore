@@ -7,9 +7,9 @@ name: Build Companion Firmwares
 # - tag "companion-v1.2.3-n1" or "companions-v1.2.3-n1" pushed: the same release, with that tag and the version v1.2.3-n1
 # The release is a normal one but not marked "Latest". It holds the files of the boards that built, SHA256SUMS,
 # ota-manifest.json (read by the LoRa OTA app, Flash > Releases: the nRF52 DFU .zip / ESP32 .bin with title and
-# description of every board) and a text made from docs/release-notes/companion.md (with README.md's companion part
-# between its release-notes:companion markers) + a table of the boards (tools/repeater-release-notes.sh with
-# RELEASE_ROLE=companion); boards that failed are listed in it. Titles: docs/release-notes/boards.tsv (a companion
+# description of every board, and what is new) and a text (tools/repeater-release-notes.sh with RELEASE_ROLE=companion):
+# what is new (CHANGELOG.md, tools/changelog.py), the boards that failed, a link to docs/release-notes/companion.md and
+# a folded table of the boards. Titles: docs/release-notes/boards.tsv (a companion
 # with no row of its own takes its board's repeater title), the rest from platformio.ini (tools/board-info.sh).
 
 permissions:
@@ -104,11 +104,6 @@ jobs:
         id: list
         if: steps.plan.outputs.skip != 'true'
         run: |
-          # the release text takes what the fork adds from README.md: check its markers before ~100 builds
-          for m in start end; do
-            grep -q "^<!-- release-notes:companion:$m" README.md || \
-              { echo "::error::README.md has no <!-- release-notes:companion:$m --> marker (tools/repeater-release-notes.sh)"; exit 1; }
-          done
           LIST=$(bash build.sh get-companion-firmwares-to-build)
           if [ -z "$LIST" ]; then echo "::error::no companion boards found"; exit 1; fi
           JSON=$(echo "$LIST" | jq -R -s -c 'split("\n") | map(select(length > 0))')
@@ -192,6 +187,9 @@ jobs:
     steps:
       - name: Clone Repo
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0       # tools/changelog.py compares CHANGELOG.md with the earlier releases (tags)
+          filter: blob:none
 
       - name: Download All Artifacts
         uses: actions/download-artifact@v8
@@ -200,6 +198,8 @@ jobs:
           path: out
 
       - name: OTA Manifest
+        env:
+          TAG: ${{ needs.targets.outputs.tag }}
         run: |
           if ! ls out/* >/dev/null 2>&1; then
             echo "::error::no board built: nothing to release"
@@ -207,7 +207,9 @@ jobs:
           fi
           # only nRF52 / ESP32 boards have manifest entries; RP2040 / STM32 files are released without them
           if ls out/*.ota.json >/dev/null 2>&1; then
-            jq -s '{files: .}' out/*.ota.json > out/ota-manifest.json
+            # with what is new since the earlier releases (CHANGELOG.md), shown by the app
+            python3 tools/changelog.py json --tag "$TAG" --part companion > /tmp/changes.json
+            jq -s --slurpfile c /tmp/changes.json '{files: ., changes: $c[0]}' out/*.ota.json > out/ota-manifest.json
             rm out/*.ota.json
             jq -c '.files | length' out/ota-manifest.json
           else
@@ -221,11 +223,11 @@ jobs:
         run: |
           echo "$TARGETS" | jq -r '.[]' > /tmp/targets.txt
           mkdir -p release-text
-          RELEASE_ROLE=companion tools/repeater-release-notes.sh out /tmp/targets.txt docs/release-notes/companion.md "$TAG" > release-text/body.md
+          RELEASE_ROLE=companion tools/repeater-release-notes.sh out /tmp/targets.txt "$TAG" > release-text/body.md
           # their content is in the manifest and the text now, they are not release files
           rm -f out/*.board.json
           wc -c release-text/body.md
-          grep -A100 '^## Not built' release-text/body.md || echo "all boards built"
+          sed -n '/^## Not built/,/^<details>/p' release-text/body.md
 
       - name: SHA256SUMS
         run: |
