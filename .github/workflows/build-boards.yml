@@ -571,6 +571,9 @@ jobs:
     steps:
       - name: Clone Repo
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0       # tools/changelog.py compares CHANGELOG.md with the earlier releases (tags)
+          filter: blob:none
 
       - name: Setup Build Environment
         uses: ./.github/actions/setup-build-environment
@@ -609,6 +612,19 @@ jobs:
           case "${{ matrix.target }}" in *[rR][eE][pP][eE][aA][tT][eE][rR]*) ELF=.pio/build/${{ matrix.target }}/firmware.elf ;; esac
           if [ -n "$ELF" ] && [ ! -f "$ELF" ]; then echo "::error::$ELF missing: no app image for LoRa OTA"; exit 1; fi
           tools/ota-manifest-entry.sh ${{ matrix.target }} "${{ env.GIT_TAG_VERSION }}" $ELF
+          # what is new since the last full release (CHANGELOG.md), for the app
+          case "${{ matrix.target }}" in
+            *[rR][eE][pP][eE][aA][tT][eE][rR]*) PART=repeater ;;
+            *_companion_*) PART=companion ;;
+            *_room_server*) PART=room ;;
+            *) PART="" ;;
+          esac
+          if [ -n "$PART" ] && ls out/*.ota.json >/dev/null 2>&1; then
+            python3 tools/changelog.py json --tag "boards-${{ github.run_number }}" --part "$PART" > /tmp/changes.json
+            for f in out/*.ota.json; do
+              jq --slurpfile c /tmp/changes.json '. + {changes: $c[0]}' "$f" > /tmp/entry.json && mv /tmp/entry.json "$f"
+            done
+          fi
           # with the same flags as the build: an nRF52 repeater too big for the staged OTA copy fails the
           # job at its end (its files are still uploaded, e.g. for a USB flash)
           tools/check-size.sh --log /tmp/pio-size.txt ${{ matrix.target }} && echo 0 > /tmp/size-rc || echo 1 > /tmp/size-rc
@@ -638,6 +654,12 @@ jobs:
     # a run with a repeater is always published (the delta base must stay available); other runs only on request
     if: ${{ (inputs.release || needs.targets.outputs.has_repeater == 'true') && !cancelled() }}
     steps:
+      - name: Clone Repo
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0       # tools/changelog.py compares CHANGELOG.md with the earlier releases (tags)
+          filter: blob:none
+
       - name: Download All Artifacts
         uses: actions/download-artifact@v8
         with:
@@ -647,7 +669,8 @@ jobs:
       - name: OTA Manifest
         run: |
           if ls out/*.ota.json >/dev/null 2>&1; then
-            jq -s '{files: .}' out/*.ota.json > out/ota-manifest.json
+            # the changes are the same in every file of a part: once for the whole manifest
+            jq -s '{files: map(del(.changes)), changes: (map(.changes // {}) | add)}' out/*.ota.json > out/ota-manifest.json
             rm out/*.ota.json
           fi
 
@@ -660,6 +683,25 @@ jobs:
           sha256sum $FILES > SHA256SUMS
           cat SHA256SUMS
 
+      - name: Release Text
+        env:
+          TARGETS: ${{ needs.targets.outputs.targets }}
+          BUILT: ${{ needs.build.result == 'success' && 'all chosen boards' || 'the boards that built (some failed, see the run)' }}
+        run: |
+          PARTS=()
+          grep -qi 'repeater' <<< "$TARGETS" && PARTS+=(--part repeater)
+          grep -q '_companion_' <<< "$TARGETS" && PARTS+=(--part companion)
+          grep -q '_room_server' <<< "$TARGETS" && PARTS+=(--part room)
+          {
+            echo "Firmware built by hand for: $BUILT."
+            echo '- nRF52: copy the `.uf2` to the bootloader drive (double-tap RST); `.zip` is for OTA DFU.'
+            echo '- ESP32: flash `-merged.bin` at 0x0 for a first install; `.bin` is the app image (OTA).'
+            echo
+            echo 'The changes below are since the last full release. / Промените по-долу са след последното редовно издание.'
+            echo
+            if [ ${#PARTS[@]} -gt 0 ]; then python3 tools/changelog.py body --tag "boards-${{ github.run_number }}" "${PARTS[@]}"; fi
+          } > /tmp/release.md
+
       - name: Create Release
         uses: softprops/action-gh-release@v3
         with:
@@ -667,8 +709,5 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: "Boards build ${{ github.run_number }} (${{ github.ref_name }})"
           prerelease: true
-          body: |
-            Firmware built by hand for: ${{ needs.build.result == 'success' && 'all chosen boards' || 'the boards that built (some failed, see the run)' }}.
-            - nRF52: copy the `.uf2` to the bootloader drive (double-tap RST); `.zip` is for OTA DFU.
-            - ESP32: flash `-merged.bin` at 0x0 for a first install; `.bin` is the app image (OTA).
+          body_path: /tmp/release.md
           files: out/*

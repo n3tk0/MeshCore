@@ -28,6 +28,9 @@ jobs:
     steps:
       - name: Clone Repo
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0       # tools/changelog.py compares CHANGELOG.md with the earlier releases (tags)
+          filter: blob:none
 
       - name: Setup Build Environment
         uses: ./.github/actions/setup-build-environment
@@ -59,6 +62,19 @@ jobs:
           jq -e '.files[0].dfu_sha256' ota-manifest.json
           sha256sum -- *.bin ota-manifest.json > SHA256SUMS
 
+      - name: Release Text
+        if: env.RELEASE != ''
+        run: |
+          # not in ota-manifest.json: the room reads that one, and only 4 KB of it
+          {
+            python3 tools/changelog.py body --tag "room-web-$RELEASE" --part room
+            echo
+            echo 'XIAO ESP32-C3 + Wio-SX1262, вижте [docs/room_server_web.md](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/room_server_web.md).'
+            echo '- Обновяване: от страницата на стаята, Админ > Фърмуер (или изберете там файла `.bin`).'
+            echo '- Първо инсталиране: `-merged.bin` с кабел на адрес 0x0.'
+          } > /tmp/release.md
+          cat /tmp/release.md
+
       - name: Upload Workflow Artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -74,8 +90,5 @@ jobs:
           name: "Room server с уеб страница ${{ env.RELEASE }}"
           make_latest: false
           fail_on_unmatched_files: true
-          body: |
-            XIAO ESP32-C3 + Wio-SX1262, вижте `docs/room_server_web.md`.
-            - Обновяване: от страницата на стаята, Админ > Фърмуер (или изберете там файла `.bin`).
-            - Първо инсталиране: `-merged.bin` с кабел на адрес 0x0.
+          body_path: /tmp/release.md
           files: out/*

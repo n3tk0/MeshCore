@@ -11,6 +11,7 @@ namespace l2 {
 static constexpr uint32_t BACK_WARN_S = 300, BACK_EVERY_MS = 900000, BACK_AGAIN_MS = 60000, BACK_ALL_MS = 15000, TAK_MS = 15000;
 static constexpr int BACK_STEP = 30, BACK_MOST = 24 * 60;
 static constexpr uint32_t TEAM_MS[] = {120000, 300000, 600000, 900000}, TEAM_QUIET_MS[] = {600000, 900000, 1800000, 3600000};
+static constexpr uint32_t TEAM_OLD_MS = 90000;                // less than the shortest step between two places of one person
 static constexpr int TEAM_FAR[] = {200, 300, 500, 1000, 2000};
 static constexpr uint8_t WHERE_FORM = 1; static constexpr int WHERE_LEN = 18, MATES = 24;
 
@@ -94,7 +95,7 @@ App::Mate* App::mate(const std::string& name) {
 void App::mateAt(const std::string& name, double lat, double lon, int bat, bool sos, uint32_t utc) {
   if (name.empty() || name == _h.nodeName() || !(fabs(lat) <= 85) || !(fabs(lon) <= 180) || (!lat && !lon)) return;
   Mate* m = mate(name);
-  if (utc && m->utc && (int32_t)(utc - m->utc) < 0) return;       // an older one that went round
+  if (utc && m->utc && (int32_t)(utc - m->utc) < 0 && _ms - m->at < TEAM_OLD_MS) return;       // an older one that went round; later it is their clock, which was set back
   if (m->silent) { m->silent = false; if (set.team_on) toast((name + L(" се обади пак")).c_str()); }
   m->lat = lat; m->lon = lon; m->bat = bat; m->sos = sos; m->utc = utc; m->at = stamp(); _dirty = true;
 }
@@ -157,25 +158,25 @@ std::string App::cot(const std::string& name, double lat, double lon, int bat, b
   return s + "</detail></event>";
 }
 
+std::string App::teamFar(int i) const { return metres(TEAM_FAR[i % 5]); }
 void App::dTeam() {
   bool any = !_mates.empty();
   int top = header(L("Група"), set.team_on ? whoIs(set.team).c_str() : nullptr, any ? L("На картата") : nullptr, A_TEAM, 100);
   std::vector<Row> l; std::vector<std::string> v; char b[64];
-  static const char* const EV[] = {"2 мин", "5 мин", "10 мин", "15 мин"}; static const char* const QU[] = {"10 мин", "15 мин", "30 мин", "1 час"};
   if (!set.team_on) {
     l.push_back({IC_HASH, L("Канал на групата"), whoIs(set.team), A_TEAM, 101, false});
     l.push_back({IC_FWD, L("Включи групата"), "", A_TEAM, 102, false});
   }
   for (size_t i = 0; i < _mates.size(); i++) {
     const Mate& m = _mates[i]; std::string dir, d = distance(m.lat, m.lon, &dir);
-    std::string s = m.sos ? "SOS, " : ""; if (!d.empty()) s += d + " " + dir + ", "; s += span((_ms - m.at) / 1000);
+    std::string s = m.sos ? "SOS, " : ""; if (!d.empty()) s += d + " " + dir + ", "; s += since(m.at);
     if (m.bat >= 0 && !tall()) { snprintf(b, sizeof(b), ", %d%%", m.bat); s += b; }
     l.push_back({m.sos ? IC_WARN : IC_USER, m.name.c_str(), s, A_TEAM, (int)i, m.sos || m.far || m.silent});
   }
   if (set.team_on && !any) l.push_back({IC_USER, L("Още няма никого"), "", A_NONE, 0, false});
-  l.push_back({-1, L("Групата ме вижда на"), L(EV[set.team_every & 3]), A_SET, 28, false});
-  l.push_back({-1, tall() ? L("Тревога над") : L("Тревога, ако е по-далеч от"), metres(TEAM_FAR[set.team_far % 5]), A_SET, 29, false});
-  l.push_back({-1, tall() ? L("Тревога, мълчи") : L("Тревога, ако мълчи"), L(QU[set.team_quiet & 3]), A_SET, 30, false});
+  l.push_back({-1, optionName(28), optionText(28, set.team_every), A_SET, 28, false});
+  l.push_back({-1, tall() ? L("Тревога над") : L("Тревога, ако е по-далеч от"), optionText(29, set.team_far), A_SET, 29, false});
+  l.push_back({-1, tall() ? L("Тревога, мълчи") : L("Тревога, ако мълчи"), optionText(30, set.team_quiet), A_SET, 30, false});
   const char* note = ""; int st = set.tak && set.team_on ? _h.takState(note) : 0;
   l.push_back({IC_WIFI, L("Към TAK по Wi-Fi"), !set.tak ? L("не") : st < 0 ? L(note) : st == 1 ? L("свързвам се") : st == 2 ? L("праща") : L("да"), A_SET, 31, st < 0});
   if (set.team_on) l.push_back({IC_CLOSE, L("Спри групата"), "", A_TEAM, 102, true});

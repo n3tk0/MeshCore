@@ -8,6 +8,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -55,6 +56,10 @@ object PhoneGps {
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+    /** How old a fix is, by the time since the phone started: its wall clock may be wrong or have just been set. */
+    fun ageMs(l: Location): Long =
+        ((SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000).coerceAtLeast(0)
+
     private fun providers(lm: LocationManager): List<String> {
         val all = ArrayList<String>()
         if (Build.VERSION.SDK_INT >= 31) all.add(LocationManager.FUSED_PROVIDER)
@@ -71,10 +76,9 @@ object PhoneGps {
     fun lastKnown(ctx: Context, maxAgeMs: Long = Long.MAX_VALUE): Location? {
         if (!hasPermission(ctx)) return null
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-        val now = System.currentTimeMillis()
         val all = (providers(lm) + LocationManager.PASSIVE_PROVIDER).distinct()
             .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
-            .filter { now - it.time <= maxAgeMs }
+            .filter { ageMs(it) <= maxAgeMs }
         return all.minByOrNull { if (it.hasAccuracy()) it.accuracy else Float.MAX_VALUE }
     }
 

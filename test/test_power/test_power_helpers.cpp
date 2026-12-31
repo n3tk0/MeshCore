@@ -523,6 +523,56 @@ TEST(BatteryGaugeEstimate, ThreeFarSamplesInARowStartAgain) {
   EXPECT_NEAR(g.estimate(), 2000, 2000 * 0.25) << "samples " << (int)g.estimateSamples() << " last " << g.lastEstimateSample();
 }
 
+TEST(BatteryGaugeEstimate, OneLowReadingIsNoEndOfRest) {
+  BatteryGauge g;
+  uint32_t t = 0;
+  for (int i = 0; i < 360 * 3; i++) { t += 10000; g.update(t, 3900, i % 50 < 2 ? 0.2f : 4, 1); }   // two low ones now and then
+  EXPECT_TRUE(g.resting());
+  for (int i = 0; i < 2; i++) { t += 10000; g.update(t, 3900, 0, 1); }
+  EXPECT_TRUE(g.resting());
+  t += 10000; g.update(t, 3900, 0, 1);   // the third in a row
+  EXPECT_FALSE(g.resting());
+  for (int i = 0; i < 360 * 3; i++) { t += 10000; g.update(t, 3900, 4, 1); }
+  ASSERT_TRUE(g.resting());
+  t += 10000; g.update(t, 3900, -5, 1);  // charging: at once
+  EXPECT_FALSE(g.resting());
+}
+
+// a night's rest point at mv, then the net mAh to the next one go out at 100 mA
+static void restNight(BatteryGauge& g, uint32_t& t, uint16_t mv, float temp) {
+  g.setTemperature(temp);
+  for (int i = 0; i < 360 * 3; i++) { t += 10000; g.update(t, mv, 5, 1); }
+}
+static void sunnyDay(BatteryGauge& g, uint32_t& t) { for (int i = 0; i < 360 * 5; i++) { t += 10000; g.update(t, 3950, -200, 1); } }
+
+TEST(BatteryGaugeEstimate, NightsWithAnotherTemperatureAreNoPair) {
+  uint16_t low = 3780, high = 3980;   // about 45 % and 77 %
+  BatteryGauge same, cold, unknown;
+  uint32_t t = 0;
+  restNight(same, t, low, 12); sunnyDay(same, t); restNight(same, t, high, 5);
+  EXPECT_EQ(same.estimateSamples(), 1);
+  t = 0;
+  restNight(unknown, t, low, NAN); sunnyDay(unknown, t); restNight(unknown, t, high, 5);
+  EXPECT_EQ(unknown.estimateSamples(), 1);
+  t = 0;
+  restNight(cold, t, low, 12); sunnyDay(cold, t); restNight(cold, t, high, -3);
+  EXPECT_EQ(cold.estimateSamples(), 0);
+  EXPECT_EQ(cold.lastEstimateSample(), -2);
+  restNight(cold, t, high, 11);          // warm again: with the first point
+  EXPECT_EQ(cold.estimateSamples(), 1);
+}
+
+TEST(BatteryGaugeEstimate, ChangedWeatherStartsAgainAfterThreeDays) {
+  BatteryGauge g;
+  uint32_t t = 0, age; uint16_t mv;
+  restNight(g, t, 3780, 20);
+  sunnyDay(g, t);
+  for (int i = 0; i < 25; i++) restNight(g, t, 3980, 2);   // 75 h
+  ASSERT_TRUE(g.anchor(&mv, &age));
+  EXPECT_EQ(mv, 3980);
+  EXPECT_EQ(g.estimateSamples(), 0);
+}
+
 TEST(BatteryGaugeEstimate, NoPointsOnLiFePO4) {
   gaugeChemistry() = 1;
   BatteryGauge g;

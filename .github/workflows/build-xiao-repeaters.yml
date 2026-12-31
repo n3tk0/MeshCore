@@ -71,6 +71,12 @@ jobs:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:
+      - name: Clone Repo
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0       # tools/changelog.py compares CHANGELOG.md with the earlier releases (tags)
+          filter: blob:none
+
       - name: Download All Artifacts
         uses: actions/download-artifact@v8
         with:
@@ -79,7 +85,9 @@ jobs:
 
       - name: OTA Manifest
         run: |
-          jq -s '{files: .}' out/*.ota.json > out/ota-manifest.json
+          python3 tools/changelog.py json --tag "$GITHUB_REF_NAME" --part repeater > /tmp/changes.json
+          python3 tools/changelog.py body --tag "$GITHUB_REF_NAME" --part repeater > /tmp/release.md
+          jq -s --slurpfile c /tmp/changes.json '{files: ., changes: $c[0]}' out/*.ota.json > out/ota-manifest.json
           rm out/*.ota.json
           cat out/ota-manifest.json
 
@@ -92,16 +100,22 @@ jobs:
           sha256sum $FILES > SHA256SUMS
           cat SHA256SUMS
 
+      - name: Release Text
+        run: |
+          cat >> /tmp/release.md <<'EOF'
+
+          Repeater firmware for Xiao ESP32-C3 + Wio SX1262 and Xiao nRF52840 + Wio SX1262.
+          `Xiao_nrf52_solar_repeater` is for every XIAO solar board, found at boot (`solar` CLI): xiao-solar-lite v0.5 (BQ25798), v0.6 (CN3791 + dual INA226), xiao-solar / solar-smart-mppt (MSPM0).
+          `Xiao_nrf52_solar_lite_repeater` is the same firmware under the old name (LoRa OTA of boards already in the field).
+          - First install: nRF52 `.uf2` on the bootloader drive (double-tap RST); ESP32-C3 `-merged.bin` at 0x0.
+          - Update over LoRa: the LoRa OTA Android app makes a delta from the `.bin` the repeater runs
+            to the new `.bin` (`ota-manifest.json` lists them) and sends it through the companion.
+          - Flash from the app: the nRF52 `.zip` over Bluetooth DFU, the ESP32-C3 `.bin` over Wi-Fi.
+          EOF
+
       - name: Create Release
         uses: softprops/action-gh-release@v3
         with:
           name: "Xiao Repeaters ${{ github.ref_name }}"
-          body: |
-            Repeater firmware for Xiao ESP32-C3 + Wio SX1262 and Xiao nRF52840 + Wio SX1262.
-            `Xiao_nrf52_solar_repeater` is for every XIAO solar board, found at boot (`solar` CLI): xiao-solar-lite v0.5 (BQ25798), v0.6 (CN3791 + dual INA226), xiao-solar / solar-smart-mppt (MSPM0).
-            `Xiao_nrf52_solar_lite_repeater` is the same firmware under the old name (LoRa OTA of boards already in the field).
-            - First install: nRF52 `.uf2` on the bootloader drive (double-tap RST); ESP32-C3 `-merged.bin` at 0x0.
-            - Update over LoRa: the LoRa OTA Android app makes a delta from the `.bin` the repeater runs
-              to the new `.bin` (`ota-manifest.json` lists them) and sends it through the companion.
-            - Flash from the app: the nRF52 `.zip` over Bluetooth DFU, the ESP32-C3 `.bin` over Wi-Fi.
+          body_path: /tmp/release.md
           files: out/*

@@ -4,7 +4,7 @@ name: Build Bootloader (LoRa OTA)
 # for every board OTAFIX has.
 # - pull request / push to main that touches it, manual run: files on the workflow run (Artifacts)
 # - tag "bootloader-v*" (e.g. bootloader-v4 for mcota4): also publishes a GitHub release with the files,
-#   notes from docs/release-notes/bootloader.md, not marked Latest (the app/firmware releases keep that)
+#   text: what is new (CHANGELOG.md) and a link to docs/release-notes/bootloader.md, not marked Latest (the app/firmware releases keep that)
 
 permissions:
   contents: write
@@ -32,6 +32,9 @@ jobs:
     steps:
       - name: Clone Repo
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0       # tools/changelog.py compares CHANGELOG.md with the earlier releases (tags)
+          filter: blob:none
 
       - name: Install ARM GCC
         uses: carlosperate/arm-none-eabi-gcc-action@v1
@@ -60,11 +63,20 @@ jobs:
           cp bootloader/_out/*/* _rel/
           (cd _rel && sha256sum * > SHA256SUMS)
 
+      - name: Release Text
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          python3 tools/changelog.py body --tag "$GITHUB_REF_NAME" --part bootloader > /tmp/release.md
+          {
+            echo
+            echo "**[Инструкции, платки и пълно описание / Instructions, boards and full description](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/release-notes/bootloader.md)**"
+          } >> /tmp/release.md
+
       - name: Create Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
           name: "Bootloader ${{ github.ref_name }}"
-          body_path: docs/release-notes/bootloader.md
+          body_path: /tmp/release.md
           make_latest: 'false'
           files: _rel/*

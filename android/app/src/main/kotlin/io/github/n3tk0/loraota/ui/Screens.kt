@@ -59,6 +59,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
@@ -81,6 +82,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -128,6 +130,7 @@ import io.github.n3tk0.loraota.ota.HealthSeverity
 import io.github.n3tk0.loraota.ota.OtaProtocol
 import io.github.n3tk0.loraota.ota.Phase
 import io.github.n3tk0.loraota.ota.SelfTest
+import io.github.n3tk0.loraota.ota.WhatsNew
 import io.github.n3tk0.loraota.ota.hex
 import io.github.n3tk0.loraota.tools.FleetFilter
 import io.github.n3tk0.loraota.tools.FleetFilterLogic
@@ -331,7 +334,7 @@ fun AppScreen(
             text = {
                 // scrolls: the card, the warnings and the bootloader link do not fit a small screen or a big font
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FlashWhatCard(p.image)
+                    FlashWhatCard(p.image, vm.flashRunningLabel())
                     Text(stringResource(R.string.flash_confirm_text, p.image.label, p.device))
                     for (w in p.warnings) Text(w, color = MaterialTheme.colorScheme.error)
                     if (p.stockBootloader) {
@@ -417,7 +420,7 @@ fun AppScreen(
  * easy to spot here, before anything is written.
  */
 @Composable
-private fun FlashWhatCard(img: FlashImage) {
+private fun FlashWhatCard(img: FlashImage, running: String?) {
     val lang = Lang.current(LocalContext.current)
     val f = img.release
     val board = f?.title?.takeIf { it.isNotBlank() }
@@ -445,6 +448,9 @@ private fun FlashWhatCard(img: FlashImage) {
             }
             f?.descriptionFor(lang)?.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            if (f != null) CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onPrimaryContainer) {
+                WhatsNewList(WhatsNew.of(f, running), preview = 3)
             }
             Text(stringResource(R.string.flash_what_check), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer)
@@ -1300,8 +1306,9 @@ private fun LoraTab(vm: AppViewModel) {
                 val sel = ordered.firstOrNull { it.sha256 == vm.newImage?.sha }
                 if (sel != null && sel !in top) top + sel else top
             }
+            val runs = vm.repeaterRunningLabel()
             for (f in visible) {
-                FirmwareRow(f, vm.newImage?.sha == f.sha256, !vm.busy, f.env.replace('_', ' '), f == best, showBoard = false) { vm.pickRelease(f) }
+                FirmwareRow(f, vm.newImage?.sha == f.sha256, !vm.busy, f.env.replace('_', ' '), f == best, showBoard = false, running = runs) { vm.pickRelease(f) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (ordered.size > 4) {
@@ -1567,9 +1574,10 @@ private fun FlashContent(vm: AppViewModel) {
                 if (sel != null && sel !in top) top + sel else top
             }
             if (visible.isEmpty()) Text(stringResource(R.string.flash_none))
+            val runs = vm.flashRunningLabel()
             for (f in visible) {
                 FirmwareRow(f, vm.flashImage?.name == f.dfu && vm.flashImage?.env == f.env, !vm.busy,
-                    f.env.replace('_', ' ') + if (f.dfuIsZip) " · Bluetooth" else " · Wi-Fi") { vm.pickFlashRelease(f) }
+                    f.env.replace('_', ' ') + if (f.dfuIsZip) " · Bluetooth" else " · Wi-Fi", running = runs) { vm.pickFlashRelease(f) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (words.isEmpty() && shown.size > 5) {
@@ -1634,7 +1642,9 @@ internal fun ReleasesErrorCard(vm: AppViewModel, upstream: Boolean = false) {
 @Composable
 private fun FirmwareRow(f: FirmwareFile, selected: Boolean, enabled: Boolean, detail: String, recommended: Boolean = false,
                         /** false where every row is the same board (LoRa OTA update): version and date stay the main line */
-                        showBoard: Boolean = true, onPick: () -> Unit) {
+                        showBoard: Boolean = true,
+                        /** what the device runs, for people: "What's new" counts from it */
+                        running: String? = null, onPick: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier
         .fillMaxWidth()
         .clickable(enabled = enabled, onClick = onPick)) {
@@ -1665,6 +1675,8 @@ private fun FirmwareRow(f: FirmwareFile, selected: Boolean, enabled: Boolean, de
             if (description.isNotEmpty()) {
                 Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            // the chosen one shows its first changes at once: the last look before the update
+            WhatsNewList(WhatsNew.of(f, running), preview = if (selected) 3 else 0)
         }
     }
 }

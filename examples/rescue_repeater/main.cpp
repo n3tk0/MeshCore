@@ -198,6 +198,7 @@ protected:
     if (!(data[4] >= ' ') || strlen((const char*) &data[4]) != pw_len || memcmp(&data[4], cfg.password, pw_len) != 0) return;   // the admin only
     uint32_t ts;
     memcpy(&ts, data, 4);
+    if (ts == 0) return;   // refused below anyway: not in the place of another admin
     RescueAdmin* a = putAdmin(sender);
     if (ts <= a->last_login) return;   // replay
     a->last_login = ts;
