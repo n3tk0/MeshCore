@@ -22,6 +22,7 @@ public:
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
     idle();   // the chip ends up in STANDBY (SX127x always, SX126x on image calibration): next recvRaw() restarts RX
     if (fskSetParams(freq, bw, sf, cr)) return;   // GFSK side channel (sf 0), or back from it to LoRa
+    sx126xBeforeFrequency((SX126x *)_radio, freq);
     ((CustomSX1262 *)_radio)->setFrequency(freq);
     ((CustomSX1262 *)_radio)->setSpreadingFactor(sf);
     ((CustomSX1262 *)_radio)->setBandwidth(bw);
@@ -62,12 +63,7 @@ public:
     return us;
   }
 #endif
-  bool chipState(uint16_t& irq, uint8_t& status, uint16_t& errs) override {
-    irq = ((CustomSX1262 *)_radio)->getIrqFlags();
-    status = ((SX126x *)_radio)->getStatus();
-    errs = ((SX126x *)_radio)->getDeviceErrors();
-    return true;
-  }
+  bool chipState(uint16_t& irq, uint8_t& status, uint16_t& errs) override { return sx126xChipState((SX126x *)_radio, irq, status, errs); }
 #endif
 
   float packetScore(float snr, int packet_len) override {

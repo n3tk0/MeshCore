@@ -525,7 +525,7 @@ PacketMillis RadioLibWrapper::calcMaxPacketMillis(uint8_t sf, float bw, uint8_t 
 #if SIDE_FSK
 bool RadioLibWrapper::fskSetParams(float freq, float bw, uint8_t sf, uint8_t cr) {
   if (sf == 0) {
-    if (!_fsk) {   // not a renewed lease
+    if (!_fsk || bw != _fsk_kbps) {   // not a renewed lease
       _fs = FskStats();
       _fs.kbps = bw;
       _fs.since = millis();
@@ -577,6 +577,7 @@ void RadioLibWrapper::fskWatchRx() {
     return;
   }
   _fsk_pre = _fsk_sync = false;
+  pollIrq();                       // without the DIO1 interrupt nobody has asked yet
   if (state != STATE_RX) return;   // the packet came just now
   _radio->standby();
   state = STATE_IDLE;              // recvRaw() starts the receive again, in this same loop
@@ -612,6 +613,7 @@ void RadioLibWrapper::fskSelfTest(char* out, size_t size) {
     while (done < 250000) {
       pollIrq();
       if (state & STATE_INT_READY) break;
+      yield();
       done = micros() - start;
     }
     bool ok = (state & STATE_INT_READY) != 0;

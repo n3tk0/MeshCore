@@ -19,17 +19,30 @@ inline void sx126xSetBusyDead(bool dead) { sx126xBusyDeadRef() = dead; }
 
 inline void sx126xSettle(SX126x* r, uint32_t ms) { if (sx126xBusyDead()) r->mod->hal->delay(ms); }
 
+// RadioLib's setFrequency() calibrates the image after a jump of 20 MHz and sends the frequency at once: without BUSY
+// that is lost. Call it before setFrequency(), which then finds the calibration done.
+inline void sx126xBeforeFrequency(SX126x* r, float freq) {
+  if (!sx126xBusyDead() || fabsf(freq - r->freqMHz) < RADIOLIB_SX126X_CAL_IMG_FREQ_TRIG_MHZ) return;
+  if (r->calibrateImage(freq) == RADIOLIB_ERR_NONE) r->freqMHz = freq;
+  sx126xSettle(r, SX126X_CAL_SETTLE_MS);
+}
+
 #if !defined(STM32_PLATFORM)
 // How long BUSY stays high for a calibration of all blocks, in us: 0 = the line does not work. The chip must be in
 // standby; its image calibration is then for 902-928 MHz, the caller does it again.
 inline uint32_t sx126xBusyUs(SX126x* r) {
   uint8_t cal = RADIOLIB_SX126X_CALIBRATE_ALL;
-  r->mod->SPIwriteStream(RADIOLIB_SX126X_CMD_CALIBRATE, &cal, 1, false, false);
-  r->mod->hal->delayMicroseconds(5);
-  uint32_t start = micros(), us = 0;
-  while (us < 50000 && r->mod->hal->digitalRead(r->mod->getGpio())) us = micros() - start;
-  if (us < 100) { r->mod->hal->delay(SX126X_CAL_SETTLE_MS); return 0; }   // a calibration takes ms: that was no BUSY
-  return us;
+  for (int i = 0; i < 2; i++) {   // an interrupt longer than the calibration would hide it: a dead line is so twice
+    // not waiting for BUSY after the command (4th argument): RadioLib would return with the line low again
+    r->mod->SPIwriteStream(RADIOLIB_SX126X_CMD_CALIBRATE, &cal, 1, false, false);
+    r->mod->hal->delayMicroseconds(5);
+    uint32_t start = micros(), us = 0;
+    while (us < 50000 && r->mod->hal->digitalRead(r->mod->getGpio())) us = micros() - start;
+    if (us >= 50000) return 0;   // always high: does not work either
+    if (us >= 100) return us;    // a calibration takes ms: less was no BUSY
+    r->mod->hal->delay(SX126X_CAL_SETTLE_MS);
+  }
+  return 0;
 }
 
 // At the start, after std_init(): checks the line, and when it does not work sends again what begin() sent while the
@@ -70,14 +83,14 @@ inline void sx126xResetAGC(SX126x* radio, bool rx_boost_gain) {
   radio->standby(RADIOLIB_SX126X_STANDBY_RC, true);
   sx126xSettle(radio, 2);
 
+#if !defined(STM32_PLATFORM)
+  radio->mod->hal->delay(1);   // awake also when the line stopped working since the last time
+  sx126xSetBusyDead(sx126xBusyUs(radio) == 0);   // calibrates
+#else
   uint8_t calData = RADIOLIB_SX126X_CALIBRATE_ALL;
   radio->mod->SPIwriteStream(RADIOLIB_SX126X_CMD_CALIBRATE, &calData, 1, true, false);
-#if !defined(STM32_PLATFORM)
-  radio->mod->hal->delay(1);
-  sx126xSetBusyDead(!radio->mod->hal->digitalRead(radio->mod->getGpio()));   // 1 ms into >= 3.5 ms: high if it works
 #endif
   radio->mod->hal->delay(5);
-  sx126xSettle(radio, SX126X_CAL_SETTLE_MS);
   uint32_t start = millis();
   while (radio->mod->hal->digitalRead(radio->mod->getGpio())) {
     if (millis() - start > 50) break;

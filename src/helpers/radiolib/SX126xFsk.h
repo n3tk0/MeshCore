@@ -67,6 +67,7 @@ inline bool sx126xEnterFsk(SX126x* r, float freq, float kbps) {
   // config() calibrates all blocks, the image for 902-928 MHz; setFrequency() alone does it again only after a
   // jump of 20 MHz
   if (st == RADIOLIB_ERR_NONE) st = sx126xCalImageSettled(r, freq);
+  if (st == RADIOLIB_ERR_NONE) r->freqMHz = freq;   // calibrated for it: setFrequency() must not do it again, unwaited
   if (st == RADIOLIB_ERR_NONE) st = r->setFrequency(freq);
   if (st == RADIOLIB_ERR_NONE) st = r->setDataShaping(RADIOLIB_SHAPING_0_5);
   if (st == RADIOLIB_ERR_NONE) st = r->setBitRate(kbps);
@@ -104,6 +105,14 @@ inline bool sx126xLeaveFsk(SX126x* r) {
   r->writeRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);
   return st == RADIOLIB_ERR_NONE;
 #endif
+}
+
+// what the chip says after a send that did not end (`get gfsk`)
+inline bool sx126xChipState(SX126x* r, uint16_t& irq, uint8_t& status, uint16_t& errs) {
+  irq = r->getIrqFlags();
+  status = r->getStatus();
+  errs = r->getDeviceErrors();
+  return true;
 }
 
 // The longest a GFSK packet can be on air, for the "receiving" checks of the Custom* chips (preamble: preamble +
