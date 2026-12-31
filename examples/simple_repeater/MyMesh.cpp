@@ -3733,7 +3733,7 @@ void MyMesh::handleBatteryCommand(char* args, char* reply) {
       }
       int last = g->lastEstimateSample();
       if (last > 0) BATT_ADD(", last %d", last);
-      else if (last < 0) BATT_ADD(", last left out");
+      else if (last < 0) BATT_ADD(last == -2 ? ", last left out (temperature)" : ", last left out");
       uint16_t amv; uint32_t age;
       if (g->anchor(&amv, &age)) BATT_ADD(", from %umV/%d%% %luh ago", amv, gaugeVoltagePercent(amv), (unsigned long)(age / 3600000UL));
       BATT_ADD(g->resting() ? ", rest" : ", not at rest");
@@ -5174,6 +5174,9 @@ void MyMesh::historyLoop() {
     TelemetryHistory::emptySample(s);
     uint16_t mv = battMilliVolts();
     BatteryGauge* g = sensors.getBatteryGauge();
+#if GAUGE_ESTIMATE
+    if (g) g->setTemperature(board.getMCUTemperature());   // always this one: a climate sensor may drop out, and may sit outside
+#endif
     if (mv >= 1000) s.v[TH_F_BATT_MV] = mv;
     if (g && g->hasReading()) {
       s.v[TH_F_BATT_PCT] = g->percent();
