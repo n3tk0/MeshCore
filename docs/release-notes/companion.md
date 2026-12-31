@@ -1,6 +1,8 @@
 # Companion firmware of the n3tk0 fork / Companion фърмуер от форка на n3tk0
 
-Пълни (не lite) companion фърмуери за **всички платки** (Bluetooth и USB), без debug логове. Full companion builds for **all boards** (Bluetooth and USB), no debug logs. Every board is the build of its own `platformio.ini` env; the table at the end of this page lists each one.
+Пълни (не lite) companion фърмуери за **всички платки** (Bluetooth и USB), без debug логове. Full companion builds for **all boards** (Bluetooth and USB), no debug logs. Every board is the build of its own `platformio.ini` env; the table on the release page lists each one.
+
+Какво е ново във всяко издание: [CHANGELOG.md](../../CHANGELOG.md). / What is new in each release: [CHANGELOG.md](../../CHANGELOG.md).
 
 > Отделна версия на [MeshCore](https://github.com/meshcore-dev/MeshCore) (upstream: meshcore-dev/MeshCore). / A fork of upstream MeshCore.
 
@@ -10,7 +12,7 @@
 
 ### Какво добавя този форк към companion-ите
 
-Поправките към upstream (I2C шина, която не блокира, по-здрав BLE, атомарни записи във flash и др.) важат за всички платки. Faketec v5 има собствен интерфейс на кирилица с екран и енкодер (или три бутона), клавиатура с подсказки, бързи отговори, вибрация и мрежови инструменти, за да се ползва без телефон. Подробното описание е по-долу на английски (взето от README на репото).
+Поправките към upstream (I2C шина, която не блокира, по-здрав BLE, атомарни записи във flash и др.) важат за всички платки. Faketec v5 има собствен интерфейс на кирилица с екран и енкодер (или три бутона), клавиатура с подсказки, бързи отговори, вибрация и мрежови инструменти, за да се ползва без телефон. Подробното описание е на английски, вижте връзките в края на страницата.
 
 ### Как се инсталира
 
@@ -27,7 +29,7 @@
 
 ### Как да намерите вашата платка
 
-Вижте таблицата "Boards in this release" по-долу: по име (колона Board) или по env (колона Env). Файловете започват с името на env: `<env>-<версия>-<commit>.uf2` / `.zip` / `.bin` / `-merged.bin`. Приложението чете същото описание от `ota-manifest.json`. Ако платката ви не е в списъка, не е компилирана в тази версия (виж "Not built").
+Вижте сгънатата таблица „Платки в това издание“ на страницата на изданието: по име (колона Board) или по env (колона Env). Файловете започват с името на env: `<env>-<версия>-<commit>.uf2` / `.zip` / `.bin` / `-merged.bin`. Приложението чете същото описание от `ota-manifest.json`. Ако платката ви не е в списъка, не е компилирана в тази версия (виж "Not built").
 
 ---
 
@@ -48,10 +50,12 @@
 
 ### How to find your board
 
-See the "Boards in this release" table below: by name (column Board) or env (column Env). The files start with the env name: `<env>-<version>-<commit>.uf2` / `.zip` / `.bin` / `-merged.bin`. The app reads the same description from `ota-manifest.json`. A board that is not in the table was not built in this run (see "Not built").
+See the folded table "Boards in this release" on the release page: by name (column Board) or env (column Env). The files start with the env name: `<env>-<version>-<commit>.uf2` / `.zip` / `.bin` / `-merged.bin`. The app reads the same description from `ota-manifest.json`. A board that is not in the table was not built in this run (see "Not built").
 
 The fixes to upstream MeshCore listed in the [README](https://github.com/n3tk0/MeshCore#fixes-to-upstream-meshcore) apply to every companion too.
 
 ### What this fork adds to companions
 
-<!-- README:companion -->
+- [Faketec v5 companion with encoder UI](../../README.md#faketec-v5-companion-with-encoder-ui)
+- [SenseCAP MeshTracker X1 companion](../../README.md#sensecap-meshtracker-x1-companion)
+- [Fixes to upstream MeshCore](../../README.md#fixes-to-upstream-meshcore)

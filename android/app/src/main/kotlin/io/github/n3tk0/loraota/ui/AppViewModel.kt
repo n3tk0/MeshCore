@@ -3672,6 +3672,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return allFirmware.count { it.hasLoraOta && it.env != env }
     }
 
+    /** The release (else the version) the logged-in repeater runs, for "What's new"; null when it did not say. */
+    fun repeaterRunningLabel(): String? = info?.let { i ->
+        val u = io.github.n3tk0.loraota.tools.RepeaterUpdates
+        u.fromIdent(i.ident, hex(i.imageSha), 0L)?.let { u.currentLabel(it, releases) }
+    }
+
+    /** The same for the device the flash screen writes to; null for one found in DFU mode (it does not say). */
+    fun flashRunningLabel(): String? = when {
+        dfuTarget != null || isStandaloneFlash -> null
+        flashTarget == FlashTarget.COMPANION -> flashCompanionDevice?.address?.let { companionRunning(it) }?.takeIf { !it.stock }?.let { c ->
+            val u = io.github.n3tk0.loraota.tools.RepeaterUpdates
+            val env = u.companionEnv(c.model, c.env.ifEmpty { null }, releases) ?: c.env
+            u.currentLabel(c.copy(env = env).asRunning(), releases, needOta = false)
+        }
+        else -> repeaterRunningLabel()
+    }
+
     /** Releases that fit: the right role, and for a repeater whose chip is known the right file type. */
     fun flashCandidates(): List<FirmwareFile> {
         dfuTarget?.let { return dfuCandidates(it) }

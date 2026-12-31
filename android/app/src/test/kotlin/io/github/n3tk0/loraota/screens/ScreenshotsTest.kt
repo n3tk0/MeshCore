@@ -65,6 +65,8 @@ import org.junit.runners.model.Statement
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Renders the real screens of the app (the real [AppViewModel], filled with made-up demo data) to PNG files
@@ -625,6 +627,14 @@ class ScreenshotsTest {
 
     /** Builds the cards from the demo data the way the app does (releases + what the devices said). */
     private fun withUpdates(vm: AppViewModel) {
+        fun news(part: String, version: String, before: String, vararg bg: String) = JSONObject().put(part, JSONArray()
+            .put(JSONObject().put("version", version).put("changes", JSONArray().apply { bg.forEach { put(JSONObject().put("bg", it)) } }))
+            .put(JSONObject().put("version", before)))
+        io.github.n3tk0.loraota.ota.WhatsNew.put(listOf(
+            news("repeater", "v1.18.0-r4", "v1.18.0-r3", "Repeater-ът сам оценява капацитета на батерията през нощта (команда `battery`).",
+                "По-бърз ъпдейт по LoRa.", "Зарядното се пробва отново след I2C грешка.", "Mailbox пази всяко съобщение."),
+            news("companion", "v1.18.0-c5", "v1.18.0-c4", "Companion без GPS може да ползва позицията на телефона."),
+        ))
         vm.releases = listOf(relR4, relR3,
             compRel("companions-v1.18.0-c5", "011bc81", "2026-12-03T20:58:33Z"),
             compRel("companions-v1.18.0-c4", "aaaaaaa", "2026-12-03T13:44:59Z"))

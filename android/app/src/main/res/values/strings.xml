@@ -1314,6 +1314,9 @@
         <item quantity="other">Нов firmware за %1$d рипитъра</item>
     </plurals>
     <string name="upd_from_to">%1$s → %2$s</string>
+    <string name="whats_new">Какво е ново (%1$d)</string>
+    <string name="whats_new_show">Покажи промените</string>
+    <string name="whats_new_hide">Скрий промените</string>
     <string name="upd_snooze">Скрий за 7 дни</string>
     <string name="upd_update">Обнови</string>
     <string name="upd_show">Виж</string>

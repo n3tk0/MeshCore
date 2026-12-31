@@ -55,6 +55,15 @@ static const char* const EN[][2] = {
   {"Няма достатъчно памет, изключи Bluetooth", "Too little memory, turn Bluetooth off"}, {"Няма достатъчно памет", "Too little memory"},
   {"Няма място, изтрий от подготвените", "No room, delete some prepared ones"}, {"Телефонът не отговори", "The phone did not answer"}, {"Телефонът няма интернет", "The phone has no internet"},
   {"Нова подготвена версия от телефона", "A new prepared version from the phone"}, {"Телефонът прекъсна", "The phone disconnected"},
+  // 0.32b: the first start, the zones, buttons
+  {"Първо пускане", "First start"}, {"Напред", "Next"}, {"Всичко може да се смени после в Настройки.", "Everything can be changed later in Settings."}, {"Обади се:", "Announce me:"}, {"Наоколо", "Nearby"}, {"До всички", "To all"},
+  {"Действия", "Actions"}, {"Прати веднъж", "Send once"}, {"Праща се", "Sending"}, {"мястото е отпреди ", "age of this place: "},
+  {"Лондон, Лисабон", "London, Lisbon"}, {"Берлин, Рим, Белград", "Berlin, Rome, Belgrade"}, {"София, Атина, Букурещ", "Sofia, Athens, Bucharest"}, {"Истанбул, Москва", "Istanbul, Moscow"}, {"Азорски острови", "Azores"}, {"Рейкявик", "Reykjavik"},
+  {"Тунис, Лагос", "Tunis, Lagos"}, {"Калининград", "Kaliningrad"}, {"Техеран", "Tehran"}, {"Тбилиси, Дубай", "Tbilisi, Dubai"}, {"Кабул", "Kabul"}, {"Ташкент, Карачи", "Tashkent, Karachi"}, {"Делхи, Коломбо", "Delhi, Colombo"},
+  {"Катманду", "Kathmandu"}, {"Дака, Бишкек", "Dhaka, Bishkek"}, {"Янгон", "Yangon"}, {"Банкок, Ханой", "Bangkok, Hanoi"}, {"Пекин, Сингапур", "Beijing, Singapore"}, {"Токио, Сеул", "Tokyo, Seoul"}, {"Дарвин", "Darwin"},
+  {"Бризбейн, Владивосток", "Brisbane, Vladivostok"}, {"Нумеа, Магадан", "Noumea, Magadan"}, {"Фиджи, Камчатка", "Fiji, Kamchatka"}, {"Самоа, Тонга", "Samoa, Tonga"}, {"Кабо Верде", "Cape Verde"}, {"Нороня", "Noronha"},
+  {"Сао Пауло, Буенос Айрес", "Sao Paulo, Buenos Aires"}, {"Нюфаундленд", "Newfoundland"}, {"Халифакс", "Halifax"}, {"Ла Пас, Манаус", "La Paz, Manaus"}, {"Ню Йорк, Торонто", "New York, Toronto"}, {"Лима, Богота", "Lima, Bogota"},
+  {"Чикаго, Далас", "Chicago, Dallas"}, {"Мексико", "Mexico City"}, {"Денвър", "Denver"}, {"Финикс, Ванкувър", "Phoenix, Vancouver"}, {"Лос Анджелис, Сиатъл", "Los Angeles, Seattle"}, {"Аляска", "Alaska"}, {"Хаваи", "Hawaii"}, {"Паго Паго", "Pago Pago"},
   // repeaters, the air, message details, hiding, words
   {" мин", " min"}, {" ч", " h"}, {"%d dBm, %s%d dB, %d байта", "%d dBm, %s%d dB, %d bytes"}, {"%d д %d ч", "%d d %d h"}, {" dBm", " dBm"}, {"%d мин", "%d min"}, {"%d от %d отговора", "%d of %d answered"},
   {"%d сек", "%d s"}, {"%d ч %d мин", "%d h %d min"}, {"%s MHz: %d, макс. %d dBm", "%s MHz: %d, peak %d dBm"}, {"22 до 7 ч", "22 to 7 h"}, {"23 до 8 ч", "23 to 8 h"}, {"5 сек", "5 s"},
@@ -103,7 +112,7 @@ static const char* const EN[][2] = {
   {"Няма място за съобщението", "No room for the message"}, {"Не може да се изпрати", "Could not send"}, {"Изпратено", "Sent"}, {"Отменено", "Cancelled"},
   // bars and buttons
   {"Бързи настройки", "Quick settings"}, {"Начало", "Home"}, {"Чатове", "Chats"}, {"Хора", "People"}, {"Карта", "Map"}, {"Още", "More"}, {"Назад", "Back"},
-  {"Прати „%s“?", "Send “%s”?"}, {"„%s“ след %d сек", "“%s” in %d s"}, {"Отмени", "Cancel"}, {"Да", "Yes"}, {"Не", "No"},
+  {"Прати „%s“?", "Send “%s”?"}, {"“ след %d сек", "” in %d s"}, {"Отмени", "Cancel"}, {"Да", "Yes"}, {"Не", "No"},
   {"Още няма съобщения", "No messages yet"}, {"Избери човек и му пиши.", "Pick someone and write."}, {"Избери човек", "Pick someone"}, {"Последното", "Latest"}, {"Отговори", "Reply"},
   // chats and people
   {"няма съобщения", "no messages"}, {"Аз: ", "Me: "}, {"Аз", "Me"}, {"Още няма разговори", "No chats yet"}, {"Ново съобщение", "New message"}, {"До кого?", "To whom?"},
@@ -124,7 +133,7 @@ static const char* const EN[][2] = {
   {"Изгасва след", "Turns off after"}, {"Отключване", "Unlock"}, {"Начало показва", "Home shows"}, {"Заключен екран", "Lock screen"}, {"икони и текст", "icons and text"}, {"икони", "icons"}, {"текст", "text"},
   {"след 3 сек", "after 3 s"}, {"веднага", "at once"}, {"пита", "asks"}, {"легнал, обърнат", "lying, flipped"}, {"изправен, надясно", "upright, right"}, {"15 сек", "15 s"}, {"30 сек", "30 s"}, {"1 мин", "1 min"}, {"5 мин", "5 min"},
   {"двойно", "double press"}, {"единично", "single press"}, {"лични", "direct"}, {"всичко", "everything"}, {"имена", "names"}, {"и текста", "with the text"}, {"само броя", "only the count"},
-  {"пълни", "all"}, {"пестеливи", "saving"}, {"без", "none"}, {"Анимации", "Animations"}, {"Часови пояс", "Time zone"}, {"Код за телефона: %06u", "Phone pairing code: %06u"}, {"Код: %06u", "Code: %06u"},
+  {"пълни", "all"}, {"пестеливи", "saving"}, {"без", "none"}, {"Анимации", "Animations"}, {"Часови пояс", "Time zone"}, {"Код за телефона", "Phone pairing code"},
   // who hears me
   {"Кой ме чува", "Who hears me"}, {"рипитъри", "repeaters"}, {"Пак", "Again"}, {"Питам рипитърите наоколо", "Asking the repeaters around"}, {"Никой не отговори", "Nobody answered"}, 
   // voice
@@ -621,6 +630,7 @@ static const char* const EN[][2] = {
   {"Да изтрия ли", "Delete"},
   {"Прегледай и запиши", "Look it over and save"},
   {"Няма такива", "None of these"},
+  {"чуто от %d", "heard by %d"},
   {"чуто от %d рипитър", "heard by %d repeater"},
   {"чуто от %d рипитъра", "heard by %d repeaters"},
   {"пратено", "sent"},
@@ -891,6 +901,22 @@ const char* tr(const char* bg, bool en) {
   return bg;
 }
 #ifndef ARDUINO
-bool ownText(const char* s) { for (auto& e : EN) if (!strcmp(e[0], s) || !strcmp(e[1], s)) return true; return false; }
+// "heard by 3 repeaters" is "heard by %d repeaters". Not where a name goes in, and not two letters after a number.
+static bool filled(const char* f, const char* s) {
+  int words = 0;
+  while (*f) {
+    if (*f == '%' && f[1] == '%') { if (*s++ != '%') return false; f += 2; continue; }
+    if (*f == '%') { f += strcspn(f, "duscfx"); if (*f != 'd' && *f != 'u') return false; f++; size_t n = strspn(s, "+-0123456789"); if (!n) return false; s += n; continue; }
+    if (*f != *s) return false;
+    if (*f != ' ') words++;
+    f++; s++;
+  }
+  return !*s && words > 5;
+}
+bool ownText(const char* s) {
+  for (auto& e : EN) for (int i = 0; i < 2; i++) if (!strcmp(e[i], s) || (strchr(e[i], '%') && filled(e[i], s))) return true;
+  if (const char* p = strstr(s, ", "); p && *s >= '0' && *s <= '9') { std::string t(p + 2, strcspn(p + 2, "\xC2")); while (!t.empty() && t.back() == ' ') t.pop_back(); return t.size() > 3 && ownText(t.c_str()); }   // "2.3 km, north-east"
+  return false;
+}
 #endif
 }  // namespace l2
