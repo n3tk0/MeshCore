@@ -96,7 +96,7 @@ void App::dBoard() {
       if (q.mv) v = num("%.2f V", q.mv / 1000.);
       if (q.warm) v += (v.empty() ? "" : ", ") + num("%.0f°", q.temp10 / 10.);
       if (q.noise && !tall()) { snprintf(b, sizeof(b), "%s%d dBm", v.empty() ? "" : ", ", q.noise); v += b; }
-      v += (v.empty() ? "" : ", ") + span((_ms - q.at) / 1000);
+      v += (v.empty() ? "" : ", ") + since(q.at);
     }
     l.push_back({q.low || q.lost ? IC_WARN : IC_TOWER, n[i].c_str(), v, A_BOARD, i, q.low || q.lost});
   }

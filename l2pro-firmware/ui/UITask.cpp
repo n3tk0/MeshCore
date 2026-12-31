@@ -109,7 +109,7 @@ bool UITask::loadSettings(Settings& s) {
   if (s.text >= TEXTS) s.text = 0;
   if (s.lock_text > 2) s.lock_text = 0;
   if (s.anim > 2) s.anim = 0;
-  if (s.tz > 3) s.tz = 2;
+  if (s.tz >= ZONES) s.tz = 2;
   if (s.talk_mode >= VOICE_MODES) s.talk_mode = 0;
   if (s.talk_in > 2) s.talk_in = 0;
   if (s.color >= COLORS) s.color = 0;
@@ -442,7 +442,7 @@ int UITask::nearby(Near* out, int max) { int n = _near_n < max ? _near_n : max; 
 
 uint32_t UITask::now() { uint32_t t = rtc_clock.getCurrentTime(); return t >= VALID_EPOCH ? t : 0; }
 void UITask::setClock(uint32_t utc) { rtc_clock.setCurrentTime(utc); the_mesh.allowClockResync(); }
-int32_t UITask::tzOffset(uint32_t utc) { int h = _app.set.tz; return (h + (h <= 2 && ui::euSummerTime(utc) ? 1 : 0)) * 3600; }
+int32_t UITask::tzOffset(uint32_t utc) { return zoneOffset(_app.set.tz, utc); }
 int UITask::battery() {
   static const uint16_t V[] = {3300, 3482, 3623, 3663, 3687, 3710, 3745, 3800, 3864, 4040, 4180};   // 0 %, 10 % ... 100 %
   int mv = _board->getBattMilliVolts();

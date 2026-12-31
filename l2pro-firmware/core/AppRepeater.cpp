@@ -20,7 +20,7 @@ bool App::repWait() { if (_rw != RW_NONE) toast(L("Още чакам отгов�
 void App::repOpen(const ConvKey& k, Screen back) {
   boardDrop();
   if (!(k == _rk)) { _rin = _radm = _rst_ok = _rload = false; if (!_cfg_on) _us = US_NONE; _cfg_on = false; _rw = RW_NONE; _rlog.clear(); _rnear.clear(); for (int i = 0; i < REP_ITEMS; i++) { _rv[i].clear(); _rvs[i] = 0; } }
-  _rk = k; _rk_back = back;
+  _rk = k; _rk_back = back; _rtab = 0;
   if (_rin) { go(S_REP); if (!_rst_ok && _rw == RW_NONE && !_h.upRun().onSide() && !_h.repStatus(_rk)) { _rw = RW_STATUS; _rw_at = stamp(); } return; }
   if (_h.repKnown(k)) { go(S_REP); repLogin(nullptr); }
   else startEdit(E_REP_PW, "", back);
@@ -146,7 +146,7 @@ void App::dRep() {
   if (_rw != RW_NONE) { busy(*_c, T, _ms); _anim = true; }
   std::vector<Row> l;
   if (!_rin) { if (_rw != RW_LOGIN) l.push_back({IC_LOCK, L("Влез"), "", A_ROW, D_REP, false}); rows(top, l); return; }
-  if (_rst_ok) {
+  if (!_rtab && _rst_ok) {
     char b[64];
     l.push_back({IC_CELL, L("Батерия"), num("%.2f V", _rst.mv / 1000.), A_NONE, 0, _rst.mv && _rst.mv < 3500});
     l.push_back({-1, L("Работи от"), span(_rst.up_s), A_NONE, 0, false});
@@ -156,8 +156,8 @@ void App::dRep() {
     snprintf(b, sizeof(b), "%u", (unsigned)_rst.received); l.push_back({-1, L("Чул"), b, A_NONE, 0, false});
     snprintf(b, sizeof(b), "%u", (unsigned)_rst.sent); l.push_back({-1, L("Пратил"), b, A_NONE, 0, false});
   }
-  l.push_back({IC_ROT, L("Питай пак"), "", A_ROW, D_REP_STATUS, false});
-  if (_radm) {
+  if (!_rtab) l.push_back({IC_ROT, L("Питай пак"), "", A_ROW, D_REP_STATUS, false});
+  if (_rtab && _radm) {
     RepUpdate& u = _h.upRun(); char b[16]; snprintf(b, sizeof(b), "%d%%", u.total() ? (int)((uint64_t)u.sent() * 100 / u.total()) : 0);
     l.push_back({IC_FWD, L("Нова версия"), u.runs() ? b : _uget ? L("свалям") : "", A_ROW, D_UP, false});
     l.push_back({IC_DIAG, L("Диагноза"), _dg_on && _dg_of == _rk ? L("върви") : "", A_ROW, D_DIAG, false});
@@ -169,9 +169,10 @@ void App::dRep() {
     l.push_back({IC_ROT, L("Рестартирай"), "", A_ROW, D_REP_BOOT, true});
     std::string kept = cfgDate(); if (!kept.empty()) l.push_back({IC_SHIELD, L("Върни настройките"), kept, A_ROW, D_UP_BACK, false});
   }
-  l.push_back({IC_STAR, L("В моите рипитъри"), boardAt(_rk) >= 0 ? L("да") : L("не"), A_ROW, D_BOARD, false});
-  l.push_back({IC_LOCK, L("Забрави паролата"), "", A_ROW, D_REP_FORGET, true});
-  rows(top, l);
+  if (_rtab) l.push_back({IC_STAR, L("В моите рипитъри"), boardAt(_rk) >= 0 ? L("да") : L("не"), A_ROW, D_BOARD, false});
+  if (_rtab) l.push_back({IC_LOCK, L("Забрави паролата"), "", A_ROW, D_REP_FORGET, true});
+  const int w = _c->w(), H = _c->h(), bw = (w - 20) / 2; rows(top, l, H - 50); bottomBar(50);
+  button(8, H - 44, bw, 38, L("Състояние"), A_REPTAB, 0, !_rtab); button(12 + bw, H - 44, bw, 38, L("Действия"), A_REPTAB, 1, _rtab);
 }
 
 void App::dRepSet() {
