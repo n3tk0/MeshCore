@@ -29,6 +29,10 @@ struct ClientInfo {
       uint32_t push_post_timestamp;
       unsigned long ack_timeout;
       uint8_t  push_failures;
+      uint8_t  text_cap;     // TEXT_CAP_* (helpers/TextPack.h) it said at login (not saved)
+      uint32_t advert_timestamp;   // by THEIR clock, the newest advert heard (not saved)
+      unsigned long push_failed_at; // web room: when the last push got no ACK (not saved)
+      unsigned long flood_push_at; // web room: one post may be flooded from then on, 0 = none (not saved)
     } room;
     struct {
       uint32_t expiry_timestamp;  // epoch seconds

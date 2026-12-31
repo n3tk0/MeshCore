@@ -252,6 +252,7 @@ build_room_server_firmwares() {
 
   # build all room server firmwares
   build_all_firmwares_by_suffix "_room_server"
+  build_all_firmwares_by_suffix "_room_server_web"
 
 }
 
@@ -311,4 +312,5 @@ elif [[ $1 == "get-repeater-firmwares-to-build" ]]; then
   get_pio_envs_ending_with_string "_repeater"
 elif [[ $1 == "get-room-server-firmwares-to-build" ]]; then
   get_pio_envs_ending_with_string "_room_server"
+  get_pio_envs_ending_with_string "_room_server_web"
 fi

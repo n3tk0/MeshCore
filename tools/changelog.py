@@ -26,7 +26,7 @@ FILE = "CHANGELOG.md"
 PARTS = {
     "repeater": ["repeaters-v*", "repeater-v*"],
     "companion": ["companions-v*", "companion-v*"],
-    "room": ["room-server-*"],
+    "room": ["room-server-*", "room-web-*"],
     "app": ["lora-ota-app-v*"],
     "bootloader": ["bootloader-v*"],
     "l2pro": ["l2pro-v*"],
