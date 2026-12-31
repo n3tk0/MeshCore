@@ -97,11 +97,13 @@ void App::device(uint32_t ms) {
 }
 
 // "42.58220, 23.29270" and how old it is, when the GPS does not have it now
-bool App::whereText(std::string& out) {
+bool App::whereText(std::string& out, std::string* old) {   // old: how old the place is, apart, for the screen
   Fix f;
   if (!_h.fix(f)) return false;
   char b[48]; snprintf(b, sizeof(b), "%.5f, %.5f", f.lat, f.lon); out = b;
-  if (f.phone) out += std::string(" (") + L("от телефона") + (f.age_s >= 120 ? ", " + span(f.age_s) + L(" по-рано") : std::string()) + ")";
+  const std::string phone = L("от телефона") + (f.age_s >= 120 ? ", " + span(f.age_s) + L(" по-рано") : std::string());
+  if (old) { *old = f.phone ? phone : f.age_s == 0xFFFFFFFF ? L("старо място") : !f.live && f.age_s >= 120 ? L("мястото е отпреди ") + span(f.age_s) : ""; return true; }
+  if (f.phone) out += " (" + phone + ")";
   else if (f.age_s == 0xFFFFFFFF) out += std::string(" (") + L("старо място") + ")";
   else if (!f.live && f.age_s >= 120) out += " (" + span(f.age_s) + L(" по-рано") + ")";
   return true;
@@ -161,7 +163,7 @@ void App::dTest() {
   const Health& h = _hw_ok; char b[48];
   std::vector<Row> l;
   auto tried = [&](int r) { return r == 1 ? IC_CHECK : r == 2 ? IC_WARN : -1; };
-  auto part = [&](const char* t, const std::string& v, int r, Act a = A_NONE, int arg = 0) { l.push_back({tried(r) < 0 ? (int)IC_MORE : tried(r), t, v, a, arg, r == 2}); };   // r: 0 not known yet, 1 good, 2 bad
+  auto part = [&](const char* t, const std::string& v, int r, Act a = A_NONE, int arg = 0) { l.push_back({tried(r) < 0 ? (int)IC_UNTRIED : tried(r), t, v, a, arg, r == 2}); };   // r: 0 not known yet, 1 good, 2 bad
   bool snd = h.speaker && h.mic;
   part(L("Микрофон, звук"), !snd ? !h.mic && !h.speaker ? L("не отговарят") : h.mic ? L("няма говорител") : L("няма микрофон") : _t_sound == 1 ? L("чува се") : _t_sound == 2 ? L("не се чу") : L("опитай"), !snd ? 2 : _t_sound, A_GO, S_TEST_SOUND);
   part(L("Допир"), !h.touch ? L("не отговаря") : _t_touch ? L("работи") : L("опитай"), !h.touch ? 2 : _t_touch, A_GO, S_TEST_TOUCH);
@@ -269,7 +271,7 @@ void App::dTestKeys() {
 void App::dVersion() {
   int top = header(L("Версия"), nullptr); std::vector<Row> l;
   l.push_back({IC_INFO, L("Работи"), std::string(_ver.now) + (_ver.trial ? L(", на изпитание") : ""), A_NONE, 0, false});
-  if (_ver.card[0] && !_ver.why) l.push_back({IC_PLUS, tall() ? L("Обнови") : _ver.same ? L("Сложи я пак от картата") : L("Обнови от картата"), _ver.card, A_ROW, D_UPDATE, false});
+  if (_ver.card[0] && !_ver.why) l.push_back({IC_PLUS, _ver.same ? L("Сложи я пак от картата") : L("Обнови от картата"), _ver.card, A_ROW, D_UPDATE, false});
   else l.push_back({IC_PLUS, L("На картата"), _ver.why ? L(_ver.why) : L("няма файл"), A_NONE, 0, _ver.why != nullptr});
   l.push_back({IC_WIFI, L("Качи през Wi-Fi"), "", A_ROW, D_WEB, false});
   if (_ver.back) l.push_back({IC_ROT, L("Върни предишната"), _ver.old[0] ? _ver.old : L("по-стара"), A_ROW, D_OLD, false});
@@ -383,9 +385,10 @@ void App::dPin() {
 void App::pad(int top) {
   int w = _c->w(), H = _c->h(), kh = (H - top) / 4, kw = w / 3;
   static const char* const K[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", ""};
+  _c->fill(0, top, w, H - top, T.sf);
   for (int i = 0; i < 12; i++) {
     int x = i % 3 * kw, y = top + i / 3 * kh, ww = i % 3 == 2 ? w - 2 * kw : kw, hh = i >= 9 ? H - y : kh; bool p = pressed(A_DIGIT, i), ok = i == 11;
-    _c->fill(x, y, ww, hh, ok ? p ? T.ink : T.ac : p ? T.me : i == 9 ? T.sf : T.key); _c->fill(x + ww - 1, y, 1, hh, T.ln); _c->fill(x, y, ww, 1, T.ln);
+    _c->round(x + 1, y + 1, ww - 2, hh - 2, 5, ok ? p ? T.ink : T.ac : p ? T.ln : i == 9 ? T.me : T.key);      // islands, as the letters are
     if (i == 9) _c->icon(IC_BKSP, x + ww / 2 - 11, y + (hh - 22) / 2, 22, T.ink); else if (ok) _c->icon(IC_CHECK, x + ww / 2 - 13, y + (hh - 26) / 2, 26, p ? T.bg : T.on);
     else _c->textC(F22, x + ww / 2, y + (hh - F22.height) / 2, K[i], T.ink);
     hit(x, y, ww, hh, A_DIGIT, i, i == 9 ? L("Изтрий") : ok ? L("Готово") : K[i]);
@@ -446,15 +449,13 @@ void App::dEmpty() {
 
 void App::dShare() {
   int top = header(L("Сподели къде съм"), nullptr); std::vector<Row> l; char b[64];
-  static const char* const EV[] = {"5 мин", "15 мин", "30 мин", "1 час"}; static const char* const FOR[] = {"1 час", "3 часа", "8 часа", "докато спра"};
-  bool on = set.share_until;
+  const bool on = set.share_until; const int w = _c->w(), H = _c->h(), bw = (w - 20) / 2;
+  if (on) { if (set.share_until == 0xFFFFFFFF) snprintf(b, sizeof(b), L("пратено %d пъти"), _share_n); else snprintf(b, sizeof(b), L("до %s"), when(set.share_until, false).c_str()); l.push_back({IC_FLAG, L("Праща се"), b, A_NONE, 0, false}); }
   l.push_back({-1, L("Пращай до"), whoIs(set.share_to), A_ROW, D_SHARE_TO, false});
-  l.push_back({-1, L("През"), L(EV[set.share_every & 3]), A_SET, 17, false});
-  l.push_back({-1, L("Колко време"), L(FOR[set.share_for & 3]), A_SET, 18, false});
-  if (on) { if (set.share_until == 0xFFFFFFFF) snprintf(b, sizeof(b), L("пратено %d пъти"), _share_n); else snprintf(b, sizeof(b), L("до %s"), when(set.share_until, false).c_str()); }
-  l.push_back({-1, on ? tall() ? L("Спри") : L("Спри да пращаш") : L("Започни да пращаш"), on ? b : "", A_ROW, D_SHARE, on});
-  l.push_back({-1, L("Прати сега"), tall() ? "" : L("веднъж"), A_ROW, D_SHARE_NOW, false});
-  rows(top, l);
+  for (int i : {17, 18}) l.push_back({-1, optionName(i), optionText(i, optionNow(i)), A_SET, i, false});
+  rows(top, l, H - 50); bottomBar(50);
+  button(8, H - 44, bw, 38, L("Прати веднъж"), A_ROW, D_SHARE_NOW, false);
+  if (on) danger(12 + bw, H - 44, bw, 38, L("Спри"), A_ROW, D_SHARE); else button(12 + bw, H - 44, bw, 38, L("Започни"), A_ROW, D_SHARE, true);
 }
 // Nothing goes out: to whom, and the button. Then ten seconds to change one's mind, and what happens while it is being sent.
 void App::dSos() {
@@ -483,10 +484,14 @@ void App::dSos() {
   }
   if (_sos_n && to.kind == 'd') snprintf(b, sizeof(b), L("До %s, пратени: %d, стигнали: %d"), who.c_str(), _sos_n, _sos_got);
   else snprintf(b, sizeof(b), _sos_n ? L("До %s, пратени: %d") : L("Праща се до %s"), who.c_str(), _sos_n);
-  say(b, F19B, T.ink, 26);
-  if (!_h.txOn()) say(L("Предаването е изключено"), F16B, T.er, 21); else if (!_h.canSend(to)) say(L("Този контакт вече го няма"), F16B, T.er, 21);
-  std::string t; say(whereText(t) ? t.c_str() : L("Още не знам къде съм."), F15, T.mu, 20);
-  if (_sos_n) { snprintf(b, sizeof(b), L("Следващото след %d мин"), (int)((_sos_next - _ms + 59999) / 60000)); say(b, F15, T.mu, 20); }
+  // everything is read, so letters get smaller until it is all above the button
+  struct Line { std::string s; const Font& f; uint16_t c; int step; }; std::vector<Line> ls; auto put = [&](const char* s, const Font& f, uint16_t c, int step) { ls.push_back({s, f, c, step}); };
+  put(b, F19B, T.ink, 26);
+  if (!_h.txOn()) put(L("Предаването е изключено"), F16B, T.er, 21); else if (!_h.canSend(to)) put(L("Този контакт вече го няма"), F16B, T.er, 21);
+  std::string t, old; put(whereText(t, &old) ? t.c_str() : L("Още не знам къде съм."), F15, T.mu, 20); if (!old.empty()) put(old.c_str(), F15, T.mu, 20);
+  if (_sos_n) { snprintf(b, sizeof(b), L("Следващото след %d мин"), (int)((_sos_next - _ms + 59999) / 60000)); put(b, F15, T.mu, 20); }
+  int k = Canvas::size; for (; k > 0; k--) { Canvas::Size z(k); int e = y; for (const Line& l : ls) for (const char* s = l.s.c_str(); *s; e += l.step) { const int n = wrapLine(l.f, s, w - 32, &sk); s += n + sk; } if (e <= by + 4) break; }
+  { Canvas::Size z(k); for (const Line& l : ls) say(l.s.c_str(), l.f, l.c, l.step); }
   // held for three seconds: in a pocket or in the rain a touch must not end it
   const bool held = pressed(A_SOS_NO, 0); danger(16, by, w - 32, 50, L("Задръж 3 сек за край"), A_SOS_NO, 0);
   if (held) _c->fill(28, by + 41, (w - 56) * std::min(_ms - _al_down, SOS_HOLD_MS) / SOS_HOLD_MS, 4, T.er);

@@ -13,6 +13,7 @@ static constexpr float FREQ_STEP = 0.1f;
 static int clampDb(int v) { return v < -127 ? -127 : v > -1 ? -1 : v; }
 static int db(int snr4) { return (snr4 + (snr4 >= 0 ? 2 : -2)) / 4; }
 
+std::string App::since(uint32_t at) const { const uint32_t s = (_ms - at) / 1000; return s < 60 ? L("сега") : span(s); }
 std::string App::span(uint32_t s) const {
   char b[40];
   if (s < 60) snprintf(b, sizeof(b), L("%d сек"), (int)s);
