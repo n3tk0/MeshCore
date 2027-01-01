@@ -14,6 +14,10 @@ static File openWrite(FILESYSTEM* _fs, const char* filename) {
 void ClientACL::load(FILESYSTEM* fs, const mesh::LocalIdentity& self_id) {
   _fs = fs;
   num_clients = 0;
+  if (!_fs) return;
+  if (!_fs->exists("/s_contacts") && _fs->exists("/s_contacts.tmp")) {
+    _fs->rename("/s_contacts.tmp", "/s_contacts");
+  }
   if (_fs->exists("/s_contacts")) {
   #if defined(RP2040_PLATFORM)
     File file = _fs->open("/s_contacts", "r");
@@ -21,8 +25,7 @@ void ClientACL::load(FILESYSTEM* fs, const mesh::LocalIdentity& self_id) {
     File file = _fs->open("/s_contacts");
   #endif
     if (file) {
-      bool full = false;
-      while (!full) {
+      while (num_clients < MAX_CLIENTS) {
         ClientInfo c;
         uint8_t pub_key[32];
         uint8_t unused[2];
@@ -34,18 +37,14 @@ void ClientACL::load(FILESYSTEM* fs, const mesh::LocalIdentity& self_id) {
         success = success && (file.read((uint8_t *) &c.extra.room.sync_since, 4) == 4);
         success = success && (file.read(unused, 2) == 2);
         success = success && (file.read((uint8_t *)&c.out_path_len, 1) == 1);
-        success = success && (file.read(c.out_path, 64) == 64);
+        success = success && (file.read(c.out_path, sizeof(c.out_path)) == sizeof(c.out_path));
         success = success && (file.read(c.shared_secret, PUB_KEY_SIZE) == PUB_KEY_SIZE); // will be recalculated below
 
         if (!success) break; // EOF
 
         c.id = mesh::Identity(pub_key);
         self_id.calcSharedSecret(c.shared_secret, pub_key);  // recalculate shared secrets in case our private key changed
-        if (num_clients < MAX_CLIENTS) {
-          clients[num_clients++] = c;
-        } else {
-          full = true;
-        }
+        clients[num_clients++] = c;
       }
       file.close();
     }
@@ -54,26 +53,62 @@ void ClientACL::load(FILESYSTEM* fs, const mesh::LocalIdentity& self_id) {
 
 void ClientACL::save(FILESYSTEM* fs, bool (*filter)(ClientInfo*)) {
   _fs = fs;
-  File file = openWrite(_fs, "/s_contacts");
+  if (!_fs) return;
+  // 1st try: temp file + rename (a power cut keeps the old file). 2nd try, when the FS has no room
+  // for two copies: write over /s_contacts directly, like CommonCLI::savePrefs().
+  for (int attempt = 0; attempt < 2; attempt++) {
+  const char* wpath = attempt == 0 ? "/s_contacts.tmp" : "/s_contacts";
+  _fs->remove("/s_contacts.tmp");
+  File file = openWrite(_fs, wpath);
   if (file) {
     uint8_t unused[2];
     memset(unused, 0, sizeof(unused));
+    bool success = true;
+    uint32_t expected = 0;
 
     for (int i = 0; i < num_clients; i++) {
       auto c = &clients[i];
       if (c->permissions == 0 || c->shared_login || (filter && !filter(c))) continue;    // skip deleted/transient entries, or by filter function
 
-      bool success = (file.write(c->id.pub_key, 32) == 32);
-      success = success && (file.write((uint8_t *) &c->permissions, 1) == 1);
-      success = success && (file.write((uint8_t *) &c->extra.room.sync_since, 4) == 4);
-      success = success && (file.write(unused, 2) == 2);
-      success = success && (file.write((uint8_t *)&c->out_path_len, 1) == 1);
-      success = success && (file.write(c->out_path, 64) == 64);
-      success = success && (file.write(c->shared_secret, PUB_KEY_SIZE) == PUB_KEY_SIZE);
+      bool ok = (file.write(c->id.pub_key, 32) == 32);
+      ok = ok && (file.write((uint8_t *) &c->permissions, 1) == 1);
+      ok = ok && (file.write((uint8_t *) &c->extra.room.sync_since, 4) == 4);
+      ok = ok && (file.write(unused, 2) == 2);
+      ok = ok && (file.write((uint8_t *)&c->out_path_len, 1) == 1);
+      ok = ok && (file.write(c->out_path, sizeof(c->out_path)) == sizeof(c->out_path));
+      ok = ok && (file.write(c->shared_secret, PUB_KEY_SIZE) == PUB_KEY_SIZE);
 
-      if (!success) break; // write failed
+      if (!ok) {
+        success = false;
+        break; // write failed
+      }
+      expected += 32 + 1 + 4 + 2 + 1 + sizeof(c->out_path) + PUB_KEY_SIZE;
     }
     file.close();
+
+    if (success) {
+    #if defined(RP2040_PLATFORM)
+      File check = _fs->open(wpath, "r");
+    #else
+      File check = _fs->open(wpath);
+    #endif
+      success = check && ((uint32_t)check.size() == expected);
+      if (check) check.close();
+    }
+    if (success && attempt == 0) {
+    #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM) || defined(RP2040_PLATFORM)
+      success = _fs->rename("/s_contacts.tmp", "/s_contacts");
+    #else
+      success = _fs->rename("/s_contacts.tmp", "/s_contacts");
+      if (!success) {
+        _fs->remove("/s_contacts");
+        success = _fs->rename("/s_contacts.tmp", "/s_contacts");
+      }
+    #endif
+    }
+    if (success) return;
+    _fs->remove("/s_contacts.tmp");
+  }
   }
 }
 
@@ -82,12 +117,16 @@ bool ClientACL::clear() {
   if (_fs->exists("/s_contacts")) {
     _fs->remove("/s_contacts");
   }
+  if (_fs->exists("/s_contacts.tmp")) {
+    _fs->remove("/s_contacts.tmp");
+  }
   memset(clients, 0, sizeof(clients));
   num_clients = 0;
   return true;
 }
 
 ClientInfo* ClientACL::getClient(const uint8_t* pubkey, int key_len) {
+  if (pubkey == NULL || key_len <= 0 || key_len > PUB_KEY_SIZE) return NULL;
   for (int i = 0; i < num_clients; i++) {
     if (memcmp(pubkey, clients[i].id.pub_key, key_len) == 0) return &clients[i];  // already known
   }
@@ -101,11 +140,12 @@ ClientInfo* ClientACL::putClient(const mesh::Identity& id, uint8_t init_perms, b
   for (int i = 0; i < num_clients; i++) {
     if (id.matches(clients[i].id)) return &clients[i];  // already known
     if (clients[i].isAdmin()) continue;
-    if ((clients[i].permissions == 0 || clients[i].shared_login) && clients[i].last_activity < min_unsaved_time) {
+    if ((clients[i].permissions == 0 || clients[i].shared_login) &&
+        (oldest_unsaved == NULL || clients[i].last_activity < min_unsaved_time)) {
       oldest_unsaved = &clients[i];
       min_unsaved_time = oldest_unsaved->last_activity;
     }
-    if (clients[i].last_activity < min_time) {
+    if (oldest == NULL || clients[i].last_activity < min_time) {
       oldest = &clients[i];
       min_time = oldest->last_activity;
     }

@@ -195,6 +195,15 @@ static void qspi_wake(void) {
 
 static bool qspi_begin(void) {
   if (qspi_on) return true;
+  // After the app's jump to Bluetooth DFU (its SoftDevice running) the QSPI interrupt may still be on, as the app's
+  // flash driver left it, and the SoftDevice now forwards it to this bootloader, which has no handler (Default_Handler
+  // spins): the first READY hung the start until the app's watchdog reset it (Wio Tracker L1 Pro, mcota4/5). Polled
+  // here, so no interrupt at all
+  NRF_QSPI->INTENCLR = 0xFFFFFFFFu;
+#ifndef OTA_STAGE_HOST_TEST
+  NVIC_DisableIRQ(QSPI_IRQn);
+  NVIC_ClearPendingIRQ(QSPI_IRQn);
+#endif
   qspi_power();
   qspi_wake();
   NRF_QSPI->PSEL.SCK = OTA_STAGE_QSPI_SCK;
@@ -359,8 +368,13 @@ static bool restore(uint32_t flags, uint32_t src, uint32_t size, uint32_t crc) {
 }
 #endif
 
+// main.c: a long flash copy starts, a reset during it is no double reset (the window opens before this work).
+// Weak: the host test has no main.c
+__attribute__((weak)) void ota_stage_busy(void) { }
+
 // the old image back from the QSPI flash (only with OTA_STAGE_BACKUP)
 static void roll_back(const ota_stage_t* r) {
+  ota_stage_busy();
   if (!fits(r->backup_size) || !src_crc(r->flags, r->backup, r->backup_size, r->backup_crc)) {
     // the backup is gone: fine if the new image is in place, not when either copy stopped half way
     if (r->rb_started == OTA_STAGE_SET || r->installed != OTA_STAGE_SET) no_valid_app();
@@ -385,6 +399,7 @@ static void mark_boot(const ota_stage_t* r, uint32_t used) {
 }
 
 static void install(const ota_stage_t* r) {
+  ota_stage_busy();
   bool backup = (r->flags & OTA_STAGE_BACKUP) != 0;
   bool ok = fits(r->size) && src_clear(r->flags, r->src, r->size);
   if (!ok || !src_crc(r->flags, r->src, r->size, r->crc)) {
@@ -428,6 +443,7 @@ static bool heal(void) {
   const ota_stage_t* r = ota_stage_find();
   if (r == 0 || r->failed == OTA_STAGE_SET || r->dst != DFU_BANK_0_REGION_START || r->installed != OTA_STAGE_SET
       || !(r->flags & OTA_STAGE_BACKUP)) return false;
+  ota_stage_busy();
   bool changed = false;
   bool confirmed = r->confirmed == OTA_STAGE_SET;
   if (r->rb_done == OTA_STAGE_SET) {   // already the older one: only a damaged copy of it is put back
@@ -598,13 +614,15 @@ void ota_stage_run(void) {
   } else if ((r->flags & OTA_STAGE_BACKUP) && r->rb_request == OTA_STAGE_SET) {
     roll_back(r);   // `ota rollback`
   } else if (ota_stage_on_trial(r)) {
-    if (!app_crc(r->size, r->crc)) {
+    if ((r->flags & OTA_STAGE_FROM_DFU) && !crash_reset()) {
+      // after a DFU only crashes count: a companion may be switched off and on before its app connects.
+      // No CRC of the app here either: ~0.2 s on every start until the app confirms, and it moved the
+      // double reset window (check_dfu_mode) so late that a quick double press on RST only restarted the app
+    } else if (!app_crc(r->size, r->crc)) {
       mark(&r->failed);   // the app was changed some other way (e.g. by SWD): no more trial
     } else {
       uint32_t used = ota_stage_boots_used(r);
-      if ((r->flags & OTA_STAGE_FROM_DFU) && !crash_reset()) {
-        // after a DFU only crashes count: a companion may be switched off and on before its app connects
-      } else if (used >= OTA_STAGE_TRIAL_BOOTS) {
+      if (used >= OTA_STAGE_TRIAL_BOOTS) {
         roll_back(r);
       } else {
         mark_boot(r, used);

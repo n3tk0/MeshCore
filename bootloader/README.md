@@ -117,6 +117,30 @@ When the app asks for a DFU (the GPREGRET magics: USB, serial, the 1200 baud tou
 count anything; it clears an armed counter or `0xBD`, so the start after the DFU is not counted as a crash. Any other DFU
 entry (double reset, buttons) also ends the sticky rescue (above).
 
+### Double reset (mcota5)
+
+A first press on RST writes the double reset magic at the start of `main()`, before `ota_stage_run()` and the rescue
+check, as the stock bootloader does (mcota4 wrote it only after them, up to a CRC of the whole app later, so a quick
+second press only restarted the app). `check_dfu_mode()` does not take that magic for a second press and still waits
+its 500 ms. The second press skips the staged work and the rescue check and goes straight to DFU (no LoRa OTA trial
+start used up, no rollback started). Before a long flash copy (install, rollback, heal) `ota_stage_busy()` clears the
+magic: a reset during it is no double reset, so DFU never starts over a half-copied app. While the running app is
+copied to QSPI before a DFU, the LED blinks fast (`STATE_WRITING_STARTED`).
+
+### Words on an OLED (mcota5, Pro Micro / Faketec, Wio Tracker L1)
+
+`src/oled.c` (copied from `bootloader/oled.c`) draws on an I2C SSD1306/SH1106 at 0x3C or 0x3D, bit-banged, on boards that
+set `OTA_OLED_SDA`/`OTA_OLED_SCL` in board.h: "ENTERING DFU..." (also while the app is copied to QSPI), "USB-DFU / COPY
+UF2 FILE", "BLE-DFU" with the minutes:seconds left in the timed Bluetooth window after a double reset ("CONNECTED" while a
+DFU app is connected). Boards: `promicro_nrf52840` on the Faketec v5 pins (SDA P1.04, SCL P0.11; nothing answers there on
+other Pro Micro boards, and the pins are released after a short probe) and `wio_tracker_l1` (SH1106 at 0x3D, SDA P0.06, SCL
+P0.05; not wired on the E-Ink L1, so the probe gets no answer). The screen goes off before the app starts.
+
+Room for it on the L1 (about 1.3 KB) came from two changes on every board: the startup code calls `main` directly and
+clears .bss itself (`-D__STARTUP_CLEAR_BSS -D__START=main -nostartfiles`: newlib's crt0, atexit and exit were dead code,
+nothing uses constructors), and the timed DFU timer counts ticks in 32 bits instead of `APP_TIMER_TICKS` (which pulled
+in 700 B of 64-bit division). The L1 then has about 0.7 KB free.
+
 Firmware with an old bootloader still updates the old way (and now also stores the image's CRC16, which
 the stock bootloader checks at every start).
 
@@ -152,7 +176,7 @@ needs a visit with USB or Bluetooth DFU).
 
 ### Every repeater board
 
-"Ours" means `update-<file>_bootloader-0.9.2-OTAFIX2.3-BP1.4-mcota4_nosd.uf2` from a `bootloader-v*`
+"Ours" means `update-<file>_bootloader-0.9.2-OTAFIX2.3-BP1.4-mcota5_nosd.uf2` from a `bootloader-v*`
 release (or the Build Bootloader artifacts). Use it only when `INFO_UF2.TXT` on the board's drive names
 the same board; if it names another, keep the stock one.
 
@@ -236,7 +260,7 @@ Needs `arm-none-eabi-gcc` and `pip install intelhex`. Output: `bootloader/_out/<
 
 ## Install
 
-Double-tap RST, copy `update-<board>_bootloader-…-mcota4_nosd.uf2` to the drive. Use the file for your
+Double-tap RST, copy `update-<board>_bootloader-…-mcota5_nosd.uf2` to the drive. Use the file for your
 board (`INFO_UF2.TXT` on the drive names the board the bootloader was built for; on a Xiao use Sense
 only if it says `SeeedXiaoSense`).
 

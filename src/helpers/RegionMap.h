@@ -49,7 +49,13 @@ public:
   void setDefaultRegion(const RegionEntry* def);
   bool removeRegion(const RegionEntry& region);
   bool clear();
-  void resetFrom(const RegionMap& src) { num_regions = 0; next_id = src.next_id; }
+  void resetFrom(const RegionMap& src) {
+    num_regions = 0;
+    next_id = src.next_id;
+    home_id = src.home_id;
+    default_id = src.default_id;
+    wildcard = src.wildcard;
+  }
   int getCount() const { return num_regions; }
   const RegionEntry* getByIdx(int i) const { return &regions[i]; }
   const RegionEntry* getRoot() const { return &wildcard; }

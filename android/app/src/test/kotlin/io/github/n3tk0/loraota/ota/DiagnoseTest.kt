@@ -108,6 +108,10 @@ class DiagnoseTest {
         assertEquals("noise", run.stepName); assertEquals(25, run.secsLeft)
         val short = DiagStatus.parse("run full 2/8") as DiagStatus.Run
         assertNull(short.secsLeft); assertEquals("", short.stepName)
+        assertNull(run.percent); assertNull(short.percent)
+        val pct = DiagStatus.parse("run full 8/8 agcB 120s 42%") as DiagStatus.Run
+        assertEquals(42, pct.percent); assertEquals(120, pct.secsLeft); assertEquals("agcB", pct.stepName)
+        assertTrue(DiagStatus.alreadyRunning("Err - running (progress 42%)"))
         val done = DiagStatus.parse("done quick 2w 1h") as DiagStatus.Done
         assertEquals(2, done.warnings); assertEquals(3600L, done.ageSecs); assertEquals(3600L, done.ageUnitSecs)
         assertEquals(0, (DiagStatus.parse("done full 0w 45s") as DiagStatus.Done).warnings)
@@ -178,6 +182,14 @@ class DiagnoseTest {
         assertEquals(DiagSeverity.BAD, find("rr=brownout", "brownout")!!.severity)
         assertNotNull(find("rr=BrownOut", "brownout"))
         assertNull(find("rr=power", "brownout"))
+    }
+
+    @Test
+    fun deadBusyLineIsHardware() {
+        val f = find("busy=0", "busy")!!
+        assertEquals(DiagGroup.HARDWARE, f.group); assertEquals(DiagSeverity.BAD, f.severity)
+        assertNull(find("busy=1", "busy"))
+        assertNull(find("txr=0", "busy"))
     }
 
     @Test

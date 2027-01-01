@@ -125,7 +125,7 @@ TEST_F(LoraOtaTest, InfoTellsWhatRuns) {
   EXPECT_EQ(OTA_OK, out[1]);
   EXPECT_EQ(OTA_PLATFORM_NRF52, out[2]);
   EXPECT_EQ(OTA_STATE_IDLE, out[3]);
-  EXPECT_EQ(OTA_FLAG_ENABLED, out[4]);
+  EXPECT_EQ(OTA_FLAG_ENABLED | OTA_FLAG_SACK, out[4]);
   uint32_t size;
   memcpy(&size, &out[5], 4);
   EXPECT_EQ(sizeof(fixture_old), size);
@@ -180,6 +180,81 @@ TEST_F(LoraOtaTest, LostPacketIsSentAgainFromStatus) {
   sendData(fixture_patch, sizeof(fixture_patch), 3);   // a duplicate is ignored
   send(ADMIN, { OTA_OP_END });
   EXPECT_EQ(OTA_OK, out[1]);
+}
+
+TEST_F(LoraOtaTest, PiecesOutOfOrderAreKeptAndStatusSaysWhich) {
+  int total = chunks(sizeof(fixture_patch));
+  ASSERT_GE(total, 6);
+  send(ADMIN, beginArgs(0));
+  sendData(fixture_patch, sizeof(fixture_patch), 0);
+  sendData(fixture_patch, sizeof(fixture_patch), 2);   // 1 lost
+  sendData(fixture_patch, sizeof(fixture_patch), 4);   // 3 lost
+  sendData(fixture_patch, sizeof(fixture_patch), 5);
+  ASSERT_EQ(2 + 1 + 2 + 4 + 4 + 4, send(ADMIN, { OTA_OP_STATUS }));
+  uint16_t next;
+  uint32_t sack;
+  memcpy(&next, &out[3], 2);
+  memcpy(&sack, &out[13], 4);
+  EXPECT_EQ(1, next);
+  EXPECT_EQ((1u << 0) | (1u << 2) | (1u << 3), sack);   // 2, 4 and 5 kept
+  sendData(fixture_patch, sizeof(fixture_patch), 1);   // 2 follows from what was kept
+  send(ADMIN, { OTA_OP_STATUS });
+  memcpy(&next, &out[3], 2);
+  memcpy(&sack, &out[13], 4);
+  EXPECT_EQ(3, next);
+  EXPECT_EQ(3u, sack);                                 // 4 and 5
+  sendData(fixture_patch, sizeof(fixture_patch), 3);
+  send(ADMIN, { OTA_OP_STATUS });
+  memcpy(&next, &out[3], 2);
+  EXPECT_EQ(6, next);
+  for (int s = 6; s < total; s++) sendData(fixture_patch, sizeof(fixture_patch), s);
+  sendData(fixture_patch, sizeof(fixture_patch), 2);   // an old one again: ignored
+  send(ADMIN, { OTA_OP_END });
+  EXPECT_EQ(OTA_OK, out[1]);
+  ASSERT_EQ(sizeof(fixture_new), target.next.size());
+  EXPECT_EQ(0, memcmp(fixture_new, target.next.data(), sizeof(fixture_new)));
+}
+
+TEST_F(LoraOtaTest, PiecesTooFarAheadAreDropped) {
+  send(ADMIN, beginArgs(0));
+  // next is 0: 32 ahead is out of reach (and past the end of this small patch, dropped either way)
+  std::vector<uint8_t> a = { OTA_OP_DATA, (uint8_t)OTA_SACK_SLOTS, 0 };
+  a.insert(a.end(), fixture_patch, fixture_patch + CHUNK);
+  EXPECT_EQ(0, send(ADMIN, a));
+  send(ADMIN, { OTA_OP_STATUS });
+  uint32_t sack;
+  memcpy(&sack, &out[13], 4);
+  EXPECT_EQ(0u, sack);
+}
+
+TEST_F(LoraOtaTest, KeptPiecesAreForgottenWhenPausedOrStartedAgain) {
+  send(ADMIN, beginArgs(0));
+  sendData(fixture_patch, sizeof(fixture_patch), 0);
+  sendData(fixture_patch, sizeof(fixture_patch), 2);
+  ASSERT_EQ(2, send(ADMIN, { OTA_OP_PAUSE }));
+  ASSERT_EQ(3, send(ADMIN, beginArgs(0)));   // goes on
+  send(ADMIN, { OTA_OP_STATUS });
+  uint16_t next;
+  uint32_t sack;
+  memcpy(&next, &out[3], 2);
+  memcpy(&sack, &out[13], 4);
+  EXPECT_EQ(1, next);
+  EXPECT_EQ(0u, sack);                                 // 2 has to come again
+  for (int s = 1; s < chunks(sizeof(fixture_patch)); s++) sendData(fixture_patch, sizeof(fixture_patch), s);
+  send(ADMIN, { OTA_OP_END });
+  EXPECT_EQ(OTA_OK, out[1]);
+}
+
+TEST_F(LoraOtaTest, ShortLastPieceAheadIsKept) {
+  int total = chunks(sizeof(fixture_patch));
+  send(ADMIN, beginArgs(0));
+  for (int s = 0; s < total - 2; s++) sendData(fixture_patch, sizeof(fixture_patch), s);
+  sendData(fixture_patch, sizeof(fixture_patch), total - 1);   // the last (maybe short) one before the one before it
+  sendData(fixture_patch, sizeof(fixture_patch), total - 2);
+  send(ADMIN, { OTA_OP_END });
+  EXPECT_EQ(OTA_OK, out[1]);
+  ASSERT_EQ(sizeof(fixture_new), target.next.size());
+  EXPECT_EQ(0, memcmp(fixture_new, target.next.data(), sizeof(fixture_new)));
 }
 
 TEST_F(LoraOtaTest, EndBeforeAllDataIsRefused) {
@@ -259,6 +334,8 @@ TEST_F(LoraOtaTest, OneAdminAtATime) {
 TEST_F(LoraOtaTest, SilentAdminPauses) {
   send(ADMIN, beginArgs());
   ota.takeAction();
+  now += 3000;
+  send(ADMIN, { OTA_OP_STATUS });   // heard on the side channel
   now += 59000;
   EXPECT_FALSE(ota.checkTimeout(now));
   send(ADMIN, { OTA_OP_STATUS });   // activity keeps it alive
@@ -276,6 +353,51 @@ TEST_F(LoraOtaTest, SilentAdminPauses) {
   EXPECT_EQ(OTA_STATE_FAILED, ota.getState());
   EXPECT_TRUE(target.aborted);
   EXPECT_EQ(LoraOta::ACT_NONE, ota.takeAction());   // already on the normal radio
+}
+
+TEST_F(LoraOtaTest, NothingHeardOnTheSideChannelPausesSoon) {
+  send(ADMIN, beginArgs());
+  EXPECT_EQ(LoraOta::ACT_SIDE_RADIO, ota.takeAction());
+  now += OTA_SIDE_FIRST_MS - 1;
+  EXPECT_FALSE(ota.checkTimeout(now));
+  send(ADMIN, beginArgs());   // the same BEGIN again (on the normal channel) is no sign of the side channel
+  now += OTA_SIDE_FIRST_MS;
+  EXPECT_TRUE(ota.checkTimeout(now));
+  EXPECT_EQ(OTA_STATE_PAUSED, ota.getState());
+  EXPECT_EQ(LoraOta::ACT_RESTORE_RADIO, ota.takeAction());
+
+  // resumed and heard there: the session's own timeout again
+  send(ADMIN, beginArgs());
+  ota.takeAction();
+  send(ADMIN, { OTA_OP_STATUS });
+  now += OTA_SIDE_FIRST_MS + 1000;
+  EXPECT_FALSE(ota.checkTimeout(now));
+  EXPECT_EQ(OTA_STATE_RECEIVING, ota.getState());
+}
+
+TEST_F(LoraOtaTest, OffAndOnForgetsTheUnheardSideChannel) {
+  send(ADMIN, beginArgs());
+  ota.takeAction();
+  ota.setEnabled(false);
+  ota.setEnabled(true);
+  send(ADMIN, beginArgs(0));   // a new session that stays where it is (Bluetooth)
+  EXPECT_EQ(OTA_OK, out[1]);
+  now += OTA_SIDE_FIRST_MS + 1000;
+  EXPECT_FALSE(ota.checkTimeout(now));
+}
+
+TEST_F(LoraOtaTest, AnInfoIsNoSignOfTheSideChannel) {
+  send(ADMIN, beginArgs());
+  ota.takeAction();
+  send(ADMIN, { OTA_OP_INFO });   // may come on the normal channel before the switch
+  now += OTA_SIDE_FIRST_MS;
+  EXPECT_TRUE(ota.checkTimeout(now));
+}
+
+TEST_F(LoraOtaTest, NoSideChannelNoEarlyPause) {
+  send(ADMIN, beginArgs(0));   // stays on the channel it is on (Bluetooth, or no side channel)
+  now += OTA_SIDE_FIRST_MS + 1000;
+  EXPECT_FALSE(ota.checkTimeout(now));
 }
 
 TEST_F(LoraOtaTest, PausedUpdateGoesOn) {
@@ -374,7 +496,7 @@ TEST_F(LoraOtaTest, OffUntilTurnedOn) {
   EXPECT_FALSE(ota.isActive());
   send(ADMIN, { OTA_OP_INFO });
   EXPECT_EQ(OTA_OK, out[1]);
-  EXPECT_EQ(0, out[4]);
+  EXPECT_EQ(OTA_FLAG_SACK, out[4]);
 }
 
 TEST_F(LoraOtaTest, InPlaceOnlyWhenTheAdminAgrees) {
@@ -583,7 +705,7 @@ TEST_F(LoraOtaTest, RescueGoesToItsOwnPlaceAndTheNodeRunsOn) {
   // INFO: idle again, still the running firmware, and the owner's flags
   ASSERT_GT(send(ADMIN, { OTA_OP_INFO }), 49);
   EXPECT_EQ(OTA_STATE_IDLE, out[3]);
-  EXPECT_EQ(OTA_FLAG_ENABLED | OTA_FLAG_RESCUE_CAN, out[4]);
+  EXPECT_EQ(OTA_FLAG_ENABLED | OTA_FLAG_SACK | OTA_FLAG_RESCUE_CAN, out[4]);
   uint32_t size;
   memcpy(&size, &out[5], 4);
   EXPECT_EQ(sizeof(fixture_old), size);
@@ -622,7 +744,7 @@ TEST(LoraOtaRescue, TheRescueFirmwareTakesAWholeImage) {
   int n = ota.handleRequest(ADMIN, true, req.data(), req.size(), out, 1000);
   ASSERT_GT(n, 49);
   EXPECT_EQ(OTA_OK, out[1]);
-  EXPECT_EQ(OTA_FLAG_ENABLED | OTA_FLAG_RESCUE, out[4]);
+  EXPECT_EQ(OTA_FLAG_ENABLED | OTA_FLAG_SACK | OTA_FLAG_RESCUE, out[4]);
   uint32_t size;
   memcpy(&size, &out[5], 4);
   EXPECT_EQ(0u, size);

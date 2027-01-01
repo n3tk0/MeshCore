@@ -105,6 +105,8 @@ interface HealthUi {
     fun setBattCapacity(mah: Int): Any?
     fun loadHistoryField(ring: Int, field: Int)
     fun setHistoryRing(ring: Int, openFields: Collection<Int>)
+    /** Sets the clock of the page's device: its history had none. */
+    fun syncHistoryClock()
 }
 
 /**
@@ -288,20 +290,26 @@ private fun warningText(p: HealthProblem) = when (p.warning) {
     HealthWarning.I2C_OFF -> if (p.isNew) "hw_i2c_off_new" else "hw_i2c_off"
     HealthWarning.I2C_STUCK -> "hw_i2c_stuck"
     HealthWarning.QSPI -> "hw_qspi"
+    HealthWarning.BUSY_LINE -> "hw_busy"
     HealthWarning.BATTERY_STEP -> "hw_battery_step"
     HealthWarning.NEW_FIRMWARE -> "hw_new_firmware"
     HealthWarning.FRESH_FIRMWARE -> "hw_fresh_firmware"
     HealthWarning.I2C_NEW_OFF -> "hw_i2c_off_new"
     HealthWarning.FAST_DRAIN -> "hw_fast_drain"
+    HealthWarning.FS_DAMAGED -> "hw_fs_damaged"
+    HealthWarning.FS_TROUBLE -> "hw_fs_trouble"
+    HealthWarning.FS_FIXED -> "hw_fs_fixed"
+    HealthWarning.FS_RAM -> "hw_fs_ram"
 }
 
 /** What the summary's title names: "Има проблем: I2C, батерия". */
 private fun shortName(w: HealthWarning) = when (w) {
-    HealthWarning.RADIO -> "hs_radio"
+    HealthWarning.RADIO, HealthWarning.BUSY_LINE -> "hs_radio"
     HealthWarning.I2C_OFF, HealthWarning.I2C_STUCK, HealthWarning.I2C_NEW_OFF -> "hs_i2c"
     HealthWarning.QSPI -> "hs_qspi"
     HealthWarning.BATTERY_STEP, HealthWarning.FAST_DRAIN -> "hs_battery"
     HealthWarning.NEW_FIRMWARE, HealthWarning.FRESH_FIRMWARE -> "hs_firmware"
+    HealthWarning.FS_DAMAGED, HealthWarning.FS_TROUBLE, HealthWarning.FS_FIXED, HealthWarning.FS_RAM -> "hs_fs"
 }
 
 /** Amber for "degraded, it tries again": not in the Material scheme. */
@@ -396,6 +404,17 @@ private fun SelfTestRows(t: SelfTest) {
         )
     }
     v["qspi"]?.let { HealthRow(str("health_flash"), str(if (it == "ok") "hv_fine" else "hv_no_answer")) }
+    t.fs?.let { fs ->
+        HealthRow(
+            str("health_internal_flash"),
+            when {
+                fs.inRam -> str("hv_fs_ram")
+                fs.damaged -> str("hv_fs_damaged")
+                fs.freeKb != null -> str("hv_fs_free", fs.freeKb)
+                else -> str("hv_fine")
+            } + (if (fs.fixed) " · " + str("hv_fs_fixed") else ""),
+        )
+    }
     // volts and percent are in the chip above the card: only what it does not show is here
     val batt = buildList {
         when (val h = t.hoursLeft) {
@@ -597,6 +616,11 @@ private fun HistorySection(vm: HealthUi, defaultExpanded: Boolean, exportCsv: Cs
     val masks = vm.historyCache.values.mapNotNull { it.fields }
     val hasMask = masks.fold(0) { a, m -> a or m }.takeIf { it != 0 }
 
+    // once for the section: any series of this ring recorded without a set clock
+    if (vm.historyCache.any { (k, v) -> k.first == vm.historyRing && k.second in expandedFields && v.clockUnknown && v.values.any { it != null } }) {
+        ClockNote(vm)
+    }
+
     for ((field, nameRes) in FIELDS) {
         val isExpanded = field in expandedFields
         if (hasMask != null && hasMask and (1 shl field) == 0 && !isExpanded) continue
@@ -699,6 +723,23 @@ private fun HistorySection(vm: HealthUi, defaultExpanded: Boolean, exportCsv: Cs
     }
 }
 
+/** The node took these samples without a set clock: the times shown are a guess; its clock can be set from here. */
+@Composable
+private fun ClockNote(vm: HealthUi) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                str("history_clock_unknown"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = { vm.syncHistoryClock() }, enabled = !vm.busy) {
+                Text(str("history_clock_sync"))
+            }
+        }
+    }
+}
+
 @Composable
 private fun Chart(s: HistorySeries) {
     val known = s.values.filterNotNull()
@@ -716,8 +757,12 @@ private fun Chart(s: HistorySeries) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         if (inspectedIdx != null) {
             val v = s.values[inspectedIdx]!!
-            val t = s.timeOf(inspectedIdx)
-            val stamp = if (t != null) inspectFmt.format(Date(t * 1000)) else "#$inspectedIdx"
+            val t = s.estTimeOf(inspectedIdx)
+            val stamp = when {
+                t == null -> "#$inspectedIdx"
+                s.clockUnknown -> "≈ " + inspectFmt.format(Date(t * 1000))
+                else -> inspectFmt.format(Date(t * 1000))
+            }
             Text(
                 "$stamp · ${format(s.field, v)}",
                 style = MaterialTheme.typography.titleSmall,
@@ -817,11 +862,12 @@ private fun Chart(s: HistorySeries) {
             drawCircle(line, 4.5.dp.toPx(), Offset(ix, iy))
         }
     }
-    val first = s.timeOf(0)
+    val first = s.estTimeOf(0)
     val last = s.timeOf(s.values.size - 1)
+    val approx = if (s.clockUnknown) "≈ " else ""
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
-            if (first != null) axisFmt.format(Date(first * 1000))
+            if (first != null) approx + axisFmt.format(Date(first * 1000))
             else str(if (s.ring == HistorySeries.RING_DAY) "health_ago_day" else "health_ago_week"),
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,

@@ -4,6 +4,13 @@
 #include <algorithm>
 #include <helpers/sensors/LPPDataHelpers.h>
 #include <helpers/UTF8Helpers.h>
+#include <helpers/FsInfo.h>
+#if defined(NRF52_PLATFORM)
+  #include <flash/flash_cache.h>   // our InternalFS (arch/nrf52/libs/nrf52_internalfs): page write counters
+  #include <flash/flash_nrf5x.h>
+  #include <InternalFileSystem.h>
+  #include <helpers/nrf52/Watchdog.h>
+#endif
 
 // the `charger` / `mppt` commands of the CN3791 board (handleCn3791Charger) are built with the BQ25798 ones only
 #if defined(SOLAR_MPPT_PWM_PIN) && !(ENV_INCLUDE_BQ25798 && SOLAR_BOARD_AUTO)
@@ -32,15 +39,19 @@
   // A login or a console command confirms a new image before `selftest` could say so: for an hour after
   // that the self test still shows it was new ("ota=on,fresh"), so the app can tell.
   #define OTA_FRESH_MILLIS  (60 * 60 * 1000UL)
-  static unsigned long ota_confirmed_at = 0;   // millis, 0 = not confirmed in this boot
+  static unsigned long ota_confirmed_at = 0;   // millis when confirmed in this boot
+  static bool ota_confirmed_fresh = false;
   static void confirmOta() {
-    if (ota_target.isUnconfirmed()) ota_confirmed_at = millis() | 1;
+    if (ota_target.isUnconfirmed()) {
+      ota_confirmed_at = millis();
+      ota_confirmed_fresh = true;
+    }
     ota_target.confirm();
   }
   static bool otaFresh() {
-    if (!ota_confirmed_at) return false;
+    if (!ota_confirmed_fresh) return false;
     if (millis() - ota_confirmed_at < OTA_FRESH_MILLIS) return true;
-    ota_confirmed_at = 0;
+    ota_confirmed_fresh = false;
     return false;
   }
   #define OTA_SIDE_RADIO_DELAY   2500                 // the BEGIN reply goes out on the normal radio first
@@ -92,6 +103,11 @@
 #ifndef SERVER_RESPONSE_DELAY
   #define SERVER_RESPONSE_DELAY 300
 #endif
+// On temporary radio settings (the OTA side channel, `tempradio`) only the admin's app is there: no one to
+// leave room for, so replies go out at once (the companion is back in rx a few ms after it sent)
+#define TEMP_RADIO_REPLY_DELAY  50
+#define TEMP_RADIO_REPLY_DELAY_FSK 150   // GFSK: a preamble of a few ms, the companion must be listening again by then
+#define TEMP_RADIO_OFF_DELAY    500    // `tempradio off`: then back (the switch also waits for the reply to go out)
 
 #ifndef TXT_ACK_DELAY
   #define TXT_ACK_DELAY 200
@@ -140,6 +156,7 @@
 #define PSAVE_OFF_WAKE_MV          150   // ... this much above the 'off' limit (or external power)
 #define RESCUE_OFF_BELOW_CRIT_MV   150   // the rescue firmware's limit when 'off' is not used: this far under 'critical'
 #define BATT_CAP_FILE            "/batt_cap"
+#define BATT_EST_FILE            "/batt_est"     // the capacity estimate from rest points: mAh, weight, samples
 #define CHARGER_FILE             "/charger"
 #define SOLAR_BOARD_FILE         "/board"        // the solar board kept (SOLAR_BOARD_AUTO), one byte
 #define MPPT_FILE                "/mppt"         // solar panel set-point (SolarMppt.h): auto / off / fixed volts, ichg limit
@@ -187,17 +204,103 @@ static File openForWrite(FILESYSTEM* fs, const char* name) {
 #endif
 }
 
+static void recoverSmallFile(FILESYSTEM* fs, const char* name) {
+  char tmp[64];
+  int n = snprintf(tmp, sizeof(tmp), "%s.tmp", name);
+  if (n > 0 && n < (int)sizeof(tmp) && !fs->exists(name) && fs->exists(tmp)) {
+    fs->rename(tmp, name);
+  }
+}
+
+// what the boot check found (selftest `fs=`, `fs`)
+#define FS_BOOT_OK        0
+#define FS_BOOT_FIXED     1   // damaged: repaired at this start
+#define FS_BOOT_DAMAGED   2   // damaged, left as it was (battery too low for the repair)
+#define FS_BOOT_RESTORED  3   // whole, but the identity or the settings were missing: put back from the safe copy
+#define FS_BOOT_RAM       4   // the flash can be neither mounted nor formatted: a file system in RAM, filled from the
+                              // safe copy (nothing survives a restart but what the safe copy takes)
+static uint8_t fs_boot_state = FS_BOOT_OK;
+static uint8_t fs_boot_files = 0;   // files put back (FIXED: from the safe copy; RESTORED: all)
+
+// the safe copy of the identity and the settings in the external flash: see "the safe copy" in the fs section
+#if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
+  #define FS_SAFE_COPY
+  #include <helpers/nrf52/QspiRing.h>
+  #define SAFE_DIR        0xFFFF
+  #define SAFE_EVERY_MS   (10 * 60 * 1000UL)
+  #define SAFE_SOON_MS    20000UL
+  static QspiRing safe_ring(qspi, QSPI_SAFE_ADDR, QSPI_SAFE_SLOT, QSPI_SAFE_SLOTS, 0x31464153);   // "SAF1"
+  static unsigned long safe_copy_at = 0;   // millis of the next check, 0: none planned
+#endif
+
+// nRF52: true when every write so far is really in the flash. A file's close() does not say when the page
+// write behind it failed (our InternalFS keeps that page in RAM and reads keep seeing it), so a write that
+// matters is checked with this.
+static bool fsFlushed() {
+#if defined(NRF52_PLATFORM)
+  if (InternalFS.inRam()) return true;   // nothing of it is on its way to the flash
+  return flash_nrf5x_flush();
+#else
+  return true;
+#endif
+}
+
+// false when littlefs is not mounted (a mount and a format both failed): its buffers are freed then, so not even
+// exists() or open() may be called
+static bool fsMounted(FILESYSTEM* fs) {
+#if defined(NRF52_PLATFORM)
+  return fs != &InternalFS || InternalFS.isMounted();
+#else
+  (void)fs;
+  return true;
+#endif
+}
+
+#if defined(NRF52_PLATFORM)
+// a format that fails leaves littlefs unmounted (its buffers freed): mount again, which erases and formats
+static bool fsFormatMounted() {
+  if (InternalFS.format() && InternalFS.isMounted()) return true;
+  return InternalFS.begin() && InternalFS.isMounted();
+}
+#endif
+
+static void safeCopySoon();   // a setting changed: the safe copy in the external flash follows (fs section)
+
 static bool writeSmallFile(FILESYSTEM* fs, const char* name, const void* data, int len) {
-  fs->remove(name);
-  File f = openForWrite(fs, name);
+  char tmp[64];
+  int n = snprintf(tmp, sizeof(tmp), "%s.tmp", name);
+  if (n <= 0 || n >= (int)sizeof(tmp) || len < 0 || !fsMounted(fs)) return false;
+  fs->remove(tmp);
+  File f = openForWrite(fs, tmp);
   if (!f) return false;
   bool ok = f.write((const uint8_t*)data, len) == (size_t)len;
   f.close();
+  if (ok) {
+    File check = openForRead(fs, tmp);
+    ok = check && check.size() == (size_t)len;
+    if (check) check.close();
+  }
+  if (ok) {
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM) || defined(RP2040_PLATFORM)
+    ok = fs->rename(tmp, name);
+#else
+    ok = fs->rename(tmp, name);
+    if (!ok) {
+      fs->remove(name);
+      ok = fs->rename(tmp, name);
+    }
+#endif
+  }
+  if (ok) ok = fsFlushed();   // close() and rename() do not report a page that did not write
+  if (!ok) fs->remove(tmp);
+  if (ok) safeCopySoon();
   return ok;
 }
 
 // bytes read (0 = no file or unreadable); for files that grew over time
 static int readSmallFileLen(FILESYSTEM* fs, const char* name, void* data, int len) {
+  if (!fsMounted(fs)) return 0;
+  recoverSmallFile(fs, name);
   if (!fs->exists(name)) return 0;
   File f = openForRead(fs, name);
   if (!f) return 0;
@@ -207,6 +310,8 @@ static int readSmallFileLen(FILESYSTEM* fs, const char* name, void* data, int le
 }
 
 static bool readSmallFile(FILESYSTEM* fs, const char* name, void* data, int len) {
+  if (!fsMounted(fs)) return false;
+  recoverSmallFile(fs, name);
   if (!fs->exists(name)) return false;
   File f = openForRead(fs, name);
   if (!f) return false;
@@ -230,6 +335,7 @@ static bool otaShaLoad(void* ctx, uint32_t img_size, uint8_t* sha) {
   const size_t klen = strlen(key);
   const size_t want = 4 + 1 + klen + 32;
   uint8_t buf[4 + 1 + 64 + 32 + 1];   // a long key never matches: it is refused below
+  recoverSmallFile(fs, OTA_SHA_FILE);
   if (klen > 64 || !fs->exists(OTA_SHA_FILE)) return false;
   File f = openForRead(fs, OTA_SHA_FILE);
   if (!f) return false;
@@ -253,14 +359,12 @@ static void otaShaSave(void* ctx, uint32_t img_size, const uint8_t* sha) {
   buf[4] = (uint8_t)klen;
   memcpy(&buf[5], key, klen);
   memcpy(&buf[5 + klen], sha, 32);
-  // temp file first and renamed over the old one: a reset in between leaves the old file or none
-  if (!writeSmallFile(fs, OTA_SHA_TMP, buf, 5 + klen + 32)) { fs->remove(OTA_SHA_TMP); return; }
-  fs->remove(OTA_SHA_FILE);
-  fs->rename(OTA_SHA_TMP, OTA_SHA_FILE);
+  writeSmallFile(fs, OTA_SHA_FILE, buf, 5 + klen + 32);
 }
 
 static void otaShaDrop(void* ctx) {
   FILESYSTEM* fs = (FILESYSTEM*)ctx;
+  fs->remove(OTA_SHA_TMP);   // first: recoverSmallFile() would bring a stale copy back from it
   fs->remove(OTA_SHA_FILE);
 }
 #endif
@@ -298,6 +402,17 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
 #endif
 }
 
+// Longest response to 'request' that still fits: in a datagram, and - when the request came by flood -
+// in the path return that answers it (createPathReturn() gives NULL for more, so nothing would be sent).
+static int replyCap(const mesh::Packet* request) {
+  int cap = MAX_PACKET_PAYLOAD - CIPHER_MAC_SIZE - (CIPHER_BLOCK_SIZE - 1);
+  if (request && request->isRouteFlood()) {
+    int flood_cap = MAX_COMBINED_PATH - 5 - request->getPathByteLen();
+    if (flood_cap < cap) cap = flood_cap;
+  }
+  return cap;
+}
+
 uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secret, uint32_t sender_timestamp, const uint8_t* data, bool is_flood) {
   ClientInfo* client = NULL;
   if (data[0] == 0) {   // blank password, just check if sender is in ACL
@@ -306,6 +421,12 @@ uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secr
     #if MESH_DEBUG
       MESH_DEBUG_PRINTLN("Login, sender not in ACL");
     #endif
+    } else {
+      if (sender_timestamp <= client->last_timestamp) {
+        MESH_DEBUG_PRINTLN("Possible login replay attack!");
+        return 0;
+      }
+      client->last_timestamp = sender_timestamp;
     }
   }
   if (client == NULL) {
@@ -323,6 +444,7 @@ uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secr
       return 0;
     }
 
+    if (sender_timestamp == 0) return 0;   // never newer than a stored one: refused below, so no ACL slot for it
     bool shared_pw = perms != PERM_ACL_ADMIN;
     client = acl.putClient(sender, 0, shared_pw);  // add to contacts (if not already known)
     if (client == NULL) return 0;
@@ -378,7 +500,8 @@ uint8_t MyMesh::handleAnonRegionsReq(const mesh::Identity& sender, uint32_t send
     uint32_t now = getRTCClock()->getCurrentTime();
     memcpy(&reply_data[4], &now, 4);     // include our clock (for easy clock sync, and packet hash uniqueness)
 
-    return 8 + region_map.exportNamesTo((char *) &reply_data[8], sizeof(reply_data) - 12, REGION_DENY_FLOOD);   // reply length
+    const int max_datagram = MAX_PACKET_PAYLOAD - CIPHER_MAC_SIZE - (CIPHER_BLOCK_SIZE - 1);
+    return 8 + region_map.exportNamesTo((char *) &reply_data[8], max_datagram - 8, REGION_DENY_FLOOD);   // reply length
   }
   return 0;
 }
@@ -395,7 +518,8 @@ uint8_t MyMesh::handleAnonOwnerReq(const mesh::Identity& sender, uint32_t sender
     memcpy(reply_data, &sender_timestamp, 4);   // prefix with sender_timestamp, like a tag
     uint32_t now = getRTCClock()->getCurrentTime();
     memcpy(&reply_data[4], &now, 4);     // include our clock (for easy clock sync, and packet hash uniqueness)
-    sprintf((char *) &reply_data[8], "%s\n%s", _prefs.node_name, _prefs.owner_info);
+    const int max_datagram = MAX_PACKET_PAYLOAD - CIPHER_MAC_SIZE - (CIPHER_BLOCK_SIZE - 1);
+    snprintf((char *) &reply_data[8], max_datagram - 8, "%s\n%s", _prefs.node_name, _prefs.owner_info);
 
     return 8 + strlen((char *) &reply_data[8]);   // reply length
   }
@@ -454,17 +578,30 @@ static float findTelemValue(const uint8_t* buf, uint8_t size, uint8_t channel, u
 
   while (i + 2 < size) {
     // Get channel #
-    uint8_t ch = buf[i++];
+    uint8_t ch = buf[i];
     // Get data type
-    uint8_t t = buf[i++];
+    uint8_t t = buf[i + 1];
     uint8_t sz = LPPData::getDataSize(t);
+    if (sz == 0 || i + 2 + sz > size) break;
 
     if (ch == channel && t == type) {
-      return LPPData::getFloat(&buf[i], sz, LPPData::getMultiplier(t), LPPData::isSigned(t));
+      if (sz > 4) break;
+      return LPPData::getFloat(&buf[i + 2], sz, LPPData::getMultiplier(t), LPPData::isSigned(t));
     }
-    i += sz;  // skip
+    i += 2 + sz;  // skip
   }
   return def_value;   // not found
+}
+
+static uint8_t lppTruncate(const uint8_t* buf, uint8_t len, uint8_t max_len) {
+  if (len <= max_len) return len;
+  uint8_t i = 0;
+  while (i + 2 < len) {
+    uint8_t sz = LPPData::getDataSize(buf[i + 1]);
+    if (sz == 0 || sz > 9 || i + 2 + sz > len || i + 2 + sz > max_len) break;
+    i += 2 + sz;
+  }
+  return i;
 }
 
 /* ------------------ end Cayenne LPP helpers ----------------------*/
@@ -490,6 +627,8 @@ bool MyMesh::telemHasChanged(ClientInfo* c) {
     uint8_t ch = c->extra.sensor.min_deltas[i];    // Get channel #
     uint8_t t = c->extra.sensor.min_deltas[i + 1];     // Get data type
     uint8_t sz = LPPData::getDataSize(t);
+    if (sz == 0 || sz > 4 || i + 2 + sz > c->extra.sensor.min_deltas_len
+        || i + 2 + sz > sizeof(c->extra.sensor.prev_telem)) break;
 
     float min_delta = LPPData::getFloat(&c->extra.sensor.min_deltas[i + 2], sz, LPPData::getMultiplier(t), LPPData::isSigned(t));
     float pv = LPPData::getFloat(&c->extra.sensor.prev_telem[i + 2], sz, LPPData::getMultiplier(t), LPPData::isSigned(t));
@@ -506,6 +645,8 @@ bool MyMesh::telemHasChanged(ClientInfo* c) {
       uint8_t ch = c->extra.sensor.min_deltas[i];    // Get channel #
       uint8_t t = c->extra.sensor.min_deltas[i + 1];     // Get data type
       uint8_t sz = LPPData::getDataSize(t);
+      if (sz == 0 || sz > 4 || i + 2 + sz > c->extra.sensor.min_deltas_len
+          || i + 2 + sz > sizeof(c->extra.sensor.prev_telem)) break;
 
       c->extra.sensor.prev_telem[i] = ch;
       c->extra.sensor.prev_telem[i + 1] = t;
@@ -519,7 +660,8 @@ bool MyMesh::telemHasChanged(ClientInfo* c) {
   return changed;
 }
 
-int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t *payload, size_t payload_len) {
+int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t *payload, size_t payload_len, int max_reply) {
+  if (payload_len == 0) return 0;
   // uint32_t now = getRTCClock()->getCurrentTimeUnique();
   // memcpy(reply_data, &now, 4);   // response packets always prefixed with timestamp
   memcpy(reply_data, &sender_timestamp, 4); // reflect sender_timestamp back in response packet (kind of like a 'tag')
@@ -566,7 +708,8 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
       telemetry.addTemperature(TELEM_CHANNEL_SELF, temperature); // Built-in MCU Temperature
     }
 
-    uint8_t tlen = telemetry.getSize();
+    const uint8_t max_telem = max_reply - 4;
+    uint8_t tlen = lppTruncate(telemetry.getBuffer(), telemetry.getSize(), max_telem);
     memcpy(&reply_data[4], telemetry.getBuffer(), tlen);
     return 4 + tlen; // reply_len
   }
@@ -575,7 +718,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
       && (sender->permissions & PERM_ACL_ROLE_MASK) >= PERM_ACL_READ_ONLY) {
     // sensor history like the live sensor data: a guest gets only the base telemetry
     // values of one field for a stretch of the day or week ring (see TelemetryHistory.h)
-    int n = history.formatReply(&payload[1], payload_len - 1, &reply_data[4], 140);
+    int n = history.formatReply(&payload[1], payload_len - 1, &reply_data[4], std::min(140, max_reply - 4));
     return n > 0 ? 4 + n : 0;
   }
 #endif
@@ -584,7 +727,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
     uint8_t res2 = payload[2];
     if (res1 == 0 && res2 == 0) {
       uint8_t ofs = 4;
-      for (int i = 0; i < acl.getNumClients() && ofs + 7 <= sizeof(reply_data) - 4; i++) {
+      for (int i = 0; i < acl.getNumClients() && ofs + 7 <= max_reply; i++) {
         auto c = acl.getClientByIdx(i);
         if (c->permissions == 0) continue;  // skip deleted entries
         memcpy(&reply_data[ofs], c->id.pub_key, 6); ofs += 6;  // just 6-byte pub_key prefix
@@ -612,8 +755,8 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
 
       // clamp pub key prefix length to max pub key length
       if(pubkey_prefix_length > PUB_KEY_SIZE){
-        pubkey_prefix_length = PUB_KEY_SIZE;
         MESH_DEBUG_PRINTLN("REQ_TYPE_GET_NEIGHBOURS invalid pubkey_prefix_length=%d clamping to %d", pubkey_prefix_length, PUB_KEY_SIZE);
+        pubkey_prefix_length = PUB_KEY_SIZE;
       }
 
       // create copy of neighbours list, skipping empty entries so we can sort it separately from main list
@@ -660,15 +803,17 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
       int results_count = 0;
       int results_offset = 0;
       uint8_t results_buffer[130];
+      const int results_max = std::min((int)sizeof(results_buffer), max_reply - 8);   // 8: tag + the two counts
+      uint32_t now = getRTCClock()->getCurrentTime();
       for(int index = 0; index < count && index + offset < neighbours_count; index++){
 
 #if MAX_NEIGHBOURS
         auto neighbour = sorted_neighbours[index + offset];
-        uint32_t heard_seconds_ago = getRTCClock()->getCurrentTime() - neighbour->heard_timestamp;
+        uint32_t heard_seconds_ago = now > neighbour->heard_timestamp ? now - neighbour->heard_timestamp : 0;
         if (request_version == 1) {
           size_t written = NeighbourNames::packV1Entry(
               &results_buffer[results_offset],
-              sizeof(results_buffer) - results_offset,
+              results_max - results_offset,
               neighbour->id.pub_key,
               pubkey_prefix_length,
               heard_seconds_ago,
@@ -682,7 +827,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
         } else {
           // stop if we can't fit another entry in results
           int entry_size = pubkey_prefix_length + 4 + 1;
-          if(results_offset + entry_size > (int)sizeof(results_buffer)){
+          if(results_offset + entry_size > results_max){
             MESH_DEBUG_PRINTLN("REQ_TYPE_GET_NEIGHBOURS no more entries can fit in results buffer");
             break;
           }
@@ -704,7 +849,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
       return reply_offset;
     }
   } else if (payload[0] == REQ_TYPE_GET_OWNER_INFO) {
-    sprintf((char *) &reply_data[4], "%s\n%s\n%s", FIRMWARE_VERSION, _prefs.node_name, _prefs.owner_info);
+    snprintf((char *) &reply_data[4], max_reply - 4, "%s\n%s\n%s", FIRMWARE_VERSION, _prefs.node_name, _prefs.owner_info);
     return 4 + strlen((char *) &reply_data[4]);
   }
 
@@ -734,6 +879,7 @@ int MyMesh::handleRequest(ClientInfo *from, uint32_t sender_timestamp, uint8_t r
       from->extra.sensor.expiry_timestamp = getRTCClock()->getCurrentTime() + timeout_secs;
       from->extra.sensor.min_deltas_len = min_deltas_len;
       memcpy(from->extra.sensor.min_deltas, &payload[8], min_deltas_len);
+      memset(from->extra.sensor.prev_telem, 0, sizeof(from->extra.sensor.prev_telem));
       // reply with actual expiry seconds (we could modify/impose restriction)
       memcpy(&reply_data[4], &timeout_secs, 2);
       memset(&reply_data[6], 0, 2);  // reserved
@@ -911,8 +1057,9 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
                pkt->getPayloadType(), pkt->isRouteDirect() ? "D" : "F", pkt->payload_len,
                (int)_radio->getLastSNR(), (int)_radio->getLastRSSI(), (int)(score * 1000));
 
-      if (pkt->getPayloadType() == PAYLOAD_TYPE_PATH || pkt->getPayloadType() == PAYLOAD_TYPE_REQ ||
-          pkt->getPayloadType() == PAYLOAD_TYPE_RESPONSE || pkt->getPayloadType() == PAYLOAD_TYPE_TXT_MSG) {
+      if (pkt->payload_len >= 2 &&
+          (pkt->getPayloadType() == PAYLOAD_TYPE_PATH || pkt->getPayloadType() == PAYLOAD_TYPE_REQ ||
+           pkt->getPayloadType() == PAYLOAD_TYPE_RESPONSE || pkt->getPayloadType() == PAYLOAD_TYPE_TXT_MSG)) {
         f.printf(" [%02X -> %02X]\n", (uint32_t)pkt->payload[1], (uint32_t)pkt->payload[0]);
       } else {
         f.printf("\n");
@@ -936,8 +1083,9 @@ void MyMesh::logTx(mesh::Packet *pkt, int len) {
       f.printf(": TX, len=%d (type=%d, route=%s, payload_len=%d)", len, pkt->getPayloadType(),
                pkt->isRouteDirect() ? "D" : "F", pkt->payload_len);
 
-      if (pkt->getPayloadType() == PAYLOAD_TYPE_PATH || pkt->getPayloadType() == PAYLOAD_TYPE_REQ ||
-          pkt->getPayloadType() == PAYLOAD_TYPE_RESPONSE || pkt->getPayloadType() == PAYLOAD_TYPE_TXT_MSG) {
+      if (pkt->payload_len >= 2 &&
+          (pkt->getPayloadType() == PAYLOAD_TYPE_PATH || pkt->getPayloadType() == PAYLOAD_TYPE_REQ ||
+           pkt->getPayloadType() == PAYLOAD_TYPE_RESPONSE || pkt->getPayloadType() == PAYLOAD_TYPE_TXT_MSG)) {
         f.printf(" [%02X -> %02X]\n", (uint32_t)pkt->payload[1], (uint32_t)pkt->payload[0]);
       } else {
         f.printf("\n");
@@ -1167,7 +1315,7 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
         if (n == 0) return;   // DATA: no reply, the admin asks for STATUS now and then
         if (zero_hop) {
           mesh::Packet *reply = createDatagram(PAYLOAD_TYPE_RESPONSE, client->id, secret, reply_data, 4 + n);
-          if (reply) sendZeroHop(reply, SERVER_RESPONSE_DELAY);
+          if (reply) sendZeroHop(reply, replyDelay(SERVER_RESPONSE_DELAY));
           return;
         }
         // not direct: say so, by the usual route
@@ -1187,7 +1335,7 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
         return;
       }
 #endif
-      int reply_len = handleRequest(client, timestamp, &data[4], len - 4);
+      int reply_len = handleRequest(client, timestamp, &data[4], len - 4, replyCap(packet));
       if (reply_len == 0) return; // invalid command
 
       client->last_req_timestamp = timestamp;
@@ -1268,6 +1416,8 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
       }
       int text_len = strlen(reply);
       if (text_len > 0) {
+        const int max_text_len = MAX_PACKET_PAYLOAD - CIPHER_MAC_SIZE - (CIPHER_BLOCK_SIZE - 1) - 5;
+        if (text_len > max_text_len) text_len = max_text_len;
         uint32_t timestamp = getRTCClock()->getCurrentTimeUnique();
         if (timestamp == sender_timestamp) {
           // WORKAROUND: the two timestamps need to be different, in the CLI view
@@ -1282,7 +1432,7 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
           if (client->out_path_len == OUT_PATH_UNKNOWN) {
             sendFloodReply(reply, CLI_REPLY_DELAY_MILLIS, packet->getPathHashSize());
           } else {
-            sendDirect(reply, client->out_path, client->out_path_len, CLI_REPLY_DELAY_MILLIS);
+            sendDirect(reply, client->out_path, client->out_path_len, replyDelay(CLI_REPLY_DELAY_MILLIS));
           }
         }
       }
@@ -1321,7 +1471,7 @@ bool MyMesh::onPeerPathRecv(mesh::Packet *packet, int sender_idx, const uint8_t 
 void MyMesh::onControlDataRecv(mesh::Packet* packet) {
   uint8_t type = packet->payload[0] & 0xF0;    // just test upper 4 bits
   if (type == CTL_TYPE_NODE_DISCOVER_REQ && packet->payload_len >= 6
-      && !_prefs.disable_fwd && discover_limiter.allow(rtc_clock.getCurrentTime())
+      && !_prefs.disable_fwd
       && !isHiddenNode()   // this node wishes to NOT be discoverable
   ) {
     int i = 1;
@@ -1335,7 +1485,8 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
       since = 0;
     }
 
-    if ((filter & (1 << ADV_TYPE_REPEATER)) != 0 && _prefs.discovery_mod_timestamp >= since) {
+    if ((filter & (1 << ADV_TYPE_REPEATER)) != 0 && _prefs.discovery_mod_timestamp >= since
+        && discover_limiter.allow(rtc_clock.getCurrentTime())) {
       bool prefix_only = packet->payload[0] & 1;
       uint8_t data[6 + PUB_KEY_SIZE];
       data[0] = CTL_TYPE_NODE_DISCOVER_RESP | ADV_TYPE_REPEATER;   // low 4-bits for node type
@@ -1381,6 +1532,10 @@ void MyMesh::sendNodeDiscoverReq() {
   data[1] = (1 << ADV_TYPE_REPEATER);
   getRNG()->random(&data[2], 4); // tag
   memcpy(&pending_discover_tag, &data[2], 4);
+  if (pending_discover_tag == 0) {
+    pending_discover_tag = 1;
+    memcpy(&data[2], &pending_discover_tag, 4);
+  }
   pending_discover_until = futureMillis(60000);
   uint32_t since = 0;
   memcpy(&data[6], &since, 4);
@@ -1537,7 +1692,12 @@ void MyMesh::begin(FILESYSTEM *fs) {
   FilterStore::begin(_fs, filter, millis(), getRTCClock()->getCurrentTime());
 #endif
 #if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
-  if (qspi.begin()) ota_target.setQspi(&qspi);
+  if (qspi.begin()) {
+    ota_target.setQspi(&qspi);
+  #ifdef FS_SAFE_COPY
+    if (!safe_ring.scanned()) safe_ring.scan();   // the flash did not answer in fsCheckAtBoot(), does now
+  #endif
+  }
 #endif
 #ifdef WITH_MAILBOX
   loadMailbox();
@@ -1648,10 +1808,20 @@ void MyMesh::sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint3
 }
 
 bool MyMesh::tempRadioSupported(float freq, float bw, uint8_t sf, uint8_t cr) {
+#ifdef WITH_LORA_OTA
+  if (lora_ota.isActive()) return false;
+#endif
   return radio_driver.paramsSupported(freq, bw, sf, cr);
 }
 
 void MyMesh::applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, int timeout_mins) {
+#ifdef WITH_LORA_OTA
+  if (lora_ota.isActive()) return;
+  // as on the OTA side channel: no rx duty cycle (it would miss the app's requests), adverts and mailbox
+  // deliveries held (they would go out on the temporary settings), no deep sleep; all undone at the revert
+  ota_radio_away = true;
+  radio_driver.suspendRxDuty(true);
+#endif
   set_radio_at = futureMillis(2000); // give CLI reply some time to be sent back, before applying temp radio params
   pending_freq = freq;
   pending_bw = bw;
@@ -1661,7 +1831,10 @@ void MyMesh::applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, 
   revert_radio_at = futureMillis(2000 + (uint32_t)timeout_mins * 60000UL); // schedule when to revert radio params
 }
 
-bool MyMesh::formatFileSystem() {
+bool MyMesh::formatFileSystem() {   // `erase`: a fresh start, so the safe copy goes too (else the next start puts it back)
+#ifdef FS_SAFE_COPY
+  if (qspi.ok()) safe_ring.clear();
+#endif
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
   return InternalFS.format();
 #elif defined(RP2040_PLATFORM)
@@ -1756,6 +1929,7 @@ void MyMesh::formatNeighborsReply(char *reply) {
   });
 
   // the reply buffer is 160 bytes and may already hold a 3-byte "xx|" tag: 155 + the null at most
+  uint32_t now = getRTCClock()->getCurrentTime();
   for (int i = 0; i < neighbours_count; i++) {
     NeighbourInfo *neighbour = sorted_neighbours[i];
 
@@ -1765,7 +1939,7 @@ void MyMesh::formatNeighborsReply(char *reply) {
 
     // add next neighbour, on a new line if not the first, only when it fits whole
     char entry[40];
-    uint32_t secs_ago = getRTCClock()->getCurrentTime() - neighbour->heard_timestamp;
+    uint32_t secs_ago = now > neighbour->heard_timestamp ? now - neighbour->heard_timestamp : 0;
     int n = snprintf(entry, sizeof(entry), "%s%s:%d:%d", i > 0 ? "\n" : "", hex, (int)secs_ago, neighbour->snr);   // %d as before
     if (n <= 0 || (dp - reply) + n > 155) break;
     memcpy(dp, entry, n + 1);
@@ -1797,7 +1971,7 @@ void MyMesh::formatNeighborsNamesReply(int offset, char *reply) {
   uint32_t now = getRTCClock()->getCurrentTime();
   for (int i = 0; i < neighbours_count; i++) {
     items[i].pub_key = sorted_neighbours[i]->id.pub_key;
-    items[i].secs_ago = now - sorted_neighbours[i]->heard_timestamp;
+    items[i].secs_ago = now > sorted_neighbours[i]->heard_timestamp ? now - sorted_neighbours[i]->heard_timestamp : 0;
     items[i].snr = sorted_neighbours[i]->snr;
     items[i].name = sorted_neighbours[i]->name;
   }
@@ -1862,6 +2036,7 @@ void MyMesh::saveIdentity(const mesh::LocalIdentity &new_id) {
 #error "need to define saveIdentity()"
 #endif
   store.save("_main", new_id);
+  safeCopySoon();
 }
 
 void MyMesh::clearStats() {
@@ -1877,6 +2052,101 @@ void MyMesh::clearStats() {
   ((SimpleMeshTables *)getTables())->resetStats();
 }
 
+static bool isValidHex(const char* s, int len) {
+  for (int i = 0; i < len; i++) {
+    char c = s[i];
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+  }
+  return true;
+}
+
+uint32_t MyMesh::replyDelay(uint32_t normal_ms) const {
+  if (!revert_radio_at || set_radio_at) return normal_ms;
+  return pending_sf == 0 ? TEMP_RADIO_REPLY_DELAY_FSK : TEMP_RADIO_REPLY_DELAY;   // pending_*: the settings now in use
+}
+
+#ifdef WITH_LORA_OTA
+// The settings an app backup reads (its `get` keys, in its order) and `ota` (on/off). `get all <page>` gives them
+// in pages that fit one reply, `get cfghash` only the hash of all of them (plus the firmware and the packet
+// filter's settings and lists): an app that kept a backup with the same hash needs to read nothing again.
+static const char* const GET_ALL_KEYS[] = {
+  "name", "radio", "tx", "af", "lat", "lon", "repeat", "advert.interval", "flood.advert.interval",
+  "guest.password", "ro.password", "owner.info", "flood.max", "flood.max.unscoped", "flood.max.advert", "loop.detect",
+  "allow.read.only", "int.thresh", "cad", "radio.rxgain", "rxdelay", "txdelay", "direct.txdelay",
+  "agc.reset.interval", "path.hash.mode", "multi.acks", "tz.offset", "tz.dst", "ota",
+};
+#define GET_ALL_COUNT     (sizeof(GET_ALL_KEYS) / sizeof(GET_ALL_KEYS[0]))
+#define GET_ALL_PAGE_MAX  132   // items per page; with "> 12/12 hhhhhhhh " and the 3-byte prefix well inside one reply
+
+static void fnv(uint32_t& h, const char* s, size_t n) {
+  for (size_t i = 0; i < n; i++) { h ^= (uint8_t)s[i]; h *= 16777619u; }
+}
+
+// page 0: "> <hash>"; page >= 1: "> <page>/<pages> <hash> key=value\nkey=value..." (a value's '\' and newline as
+// "\\" and "\n"); "key" alone: this firmware has no such setting; "key!": too long for a page, ask `get key`.
+void MyMesh::getAll(uint32_t sender_timestamp, int page, char* reply) {
+  if (region_load_active) {   // the `get ...` below would be taken for region lines
+    strcpy(reply, "Err - region load in progress");
+    return;
+  }
+  static char cmd[32];
+  static char val[176];
+  static char item[GET_ALL_PAGE_MAX + 1];
+  static char out[GET_ALL_PAGE_MAX + 1];
+  uint32_t h = 2166136261u;
+  fnv(h, ota_ident, strlen(ota_ident));
+#ifdef WITH_PACKET_FILTER
+  uint32_t fs = filter.prefsSignature();
+  fnv(h, (const char*)&fs, sizeof(fs));
+#endif
+  int cur = 1, used = 0, olen = 0;
+  out[0] = 0;
+  for (size_t k = 0; k < GET_ALL_COUNT; k++) {
+    const char* key = GET_ALL_KEYS[k];
+    const char* v = NULL;
+    if (strcmp(key, "ota") == 0) {
+      v = lora_ota.isEnabled() ? "on" : "off";   // not its state: that changes during an update
+    } else {
+      snprintf(cmd, sizeof(cmd), "get %s", key);
+      val[0] = 0;
+      handleCommand(sender_timestamp, cmd, val);
+      if (val[0] == '>' && val[1] == ' ') v = &val[2];
+    }
+    fnv(h, key, strlen(key));
+    if (v) { fnv(h, "=", 1); fnv(h, v, strlen(v)); }
+    fnv(h, "\n", 1);
+    if (page == 0) continue;
+    // the item, escaped
+    int n = snprintf(item, sizeof(item), "%s%s", key, v ? "=" : "");
+    bool fits = n < (int)sizeof(item);
+    for (const char* c = v; v && *c && fits; c++) {
+      const char* e = *c == '\\' ? "\\\\" : *c == '\n' ? "\\n" : NULL;
+      int add = e ? 2 : 1;
+      if (n + add > GET_ALL_PAGE_MAX) { fits = false; break; }
+      if (e) { item[n++] = e[0]; item[n++] = e[1]; } else item[n++] = *c;
+    }
+    if (!fits) n = snprintf(item, sizeof(item), "%s!", key);
+    item[n] = 0;
+    int need = (used ? 1 : 0) + n;
+    if (used + need > GET_ALL_PAGE_MAX) { cur++; used = 0; need = n; }
+    if (cur == page) {
+      if (olen) out[olen++] = '\n';
+      memcpy(&out[olen], item, n);
+      olen += n;
+      out[olen] = 0;
+    }
+    used += need;
+  }
+  if (page == 0) {
+    sprintf(reply, "> %08lx", (unsigned long)h);
+  } else if (page > cur) {
+    sprintf(reply, "Err - %d pages", cur);
+  } else {
+    sprintf(reply, "> %d/%d %08lx %s", page, cur, (unsigned long)h, out);
+  }
+}
+#endif
+
 void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply) {
   char *reply0 = reply;
   // optional prefix (for companion radio CLI). Strip it before the 'region load' check, otherwise the
@@ -1891,6 +2161,7 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     if (StrHelper::isBlank(command)) {  // empty/blank line, signal to terminate 'load' operation
       region_map = temp_map;  // copy over the temp instance as new current map
       region_load_active = false;
+      onDefaultRegionChanged(region_map.getDefaultRegion());
 
       sprintf(reply, "OK - loaded %d regions", region_map.getCount());
     } else {
@@ -1937,12 +2208,18 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       *sp++ = 0;   // replace space with null terminator
 
       uint8_t pubkey[PUB_KEY_SIZE];
-      int hex_len = min(sp - hex, PUB_KEY_SIZE*2);
-      if (hex_len < 2 || (hex_len & 1)) {   // an empty prefix would match (and delete) the first ACL entry
+      int hex_len = min((int)strlen(hex), PUB_KEY_SIZE * 2);
+      if (hex_len < 2 || (hex_len & 1) || !isValidHex(hex, hex_len)) {   // an empty prefix would match (and delete) the first ACL entry
         strcpy(reply, "Err - bad pubkey");
       } else if (mesh::Utils::fromHex(pubkey, hex_len / 2, hex)) {
-        uint8_t perms = atoi(sp);
-        if (acl.applyPermissions(self_id, pubkey, hex_len / 2, perms)) {
+        // strict: atoi() takes text as 0, and 0 deletes the client
+        char* end = sp;
+        long perms = strtol(sp, &end, 10);
+        bool number = end != sp;
+        while (*end == ' ') end++;
+        if (!number || *end != 0 || perms < 0 || perms > 255) {
+          strcpy(reply, "Err - bad perm");
+        } else if (acl.applyPermissions(self_id, pubkey, hex_len / 2, (uint8_t)perms)) {
           dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);   // trigger acl.save()
           strcpy(reply, "OK");
         } else {
@@ -1962,9 +2239,11 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       mesh::Utils::printHex(Serial, c->id.pub_key, PUB_KEY_SIZE);
       Serial.printf("\n");
     }
-    reply[0] = 0;
+    reply0[0] = 0;
   } else if (strcmp(command, "selftest") == 0) {
     formatSelfTest(reply);
+  } else if (memcmp(command, "fs", 2) == 0 && (command[2] == 0 || command[2] == ' ')) {
+    handleFsCommand(&command[2], reply);
 #if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
   } else if (strcmp(command, "qspi") == 0) {
     // diagnostics only: the external flash probed again ("ok:856015", "init:5", "id:000000" + the pins
@@ -2020,7 +2299,7 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     int rb = ota_target.rolledBack();
     back = rb >= 0 && rb < 4 ? backs[rb] : "";
 #endif
-    snprintf(reply, 160, "> %s, %s%s%s, %s", lora_ota.isEnabled() ? "on" : "off", st < 5 ? states[st] : "?",
+    snprintf(reply, 157, "> %s, %s%s%s, %s", lora_ota.isEnabled() ? "on" : "off", st < 5 ? states[st] : "?",
              ota_target.isUnconfirmed() ? ", new firmware not confirmed yet" : "", back, ota_ident);
   } else if (strcmp(command, "ota sha") == 0) {
     // 2 + 64 hex + " 1234567 bytes" is 80 characters, well inside the 160 of the reply buffer
@@ -2039,7 +2318,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   } else if (strcmp(command, "set ota on") == 0 || strcmp(command, "set ota off") == 0) {
     bool on = command[9] == 'n';
     if (on) {
-      File f = openAppend(OTA_ON_FILE);
+      _fs->remove(OTA_ON_FILE);
+      File f = openForWrite(_fs, OTA_ON_FILE);
       if (f) {
         f.write((const uint8_t*)"1", 1);
         f.close();
@@ -2047,11 +2327,40 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     } else {
       _fs->remove(OTA_ON_FILE);
     }
-    lora_ota.setEnabled(_fs->exists(OTA_ON_FILE));   // off also stops an update under way
+    lora_ota.setEnabled(_fs->exists(OTA_ON_FILE) && psave.stage() < PSAVE_CRITICAL);   // off also stops an update under way
     applyOtaAction();
-    strcpy(reply, lora_ota.isEnabled() == on ? "OK" : "Err - could not save");
+    if (on && psave.stage() >= PSAVE_CRITICAL) {
+      strcpy(reply, _fs->exists(OTA_ON_FILE) ? "OK - saved (paused: battery low)" : "Err - could not save");
+    } else {
+      strcpy(reply, lora_ota.isEnabled() == on ? "OK" : "Err - could not save");
+    }
   } else if (strcmp(command, "ota rollback") == 0) {   // nRF52: needs our bootloader and the QSPI flash
-    if (lora_ota.isActive() || !ota_target.rollback()) strcpy(reply, "Err - no previous firmware");
+    if (lora_ota.isActive()) {
+      strcpy(reply, "Err - no previous firmware");
+    } else {
+      if (dirty_contacts_expiry) { dirty_contacts_expiry = 0; acl.save(_fs); }
+#ifdef WITH_MAILBOX
+      if (mailbox_save_at) { mailbox_save_at = 0; saveMailbox(); }
+#endif
+      if (!ota_target.rollback()) strcpy(reply, "Err - no previous firmware");
+    }
+  } else if (memcmp(command, "tempradio ", 10) == 0 && lora_ota.isActive()) {
+    strcpy(reply, "Err - OTA in progress");
+  } else if (strcmp(command, "tempradio off") == 0) {   // back to the normal settings now (the app read what it needed)
+    // a switch still to come is dropped; the normal settings again in 500 ms (this reply goes out first). Also when it
+    // had not switched yet: a second `tempradio` may be waiting while the radio is on the first one's settings
+    set_radio_at = 0;
+    if (revert_radio_at) revert_radio_at = futureMillis(TEMP_RADIO_OFF_DELAY);
+    strcpy(reply, "OK");
+#if SIDE_FSK
+  } else if (strcmp(command, "get gfsk") == 0) {   // the last time on the GFSK side channel: sent, heard, noise
+    radio_driver.formatFskStats(reply, 150);
+#endif
+  } else if (strcmp(command, "get cfghash") == 0) {
+    getAll(sender_timestamp, 0, reply);
+  } else if (strcmp(command, "get all") == 0 || memcmp(command, "get all ", 8) == 0) {
+    int page = command[7] ? atoi(&command[8]) : 1;
+    getAll(sender_timestamp, page < 1 ? 1 : page, reply);
 #endif
 #ifdef OTA_RESCUE
   } else if (strcmp(command, "rescue info") == 0) {
@@ -2077,7 +2386,7 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       strcpy(reply, "OK - rescue firmware in 3 s");
     }
 #endif
-  } else if (memcmp(command, "discover.neighbors", 18) == 0) {
+  } else if (memcmp(command, "discover.neighbors", 18) == 0 && (command[18] == 0 || command[18] == ' ')) {
     const char* sub = command + 18;
     while (*sub == ' ') sub++;
     if (*sub != 0) {
@@ -2198,6 +2507,7 @@ static void formatClockTime(uint32_t t, char* out, size_t out_size) {
   snprintf(out, out_size, "%02d:%02d %d/%d/%d", dt.hour(), dt.minute(), dt.day(), dt.month(), dt.year());
 }
 
+#define CLOCK_NOT_SAVED "Err - set until a restart, not saved (flash full? see `fs`)"
 // clock mesh                          state, sources, last sync
 // clock mesh on|off
 // clock mesh quorum <n> | window <secs> | timeout <mins>
@@ -2228,37 +2538,34 @@ void MyMesh::handleMeshClockCommand(const char* args, char* reply) {
       uint32_t rj = mesh_clock.getRejectedCount(), nd = mesh_clock.getNotDirectCount(), nk = mesh_clock.getNotKnownCount();
       if (rj | nd | nk) {
         size_t n = strlen(reply);
-        snprintf(reply + n, 160 - n, ", skip stamp %lu hop %lu new %lu", (unsigned long)rj, (unsigned long)nd, (unsigned long)nk);
+        if (n < 157) snprintf(reply + n, 157 - n, ", skip stamp %lu hop %lu new %lu", (unsigned long)rj, (unsigned long)nd, (unsigned long)nk);
       }
     }
   } else if (strcmp(args, "on") == 0 || strcmp(args, "off") == 0) {
     _prefs.clock_mesh = args[1] == 'n' ? 1 : 0;
     mesh_clock.setEnabled(_prefs.clock_mesh != 0);
     if (!_prefs.clock_mesh) _prefs.clock_mesh_own = 0;
-    savePrefs();
+    bool saved = savePrefsChecked();
     if (_prefs.clock_mesh) checkMeshClock();   // decide ownership right away
-    strcpy(reply, "OK");
+    strcpy(reply, saved ? "OK" : CLOCK_NOT_SAVED);
   } else if (memcmp(args, "quorum ", 7) == 0) {
     if (parseClockArg(&args[7], &v) && mesh_clock.setQuorum(v)) {
       _prefs.clock_mesh_quorum = (uint8_t)v;
-      savePrefs();
-      strcpy(reply, "OK");
+      strcpy(reply, savePrefsChecked() ? "OK" : CLOCK_NOT_SAVED);
     } else {
       sprintf(reply, "Err - quorum %d-%d", (int)MeshClock::QUORUM_MIN, (int)MeshClock::QUORUM_MAX);
     }
   } else if (memcmp(args, "window ", 7) == 0) {
     if (parseClockArg(&args[7], &v) && mesh_clock.setWindow(v)) {
       _prefs.clock_mesh_window = (uint16_t)v;
-      savePrefs();
-      strcpy(reply, "OK");
+      strcpy(reply, savePrefsChecked() ? "OK" : CLOCK_NOT_SAVED);
     } else {
       sprintf(reply, "Err - window %u-%u secs", (unsigned)MeshClock::WINDOW_MIN, (unsigned)MeshClock::WINDOW_MAX);
     }
   } else if (memcmp(args, "timeout ", 8) == 0) {
     if (parseClockArg(&args[8], &v) && mesh_clock.setTimeout(v)) {
       _prefs.clock_mesh_timeout = (uint16_t)v;
-      savePrefs();
-      strcpy(reply, "OK");
+      strcpy(reply, savePrefsChecked() ? "OK" : CLOCK_NOT_SAVED);
     } else {
       sprintf(reply, "Err - timeout %u-%u mins", (unsigned)MeshClock::TIMEOUT_MIN, (unsigned)MeshClock::TIMEOUT_MAX);
     }
@@ -2284,7 +2591,7 @@ int MyMesh::bleRequest(const uint8_t* req, size_t len, uint8_t* out, size_t max)
   memset(payload, 0, sizeof(payload));   // short requests read zeros, not old stack bytes
   memcpy(payload, req, len);
   uint32_t ts = getRTCClock()->getCurrentTime();
-  int n = handleRequest(&ble_client, ts, payload, len);   // reply_data: [timestamp][reply]
+  int n = handleRequest(&ble_client, ts, payload, len, replyCap(NULL));   // reply_data: [timestamp][reply]
   if (n <= 4) return 0;
   n -= 4;
   if ((size_t)n > max) n = max;
@@ -2324,6 +2631,7 @@ void MyMesh::loop() {
 #endif
 #if ENV_INCLUDE_BQ25798
   saveChargerCalIfDue();
+  if (sensors.takeChargerAttached()) { loadCharger(); loadBatteryCapacity(); }   // missing at boot, answers now: its settings from /charger
 #endif
 
 #ifdef WITH_LORA_OTA
@@ -2386,11 +2694,22 @@ void MyMesh::loop() {
 #ifdef WITH_TELEMETRY_HISTORY
   historyLoop();
 #endif
+  safeCopyLoop();
   if (BatteryGauge* g = sensors.getBatteryGauge()) {
     if (g->takeCapacityChanged()) {   // learnt from a full charge down to empty
       uint16_t cap[2] = { g->capacity(), 1 };
       writeSmallFile(_fs, BATT_CAP_FILE, cap, sizeof(cap));
     }
+#if GAUGE_ESTIMATE
+    if (g->takeEstimateChanged()) {   // a new sample from rest points (one or two a day), or cleared
+      if (g->estimateSamples() == 0) {
+        _fs->remove(BATT_EST_FILE);
+      } else {
+        uint16_t est[3] = { g->estimate(), g->estimateWeight(), g->estimateSamples() };
+        writeSmallFile(_fs, BATT_EST_FILE, est, sizeof(est));
+      }
+    }
+#endif
   }
 
   uint32_t curr = getRTCClock()->getCurrentTime();
@@ -2417,7 +2736,8 @@ void MyMesh::loop() {
       if (telemHasChanged(c)) {
         TransportKey scope;
         if (region_map.getTransportKeysFor(*r, &scope, 1) > 0) {
-          uint8_t tlen = telemetry.getSize();
+          const uint8_t max_telem = MAX_PACKET_PAYLOAD - CIPHER_MAC_SIZE - (CIPHER_BLOCK_SIZE - 1) - 8;
+          uint8_t tlen = lppTruncate(telemetry.getBuffer(), telemetry.getSize(), max_telem);
           memcpy(reply_data, &c->extra.sensor.push_tag, 4);
           uint32_t timestamp = getRTCClock()->getCurrentTimeUnique();
           memcpy(&reply_data[4], &timestamp, 4);
@@ -2535,7 +2855,7 @@ static bool mailboxSlotValid(uint32_t slot, uint32_t* seq, uint32_t* len) {
 static bool loadMailboxQspi(MailboxStore& mailbox) {
   bool found = false;
   uint32_t best_len = 0;
-  for (uint32_t i = 0; i < QSPI_MAILBOX_SLOTS; i++) {
+  for (uint32_t i = 0; i < QSPI_MAILBOX_SLOTS_OLD; i++) {   // the last 4 only until the first save here
     uint32_t seq, len;
     if (mailboxSlotValid(i, &seq, &len) && (!found || (int32_t)(seq - mailbox_qspi_seq) > 0)) {
       found = true;
@@ -2569,6 +2889,8 @@ void MyMesh::loadMailbox() {
   if (qspi.ok()) {
     if (loadMailboxQspi(mailbox)) {
       mailbox.expire(getRTCClock()->getCurrentTime());
+      // in one of the slots that are now the history's and the safe copy's: into the ring before they are written
+      if (mailbox_qspi_slot >= QSPI_MAILBOX_SLOTS) saveMailboxQspi(mailbox);
       return;
     }
     // none there yet: the one in the internal flash (moved over with the next save)
@@ -2680,6 +3002,9 @@ void MyMesh::onMailboxPacket(mesh::Packet* pkt) {
   if (type == PAYLOAD_TYPE_TXT_MSG && pkt->isRouteDirect() && pkt->getPathHashCount() == 0) {
     // no hop: from a neighbour of the owner, or another mailbox handing over; keeping it would
     // pass copies back and forth between mailboxes
+  } else if (type == PAYLOAD_TYPE_TXT_MSG && getTables()->peekSeen(pkt)) {
+    // heard before (a late copy from another repeater): kept then, or already handed over and gone; again
+    // it would go to the owner a second time
   } else if (type == PAYLOAD_TYPE_TXT_MSG) {
     uint8_t hash[MAX_HASH_SIZE];
     pkt->calculatePacketHash(hash);
@@ -2779,12 +3104,15 @@ void MyMesh::handleMailboxCommand(char* args, char* reply) {
     save = false;
   } else if (strcmp(args, "on") == 0 || strcmp(args, "off") == 0) {
     c.enabled = args[1] == 'n';
-    if (!c.enabled) mailbox_deliver_owner = -1;
+    if (!c.enabled) {
+      mailbox_deliver_owner = -1;
+      mailbox_wait_until = 0;
+    }
     strcpy(reply, c.enabled && c.num_owners == 0 ? "OK - add an owner too" : "OK");
   } else if (memcmp(args, "add ", 4) == 0) {
     char* hex = &args[4];
     uint8_t key[PUB_KEY_SIZE];
-    if (strlen(hex) != PUB_KEY_SIZE * 2 || !mesh::Utils::fromHex(key, PUB_KEY_SIZE, hex)) {
+    if (strlen(hex) != PUB_KEY_SIZE * 2 || !isValidHex(hex, PUB_KEY_SIZE * 2) || !mesh::Utils::fromHex(key, PUB_KEY_SIZE, hex)) {
       strcpy(reply, "Err - need the full 64-hex public key");
       save = false;
 #ifdef WITH_PACKET_FILTER
@@ -2809,14 +3137,20 @@ void MyMesh::handleMailboxCommand(char* args, char* reply) {
   } else if (memcmp(args, "del ", 4) == 0) {
     char* hex = &args[4];
     uint8_t key[PUB_KEY_SIZE];
-    int n = strlen(hex) / 2;
-    if (n < 1 || n > PUB_KEY_SIZE || !mesh::Utils::fromHex(key, n, hex)) {
+    int hex_len = strlen(hex);
+    int n = hex_len / 2;
+    if (n < 1 || n > PUB_KEY_SIZE || (hex_len & 1) || !isValidHex(hex, hex_len) || !mesh::Utils::fromHex(key, n, hex)) {
       strcpy(reply, "Err - bad key");
       save = false;
     } else {
       int owner = mailbox.findOwner(key, n);
       if (owner >= 0 && mailbox.removeOwner(owner)) {
+        for (int k = owner; k < c.num_owners; k++) {
+          mailbox_try_after[k] = mailbox_try_after[k + 1];
+        }
+        mailbox_try_after[c.num_owners] = 0;
         mailbox_deliver_owner = -1;
+        mailbox_wait_until = 0;
         strcpy(reply, "OK");
       } else {
         strcpy(reply, "Err - not an owner");
@@ -2834,16 +3168,25 @@ void MyMesh::handleMailboxCommand(char* args, char* reply) {
     if (c.num_owners == 0) strcpy(reply, "no owners");
     save = false;
   } else if (memcmp(args, "ttl ", 4) == 0) {
-    int h = atoi(&args[4]);
-    if (h < 1 || h > 720) { strcpy(reply, "Err - 1..720 hours"); save = false; }
-    else { c.ttl_hours = h; strcpy(reply, "OK"); }
+    const char* p = &args[4];
+    while (*p == ' ') p++;
+    char* end = NULL;
+    long h = strtol(p, &end, 10);
+    while (end && *end == ' ') end++;
+    if (*p == 0 || !end || *end != 0 || h < 1 || h > 720) { strcpy(reply, "Err - 1..720 hours"); save = false; }
+    else { c.ttl_hours = (uint16_t)h; strcpy(reply, "OK"); }
   } else if (memcmp(args, "away ", 5) == 0) {
-    int m = atoi(&args[5]);
-    if (m < 0 || m > 1440) { strcpy(reply, "Err - 0..1440 minutes"); save = false; }
-    else { c.away_mins = m; strcpy(reply, "OK"); }
+    const char* p = &args[5];
+    while (*p == ' ') p++;
+    char* end = NULL;
+    long m = strtol(p, &end, 10);
+    while (end && *end == ' ') end++;
+    if (*p == 0 || !end || *end != 0 || m < 0 || m > 1440) { strcpy(reply, "Err - 0..1440 minutes"); save = false; }
+    else { c.away_mins = (uint16_t)m; strcpy(reply, "OK"); }
   } else if (strcmp(args, "clear") == 0) {
     mailbox.clear();
     mailbox_deliver_owner = -1;
+    mailbox_wait_until = 0;
     strcpy(reply, "OK");
   } else {
     strcpy(reply, "Err - mailbox [on|off|learn|add|del|list|ttl|away|clear]");
@@ -2863,6 +3206,9 @@ bool MyMesh::hasPendingWork() const {
 #endif
 #ifdef WITH_LORA_OTA
   if (lora_ota.isActive()) return true;
+#endif
+#ifndef NO_DIAGNOSE
+  if (diag.state() == DIAG_RUN) return true;
 #endif
   // short timers a 30 s sleep would hold up: tempradio start, ACL save, and a radio revert that is due soon
   if (set_radio_at || dirty_contacts_expiry) return true;
@@ -2982,9 +3328,10 @@ void MyMesh::otaLoop() {
         confirmOta();
       } else {
         MESH_DEBUG_PRINTLN("LoRa OTA: the radio of the new firmware does not work, rolling back");
+        dirty_contacts_expiry = 0;
         acl.save(_fs);
   #ifdef WITH_MAILBOX
-        if (mailbox_save_at) saveMailbox();
+        if (mailbox_save_at) { mailbox_save_at = 0; saveMailbox(); }
   #endif
         ota_target.rollback();   // does not return when there is a firmware to go back to
       }
@@ -2996,9 +3343,10 @@ void MyMesh::otaLoop() {
   }
   if (ota_commit_at && millisHasNowPassed(ota_commit_at)) {
     ota_commit_at = 0;
+    dirty_contacts_expiry = 0;
     acl.save(_fs);   // nothing is lost by the reboot, also the route back to the admin (not always marked dirty)
   #ifdef WITH_MAILBOX
-    if (mailbox_save_at) saveMailbox();
+    if (mailbox_save_at) { mailbox_save_at = 0; saveMailbox(); }
   #endif
     lora_ota.commit();   // does not return when it works (the rescue firmware: returns, in place now)
     if (lora_ota.getState() != OTA_STATE_IDLE) MESH_DEBUG_PRINTLN("LoRa OTA: could not boot the new image");
@@ -3010,9 +3358,10 @@ void MyMesh::otaLoop() {
 #ifdef OTA_RESCUE
   if (rescue_go_at && millisHasNowPassed(rescue_go_at)) {
     rescue_go_at = 0;
+    dirty_contacts_expiry = 0;
     acl.save(_fs);
   #ifdef WITH_MAILBOX
-    if (mailbox_save_at) saveMailbox();
+    if (mailbox_save_at) { mailbox_save_at = 0; saveMailbox(); }
   #endif
     BootGuard::rescueNow();
     NVIC_SystemReset();
@@ -3044,6 +3393,7 @@ void MyMesh::handleSolarBoardCommand(char* args, char* reply) {
   uint8_t found = sensors.solarBoardDetected();
   const char* note = "";
   if (strcmp(args, "auto") == 0) {
+    if (found == SOLAR_BOARD_NONE) _fs->remove(SOLAR_BOARD_FILE ".tmp");   // or recoverSmallFile() brings the old board back
     bool ok = found == SOLAR_BOARD_NONE ? (!_fs->exists(SOLAR_BOARD_FILE) || _fs->remove(SOLAR_BOARD_FILE))
                                         : writeSmallFile(_fs, SOLAR_BOARD_FILE, &found, 1);
     if (!ok) {
@@ -3106,7 +3456,7 @@ void MyMesh::handleMpptCommand(char* args, char* reply) {
     if (st == SolarMppt::ST_FIXED) n += sprintf(reply + n, " %d.%02dV", MPPT_X100(m->fixedVolts()));
     if (m->scanning()) n += sprintf(reply + n, " (scan)");
     if (m->driven()) n += sprintf(reply + n, ", duty %d%%", (int)lroundf(m->duty() * 100.0f));
-    else n += sprintf(reply + n, ", pin hi-Z");
+    else n += sprintf(reply + n, ", pin low");
     n += sprintf(reply + n, ", set %d.%02dV", MPPT_X100(m->setpoint()));
     if (m->hasPanel()) n += sprintf(reply + n, ", panel %d.%02dV %dmA %d.%02dW", MPPT_X100(m->panelV()), (int)lroundf(m->panelA() * 1000.0f), MPPT_X100(m->panelW()));
     else n += sprintf(reply + n, ", panel n/a");
@@ -3200,7 +3550,7 @@ void MyMesh::applyPowerStage(uint8_t old_stage) {
     if (mailbox_save_at) { mailbox_save_at = 0; saveMailbox(); }
 #endif
 #ifdef WITH_TELEMETRY_HISTORY
-    saveHistory();
+    if (history.takeDirty() && !saveHistory()) history.markDirty();
 #endif
 #if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
     qspi.off();
@@ -3350,22 +3700,72 @@ void MyMesh::loadBatteryCapacity() {
   uint16_t cap[2];   // mAh, learnt
   BatteryGauge* g = sensors.getBatteryGauge();
   if (g && readSmallFile(_fs, BATT_CAP_FILE, cap, sizeof(cap))) g->setCapacity(cap[0], cap[1] != 0);
+#if GAUGE_ESTIMATE
+  uint16_t est[3];   // mAh, weight, samples
+  if (g && readSmallFile(_fs, BATT_EST_FILE, est, sizeof(est))) g->setEstimate(est[0], est[1], (uint8_t)(est[2] > 255 ? 255 : est[2]));
+  if (g) g->takeEstimateChanged();   // just loaded: nothing to save
+#endif
 }
 
 // battery                     voltage, %, hours left, today's and yesterday's mAh in/out (INA219)
-// battery capacity <mAh>      the cell's capacity (0 = learn it from a full charge down to empty)
+// battery capacity <mAh>      the cell's capacity (0 = learn it from a full charge down to empty, estimate meanwhile)
+// the reply goes out with a 3-byte tag in front over BLE: keep it to 155 like the self test
+#define BATT_REPLY_MAX 155
+#define BATT_ADD(...) do { if (n < BATT_REPLY_MAX) { int k = snprintf(reply + n, BATT_REPLY_MAX - n, __VA_ARGS__); if (k > 0) n += k; } } while (0)
+// battery estimate            the capacity estimate from rest points at night, its first point, night current
+// battery estimate reset      forget the estimate (other cells)
 void MyMesh::handleBatteryCommand(char* args, char* reply) {
   while (*args == ' ') args++;
   BatteryGauge* g = sensors.getBatteryGauge();
-  if (memcmp(args, "capacity", 8) == 0) {
+#if GAUGE_ESTIMATE
+  if (memcmp(args, "estimate", 8) == 0 && (args[8] == 0 || args[8] == ' ')) {
+    const char* a = &args[8];
+    while (*a == ' ') a++;
+    if (g == NULL) {
+      strcpy(reply, "Err - no current sensor on the battery");
+    } else if (strcmp(a, "reset") == 0) {
+      g->clearEstimate();
+      g->takeEstimateChanged();   // the file goes now, not in loop()
+      bool gone = !fsMounted(_fs) || !_fs->exists(BATT_EST_FILE) || (_fs->remove(BATT_EST_FILE) && fsFlushed());
+      if (gone) safeCopySoon();   // the old one must not come back from the safe copy
+      strcpy(reply, gone ? "OK - estimate cleared" : "Err - could not remove /batt_est");
+    } else if (*a) {
+      strcpy(reply, "Err - battery estimate [reset]");
+    } else {
+      int n;
+      if (g->estimateSamples() > 0) {
+        n = snprintf(reply, BATT_REPLY_MAX, "est %u mAh from %u (w %u%%)", g->estimate(), g->estimateSamples(), g->estimateWeight());
+      } else {
+        n = snprintf(reply, BATT_REPLY_MAX, "est none yet");
+      }
+      int last = g->lastEstimateSample();
+      if (last > 0) BATT_ADD(", last %d", last);
+      else if (last < 0) BATT_ADD(last == -2 ? ", last left out (temperature)" : ", last left out");
+      uint16_t amv; uint32_t age;
+      if (g->anchor(&amv, &age)) BATT_ADD(", from %umV/%d%% %luh ago", amv, gaugeVoltagePercent(amv), (unsigned long)(age / 3600000UL));
+      BATT_ADD(g->resting() ? ", rest" : ", not at rest");
+      int nm10 = (int)(g->nightMilliAmps() * 10.0f + 0.5f);
+      if (g->nightMilliAmps() >= 0) BATT_ADD(", night %d.%d mA", nm10 / 10, nm10 % 10);
+      float d = g->daysWithoutSun();
+      int d10 = (int)(d * 10.0f + 0.5f);
+      if (d >= 0) BATT_ADD(", no sun %d.%dd", d10 / 10, d10 % 10);
+    }
+    return;
+  }
+#endif
+  if (memcmp(args, "capacity", 8) == 0 && (args[8] == 0 || args[8] == ' ')) {
     unsigned int mah;
     if (g == NULL) {
       strcpy(reply, "Err - no current sensor (INA219) on the battery");
     } else if (sscanf(&args[8], "%u", &mah) == 1 && mah <= 60000) {
-      g->setCapacity(mah, false);
+      g->setCapacity(mah, false);   // the estimate stays (shown next to it; `battery estimate reset` for other cells)
       uint16_t cap[2] = { (uint16_t)mah, 0 };
       strcpy(reply, writeSmallFile(_fs, BATT_CAP_FILE, cap, sizeof(cap)) ? "OK" : "Err - could not save");
     } else {
+#if GAUGE_ESTIMATE
+      if (g->capacity() == 0 && g->estimate() > 0) sprintf(reply, "> 0 mAh (estimate %u from %u)", g->estimate(), g->estimateSamples());
+      else
+#endif
       sprintf(reply, "> %u mAh%s", g->capacity(), g->capacity() == 0 ? " (not known yet)" : g->capacityLearnt() ? " (learnt)" : "");
     }
     return;
@@ -3377,9 +3777,26 @@ void MyMesh::handleBatteryCommand(char* args, char* reply) {
     n += sprintf(reply + n, ", %d%%%s", g->percent(), g->fromCount() ? "" : " (by voltage)");
     if (h == -2) n += sprintf(reply + n, ", charging");
     else if (h >= 0) n += sprintf(reply + n, ", left %dh", h);
-    n += sprintf(reply + n, ", now %d mA, today +%d/-%d mAh, yesterday +%d/-%d, cap %u%s",
-                 (int)g->lastMilliAmps(), g->inToday(), g->outToday(), g->inYesterday(), g->outYesterday(),
-                 g->capacity(), g->capacityLearnt() ? " learnt" : "");
+    n += sprintf(reply + n, ", now %d mA, today +%d/-%d mAh, yesterday +%d/-%d",
+                 (int)g->lastMilliAmps(), g->inToday(), g->outToday(), g->inYesterday(), g->outYesterday());
+    if (g->capacity() > 0) {
+      n += sprintf(reply + n, ", cap %u%s", g->capacity(), g->capacityLearnt() ? " learnt" : "");
+#if GAUGE_ESTIMATE
+      if (g->estimateSamples() > 0) {
+        bool low = g->estimateSamples() >= 2 && g->estimate() * 10UL < g->capacity() * 7UL;   // under 70 %
+        BATT_ADD(", est %u%s", g->estimate(), low ? " CHECK CELLS" : "");
+      }
+    } else if (g->estimateSamples() > 0) {
+      n += sprintf(reply + n, ", cap ~%u est", g->estimate());
+#endif
+    } else {
+      n += sprintf(reply + n, ", cap 0");
+    }
+#if GAUGE_ESTIMATE
+    float d = g->daysWithoutSun();
+    int d10 = (int)(d * 10.0f + 0.5f);
+    if (d >= 0) BATT_ADD(", no sun %d.%dd", d10 / 10, d10 % 10);
+#endif
   } else if (mv >= 2000) {
     sprintf(reply + n, ", ~%d%% (by voltage)", gaugeVoltagePercent(mv));
   }
@@ -3436,7 +3853,7 @@ static int readCalFile(FILESYSTEM* fs, const char* file, const char* tmp, uint8_
   int tl = readSmallFileLen(fs, tmp, buf, sz);
   if (IbatCal::fromFile(buf, tl, probe, magic)) {
     fs->remove(file);
-    if (!fs->rename(tmp, file)) fs->remove(tmp);   // could not move: the data is in memory now, the next save writes the file
+    fs->rename(tmp, file);   // if rename fails, keep the valid backup in tmp for next boot
     return tl;
   }
   return 0;   // neither is valid: the loader sees no file (= no curve)
@@ -3803,9 +4220,10 @@ void MyMesh::handleChargerCommand(char* args, char* reply) {
 // set-point (SolarMppt: the PWM on D0) and the battery steps; the charge voltage (4.20 V) and the most current
 // (SOLAR_MPPT_ICHG_HW_MA) are set by the parts.
 // charger                       "sun 5.62V 210mA, batt 3.950V +180mA charging, vin mppt 5.40V tracking, ichg 400/600mA limiting, 4.20V liion, cutoff 3000mV"
-// charger vin mppt|off|<mV>     P&O on the panel power / the pin hi-Z (the divider: ~5.2 V) / a fixed point 4600..6900
+// charger vin mppt|off|<mV>     P&O on the panel power / the pin low (the lowest point, 4.82 V) / a fixed point 4850..6600
 // charger ichg <mA>             100..600: under 600 the set-point goes up while the battery takes more (~10 s, +-20 mA)
-// charger scan [last]           the set-point from 6.9 V down to 4.7 V (~24 s), the power at each; P&O from the best
+// charger scan [last]           the set-point from 6.6 V down to 4.85 V (~22 s), the power at each; P&O from the best.
+//                               In `vin mppt` it also runs by itself: at the first sun, then hourly (SolarMppt.h)
 // charger chem liion            the only cell it charges (4.20 V)
 // charger cutoff <mV>|off       the `battsave` off step (System OFF; there is no ship FET)
 void MyMesh::handleCn3791Charger(const char* args, const char* val, char* reply) {
@@ -3864,7 +4282,8 @@ void MyMesh::handleCn3791Charger(const char* args, const char* val, char* reply)
         uint16_t above = ps.norelay_mv ? ps.norelay_mv : ps.crit_mv ? ps.crit_mv : ps.low_mv;
         const char* which = ps.norelay_mv ? "norelay" : ps.crit_mv ? "crit" : "low";
         unsigned top = above && above - 1 < 4500 ? above - 1 : 4500;
-        if (above) sprintf(reply, "Err - charger cutoff off|3000..%u (mV, under battsave %s %u)", top, which, above);
+        if (above && top < 3000) sprintf(reply, "Err - charger cutoff off (battsave %s %u is <= 3000)", which, above);
+        else if (above) sprintf(reply, "Err - charger cutoff off|3000..%u (mV, under battsave %s %u)", top, which, above);
         else strcpy(reply, "Err - charger cutoff off|3000..4500 (mV)");
         return;
       }
@@ -3887,14 +4306,14 @@ void MyMesh::handleCn3791Charger(const char* args, const char* val, char* reply)
   }
   if (m == NULL) { strcpy(reply, "Err - held: the kept board differs (see `solar`)"); return; }
   if (strcmp(args, "scan") == 0) {
-    if (strcmp(val, "last") == 0 || m->scanning()) { m->formatScan(reply, 155); return; }
+    if (strcmp(val, "last") == 0 || m->scanning()) { m->formatScan(reply, 155, millis()); return; }
     if (*val) { strcpy(reply, "Err - charger scan [last]"); return; }
     if (!m->scanStart(millis())) {
       strcpy(reply, m->mode() != SOLAR_MPPT_MODE_AUTO ? "Err - scan needs vin mppt" : "Err - scan needs sun: mppt tracking (see `mppt`)");
       return;
     }
     sprintf(reply, "OK - scan started, ~%d s; `charger scan last` for the result",
-            (int)(SOLAR_MPPT_SCAN_POINTS * SOLAR_MPPT_SCAN_MS / 1000));
+            (int)((SOLAR_MPPT_SCAN_POINTS + 1) * SOLAR_MPPT_SCAN_MS / 1000));
     return;
   }
   const char* note = "";
@@ -3912,7 +4331,7 @@ void MyMesh::handleCn3791Charger(const char* args, const char* val, char* reply)
       m->setAuto();
     } else if (strcmp(val, "off") == 0) {
       m->setOff();
-      note = ", pin hi-Z (~5.18V)";
+      note = ", pin low (4.82V)";
     } else if (strncmp(val, "mppt ", 5) == 0) {
       strcpy(reply, "Err - charger vin mppt: no share on CN3791 (P&O on the panel power)");
       return;
@@ -3934,15 +4353,17 @@ void MyMesh::handleCn3791Charger(const char* args, const char* val, char* reply)
 // One line for the app's Health page and for a person: what does not work comes first. At most
 // SELFTEST_MAX bytes: the reply buffer (160 on serial, 161 over the air) may already hold a 3-byte "xx|" tag.
 #define SELFTEST_MAX 155
-#define ST_ADD(...) do { if (n < SELFTEST_MAX) n += snprintf(reply + n, SELFTEST_MAX - n, __VA_ARGS__); \
+#define ST_ADD(...) do { if (n < SELFTEST_MAX) { int k = snprintf(reply + n, SELFTEST_MAX - n, __VA_ARGS__); if (k > 0) n += k; } \
                          if (n > SELFTEST_MAX) n = SELFTEST_MAX; } while (0)
-// e.g. "ok radio=ok rx=120 tx=40 nf=-112 i2c=ok qspi=ok batt=3987mV/72% left=41h day=+420/-310 mail=3 ota=on ps=normal up=3d04h"
+// e.g. "ok radio=ok rx=120 tx=40 nf=-112 i2c=ok qspi=ok fs=16K ota=on ps=normal up=3d04h batt=3987mV/72% left=41h day=+420/-310 mail=3"
 void MyMesh::formatSelfTest(char* reply) {
   char warn[40] = "";
   int nf = _radio->getNoiseFloor();
   bool radio_ok = nf < -60 && nf > -140;
   uint32_t rx = radio_driver.getPacketsRecv(), tx = radio_driver.getPacketsSent();
   if (!radio_ok) strcat(warn, "radio,");
+  bool busy_bad = radio_driver.busyLine() == 0;
+  if (busy_bad) strcat(warn, "busy,");
   int i2c_off = i2cOffCount();
   bool i2c_stuck = i2cAnyBusStuck();
   if (i2c_off || i2c_stuck) strcat(warn, "i2c,");
@@ -3950,6 +4371,15 @@ void MyMesh::formatSelfTest(char* reply) {
   bool qspi_ok = qspi.ok();
   if (!qspi_ok) strcat(warn, "qspi,");
 #endif
+  // the internal flash: "fs=17K" free, "fs=bad" when littlefs cannot walk it (every save fails); ",fixed" repaired
+  // at this start, ",err" a page write failed since the start
+  uint32_t fs_total = 0, fs_free = 0;
+  bool fs_whole = FsInfo::space(_fs, &fs_total, &fs_free);
+  uint32_t fs_fail = 0;
+#if defined(NRF52_PLATFORM)
+  fs_fail = flash_cache_stats.failures;
+#endif
+  if (!fs_whole || fs_fail || fs_free < 3 * 1024 || fs_boot_state == FS_BOOT_RAM) strcat(warn, "fs,");
   if (psave.stage() != PSAVE_NORMAL) strcat(warn, "batt,");
   int len = strlen(warn);
   if (len) warn[len - 1] = 0;
@@ -3957,6 +4387,7 @@ void MyMesh::formatSelfTest(char* reply) {
   int n = 0;
   ST_ADD("%s%s radio=%s rx=%lu tx=%lu nf=%d", warn[0] ? "WARN " : "ok", warn,
          radio_ok ? "ok" : "bad", (unsigned long)rx, (unsigned long)tx, nf);
+  if (busy_bad) ST_ADD(" busy=bad");
   if (i2c_stuck) ST_ADD(" i2c=stuck");
   else if (i2c_off) ST_ADD(" i2c=off:%d", i2c_off);
   else ST_ADD(" i2c=ok");
@@ -3964,6 +4395,18 @@ void MyMesh::formatSelfTest(char* reply) {
   ST_ADD(" qspi=%s", qspi_ok ? "ok" : "bad");
   if (!qspi_ok) { char d[16]; qspi.describe(d, sizeof(d)); ST_ADD(" qe=%s", d); }
 #endif
+  if (fs_boot_state == FS_BOOT_RAM) ST_ADD(" fs=ram");
+  else if (fs_whole) ST_ADD(" fs=%luK", (unsigned long)(fs_free / 1024));
+  else ST_ADD(" fs=bad");
+  if (fs_boot_state == FS_BOOT_FIXED) ST_ADD(",fixed");
+  if (fs_fail) ST_ADD(",err");
+  // the power step, OTA state and uptime before the battery details: a long WARN line is cut at the end
+#ifdef WITH_LORA_OTA
+  ST_ADD(" ota=%s%s", lora_ota.isEnabled() ? "on" : "off", ota_target.isUnconfirmed() ? ",new" : otaFresh() ? ",fresh" : "");
+#endif
+  uint32_t up = uptime_millis / 1000;
+  ST_ADD(" ps=%s up=%lud%02luh", PowerSaver::name(psave.stage()),
+         (unsigned long)(up / 86400), (unsigned long)(up % 86400 / 3600));
   uint16_t mv = battMilliVolts();
   BatteryGauge* g = sensors.getBatteryGauge();
   int pct = g && g->hasReading() ? g->percent() : mv >= 2000 ? gaugeVoltagePercent(mv) : -1;
@@ -3974,17 +4417,606 @@ void MyMesh::formatSelfTest(char* reply) {
     if (h == -2) ST_ADD(" left=chg");
     else if (h >= 0) ST_ADD(" left=%dh", h);
     ST_ADD(" day=+%d/-%d", g->inToday(), g->outToday());
+#if GAUGE_ESTIMATE
+    float d = g->daysWithoutSun();
+    int d10 = (int)(d * 10.0f + 0.5f);
+    if (d >= 0) ST_ADD(" nosun=%d.%dd", d10 / 10, d10 % 10);
+#endif
   }
 #ifdef WITH_MAILBOX
   if (mailbox.isEnabled()) ST_ADD(" mail=%d", mailbox.count());
   else ST_ADD(" mail=off");
 #endif
-#ifdef WITH_LORA_OTA
-  ST_ADD(" ota=%s%s", lora_ota.isEnabled() ? "on" : "off", ota_target.isUnconfirmed() ? ",new" : otaFresh() ? ",fresh" : "");
+}
+
+/* ------------------------------- fs ------------------------------- */
+
+// fs          "fs 2.6/28.0 KB free; tele_hist 6240, s_contacts 2112, prefs.json 812, ..." (biggest first, cut to fit)
+// fs clean    removes what is safe to lose: a leftover .tmp copy whose file is there, the packet log (`log start`)
+//             and the last `diagnose` result; "OK - 3 removed, 4.1 KB free"
+#define FS_LIST_MAX  40
+struct FsEntry { char name[24]; uint32_t size; };
+
+// Every entry under "/" down to max_depth folders, folders before what is in them. Open folders are never nested:
+// a File is ~300 B on nRF52 (its 256-byte name) and openNextFile() needs ~1 KB more, on a 4 KB loop() stack
+// that may already hold a command that came over the air. Folders found are queued by path and opened one at a
+// time; each entry is closed before the next is opened (File has no destructor: one left open leaks).
+// visit() returns false to stop the walk.
+typedef bool (*FsVisit)(void* ctx, const char* path, int depth, File& f);
+#define FS_WALK_QUEUE  12   // folders waiting (bonds use 3); more are left out
+#define FS_PATH_MAX    40
+
+static void fsWalk(FILESYSTEM* fs, int max_depth, FsVisit visit, void* ctx) {
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM) || defined(ESP32)
+  if (!fsMounted(fs)) return;
+  static char queue[FS_WALK_QUEUE][FS_PATH_MAX];   // not on the stack
+  static uint8_t qdepth[FS_WALK_QUEUE];
+  int head = 0, tail = 0;
+  strcpy(queue[tail], "/");
+  qdepth[tail++] = 0;
+  bool go = true;
+  while (go && head < tail) {
+    char dir[FS_PATH_MAX];
+    strcpy(dir, queue[head]);
+    int depth = qdepth[head++];
+    File d = openForRead(fs, dir);
+    if (!d) continue;
+    while (go) {
+      File f = d.openNextFile();
+      if (!f) break;
+      const char* nm = f.name();
+      const char* slash = strrchr(nm, '/');   // ESP32 cores before 2.0 give the whole path
+      if (slash) nm = slash + 1;
+      char path[FS_PATH_MAX];
+      int l = snprintf(path, sizeof(path), "%s/%s", strcmp(dir, "/") == 0 ? "" : dir, nm);
+      if (l > 1 && l < (int)sizeof(path)) {
+        bool is_dir = f.isDirectory();
+        go = visit(ctx, path, depth, f);
+        if (go && is_dir && depth < max_depth && tail < FS_WALK_QUEUE) {
+          strcpy(queue[tail], path);
+          qdepth[tail++] = depth + 1;
+        }
+      }
+      f.close();
+#if defined(NRF52_PLATFORM)
+      NrfWatchdog::feed();   // a failing flash makes each read slow: the walk must not run into the watchdog
 #endif
-  uint32_t up = uptime_millis / 1000;
-  ST_ADD(" ps=%s up=%lud%02luh", PowerSaver::name(psave.stage()),
-         (unsigned long)(up / 86400), (unsigned long)(up % 86400 / 3600));
+    }
+    d.close();
+  }
+#else
+  (void)fs; (void)max_depth; (void)visit; (void)ctx;
+#endif
+}
+
+struct FsListCtx { FsEntry* out; int max, n; };
+
+static bool fsListVisit(void* p, const char* path, int depth, File& f) {
+  FsListCtx* c = (FsListCtx*)p;
+  const char* top = path + 1;
+  size_t tl = strcspn(top, "/");
+  if (depth == 0) {
+    if (c->n >= c->max) return true;   // listed full: keep walking for nothing, but no more entries
+    FsEntry& e = c->out[c->n++];
+    size_t l = tl < sizeof(e.name) - 2 ? tl : sizeof(e.name) - 2;
+    memcpy(e.name, top, l);
+    e.name[l] = 0;
+    if (f.isDirectory()) { e.name[l] = '/'; e.name[l + 1] = 0; }   // folders summed (Bluetooth bonds live in one)
+    e.size = f.isDirectory() ? 0 : f.size();
+    return true;
+  }
+  if (f.isDirectory()) return true;
+  for (int i = 0; i < c->n; i++) {   // into its top folder's entry
+    size_t el = strlen(c->out[i].name);
+    if (el == tl + 1 && memcmp(c->out[i].name, top, tl) == 0) { c->out[i].size += f.size(); break; }
+  }
+  return true;
+}
+
+static int fsListRoot(FILESYSTEM* fs, FsEntry* out, int max) {
+  FsListCtx c = { out, max, 0 };
+  fsWalk(fs, 2, fsListVisit, &c);
+  return c.n;
+}
+
+// fs repair [confirm]: a damaged file system (`fs` shows "free ?", saves fail) made whole again without a visit.
+// Every file that still reads is copied to RAM, the file system is formatted, then the identity and the
+// settings are written from what this running firmware holds (not from the old files), then the copies.
+// What did not read at this boot was lost already (the firmware runs on defaults for it). A power cut in the
+// ~2 s between the format and the identity write would give a new identity and default settings at the next
+// start: only with a good battery or sun, and never during an OTA.
+#define FS_REPAIR_MAX_FILES  32
+#define FS_REPAIR_MAX_BYTES  (24 * 1024)
+struct FsRepairFile { char path[40]; uint32_t size; const uint8_t* data; bool dir; };
+#if defined(NRF52_PLATFORM)
+static FsRepairFile fs_repair_files[FS_REPAIR_MAX_FILES];   // not on the stack: ~1.6 KB
+#endif
+
+// files not worth keeping through a repair, nor in the safe copy (the safe copy: only the small settings)
+static bool fsSkipFile(const char* path, bool for_safe) {
+  size_t pl = strlen(path);
+  if (pl > 4 && strcmp(path + pl - 4, ".tmp") == 0) return true;
+  if (strcmp(path, PACKET_LOG_FILE) == 0) return true;
+#ifndef NO_DIAGNOSE
+  if (strcmp(path, DIAG_FILE) == 0) return true;
+#endif
+  return for_safe && (strcmp(path, "/tele_hist") == 0 || strcmp(path, "/mailbox") == 0);
+}
+
+static bool isMainFile(const char* path) { return strcmp(path, "/_main.id") == 0 || strcmp(path, "/prefs.json") == 0; }
+
+struct FsCollectCtx { bool skip_main; FsRepairFile* out; int* n; uint8_t* buf; uint32_t* used; };
+
+static bool fsCollectVisit(void* p, const char* path, int depth, File& f) {
+  (void)depth;
+  FsCollectCtx* c = (FsCollectCtx*)p;
+  if (*c->n >= FS_REPAIR_MAX_FILES) return false;
+  bool have = false;   // already in the list (the identity and the settings are collected first)
+  for (int i = 0; i < *c->n && !have; i++) have = strcmp(c->out[i].path, path) == 0;
+  if (have || strlen(path) >= sizeof(c->out[0].path)) return true;
+  if (f.isDirectory()) {
+    FsRepairFile& e = c->out[(*c->n)++];
+    strcpy(e.path, path);
+    e.size = 0; e.data = NULL; e.dir = true;
+    return true;
+  }
+  if (fsSkipFile(path, false) || (c->skip_main && isMainFile(path))) return true;   // skip_main: written from RAM
+  if (isMainFile(path) && f.size() == 0) return true;   // empty: as good as lost (the safe copy may have it)
+  uint32_t sz = f.size();
+  if (*c->used + sz <= FS_REPAIR_MAX_BYTES) {
+    uint8_t* d = c->buf + *c->used;
+    if (sz == 0 || f.read(d, sz) == (int)sz) {
+      FsRepairFile& e = c->out[(*c->n)++];
+      strcpy(e.path, path);
+      e.size = sz; e.data = d; e.dir = false;
+      *c->used += (sz + 3) & ~3u;
+    }
+  }
+  return true;
+}
+
+static void fsRepairCollect(FILESYSTEM* fs, bool skip_main, FsRepairFile* out, int* n, uint8_t* buf, uint32_t* used) {
+#if defined(NRF52_PLATFORM)   // not STM32: its 224 KB flash has no room
+  FsCollectCtx c = { skip_main, out, n, buf, used };
+  fsWalk(fs, 2, fsCollectVisit, &c);
+#else
+  (void)fs; (void)skip_main; (void)out; (void)n; (void)buf; (void)used;
+#endif
+}
+
+// /_main.id or /prefs.json, first and outside the limits of the walk: false when it does not read (or is empty)
+static bool fsRepairCollectMain(FILESYSTEM* fs, const char* path, FsRepairFile* out, int* n, uint8_t* buf, uint32_t* used) {
+#if defined(NRF52_PLATFORM)
+  if (!fsMounted(fs)) return false;
+  File f = fs->open(path);
+  if (!f) return false;
+  uint32_t sz = f.isDirectory() ? 0 : f.size();
+  bool ok = sz > 0 && *used + sz <= FS_REPAIR_MAX_BYTES && *n < FS_REPAIR_MAX_FILES && f.read(buf + *used, sz) == (int)sz;
+  f.close();
+  if (!ok) return false;
+  FsRepairFile& e = out[(*n)++];
+  strcpy(e.path, path);
+  e.size = sz; e.data = buf + *used; e.dir = false;
+  *used += (sz + 3) & ~3u;
+  return true;
+#else
+  (void)fs; (void)path; (void)out; (void)n; (void)buf; (void)used;
+  return false;
+#endif
+}
+
+static bool fsMainMissing(FILESYSTEM* fs, const char* path) {   // not there, or empty (as good as lost)
+  if (!fsMounted(fs)) return true;
+  if (!fs->exists(path)) return true;
+  File f = openForRead(fs, path);
+  bool empty = !f || f.isDirectory() || f.size() == 0;
+  if (f) f.close();
+  return empty;
+}
+
+// the copies back, after the format (folders first: they come before their files in the list)
+static int fsRepairWriteBack(FILESYSTEM* fs, const FsRepairFile* files, int n) {
+  int back = 0;
+#if defined(NRF52_PLATFORM)
+  for (int i = 0; i < n; i++) {
+    if (files[i].dir) { if (fs->exists(files[i].path) || fs->mkdir(files[i].path)) back++; continue; }
+    fs->remove(files[i].path);
+    File f = fs->open(files[i].path, FILE_O_WRITE);
+    if (!f) continue;
+    bool w = files[i].size == 0 || f.write(files[i].data, files[i].size) == files[i].size;
+    f.close();
+    if (w) back++;
+    NrfWatchdog::feed();   // a failing page takes seconds per write
+  }
+#else
+  (void)fs; (void)files; (void)n;
+#endif
+  return back;
+}
+
+/* ----- the safe copy: the identity and the settings files in the external flash (QSPI boards) ----- */
+// One record (QspiRing, 2 slots): entries [path length][path][u16 size, 0xFFFF = folder][data], the identity
+// and prefs.json first. Written when it differs from the last one: checked a minute after the start, every
+// 10 minutes and ~20 s after a setting was saved; never from a damaged file system (it would keep the loss).
+// (FS_SAFE_COPY, safe_ring: at the top of the file)
+
+static void safeCopySoon() {
+#ifdef FS_SAFE_COPY
+  safe_copy_at = (millis() + SAFE_SOON_MS) | 1;
+#endif
+}
+
+#ifdef FS_SAFE_COPY
+static bool safeAppend(uint8_t* buf, uint32_t cap, uint32_t* len, const char* path, File* f) {
+  uint32_t pl = strlen(path);
+  uint32_t sz = f ? f->size() : 0;
+  if (pl == 0 || pl > 60 || sz >= SAFE_DIR || *len + 3 + pl + sz > cap) return false;
+  uint8_t* p = buf + *len;
+  p[0] = (uint8_t)pl;
+  memcpy(p + 1, path, pl);
+  uint16_t s16 = f ? (uint16_t)sz : SAFE_DIR;
+  memcpy(p + 1 + pl, &s16, 2);
+  if (f && sz && f->read(p + 3 + pl, sz) != (int)sz) return false;
+  *len += 3 + pl + sz;
+  return true;
+}
+
+struct SafeCtx { uint8_t* buf; uint32_t cap; uint32_t* len; };
+
+static bool safeVisit(void* p, const char* path, int depth, File& f) {
+  (void)depth;
+  SafeCtx* c = (SafeCtx*)p;
+  if (strlen(path) >= sizeof(((FsRepairFile*)0)->path)) return true;   // no longer than a repair can put back
+  if (isMainFile(path) || fsSkipFile(path, true)) return true;
+  safeAppend(c->buf, c->cap, c->len, path, f.isDirectory() ? NULL : &f);   // one that does not fit is left out
+  return true;
+}
+
+static void safeWalk(FILESYSTEM* fs, uint8_t* buf, uint32_t cap, uint32_t* len) {
+  SafeCtx c = { buf, cap, len };
+  fsWalk(fs, 2, safeVisit, &c);
+}
+
+// the record for the file system as it is now; -1: not whole (no identity or settings), nothing to keep
+static int safeBuild(FILESYSTEM* fs, uint8_t* buf, uint32_t cap) {
+  uint32_t len = 0;
+  const char* mains[2] = { "/_main.id", "/prefs.json" };
+  for (int i = 0; i < 2; i++) {
+    File f = fs->open(mains[i]);
+    bool ok = f && !f.isDirectory() && f.size() > 0 && safeAppend(buf, cap, &len, mains[i], &f);
+    if (f) f.close();
+    if (!ok) return -1;
+  }
+  safeWalk(fs, buf, cap, &len);
+  return (int)len;
+}
+
+// the next entry of a record: false at the end (or a broken one); *size -1: a folder
+static bool safeNext(const uint8_t* buf, uint32_t len, uint32_t* pos, char* path, const uint8_t** data, int* size) {
+  if (*pos + 1 > len) return false;
+  uint32_t pl = buf[*pos];
+  if (pl == 0 || pl > 60 || *pos + 3 + pl > len) return false;
+  memcpy(path, buf + *pos + 1, pl);
+  path[pl] = 0;
+  uint16_t s16;
+  memcpy(&s16, buf + *pos + 1 + pl, 2);
+  uint32_t sz = s16 == SAFE_DIR ? 0 : s16;
+  if (*pos + 3 + pl + sz > len) return false;
+  *data = buf + *pos + 3 + pl;
+  *size = s16 == SAFE_DIR ? -1 : (int)sz;
+  *pos += 3 + pl + sz;
+  return true;
+}
+
+// the newest record into a new buffer (free() it): NULL when there is none
+static uint8_t* safeLoad(uint32_t* len) {
+  if (!qspi.ok() || !safe_ring.found()) return NULL;
+  *len = safe_ring.length();
+  uint8_t* buf = (uint8_t*)malloc(*len ? *len : 1);
+  if (buf && *len && !safe_ring.read(0, buf, *len)) { free(buf); return NULL; }
+  return buf;
+}
+
+static void safeCopyUpdate(FILESYSTEM* fs) {
+  uint32_t total, free_b;
+  if (!qspi.ok() || fs_boot_state == FS_BOOT_DAMAGED || !FsInfo::space(fs, &total, &free_b)) return;
+  uint8_t* buf = (uint8_t*)malloc(safe_ring.capacity());
+  if (buf == NULL) return;
+  int len = safeBuild(fs, buf, safe_ring.capacity());
+  if (len > 0) {
+    uint32_t crc = qspiRingCrc(0, buf, len);
+    if (!safe_ring.found() || safe_ring.length() != (uint32_t)len || safe_ring.crc() != crc) {
+      QspiRing::Writer w(safe_ring);
+      w.write(buf, len);
+      safe_ring.commit(w);
+    }
+  }
+  free(buf);
+}
+#endif   // FS_SAFE_COPY
+
+// the safe copy's files that the repair did not find (or all with !skip_main): into the list, pointing into
+// the record (keep it until the files are written)
+// only_main: only /_main.id and /prefs.json (before the walk, so a full list can never leave them out)
+static int fsRepairAddSafe(const uint8_t* rec, uint32_t len, bool skip_main, FsRepairFile* files, int* n, bool only_main = false) {
+  int added = 0;
+#ifdef FS_SAFE_COPY
+  uint32_t pos = 0;
+  char path[64];
+  const uint8_t* data;
+  int size;
+  while (*n < FS_REPAIR_MAX_FILES && safeNext(rec, len, &pos, path, &data, &size)) {
+    if (strlen(path) >= sizeof(files[0].path) || (skip_main && isMainFile(path)) || (only_main && !isMainFile(path))) continue;
+    bool have = false;
+    for (int i = 0; i < *n && !have; i++) have = strcmp(files[i].path, path) == 0;
+    if (have) continue;
+    FsRepairFile& e = files[(*n)++];
+    strcpy(e.path, path);
+    e.dir = size < 0;
+    e.size = size < 0 ? 0 : size;
+    e.data = data;
+    if (!e.dir) added++;
+  }
+#else
+  (void)rec; (void)len; (void)skip_main; (void)files; (void)n;
+#endif
+  return added;
+}
+
+// From main.cpp right after the mount, before anything is read from the flash. A damaged file system
+// (`fs` would show "free ?": littlefs cannot walk it, every write fails) is repaired: what still reads plus
+// the safe copy for what does not, then a format and all of it back. A whole one that lacks the identity or the
+// settings (formatted: after a failed mount, or a flash erased by hand) gets the safe copy's files back.
+// With no safe copy and a weak battery a damaged one is left: a power cut mid-repair would lose the identity.
+static void qspiOffAfterBoot() {   // MyMesh::begin() turns it on again; it draws current while on
+#ifdef FS_SAFE_COPY
+  qspi.off();
+#endif
+}
+
+void MyMesh::fsCheckAtBoot(FILESYSTEM* fs, uint16_t batt_mv) {
+#if defined(NRF52_PLATFORM)
+  const uint8_t* rec = NULL;
+  uint32_t rec_len = 0;
+#ifdef FS_SAFE_COPY
+  if (qspi.begin()) safe_ring.scan();
+  rec = safeLoad(&rec_len);
+  safe_copy_at = (millis() + 60000UL) | 1;
+#endif
+  uint32_t total, free_b;
+  bool in_ram = false;
+  if (!fsMounted(fs) && !fsFormatMounted()) {
+    // no file system in the flash at all (main.cpp's format failed too): one in RAM, so the repeater still runs
+    // with its identity and settings from the safe copy (Petko's choice 3б, 2026-12-30)
+    if (!InternalFS.beginInRam()) {
+      fs_boot_state = FS_BOOT_DAMAGED;
+      free((void*)rec);
+      qspiOffAfterBoot();
+      return;
+    }
+    in_ram = true;
+  }
+  if (FsInfo::space(fs, &total, &free_b)) {
+#ifdef FS_SAFE_COPY
+    if (rec && (fsMainMissing(fs, "/_main.id") || fsMainMissing(fs, "/prefs.json"))) {
+      uint32_t pos = 0;
+      char path[64];
+      const uint8_t* data;
+      int size;
+      int put = 0;
+      while (safeNext(rec, rec_len, &pos, path, &data, &size)) {
+        if (isMainFile(path) ? !fsMainMissing(fs, path) : fs->exists(path)) continue;
+        if (size < 0) { fs->mkdir(path); continue; }
+        fs->remove(path);   // an empty /_main.id or /prefs.json
+        File f = fs->open(path, FILE_O_WRITE);
+        if (!f) continue;
+        if (size == 0 || f.write(data, size) == (size_t)size) put++;
+        f.close();
+      }
+      if (!fsFlushed()) put = 0;
+      fs_boot_state = FS_BOOT_RESTORED;
+      fs_boot_files = put;
+    }
+#endif
+    if (in_ram) fs_boot_state = FS_BOOT_RAM;
+    free((void*)rec);
+    qspiOffAfterBoot();
+    return;
+  }
+  if (rec == NULL && batt_mv >= 1000 && batt_mv < 3300) { fs_boot_state = FS_BOOT_DAMAGED; qspiOffAfterBoot(); return; }
+  FsRepairFile* files = fs_repair_files;
+  uint8_t* buf = (uint8_t*)malloc(FS_REPAIR_MAX_BYTES);
+  if (buf == NULL) { fs_boot_state = FS_BOOT_DAMAGED; free((void*)rec); qspiOffAfterBoot(); return; }
+  int n = 0;
+  uint32_t used = 0;
+  // the identity and the settings first: the walk's limits (32 entries, 24 KB) must never leave them out
+  bool have_id = fsRepairCollectMain(fs, "/_main.id", files, &n, buf, &used);
+  fsRepairCollectMain(fs, "/prefs.json", files, &n, buf, &used);
+  int from_safe = rec ? fsRepairAddSafe(rec, rec_len, false, files, &n, true) : 0;   // what of those did not read
+  fsRepairCollect(fs, true, files, &n, buf, &used);
+  if (rec) from_safe += fsRepairAddSafe(rec, rec_len, false, files, &n);
+  if (!have_id && rec == NULL) {
+    // no identity to put back: a format would make a new one, while it may still read after a restart
+    free(buf);
+    fs_boot_state = FS_BOOT_DAMAGED;
+    qspiOffAfterBoot();
+    return;
+  }
+  bool ok = fsFormatMounted();
+  if (!ok) ok = in_ram = InternalFS.beginInRam();   // the flash takes no format: littlefs is unmounted, any use of it would crash
+  if (ok) fsRepairWriteBack(fs, files, n);
+  ok = ok && fsFlushed();   // close() does not report it: a page still in RAM only would be lost at a restart
+  free(buf);
+  free((void*)rec);
+  fs_boot_state = !ok || !FsInfo::space(fs, &total, &free_b) ? FS_BOOT_DAMAGED : in_ram ? FS_BOOT_RAM : FS_BOOT_FIXED;
+  fs_boot_files = from_safe;
+  qspiOffAfterBoot();
+#else
+  (void)fs; (void)batt_mv;
+#endif
+}
+
+void MyMesh::fsRepair(bool confirmed, char* reply) {
+#if defined(NRF52_PLATFORM)   // not STM32: its 224 KB flash has no room
+#ifdef WITH_LORA_OTA
+  if (lora_ota.isActive()) { strcpy(reply, "Err - OTA in progress"); return; }
+#endif
+  // the file system in RAM would be formatted and "repaired", the flash not touched
+  if (InternalFS.inRam()) { strcpy(reply, "Err - the flash is dead, files are in RAM. `reboot` tries the flash again"); return; }
+  uint16_t mv = battMilliVolts();
+  if (!extPowered() && mv >= 1000 && mv < 3500) { sprintf(reply, "Err - battery %umV: needs 3500 mV or sun", mv); return; }
+  FsRepairFile* files = fs_repair_files;
+  uint8_t* buf = (uint8_t*)malloc(FS_REPAIR_MAX_BYTES);
+  if (buf == NULL) { strcpy(reply, "Err - no RAM"); return; }
+  int n = 0;
+  uint32_t used = 0;
+  fsRepairCollect(_fs, true, files, &n, buf, &used);
+  uint8_t* rec = NULL;
+  uint32_t rec_len = 0;
+#ifdef FS_SAFE_COPY
+  rec = safeLoad(&rec_len);
+#endif
+  int from_safe = rec ? fsRepairAddSafe(rec, rec_len, true, files, &n) : 0;   // what did not read: from the safe copy
+  if (!confirmed) {
+    sprintf(reply, "Warn - formats the flash; identity + settings from RAM, %d entries (%lu B, %d from safe copy) back; ~2 s. `fs repair confirm`",
+            n, (unsigned long)used, from_safe);
+    free(buf);
+    free(rec);
+    return;
+  }
+  bool ok = fsFormatMounted();   // not formatFileSystem(): that one clears the safe copy as well
+  bool in_ram = false;
+  if (!ok) ok = in_ram = InternalFS.beginInRam();   // as at boot: unmounted, the next save would crash
+  if (!ok) {
+    // no 28 KB in one piece next to the files: those go (the safe copy has them), the identity, the settings and the
+    // clients are in RAM anyway
+    free(buf); buf = NULL;
+    free(rec); rec = NULL;
+    n = from_safe = 0;
+    ok = in_ram = InternalFS.beginInRam();
+  }
+  if (ok) {
+    saveIdentity(self_id);
+    ok = savePrefsChecked() && _fs->exists("/_main.id");   // savePrefsChecked: a diagnose test value is not kept
+  }
+  int back = 0;
+  if (ok) {
+    back = fsRepairWriteBack(_fs, files, n);
+    acl.save(_fs);   // the clients as they are now (also those that logged in since the boot)
+  }
+  // close() does not report a failed flash write and reads then come from the page still in RAM: only a
+  // flush that worked means it is all in the flash
+  if (ok && !fsFlushed()) {
+    free(buf);
+    free(rec);
+    strcpy(reply, "Err - written but the flash did not take it: do NOT restart, try again");
+    return;
+  }
+  free(buf);
+  free(rec);
+  uint32_t total = 0, free_b = 0;
+  bool sp = FsInfo::space(_fs, &total, &free_b);
+  if (!ok) {
+    strcpy(reply, InternalFS.isMounted() ? "Err - format or identity/settings write failed: do NOT restart, try again"
+                                         : "Err - flash could not be formatted or mounted: do NOT restart");
+  } else if (in_ram) {
+    fs_boot_state = FS_BOOT_RAM;
+    safeCopySoon();
+#ifdef FS_SAFE_COPY
+    sprintf(reply, "Err - the flash took no format: %d/%d files now in RAM + safe copy", back, n);
+#else
+    sprintf(reply, "Err - the flash took no format: %d/%d files now in RAM, lost at a restart", back, n);
+#endif
+  } else {
+    if (fs_boot_state == FS_BOOT_DAMAGED && sp) fs_boot_state = FS_BOOT_FIXED;
+    int k = sprintf(reply, "OK - repaired, %d/%d back", back, n);
+    if (from_safe) k += sprintf(reply + k, " (%d from safe copy)", from_safe);
+    if (sp) sprintf(reply + k, ", %u.%u KB free", (unsigned)(free_b / 1024), (unsigned)(free_b % 1024 * 10 / 1024));
+    else strcpy(reply + k, ", free ? (still damaged)");
+    safeCopySoon();
+  }
+#else
+  (void)confirmed;
+  strcpy(reply, "Err - not on this board");
+#endif
+}
+
+void MyMesh::safeCopyLoopSoon() { safeCopySoon(); }
+bool MyMesh::prefsFlushed() { return fsFlushed(); }
+
+void MyMesh::safeCopyLoop() {
+#ifdef FS_SAFE_COPY
+  if (safe_copy_at == 0 || (long)(millis() - safe_copy_at) < 0) return;
+#ifdef WITH_LORA_OTA
+  if (lora_ota.isActive()) { safe_copy_at = (millis() + SAFE_EVERY_MS) | 1; return; }   // the OTA has the flash
+#endif
+  safe_copy_at = (millis() + SAFE_EVERY_MS) | 1;
+  safeCopyUpdate(_fs);
+#endif
+}
+
+void MyMesh::handleFsCommand(char* args, char* reply) {
+  while (*args == ' ') args++;
+  static FsEntry list[FS_LIST_MAX];   // not on the stack: ~1 KB
+  uint32_t total = 0, free_b = 0;
+  if (!fsMounted(_fs) && strncmp(args, "repair", 6) != 0) { strcpy(reply, "Err - not mounted: `fs repair confirm`"); return; }
+  if (strcmp(args, "clean") == 0) {
+    int n = fsListRoot(_fs, list, FS_LIST_MAX), removed = 0;
+    char path[32];
+    for (int i = 0; i < n; i++) {
+      size_t l = strlen(list[i].name);
+      if (l <= 4 || strcmp(list[i].name + l - 4, ".tmp") != 0) continue;
+      // the file itself is there: the copy is left over from a write that failed (else it is the only copy,
+      // which recoverSmallFile() puts back at the next read)
+      snprintf(path, sizeof(path), "/%.*s", (int)(l - 4), list[i].name);
+      if (!_fs->exists(path)) continue;
+      snprintf(path, sizeof(path), "/%s", list[i].name);
+      if (_fs->remove(path)) removed++;
+    }
+    _logging = false;   // the log would start again with the next packet
+    if (_fs->exists(PACKET_LOG_FILE) && _fs->remove(PACKET_LOG_FILE)) removed++;
+#ifndef NO_DIAGNOSE
+    if (_fs->exists(DIAG_FILE) && _fs->remove(DIAG_FILE)) removed++;
+#endif
+    int n2 = sprintf(reply, "OK - %d removed", removed);
+    if (FsInfo::space(_fs, &total, &free_b)) sprintf(reply + n2, ", %u.%u KB free", (unsigned)(free_b / 1024), (unsigned)(free_b % 1024 * 10 / 1024));
+    return;
+  }
+  if (strncmp(args, "repair", 6) == 0 && (args[6] == 0 || strcmp(args + 6, " confirm") == 0)) {
+    fsRepair(args[6] != 0, reply);
+    return;
+  }
+  if (*args) { strcpy(reply, "Err - fs [clean|repair]"); return; }
+  int n = 0;
+  if (FsInfo::space(_fs, &total, &free_b)) {
+    n = sprintf(reply, "fs %u.%u/%u.%u KB free", (unsigned)(free_b / 1024), (unsigned)(free_b % 1024 * 10 / 1024),
+                (unsigned)(total / 1024), (unsigned)(total % 1024 * 10 / 1024));
+  } else {
+    n = sprintf(reply, "fs free ?");
+  }
+  // the start's check, the safe copy in the external flash, page writes that failed since the start
+  if (fs_boot_state == FS_BOOT_FIXED) n += sprintf(reply + n, ", fixed at start (%u from safe)", fs_boot_files);
+  else if (fs_boot_state == FS_BOOT_DAMAGED) n += sprintf(reply + n, ", damaged (low batt: `fs repair`)");
+  else if (fs_boot_state == FS_BOOT_RESTORED) n += sprintf(reply + n, ", %u put back from safe", fs_boot_files);
+  else if (fs_boot_state == FS_BOOT_RAM) n += sprintf(reply + n, ", IN RAM: flash dead, lost at restart");
+#ifdef FS_SAFE_COPY
+  if (safe_ring.found()) n += sprintf(reply + n, ", safe %lu B", (unsigned long)safe_ring.length());
+  else if (qspi.ok()) n += sprintf(reply + n, ", safe none");
+#endif
+#if defined(NRF52_PLATFORM)
+  if (flash_cache_stats.failures) n += sprintf(reply + n, ", %lu writes failed", (unsigned long)flash_cache_stats.failures);
+  else if (flash_cache_stats.retries) n += sprintf(reply + n, ", %lu retried", (unsigned long)flash_cache_stats.retries);
+#endif
+  int count = fsListRoot(_fs, list, FS_LIST_MAX);
+  std::sort(list, list + count, [](const FsEntry& a, const FsEntry& b) { return a.size > b.size; });
+  const int cap = 155;
+  for (int i = 0; i < count; i++) {
+    char item[40];
+    int l = snprintf(item, sizeof(item), "%s%s %lu", i ? ", " : "; ", list[i].name, (unsigned long)list[i].size);
+    if (n + l > cap - 4) { strcpy(reply + n, ", .."); return; }
+    memcpy(reply + n, item, l + 1);
+    n += l;
+  }
 }
 
 /* ------------------------------- diagnose ------------------------------- */
@@ -4078,28 +5110,82 @@ void MyMesh::DiagHost::extraStatus(char* out, int max) {
 #ifdef WITH_TELEMETRY_HISTORY
 #include <helpers/LppScan.h>
 
-void MyMesh::loadHistory() {
+#if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
+#include <helpers/nrf52/QspiRing.h>
+// the history in the external flash: the hourly save no longer wears (and risks) the internal one
+static QspiRing history_ring(qspi, QSPI_HISTORY_ADDR, QSPI_HISTORY_SLOT, QSPI_HISTORY_SLOTS, 0x31545348);   // "HST1"
+#endif
+
+// the file (or a .tmp left by a save cut short): true when it loaded whole
+bool MyMesh::loadHistoryFile() {
+  if (!fsMounted(_fs)) return false;
   if (!_fs->exists(HISTORY_FILE) && _fs->exists(HISTORY_TMP)) _fs->rename(HISTORY_TMP, HISTORY_FILE);
+  if (!_fs->exists(HISTORY_FILE)) return false;
   File f = openForRead(_fs, HISTORY_FILE);
-  if (!f) return;
+  if (!f) return false;
   FsWriter r(f);
-  if (!history.load(r)) MESH_DEBUG_PRINTLN("loadHistory: damaged file, history reset");
+  bool ok = history.load(r);
   f.close();
+  if (!ok) MESH_DEBUG_PRINTLN("loadHistory: damaged file, history reset");
+  return ok;
 }
 
-void MyMesh::saveHistory() {
+void MyMesh::loadHistory() {
+#if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
+  if (qspi.ok()) history_ring.scan();
+  // a file is newer than the ring: a save to the ring removes it, so it is there only from before the ring or
+  // from a save the external flash refused. A damaged one: the ring.
+  if (loadHistoryFile()) return;
+  if (qspi.ok() && history_ring.found()) {
+    QspiRing::Reader r(history_ring);
+    if (!history.load(r)) MESH_DEBUG_PRINTLN("loadHistory: damaged record, history reset");
+  }
+#else
+  loadHistoryFile();
+#endif
+}
+
+bool MyMesh::saveHistory() {
+#if defined(WITH_LORA_OTA) && defined(QSPI_STORAGE)
+  if (qspi.ok()) {
+    QspiRing::Writer w(history_ring);
+    history.save(w);
+    if (history_ring.commit(w)) {
+      if (!fsMounted(_fs)) return true;
+      if (_fs->exists(HISTORY_FILE)) _fs->remove(HISTORY_FILE);
+      if (_fs->exists(HISTORY_TMP)) _fs->remove(HISTORY_TMP);
+      return true;
+    }
+    MESH_DEBUG_PRINTLN("saveHistory: external flash failed, internal file instead");
+  }
+#endif
+  if (!fsMounted(_fs)) return false;
   _fs->remove(HISTORY_TMP);
   File f = openForWrite(_fs, HISTORY_TMP);
-  if (!f) return;
+  if (!f) return false;
   FsWriter w(f);
   history.save(w);
   f.close();
-  if (w.ok) {
-    _fs->remove(HISTORY_FILE);
-    _fs->rename(HISTORY_TMP, HISTORY_FILE);
-  } else {
-    _fs->remove(HISTORY_TMP);   // flash full: do not leave a partial file taking room
+  bool ok = w.ok;
+  if (ok) {
+    File check = openForRead(_fs, HISTORY_TMP);
+    ok = check && check.size() > 0;
+    if (check) check.close();
   }
+  if (ok) {
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM) || defined(RP2040_PLATFORM)
+    ok = _fs->rename(HISTORY_TMP, HISTORY_FILE);
+#else
+    ok = _fs->rename(HISTORY_TMP, HISTORY_FILE);
+    if (!ok) {
+      _fs->remove(HISTORY_FILE);
+      ok = _fs->rename(HISTORY_TMP, HISTORY_FILE);
+    }
+#endif
+  }
+  if (ok) ok = fsFlushed();
+  if (!ok) _fs->remove(HISTORY_TMP);   // flash full: do not leave a partial file taking room
+  return ok;
 }
 
 void MyMesh::historyLoop() {
@@ -4109,6 +5195,9 @@ void MyMesh::historyLoop() {
     TelemetryHistory::emptySample(s);
     uint16_t mv = battMilliVolts();
     BatteryGauge* g = sensors.getBatteryGauge();
+#if GAUGE_ESTIMATE
+    if (g) g->setTemperature(board.getMCUTemperature());   // always this one: a climate sensor may drop out, and may sit outside
+#endif
     if (mv >= 1000) s.v[TH_F_BATT_MV] = mv;
     if (g && g->hasReading()) {
       s.v[TH_F_BATT_PCT] = g->percent();
@@ -4140,9 +5229,12 @@ void MyMesh::historyLoop() {
     history_rx = rx; history_tx = tx; history_air = air;
     history.add(s, getRTCClock()->getCurrentTime());
   }
+#ifdef WITH_LORA_OTA
+  if (lora_ota.isActive()) return;   // erasing its sectors stops loop() while the pieces come in; saved after it
+#endif
   if (millisHasNowPassed(history_save_at)) {
     history_save_at = futureMillis(HISTORY_SAVE_EVERY);
-    if (history.takeDirty()) saveHistory();
+    if (history.takeDirty() && !saveHistory()) history.markDirty();
   }
 }
 #endif

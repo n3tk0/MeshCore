@@ -3,6 +3,11 @@
 #ifdef GPS_GUARD
 #include <helpers/sensors/GpsGuard.h>
 #endif
+#include <ctype.h>
+#include <errno.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 bool CommonGpsPrefs::setGpsEnabled(SensorManager& sensors, bool enabled) {
   LocationProvider* location = sensors.getLocationProvider();
@@ -66,14 +71,21 @@ static void formatDuration(char* buf, size_t size, uint32_t seconds) {
 
 // "<n>[s|m|h|d]", seconds by default
 static bool parseDuration(const char* text, uint32_t& seconds) {
-  char* end;
+  if (text == nullptr) return false;
+  while (*text == ' ') text++;
+  if (*text == '\0' || *text == '-' || !isdigit((unsigned char)*text)) return false;
+  errno = 0;
+  char* end = nullptr;
   unsigned long value = strtoul(text, &end, 10);
+  if (errno == ERANGE || end == text) return false;
   unsigned long mult = 1;
   if (*end == 'm') mult = 60;
   else if (*end == 'h') mult = 3600;
   else if (*end == 'd') mult = 86400;
   if (mult > 1 || *end == 's') end++;   // skip the suffix char
-  if (text[0] == '\0' || *end != '\0') return false;
+  while (*end == ' ') end++;
+  if (*end != '\0') return false;
+  if (value > UINT32_MAX / mult) return false;
   seconds = (uint32_t)(value * mult);
   return true;
 }
@@ -110,9 +122,9 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
       } else {
         strcpy(fix, "no fix");
       }
-      snprintf(reply, 160, "> on, %s, %s, %s", activity, fix, mode);
+      snprintf(reply, 157, "> on, %s, %s, %s", activity, fix, mode);
     } else {
-      snprintf(reply, 160, "> off, %s", mode);
+      snprintf(reply, 157, "> off, %s", mode);
     }
     return true;
   }
@@ -129,23 +141,23 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
       snprintf(acq, sizeof(acq), "acq %s", t);
     }
     if (!location->hasValidFix()) {
-      snprintf(reply, 160, "> No fix%s%s", acq[0] ? ", " : "", acq);
+      snprintf(reply, 157, "> No fix%s%s", acq[0] ? ", " : "", acq);
     } else {
       const long latitude = location->getLatitude();
       const long longitude = location->getLongitude();
       char pos[40];
       snprintf(pos, sizeof(pos), "%.6f, %.6f", latitude / 1e6, longitude / 1e6);
       if (location->isValid()) {
-        snprintf(reply, 160, "> Fix (%d sat): %s", location->satellitesCount(), pos);
+        snprintf(reply, 157, "> Fix (%ld sat): %s", location->satellitesCount(), pos);
       } else {
         char age[12];
         formatDuration(age, sizeof(age), location->getLastFixAge());
-        snprintf(reply, 160, "> Fix %s ago (%d sat)%s%s: %s", age, location->satellitesCount(),acq[0] ? ", " : "", acq, pos);
+        snprintf(reply, 157, "> Fix %s ago (%ld sat)%s%s: %s", age, location->satellitesCount(),acq[0] ? ", " : "", acq, pos);
       }
     }
     return true;
   }
-  if (memcmp(command, "gps once", 8) == 0) {    // before "gps on"
+  if (strcmp(command, "gps once") == 0 || strncmp(command, "gps once ", 9) == 0) {    // before "gps on"
     LocationProvider* location = sensors.getLocationProvider();
 
     if (location == nullptr) {
@@ -165,14 +177,14 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
         : "gps already on";
 
     if (location->startOnce()) {
-      snprintf(reply, 160, "OK - %s", state);
+      snprintf(reply, 157, "OK - %s", state);
     } else { 
       strcpy(reply, "Error, gps once not supported");
     }
 
     return true;
   }
-  if (memcmp(command, "gps on", 6) == 0) {
+  if (strcmp(command, "gps on") == 0) {
     if (!setGpsEnabled(sensors, true)) {
       strcpy(reply, "Error, gps toggle not found");
     } else {
@@ -180,7 +192,7 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
     }
     return true;
   }
-  if (memcmp(command, "gps off", 7) == 0) {
+  if (strcmp(command, "gps off") == 0) {
     if (!setGpsEnabled(sensors, false)) {
       strcpy(reply, "Error, gps toggle not found");
     } else {
@@ -196,7 +208,7 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
     }
     return true;
   }
-  if (memcmp(command, "gps period ", 11) == 0) {
+  if (strncmp(command, "gps period ", 11) == 0) {
     uint32_t period;
     if (!parseDuration(command + 11, period)) {
       strcpy(reply, "Error, invalid gps period");
@@ -219,7 +231,7 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
     }
     return true;
   }
-  if (memcmp(command, "gps firstfix ", 13) == 0) {
+  if (strncmp(command, "gps firstfix ", 13) == 0) {
     LocationProvider* location = sensors.getLocationProvider();
     uint32_t seconds;
     if (location == nullptr) {
@@ -233,7 +245,7 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
     }
     return true;
   }
-  if (memcmp(command, "gps sync", 8) == 0) {
+  if (strcmp(command, "gps sync") == 0) {
     LocationProvider* location = sensors.getLocationProvider();
     if (location == nullptr) {
       strcpy(reply, "Error, gps provider not found");
@@ -254,13 +266,14 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
         formatDuration(last, sizeof(last), (s.lastTtffMs + 500) / 1000);
         formatDuration(max, sizeof(max), (s.maxTtffMs + 500) / 1000);
       }
-      snprintf(reply, 160, "> ttf:%s/%s ok:%lu miss:%lu", last, max,
+      snprintf(reply, 157, "> ttf:%s/%s ok:%lu miss:%lu", last, max,
                (unsigned long)s.consecutiveFixes, (unsigned long)s.consecutiveMisses);
     }
     return true;
   }
 #ifdef GPS_GUARD
-  if (memcmp(command, "gps guard", 9) == 0 || memcmp(command, "gps fence", 9) == 0 ||
+  if (strcmp(command, "gps guard") == 0 || strncmp(command, "gps guard ", 10) == 0 ||
+      strcmp(command, "gps fence") == 0 || strncmp(command, "gps fence ", 10) == 0 ||
       strcmp(command, "gps ref") == 0) {
     LocationProvider* location = sensors.getLocationProvider();
     GpsGuard* guard = location != nullptr ? location->getGuard() : nullptr;
@@ -268,7 +281,7 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
       strcpy(reply, "Error, gps guard not supported");
     } else if (strcmp(command, "gps guard") == 0) {
       reply[0] = '>'; reply[1] = ' ';
-      guard->formatStatus(reply + 2, 158);
+      guard->formatStatus(reply + 2, 155);
     } else if (strcmp(command, "gps guard on") == 0 || strcmp(command, "gps guard off") == 0) {
       const bool enabled = command[11] == 'n';
       guard->setEnabled(enabled);
@@ -288,10 +301,14 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
       }
     } else if (strcmp(command, "gps fence") == 0) {
       sprintf(reply, "> %lu", (unsigned long)guard->getFence());
-    } else if (memcmp(command, "gps fence ", 10) == 0) {
-      char* end;
-      unsigned long metres = strtoul(command + 10, &end, 10);
-      if (command[10] == '\0' || *end != '\0' || metres > 20000000UL) {  // at most half the Earth
+    } else if (strncmp(command, "gps fence ", 10) == 0) {
+      const char* arg = command + 10;
+      while (*arg == ' ') arg++;
+      errno = 0;
+      char* end = nullptr;
+      unsigned long metres = strtoul(arg, &end, 10);
+      while (*end == ' ') end++;
+      if (!isdigit((unsigned char)*arg) || end == arg || *end != '\0' || errno == ERANGE || metres > 20000000UL) {  // at most half the Earth
         strcpy(reply, "Error, invalid fence");
       } else {
         guard->setFence((uint32_t)metres);
@@ -299,7 +316,7 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
         strcpy(reply, "OK");
       }
     } else if (strcmp(command, "gps ref") == 0) {
-      snprintf(reply, 160, "> %.6f, %.6f", guard->getRefLat(), guard->getRefLon());
+      snprintf(reply, 157, "> %.6f, %.6f", guard->getRefLat(), guard->getRefLon());
     } else {
       return false;
     }
@@ -311,8 +328,8 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
     if (location == nullptr) {
       strcpy(reply, "Error, gps provider not found");
     } else {
-      int prefix = snprintf(reply, 160, "> req:%u ", isGpsEnabled() ? 1U : 0U);
-      if (prefix >= 0 && prefix < 160) location->formatDiagnostics(reply + prefix, 160 - prefix);
+      int prefix = snprintf(reply, 157, "> req:%u ", isGpsEnabled() ? 1U : 0U);
+      if (prefix >= 0 && prefix < 157) location->formatDiagnostics(reply + prefix, 157 - prefix);
     }
     return true;
   }

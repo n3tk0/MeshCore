@@ -59,6 +59,9 @@ import io.github.n3tk0.loraota.ui.DiagnoseCard
 import io.github.n3tk0.loraota.backup.DeviceKind
 import androidx.compose.material3.FilterChip
 import io.github.n3tk0.loraota.ui.str
+import io.github.n3tk0.loraota.ui.WarningCard
+import io.github.n3tk0.loraota.ui.WhatsNewList
+import io.github.n3tk0.loraota.ui.whatsNew
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -316,6 +319,13 @@ private fun App(m: DesktopModel, quit: () -> Unit) {
     }
     m.pinFor?.let { PinDialog(m, it) }
     m.confirm?.let { ConfirmDialog(m, it) }
+    m.backupFailed?.let { (why, _) ->
+        AlertDialog(onDismissRequest = { },   // a choice: the update waits paused for it
+            title = { Text(str("backup_failed_title")) },
+            text = { Text(str("backup_failed_text", why)) },
+            confirmButton = { TextButton({ m.backupFailedContinue() }) { Text(str("backup_continue_without")) } },
+            dismissButton = { TextButton({ m.backupFailedCancel() }) { Text(tr("Отказ", "Cancel")) } })
+    }
     DesktopRouteHost(m)
 }
 
@@ -489,6 +499,8 @@ private fun LoginDialog(m: DesktopModel, c: Contact, close: () -> Unit) {
 private fun phaseText(p: Phase) = when (p) {
     Phase.START -> tr("Започва", "Starting")
     Phase.SWITCH -> tr("Към страничния канал", "Going to the side channel")
+    Phase.FALLBACK -> Texts.app("phase_fallback")
+    Phase.BACKUP -> Texts.app("phase_backup")
     Phase.SEND -> tr("Изпращане", "Sending")
     Phase.WAIT_AIR -> tr("Чака лимита за ефирно време", "Waiting for airtime")
     Phase.FINISH -> tr("Проверка и запис", "Checking and writing")
@@ -587,7 +599,8 @@ private fun FirmwareCard(m: DesktopModel) {
             HorizontalDivider()
             Text(tr("Нов firmware:", "New firmware:"), style = MaterialTheme.typography.labelLarge)
             val rec = m.recommended()
-            for (f in m.candidates().take(8)) ReleaseRow(f, m.newImage?.sha == f.sha256, f == rec, !m.busy) { m.pickRelease(f) }
+            val running = m.runningLabel()
+            for (f in m.candidates().take(8)) ReleaseRow(f, m.newImage?.sha == f.sha256, f == rec, !m.busy, running) { m.pickRelease(f) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(m.newImage?.let { tr("Избран: ", "Picked: ") + it.name } ?: "", Modifier.weight(1f))
                 TextButton({ pickFile(tr("Нов firmware", "New firmware"), ".bin", ".uf2", ".zip")?.let { m.pickFile(it, isOld = false) } },
@@ -597,6 +610,7 @@ private fun FirmwareCard(m: DesktopModel) {
             Text(tr("Страничен канал:", "Side channel:"), style = MaterialTheme.typography.labelLarge)
             if (m.newImage != null && !m.busy) SideChannelSuggestion(m)
             SideChannelChips(m)
+            m.otherBoardPicked()?.let { (run, picked) -> WarningCard(str("warn_other_board", run, picked)) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(m.ignoreAirLimit, { m.ignoreAirLimit = it }, enabled = !m.busy)
                 Text(tr("Без лимит за ефирно време (10 %/час)", "No airtime limit (10 %/hour)"))
@@ -614,12 +628,13 @@ private fun FirmwareCard(m: DesktopModel) {
 }
 
 @Composable
-private fun ReleaseRow(f: FirmwareFile, selected: Boolean, recommended: Boolean, enabled: Boolean, onPick: () -> Unit) {
+private fun ReleaseRow(f: FirmwareFile, selected: Boolean, recommended: Boolean, enabled: Boolean, running: String?, onPick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onPick), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected, onPick, enabled = enabled)
         Column(Modifier.weight(1f)) {
             Text(f.rowLabel() + if (recommended) tr("  · препоръчан", "  · recommended") else "", style = MaterialTheme.typography.bodyMedium)
             Text(f.env + if (f.prerelease) " · pre-release" else "", style = MaterialTheme.typography.bodySmall)
+            WhatsNewList(whatsNew(f, running), preview = if (selected) 3 else 0)
         }
     }
 }
@@ -633,7 +648,10 @@ private fun ConfirmDialog(m: DesktopModel, plan: DesktopModel.UpdatePlan) {
                 Text(tr("Делта: ${plan.patch.size} B, около %.0f мин.".format(plan.minutes), "Delta: ${plan.patch.size} B, about %.0f min.".format(plan.minutes)))
                 if (plan.inPlace) Text(tr("Новият образ се записва на мястото на стария: спиране на тока при копирането изисква посещение.",
                     "The new image goes in place of the old: a power cut while it copies needs a visit."), color = MaterialTheme.colorScheme.error)
-                Text(plan.backupNote ?: tr("Backup на настройките е направен.", "A backup of the settings was made."))
+                m.otherBoardPicked()?.let { (run, picked) ->
+                    Text(str("warn_other_board", run, picked), color = MaterialTheme.colorScheme.error)
+                }
+                Text(plan.backupNote ?: tr("Първо се прави backup на настройките, на страничния канал.", "First a backup of the settings is made, on the side channel."))
                 Text(tr("Компютърът няма да заспи, докато трае.", "The computer will not sleep while it runs."), style = MaterialTheme.typography.bodySmall)
             }
         },
@@ -708,7 +726,7 @@ internal fun BleDfuScreen(m: DesktopModel) {
                             val list = m.dfuCandidates()
                             if (m.dfuTarget != null && list.isEmpty()) Text(tr("Няма подходящо издание: изберете файл.", "No matching release: pick a file."),
                                 style = MaterialTheme.typography.bodySmall)
-                            for (f in list.take(8)) ReleaseRow(f, m.dfuImage?.name == f.dfu, false, !m.busy) { m.pickDfuRelease(f) }
+                            for (f in list.take(8)) ReleaseRow(f, m.dfuImage?.name == f.dfu, false, !m.busy, null) { m.pickDfuRelease(f) }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(m.dfuImage?.let { tr("Избран: ", "Picked: ") + it.name } ?: "", Modifier.weight(1f))
                                 TextButton({ pickFile(tr("DFU .zip или .uf2", "DFU .zip or .uf2"), ".zip", ".uf2")?.let { m.pickDfuFile(it) } },

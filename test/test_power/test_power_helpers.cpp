@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#define BATT_ESTIMATE 1   // the gauge's estimate from rest points is tested here
+
 #include <helpers/BatteryGauge.h>
 #include <helpers/PowerSaver.h>
 #include <helpers/TelemetryHistory.h>
@@ -356,4 +358,228 @@ TEST(TelemetryHistory, HoursLeftUnknownWhileCharging) {
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+// ---------------- BatteryGauge: capacity estimate from rest points ----------------
+
+// a cell for the estimate tests: resting voltage from the gauge's own curve, a little IR drop / rise
+struct SimCell {
+  float cap_mah, soc;   // soc 0..1
+  static float ocv(float pct) {
+    static const float c[11] = { 3300, 3600, 3690, 3740, 3770, 3790, 3820, 3870, 3920, 4000, 4150 };
+    if (pct <= 0) return c[0];
+    if (pct >= 100) return c[10];
+    int i = (int)(pct / 10);
+    return c[i] + (c[i + 1] - c[i]) * (pct - i * 10) / 10.0f;
+  }
+  uint16_t mv(float discharge_ma) const { return (uint16_t)(ocv(soc * 100) - discharge_ma * 0.15f + 0.5f); }
+  void step(float discharge_ma, uint32_t dt_ms) {
+    soc -= discharge_ma * dt_ms / 3600000.0f / cap_mah;
+    if (soc < 0) soc = 0;
+    if (soc > 1) soc = 1;
+  }
+};
+
+// one day of a solar node: 'sun_h' hours of 'chg_ma' going in around noon, 'night_ma' out the rest
+static void simDay(BatteryGauge& g, SimCell& c, uint32_t& t, float night_ma, float chg_ma, int sun_h, int burst_every = 0) {
+  for (int s = 0; s < 8640; s++) {   // 10 s steps
+    int hour = s / 360;
+    float ma = (hour >= 12 - sun_h / 2 && hour < 12 - sun_h / 2 + sun_h) ? -chg_ma : night_ma;
+    if (ma > 0 && burst_every && s % burst_every == 0) ma = 120;   // a TX burst caught by a reading
+    c.step(ma, 10000);
+    t += 10000;
+    g.update(t, c.mv(ma), ma, 1);
+  }
+}
+
+TEST(BatteryGaugeEstimate, LearnsCapacityFromNightsAndSunnyDays) {
+  BatteryGauge g;
+  SimCell c = { 2400, 0.15f };
+  uint32_t t = 0;
+  g.update(t, c.mv(12), 12, 1);
+  simDay(g, c, t, 12, 200, 5, 97);    // 1 Ah in, ~0.23 Ah out: the next night sits much higher
+  simDay(g, c, t, 12, 0, 0, 97);      // no sun
+  simDay(g, c, t, 12, 150, 4, 97);
+  ASSERT_GE(g.estimateSamples(), 1);
+  EXPECT_NEAR(g.estimate(), 2400, 2400 * 0.2);
+  EXPECT_TRUE(g.takeEstimateChanged());
+  EXPECT_EQ(g.capacity(), 0);              // not set by hand ...
+  EXPECT_EQ(g.effectiveCapacity(), g.estimate());   // ... the estimate stands in
+  EXPECT_TRUE(g.fromCount());
+  EXPECT_NEAR(g.percent(), c.soc * 100, 12);
+  EXPECT_NEAR(g.nightMilliAmps(), 12, 2);
+  float d = g.daysWithoutSun();
+  EXPECT_NEAR(d, c.soc * 2400 / (12 * 24.0f), 1.5);
+}
+
+TEST(BatteryGaugeEstimate, ShowsASmallerCellNextToTheSetCapacity) {
+  BatteryGauge g;
+  g.setCapacity(6800);           // two cells set, one lost contact: really 3400
+  SimCell c = { 3400, 0.2f };
+  uint32_t t = 0;
+  g.update(t, c.mv(12), 12, 1);
+  for (int i = 0; i < 4; i++) simDay(g, c, t, 12, 250, 5);
+  ASSERT_GE(g.estimateSamples(), 2);
+  EXPECT_NEAR(g.estimate(), 3400, 3400 * 0.2);
+  EXPECT_EQ(g.capacity(), 6800);
+  EXPECT_EQ(g.effectiveCapacity(), 6800);   // the one set by hand counts
+}
+
+TEST(BatteryGaugeEstimate, NoPointWhileChargingOrRelaxing) {
+  BatteryGauge g;
+  uint32_t t = 0;
+  for (int i = 0; i < 360 * 6; i++) { t += 10000; g.update(t, 3950 - i / 10, -100, 1); }   // 6 h charging
+  uint16_t mv; uint32_t age;
+  EXPECT_FALSE(g.anchor(&mv, &age));
+  EXPECT_FALSE(g.resting());
+  for (int i = 0; i < 360 * 2 - 10; i++) { t += 10000; g.update(t, 3900, 12, 1); }   // under 2 h of rest
+  EXPECT_FALSE(g.resting());
+  EXPECT_FALSE(g.anchor(&mv, &age));
+  for (int i = 0; i < 200; i++) { t += 10000; g.update(t, 3900, 12, 1); }   // 2 h + 30 min
+  EXPECT_TRUE(g.resting());
+  ASSERT_TRUE(g.anchor(&mv, &age));
+  EXPECT_EQ(mv, 3900);
+  EXPECT_EQ(g.estimateSamples(), 0);
+}
+
+TEST(BatteryGaugeEstimate, GapDropsTheFirstPoint) {
+  BatteryGauge g;
+  uint32_t t = 0;
+  g.update(t, 3900, 12, 1);
+  for (int i = 0; i < 360 * 3; i++) { t += 10000; g.update(t, 3900, 12, 1); }
+  uint16_t mv; uint32_t age;
+  ASSERT_TRUE(g.anchor(&mv, &age));
+  t += GAUGE_MAX_GAP_MS + 1000;    // the node was off: the mAh in between are unknown
+  g.update(t, 3700, 12, 1);
+  EXPECT_FALSE(g.anchor(&mv, &age));
+  EXPECT_FALSE(g.resting());
+}
+
+TEST(BatteryGaugeEstimate, WrongSignIsLeftOutAndKeptEstimateLoads) {
+  BatteryGauge g;
+  g.setEstimate(2500, 60, 3);
+  EXPECT_EQ(g.estimate(), 2500);
+  EXPECT_EQ(g.effectiveCapacity(), 2500);
+  uint32_t t = 0;
+  g.update(t, 3700, 12, 1);
+  for (int i = 0; i < 360 * 3; i++) { t += 10000; g.update(t, 3700, 12, 1); }   // first point at 3.7 V
+  // the voltage rises a lot while the count says it went out (a sensor offset): nonsense, left out
+  for (int i = 0; i < 360; i++) { t += 10000; g.update(t, 3950, 12, 1); }
+  EXPECT_EQ(g.lastEstimateSample(), -1);
+  EXPECT_EQ(g.estimate(), 2500);
+  g.clearEstimate();
+  EXPECT_EQ(g.estimateSamples(), 0);
+  EXPECT_EQ(g.effectiveCapacity(), 0);
+  g.setEstimate(50, 10, 1);   // out of range: ignored
+  EXPECT_EQ(g.estimateSamples(), 0);
+}
+
+TEST(BatteryGaugeEstimate, FullCellOnPowerPathIsNoRest) {
+  BatteryGauge g;
+  uint32_t t = 0;
+  for (int i = 0; i < 360 * 3; i++) { t += 10000; g.update(t, 3900, 12, 1); }   // a night: rest
+  ASSERT_TRUE(g.resting());
+  float night = g.nightMilliAmps();
+  // charge done, the panel feeds the node: 0 mA (and a CV taper of a few mA in) all afternoon
+  for (int i = 0; i < 360 * 5; i++) { t += 10000; g.update(t, 4180, i % 2 ? 0 : -3, 1); }
+  EXPECT_FALSE(g.resting());
+  EXPECT_FLOAT_EQ(g.nightMilliAmps(), night);   // not pulled down by the 0 mA
+  uint16_t mv; uint32_t age;
+  ASSERT_TRUE(g.anchor(&mv, &age));
+  EXPECT_EQ(mv, 3900);                          // no point taken at 4.18 V
+}
+
+TEST(BatteryGaugeEstimate, FirstSampleSetsChargeFromTheRestVoltage) {
+  BatteryGauge g;
+  uint32_t t = 0;
+  SimCell c = { 2000, 0.5f };
+  g.update(t, c.mv(12), 12, 1);
+  EXPECT_FALSE(g.fromCount());
+  while (g.estimateSamples() == 0 && t < 4 * 86400000UL) {   // a long night down the curve, 50 mA load
+    c.step(50, 10000); t += 10000; g.update(t, c.mv(50) + 7, 50, 1);
+  }
+  ASSERT_EQ(g.estimateSamples(), 1);
+  EXPECT_TRUE(g.fromCount());           // at once, not at the next reading
+  EXPECT_GE(g.daysWithoutSun(), 0);
+}
+
+TEST(BatteryGaugeEstimate, MillisWrapKeepsAgesRight) {
+  BatteryGauge g;
+  uint32_t t = 0xFFFFFFFFUL - 3600000UL;   // an hour before millis() wraps
+  for (int i = 0; i < 360 * 4; i++) { t += 10000; g.update(t, 3900, 12, 1); }
+  EXPECT_TRUE(g.resting());
+  uint16_t mv; uint32_t age;
+  ASSERT_TRUE(g.anchor(&mv, &age));
+  EXPECT_LT(age, 3UL * 3600000UL);
+}
+
+TEST(BatteryGaugeEstimate, ThreeFarSamplesInARowStartAgain) {
+  BatteryGauge g;
+  g.setEstimate(6800, 200, 10);   // an old estimate; the cells are now 2000 mAh
+  SimCell c = { 2000, 0.15f };
+  uint32_t t = 0;
+  g.update(t, c.mv(12), 12, 1);
+  for (int i = 0; i < 6; i++) { simDay(g, c, t, 12, 150, 4); simDay(g, c, t, 12, 0, 0); simDay(g, c, t, 12, 0, 0); }
+  EXPECT_NEAR(g.estimate(), 2000, 2000 * 0.25) << "samples " << (int)g.estimateSamples() << " last " << g.lastEstimateSample();
+}
+
+TEST(BatteryGaugeEstimate, OneLowReadingIsNoEndOfRest) {
+  BatteryGauge g;
+  uint32_t t = 0;
+  for (int i = 0; i < 360 * 3; i++) { t += 10000; g.update(t, 3900, i % 50 < 2 ? 0.2f : 4, 1); }   // two low ones now and then
+  EXPECT_TRUE(g.resting());
+  for (int i = 0; i < 2; i++) { t += 10000; g.update(t, 3900, 0, 1); }
+  EXPECT_TRUE(g.resting());
+  t += 10000; g.update(t, 3900, 0, 1);   // the third in a row
+  EXPECT_FALSE(g.resting());
+  for (int i = 0; i < 360 * 3; i++) { t += 10000; g.update(t, 3900, 4, 1); }
+  ASSERT_TRUE(g.resting());
+  t += 10000; g.update(t, 3900, -5, 1);  // charging: at once
+  EXPECT_FALSE(g.resting());
+}
+
+// a night's rest point at mv, then the net mAh to the next one go out at 100 mA
+static void restNight(BatteryGauge& g, uint32_t& t, uint16_t mv, float temp) {
+  g.setTemperature(temp);
+  for (int i = 0; i < 360 * 3; i++) { t += 10000; g.update(t, mv, 5, 1); }
+}
+static void sunnyDay(BatteryGauge& g, uint32_t& t) { for (int i = 0; i < 360 * 5; i++) { t += 10000; g.update(t, 3950, -200, 1); } }
+
+TEST(BatteryGaugeEstimate, NightsWithAnotherTemperatureAreNoPair) {
+  uint16_t low = 3780, high = 3980;   // about 45 % and 77 %
+  BatteryGauge same, cold, unknown;
+  uint32_t t = 0;
+  restNight(same, t, low, 12); sunnyDay(same, t); restNight(same, t, high, 5);
+  EXPECT_EQ(same.estimateSamples(), 1);
+  t = 0;
+  restNight(unknown, t, low, NAN); sunnyDay(unknown, t); restNight(unknown, t, high, 5);
+  EXPECT_EQ(unknown.estimateSamples(), 1);
+  t = 0;
+  restNight(cold, t, low, 12); sunnyDay(cold, t); restNight(cold, t, high, -3);
+  EXPECT_EQ(cold.estimateSamples(), 0);
+  EXPECT_EQ(cold.lastEstimateSample(), -2);
+  restNight(cold, t, high, 11);          // warm again: with the first point
+  EXPECT_EQ(cold.estimateSamples(), 1);
+}
+
+TEST(BatteryGaugeEstimate, ChangedWeatherStartsAgainAfterThreeDays) {
+  BatteryGauge g;
+  uint32_t t = 0, age; uint16_t mv;
+  restNight(g, t, 3780, 20);
+  sunnyDay(g, t);
+  for (int i = 0; i < 25; i++) restNight(g, t, 3980, 2);   // 75 h
+  ASSERT_TRUE(g.anchor(&mv, &age));
+  EXPECT_EQ(mv, 3980);
+  EXPECT_EQ(g.estimateSamples(), 0);
+}
+
+TEST(BatteryGaugeEstimate, NoPointsOnLiFePO4) {
+  gaugeChemistry() = 1;
+  BatteryGauge g;
+  uint32_t t = 0;
+  for (int i = 0; i < 360 * 4; i++) { t += 10000; g.update(t, 3260, 12, 1); }
+  uint16_t mv; uint32_t age;
+  EXPECT_FALSE(g.anchor(&mv, &age));
+  EXPECT_GE(g.nightMilliAmps(), 0);   // the night current still counts
+  gaugeChemistry() = 0;
 }

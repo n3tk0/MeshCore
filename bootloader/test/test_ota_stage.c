@@ -503,6 +503,55 @@ static int cold_boot(void) {
   return ota_stage_boot_rescue((settings0() & 0xFFFFu) != 0);
 }
 
+// ota_stage.c calls this (weak there; main.c clears the double reset magic) before a long flash copy
+static int busy_calls;
+void ota_stage_busy(void) { busy_calls++; }
+
+static void test_busy_hook(void) {
+  printf("double reset guard: ota_stage_busy() before install, rollback and heal, not at a normal start\n");
+  reset_node();
+  busy_calls = 0;
+  boot(-1);
+  CHECK(busy_calls == 0);
+  stage_qspi(1);
+  const ota_stage_t* r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
+  busy_calls = 0;
+  boot(-1);   // install
+  CHECK(busy_calls == 1 && r->installed == OTA_STAGE_SET);
+  busy_calls = 0;
+  boot(-1);   // a trial start: no copy
+  CHECK(busy_calls == 0);
+  for (uint32_t i = 0; i < OTA_STAGE_TRIAL_BOOTS; i++) boot(-1);   // ... until the rollback
+  CHECK(busy_calls == 1 && r->rb_done == OTA_STAGE_SET);
+  // heal: on trial, whole and crashing -> the old one back
+  reset_node();
+  stage_qspi(1);
+  write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP, 0);
+  boot(-1);
+  busy_calls = 0;
+  fake_power.GPREGRET2 = OTA_BOOT_ARMED + OTA_BOOT_CRASHES - 1;
+  crash_boot(-1);
+  CHECK(busy_calls >= 1 && app_is(img_old, sizeof(img_old)));
+}
+
+static void test_dfu_trial_app_changed(void) {
+  printf("DFU trial: app changed another way: normal starts leave the record (no CRC), a crash marks it failed\n");
+  reset_node();
+  stage_qspi(1);
+  const ota_stage_t* r = write_record(OTA_STAGE_SRC_QSPI | OTA_STAGE_BACKUP | OTA_STAGE_FROM_DFU, 0);
+  boot(-1);
+  CHECK(r->installed == OTA_STAGE_SET && ota_stage_on_trial(r));
+  mem(APP)[100] ^= 0xFF;   // e.g. SWD
+  fake_power.RESETREAS = POWER_RESETREAS_RESETPIN_Msk;
+  for (int i = 0; i < 6; i++) boot(-1);
+  CHECK(r->failed == OTA_STAGE_UNSET && r->rb_started == OTA_STAGE_UNSET);
+  fake_power.RESETREAS = POWER_RESETREAS_DOG_Msk;
+  boot(-1);
+  fake_power.RESETREAS = 0;
+  CHECK(r->failed == OTA_STAGE_SET && r->rb_started == OTA_STAGE_UNSET);
+  CHECK(mem(APP)[100] == (img_new[100] ^ 0xFF));
+}
+
 static void test_heal_internal(void) {
   printf("self-heal: none from the internal flash (those boards start the rescue firmware)\n");
   reset_node();
@@ -1126,6 +1175,8 @@ int main(void) {
   test_heal_internal();
   test_heal_qspi();
   test_heal_power_cuts();
+  test_busy_hook();
+  test_dfu_trial_app_changed();
   test_rescue();
   test_rescue_limits_app();
   test_deliberate();

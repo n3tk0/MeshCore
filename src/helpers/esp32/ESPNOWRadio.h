@@ -53,8 +53,10 @@ public:
 
   // what `diagnose` asks of a LoRa radio: nothing to measure here
   uint32_t getTxRepairs() const { return 0; }
+  int busyLine() const { return -1; }
   uint16_t getLastDeviceErrors() const { return 0; }
   bool sampleIdleRSSI(float&) { return false; }
+  bool sampleFreqRSSI(float, float, float, uint8_t, uint8_t, float&) { return false; }
 
   uint32_t intID();
   void setTxPower(uint8_t dbm);

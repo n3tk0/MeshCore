@@ -457,12 +457,15 @@ object RepeaterFilter {
         }
     }
 
+    /** Firmware sender pattern: 31 bytes from 2026-12-28 (15 before; an older repeater answers with an error). */
+    const val SENDER_MAX_BYTES = 31
+
     fun validateSender(v: String): Err? {
         val s = v.trim()
         return when {
             s.isEmpty() -> Err.EMPTY
             s.any { it.isWhitespace() || it == ',' } -> Err.NAME_SPACE
-            s.length > 15 -> Err.SENDER_LONG
+            s.toByteArray(Charsets.UTF_8).size > SENDER_MAX_BYTES -> Err.SENDER_LONG
             else -> null
         }
     }

@@ -123,7 +123,7 @@ fun DiagnoseCard(vm: DiagController) {
                     Text(str("diag_title"), style = MaterialTheme.typography.titleMedium)
                     val line = when {
                         vm.diagUnsupported -> str("diag_unsupported_short")
-                        running -> vm.diagStatus?.let { str("diag_step_of", it.step, it.steps) } ?: str("diag_running")
+                        running -> vm.diagStatus?.let { st -> st.percent?.let { str("diag_step_of_pct", st.step, st.steps, it) } ?: str("diag_step_of", st.step, st.steps) } ?: str("diag_running")
                         result == null -> str("diag_never")
                         else -> {
                             val ago = host.diagAgo(vm.diagResultTime)
@@ -254,11 +254,13 @@ private fun Progress(vm: DiagController) {
         Text(str("diag_fetching"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
-    LinearProgressIndicator(progress = { ((st.step - 1).coerceAtLeast(0).toFloat() / st.steps).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+    // the firmware's own percent (time-weighted: the A/B arms are most of a full run), else by steps
+    val frac = st.percent?.let { it / 100f } ?: ((st.step - 1).coerceAtLeast(0).toFloat() / st.steps)
+    LinearProgressIndicator(progress = { frac.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
     val name = stepName(st.stepName)
     Text(
-        if (st.secsLeft != null) str("diag_step_line_secs", st.step, st.steps, name, st.secsLeft)
-        else str("diag_step_line", st.step, st.steps, name),
+        (if (st.secsLeft != null) str("diag_step_line_secs", st.step, st.steps, name, st.secsLeft)
+        else str("diag_step_line", st.step, st.steps, name)) + (st.percent?.let { " · $it%" } ?: ""),
         style = MaterialTheme.typography.bodyMedium,
     )
     Text(str("diag_leave_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

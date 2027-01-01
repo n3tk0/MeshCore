@@ -116,6 +116,11 @@ object RepeaterUpdates {
             it.env.equals(env, ignoreCase = true)
     }
 
+    /** The file [run] was made from, by its checksum, else by its commit and board; null when none of [files] is it. */
+    fun fileOf(run: RunningFirmware, files: List<FirmwareFile>): FirmwareFile? =
+        files.firstOrNull { it.hasLoraOta && run.sha.isNotEmpty() && it.sha256.equals(run.sha, ignoreCase = true) }
+            ?: files.firstOrNull { run.sha.isEmpty() && it.hasLoraOta && it.env.equals(run.env, ignoreCase = true) && same(it, run) }
+
     private fun same(f: FirmwareFile, run: RunningFirmware): Boolean =
         (run.sha.isNotEmpty() && f.sha256.equals(run.sha, ignoreCase = true)) ||
             (run.commit.isNotEmpty() && f.commit.isNotEmpty() &&

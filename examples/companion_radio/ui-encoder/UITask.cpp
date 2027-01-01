@@ -9,6 +9,9 @@
 #else
   #include "../MyMesh.h"
 #endif
+#ifndef FIRMWARE_COMMIT
+  #define FIRMWARE_COMMIT "local"   // the build's git commit (build.sh passes it); shown on the splash and in About
+#endif
 #include "WordPredictor.h"
 #include "UIHelpers.h"
 #include "target.h"
@@ -36,6 +39,8 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   lang_prefs = node_prefs;
   _auto_off = millis() + autoOffMillis();
   in_rescue = false;
+  _deep_sleep = false;
+  _skip_auto_lock = false;
   rx_count_seen = 0;
   rx_any = false;
 
@@ -147,7 +152,13 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   nearby_screen = new NearbyScreen(this);
   node_screen = new NodeScreen(this);
   airtime_screen = new AirtimeScreen(this);
+  spectrum_screen = new SpectrumScreen(this);
+  band_scan_screen = new BandScanScreen(this);
+  traffic_screen = new TrafficScreen(this);
+  repeater_status = new RepeaterStatusScreen(this);
+  repeater_admin = new RepeaterAdminScreen(this);
   trace_screen = new TraceScreen(this);
+  applyFlip();
   range_screen = new RangeScreen(this);
   range_graph = new RangeGraphScreen(this);
   target_pick = new TargetPickScreen(this);
@@ -198,7 +209,7 @@ void UITask::loadQuickReplies() {
   for (int i = 0; i < UI_QUICK_COUNT && p; i++) {   // one reply per line, empty lines are empty slots
     char* nl = strchr(p, '\n');
     if (nl) *nl = 0;
-    StrHelper::strncpy(_quick[i], p, UI_QUICK_LEN);
+    ui::utf8Copy(_quick[i], p, UI_QUICK_LEN);
     p = nl ? nl + 1 : NULL;
   }
 }
@@ -218,7 +229,7 @@ bool UITask::setQuickReply(int i, const char* text) {
     for (int k = 0; k < UI_QUICK_COUNT; k++) StrHelper::strncpy(_quick[k], quickReply(k), UI_QUICK_LEN);
     _quick_custom = true;
   }
-  StrHelper::strncpy(_quick[i], text, UI_QUICK_LEN);
+  ui::utf8Copy(_quick[i], text, UI_QUICK_LEN);
   for (char* c = _quick[i]; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
   char* buf = quick_buf;
   int len = 0;
@@ -309,6 +320,7 @@ unsigned long UITask::autoOffMillis() const {
 
 void UITask::push(UIScreen* s) {
   if (_depth < (int)(sizeof(_stack) / sizeof(_stack[0]))) _stack[_depth++] = s;
+  else if (_depth > 0) _stack[_depth - 1] = s;
   _next_refresh = 0;
 }
 
@@ -319,6 +331,7 @@ void UITask::pop() {
 
 void UITask::home() {
   if (in_rescue) return;   // stays until restart
+  if (value_edit) value_edit->cancelPreview();
   _stack[0] = standby;
   _depth = 1;
   standby->showSummary();
@@ -375,12 +388,21 @@ void UITask::setTransmit(bool on) {
 
 void UITask::lock() {
   _locked = true;
+  _skip_auto_lock = false;
   home();
   if (_display != NULL) { _display->turnOff(); _off_at = millis(); }
 }
 
+#ifndef UI_BATT_MIN_PLAUSIBLE_MV
+  #define UI_BATT_MIN_PLAUSIBLE_MV  2500
+#endif
+
 uint16_t UITask::battMilliVolts() {
-  if (_batt_mv == 0) _batt_mv = getBattMilliVolts();
+  if (_batt_mv == 0) {
+    uint16_t mv = getBattMilliVolts();
+    if (mv >= UI_BATT_MIN_PLAUSIBLE_MV) _batt_mv = mv;
+    return mv;
+  }
   return _batt_mv;
 }
 
@@ -404,10 +426,11 @@ void UITask::answerAntenna(bool fitted) {
 // comes on with the question, and one buzz, so the reason is in sight (also with apps that only say 'error 4')
 void UITask::onTransmitRefused() {
   if (!_ask_antenna || _display == NULL) return;
-  if (_refused_at != 0 && millis() - _refused_at < 30000UL) return;
-  _refused_at = millis() | 1;
+  if (_refused_seen && millis() - _refused_at < 30000UL) return;
+  _refused_at = millis();
+  _refused_seen = true;
   if (!_display->isOn()) wakeDisplay();
-  else _auto_off = millis() + autoOffMillis();
+  else { _auto_off = millis() + autoOffMillis(); _skip_auto_lock = false; }
   if (!_locked && current() != antenna_screen) home();   // home() puts the question on top
   _next_refresh = 0;
 #ifdef PIN_VIBRATION
@@ -415,8 +438,102 @@ void UITask::onTransmitRefused() {
 #endif
 }
 
+void UITask::onStorageFull() {
+  showAlert(T(S_STORAGE_FULL), 2500);
+}
+
+void UITask::onPacketLogged(const mesh::Packet* pkt, bool tx, int8_t rssi, int8_t snr4) {
+  if (!pkt) return;
+  _trf_head = (_trf_head + 1) % TRAFFIC_MAX;
+  TrafficEntry& e = _trf[_trf_head];
+  e.at_ms = millis();
+  e.type = pkt->getPayloadType();
+  e.hops = pkt->getPathHashCount();
+  e.tx = tx ? 1 : 0;
+  e.rssi = rssi;
+  e.snr4 = snr4;
+  e.len = pkt->payload_len;
+  if (_trf_count < TRAFFIC_MAX) _trf_count++;
+  if (current() == traffic_screen) _next_refresh = 0;
+}
+
+const UITask::TelemEntry* UITask::telemFor(const uint8_t* pub_prefix) const {
+  for (int i = 0; i < _telem_count; i++) {
+    if (memcmp(_telem[i].pub_prefix, pub_prefix, 6) == 0) return &_telem[i];
+  }
+  return NULL;
+}
+
+void UITask::storeTelem(const uint8_t* pub_prefix, uint16_t batt_mv, int16_t temp_c10, uint8_t hum_pct, uint8_t flags) {
+  int slot = -1;
+  for (int i = 0; i < _telem_count; i++) {
+    if (memcmp(_telem[i].pub_prefix, pub_prefix, 6) == 0) { slot = i; break; }
+  }
+  if (slot < 0) {
+    if (_telem_count < TELEM_MAX) slot = _telem_count++;
+    else {
+      slot = 0;
+      for (int i = 1; i < TELEM_MAX; i++) {
+        if ((int32_t)(_telem[i].at_ms - _telem[slot].at_ms) < 0) slot = i;
+      }
+    }
+  }
+  TelemEntry& t = _telem[slot];
+  memcpy(t.pub_prefix, pub_prefix, 6);
+  t.at_ms = millis();
+  t.batt_mv = batt_mv;
+  t.temp_c10 = temp_c10;
+  t.hum_pct = hum_pct;
+  t.flags = flags;
+}
+
+bool UITask::onUnhandledResponse(const ContactInfo &from, uint32_t tag, const uint8_t* data, uint8_t len) {
+  // Repeater / room server login response
+  // (not the answer to a status or telemetry request of ours: taken for a failed login it would forget the password)
+  bool other_tag = (ui_admin_status_tag != 0 && tag == ui_admin_status_tag) || (ui_telem_tag != 0 && tag == ui_telem_tag);
+  if (ui_admin_login_pending && !other_tag && memcmp(from.id.pub_key, ui_admin_key, 6) == 0) {
+    ui_admin_login_pending = false;
+    bool ok = (len >= 2 && memcmp(data, "OK", 2) == 0) || (len >= 9 && data[0] == 0x00);
+    adminLoginDone(ok);
+    haptic(UI_HAPTIC_ACK_MS);
+    showAlert(T(ok ? S_LOGIN_OK : S_LOGIN_FAIL), 1800);
+    return true;
+  }
+  // Repeater status response
+  if (ui_admin_status_tag != 0 && tag == ui_admin_status_tag) {
+    ui_admin_status_tag = 0;
+    repeater_status->openStatus(from.name, data, len);
+    if (!_locked && !in_rescue && current() != send_undo && current() != repeater_status) push(repeater_status);
+    haptic(UI_HAPTIC_ACK_MS);
+    _next_refresh = 0;
+    return true;
+  }
+  // Contact telemetry response (explicit UI request or push from a sensor)
+  if ((ui_telem_tag != 0 && tag == ui_telem_tag) || from.type == ADV_TYPE_SENSOR) {
+    uint16_t mv = 0; int16_t t10 = 0; uint8_t hum = 0;
+    bool hb = false, ht = false, hh = false;
+    if (ui::parseLppTelemetry(data, len, mv, t10, hum, hb, ht, hh)) {
+      uint8_t fl = (hb ? 1 : 0) | (ht ? 2 : 0) | (hh ? 4 : 0);
+      storeTelem(from.id.pub_key, mv, t10, hum, fl);
+      bool matched = (ui_telem_tag != 0 && tag == ui_telem_tag);
+      if (matched) ui_telem_tag = 0;
+      if (current() == contact_info && memcmp(contact_info->prefix(), from.id.pub_key, 6) == 0) {
+        contact_info->open(from.id.pub_key);
+        _next_refresh = 0;
+      } else if (matched) {
+        contact_info->open(from.id.pub_key);
+        if (!_locked && !in_rescue && current() != send_undo && current() != contact_info) push(contact_info);
+        _next_refresh = 0;
+      }
+      if (matched) haptic(UI_HAPTIC_ACK_MS);
+      return matched;
+    }
+  }
+  return false;
+}
+
 void UITask::showAlert(const char* text, int duration_millis) {
-  StrHelper::strncpy(_alert, text, sizeof(_alert));
+  ui::utf8Copy(_alert, text, sizeof(_alert));
   _alert_expiry = millis() + duration_millis;
   _next_refresh = 0;
 }
@@ -555,6 +672,14 @@ void UITask::markAllRead() {
 }
 
 void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t txt_type, uint32_t sender_timestamp, const char* text) {
+  if (txt_type == TXT_TYPE_CLI_DATA && ui_admin_cli_pending && memcmp(from.id.pub_key, ui_admin_key, 6) == 0) {
+    ui_admin_cli_pending = false;
+    repeater_status->openText(T(S_REPLY_TITLE), text);
+    if (!_locked && !in_rescue && current() != send_undo && current() != repeater_status) push(repeater_status);
+    haptic(UI_HAPTIC_ACK_MS);
+    _next_refresh = 0;
+    return;
+  }
   if (txt_type != TXT_TYPE_PLAIN && txt_type != TXT_TYPE_SIGNED_PLAIN) return;   // not CLI data
   msgSource(false, 0, from.id.pub_key);
   _next_snr4 = pkt->_snr;
@@ -608,8 +733,8 @@ UIMsgEntry* UITask::addSent(const char* conv_name, uint8_t src, uint8_t channel_
   m->attempt = 0;
   m->tries_left = ack ? UI_SEND_ATTEMPTS - 1 : 0;
   m->acks[0] = ack;
-  StrHelper::strncpy(m->from, conv_name, sizeof(m->from));
-  StrHelper::strncpy(m->text, text, sizeof(m->text));
+  ui::utf8Copy(m->from, conv_name, sizeof(m->from));
+  ui::utf8Copy(m->text, text, sizeof(m->text));
   m->src = src;
   m->channel_idx = channel_idx;
   if (pub_prefix) memcpy(m->pub_prefix, pub_prefix, sizeof(m->pub_prefix));
@@ -650,8 +775,8 @@ void UITask::newMsg(uint8_t path_len, const char* from_name, const char* text, i
   m->path_len = path_len;
   m->unread = true;
   m->state = MSG_IN;
-  StrHelper::strncpy(m->from, from_name, sizeof(m->from));
-  StrHelper::strncpy(m->text, text, sizeof(m->text));
+  ui::utf8Copy(m->from, from_name, sizeof(m->from));
+  ui::utf8Copy(m->text, text, sizeof(m->text));
   m->src = _next_src;
   m->channel_idx = _next_channel;
   memcpy(m->pub_prefix, _next_prefix, sizeof(m->pub_prefix));
@@ -685,7 +810,7 @@ void UITask::newMsg(uint8_t path_len, const char* from_name, const char* text, i
       snprintf(alert, sizeof(alert), T(S_NEW_FMT), from_name);
       showAlert(alert, 1500);
     }
-    if (_display->isOn()) _auto_off = millis() + autoOffMillis();
+    if (_display->isOn()) { _auto_off = millis() + autoOffMillis(); _skip_auto_lock = false; }
     _next_refresh = 0;
   }
 }
@@ -700,6 +825,7 @@ bool UITask::isQuietNow() const {
 // power save step 2: radio and Bluetooth are off; back to standby with the screen off. The first
 // press shows the screen as usual (and wakes the radio); the key lock stays as it was
 void UITask::onDeepSleep(bool sleeping) {
+  _deep_sleep = sleeping;
   if (sleeping) {
     home();
     if (_display != NULL && _display->isOn()) { _display->turnOff(); _off_at = millis(); }
@@ -868,7 +994,8 @@ void UITask::loadHistory() {
     if (m->state == MSG_OUT_PENDING) m->state = MSG_OUT_FAILED;   // its timer did not survive
     m->tries_left = 0;
   }
-  _hist_hash = 0;   // the file has the old ids and states: written again at the next check
+  // the file differs only in what every load makes again (ids, pending -> failed): no write until a real change
+  _hist_hash = historyHash();
 }
 
 void UITask::shutdown(bool restart) {
@@ -886,10 +1013,6 @@ void UITask::shutdown(bool restart) {
   else _board->powerOff();
 }
 
-#ifndef UI_BATT_MIN_PLAUSIBLE_MV
-  #define UI_BATT_MIN_PLAUSIBLE_MV  2500
-#endif
-
 #ifndef UI_BATT_LOW_CHECKS
   #define UI_BATT_LOW_CHECKS  3   // battery checks (8 s apart) below the limit before powering off
 #endif
@@ -904,6 +1027,7 @@ void UITask::wakeDisplay() {
   // writing or reading something when the screen timed out: keep it, otherwise standby
   if (_locked || _depth <= 1 || current() == _splash || millis() - _off_at > UI_RESUME_MILLIS) home();
   _auto_off = millis() + autoOffMillis();
+  _skip_auto_lock = false;
   _next_refresh = 0;
 }
 
@@ -917,12 +1041,13 @@ char UITask::checkDisplayOn(char c) {
       c = 0;
     }
     _auto_off = millis() + autoOffMillis();
+    _skip_auto_lock = false;
     _next_refresh = 0;
   }
   return c;
 }
 
-// box over the screen, up to three lines
+// box over the screen, up to three lines, with a 2 px dark halo so it separates cleanly from bright rows underneath
 void UITask::renderAlert() {
   big(*_display);
   uint8_t starts[3], lens[3];
@@ -932,7 +1057,7 @@ void UITask::renderAlert() {
   _display->setColor(UIColor::popup_bkg);
   _display->fillRect(0, y - 2, _display->width(), h + 4);
   _display->setColor(UIColor::popup_txt);
-  _display->drawRect(0, y, _display->width(), h);
+  _display->drawRect(2, y, _display->width() - 4, h);
   drawLines(*_display, y + 3, n, _alert, 3);
 }
 
@@ -999,6 +1124,7 @@ void UITask::drawPowerOffCountdown(unsigned long held) {
 }
 
 void UITask::loop() {
+  uiRequestsTick(this);   // repeater admin / telemetry requests that got no answer
 #if defined(UI_HAS_ROTARY_INPUT) && defined(PIN_ENCODER_BTN) && defined(PIN_USER_BTN)
   // Back + push held together: power off after UI_COMBO_OFF_MILLIS; from UI_COMBO_SHOW_MILLIS the
   // screen shows the countdown, letting go before the end cancels
@@ -1045,8 +1171,9 @@ void UITask::loop() {
       combo_shown = false;
       showAlert(T(S_CANCELLED), 800);
       _next_refresh = 0;
-      // the screen was off before: back off once "Cancelled" has been read
+      // the screen was off before: back off once "Cancelled" has been read without locking
       _auto_off = millis() + (combo_was_off ? 900 : autoOffMillis());
+      _skip_auto_lock = combo_was_off;
     }
   }
 #endif
@@ -1071,17 +1198,35 @@ void UITask::loop() {
     ev_main = user_btn.check();
 #endif
 #if UI_HAS_JOYSTICK
-    // left / right repeat while held, like up / down (Petko 2026-12-04); check() only keeps their debounce state
-    static JoyRepeat joy_left_rep, joy_right_rep;
+    // left / right repeat while held, like up / down (Petko 2026-12-04); check() only keeps their debounce state.
+    // Lock onto the first pressed direction until released so a slight diagonal does not jump axes.
+    static JoyRepeat joy_rep[4];   // 0=UP, 1=DOWN, 2=LEFT, 3=RIGHT
+    static int8_t joy_active = -1;
     joystick_left.check();
     joystick_right.check();
-    if (joy_left_rep.step(joystick_left.isPressed())) ev_l = BUTTON_EVENT_CLICK;
-    if (joy_right_rep.step(joystick_right.isPressed())) ev_r = BUTTON_EVENT_CLICK;
-    ev_back = back_btn.check();
+    bool jp[4] = { false, false, joystick_left.isPressed(), joystick_right.isPressed() };
 #ifdef UI_JOY4
-    if (joy_up_rep.step(joy_up.isPressed())) ev_u = BUTTON_EVENT_CLICK;
-    if (joy_down_rep.step(joy_down.isPressed())) ev_d = BUTTON_EVENT_CLICK;
+    jp[0] = joy_up.isPressed();
+    jp[1] = joy_down.isPressed();
 #endif
+    if (joy_active >= 0 && !jp[joy_active]) joy_active = -1;
+    if (joy_active < 0) {
+      for (int i = 0; i < 4; i++) if (jp[i]) { joy_active = i; break; }
+    }
+    int8_t joy_dir = -1;
+    int joy_steps = 1;
+    for (int i = 0; i < 4; i++) {
+      if (joy_rep[i].step(i == joy_active && jp[i])) {
+        joy_dir = i;
+        UIScreen* cs = current();
+        joy_steps = (cs && cs->wantsAccel()) ? ui::joyRepeatStep(joy_rep[i].n) : 1;
+      }
+    }
+    if (joy_dir == 0) ev_u = BUTTON_EVENT_CLICK;
+    else if (joy_dir == 1) ev_d = BUTTON_EVENT_CLICK;
+    else if (joy_dir == 2) ev_l = BUTTON_EVENT_CLICK;
+    else if (joy_dir == 3) ev_r = BUTTON_EVENT_CLICK;
+    ev_back = back_btn.check();
 #endif
 #ifdef PIN_USER_BTN_ANA
     static unsigned long ana_read = 0;
@@ -1113,17 +1258,17 @@ void UITask::loop() {
 #if UI_HAS_JOYSTICK
       if (ev_main == BUTTON_EVENT_CLICK) k = KEY_ENTER;
       else if (ev_main == BUTTON_EVENT_LONG_PRESS) k = KEY_CONTEXT_MENU;
+      else if (joy_dir >= 0) {
+        static const char JKEYS[4] = { KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT };
 #ifdef UI_JOY4
-      // four ways: the screens take KEY_UP/DOWN/LEFT/RIGHT (standby: up newest message, down contacts, left/right cards, values in Settings lists, the
-      // keyboard grid, pages of a long message); what a screen does not use falls back to Prev / Next / Back / Enter
-      else if (ev_u == BUTTON_EVENT_CLICK) k = KEY_UP;
-      else if (ev_d == BUTTON_EVENT_CLICK) k = KEY_DOWN;
-      else if (ev_r == BUTTON_EVENT_CLICK) k = KEY_RIGHT;
-      else if (ev_l == BUTTON_EVENT_CLICK) k = KEY_LEFT;
+        uint8_t d = ui::remapDirIdx((uint8_t)joy_dir, _node_prefs->ui_axes, _node_prefs->ui_flip != 0);
+        k = JKEYS[d];
 #else
-      else if (ev_r == BUTTON_EVENT_CLICK) k = KEY_NEXT;
-      else if (ev_l == BUTTON_EVENT_CLICK) k = KEY_PREV;
+        uint8_t d = ui::remapDirIdx((uint8_t)joy_dir, 0, _node_prefs->ui_flip != 0);
+        k = (d == 3) ? KEY_NEXT : KEY_PREV;
 #endif
+        repeat = joy_steps;
+      }
       else if (ev_back == BUTTON_EVENT_CLICK) k = KEY_CANCEL;
       else if (ev_back == BUTTON_EVENT_LONG_PRESS) k = KEY_HOME;
 #else
@@ -1198,8 +1343,9 @@ void UITask::loop() {
       int n = net > 0 ? net : -net;
       unsigned long now = millis();
       unsigned long per_detent = (now - _last_turn) / n;
-      // buttons repeat at their own pace while held; only a turning encoder speeds up
-      int steps = buttonsFitted() ? 1 : ui::accelSteps(per_detent, dir == _last_dir);
+      // buttons repeat at their own pace while held; only a turning encoder speeds up, and only where useful
+      UIScreen* cs = current();
+      int steps = (buttonsFitted() || !cs || !cs->wantsAccel()) ? 1 : ui::accelSteps(per_detent, dir == _last_dir);
       _last_turn = now;
       _last_dir = dir;
       c = checkDisplayOn(dir > 0 ? KEY_NEXT : KEY_PREV);
@@ -1211,7 +1357,7 @@ void UITask::loop() {
   }
 
   // 5-way input (the encoder pins as two three-state axes): remembered as soon as it is found, then the four
-  // directions as KEY_UP/DOWN/LEFT/RIGHT with hold repeat, like the joystick boards
+  // directions as KEY_UP/DOWN/LEFT/RIGHT with hold repeat, active-axis lock, and Flip 180 support
   if (fiveWay()) {
     if (_node_prefs->ui_input != 3) {
       _node_prefs->ui_input = 3;
@@ -1219,10 +1365,23 @@ void UITask::loop() {
     }
     uint8_t dm = _locked ? 0 : rotary_input.directions();
     static JoyRepeat fw_rep[4];
+    static int8_t fw_active = -1;
     static const uint8_t BITS[4] = { DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT };
     static const char KEYS[4] = { KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT };
+    if (fw_active >= 0 && !(dm & BITS[fw_active])) fw_active = -1;
+    if (fw_active < 0) {
+      for (int i = 0; i < 4; i++) if (dm & BITS[i]) { fw_active = i; break; }
+    }
     char k = 0;
-    for (int i = 0; i < 4; i++) if (fw_rep[i].step(dm & BITS[i]) && k == 0) k = KEYS[i];
+    int fw_steps = 1;
+    for (int i = 0; i < 4; i++) {
+      if (fw_rep[i].step(i == fw_active && (dm & BITS[i])) && k == 0) {
+        uint8_t d = ui::remapDirIdx((uint8_t)i, 0, _node_prefs->ui_flip != 0);   // ui_axes already applied in rotary_input
+        k = KEYS[d];
+        UIScreen* cs = current();
+        fw_steps = (cs && cs->wantsAccel()) ? ui::joyRepeatStep(fw_rep[i].n) : 1;
+      }
+    }
     if (_locked && rotary_input.directions() != 0) {   // locked: only shows how to unlock
       static unsigned long lock_hint = 0;
       if (millis() - lock_hint > 1500) {
@@ -1234,12 +1393,13 @@ void UITask::loop() {
     }
     if (c == 0 && k != 0) {
       c = checkDisplayOn(k);
-      if (c != 0) haptic(UI_HAPTIC_TICK_MS);
+      if (c != 0) { repeat = fw_steps; haptic(UI_HAPTIC_TICK_MS); }
     }
   }
 #endif
 
   if (c != 0) {
+    if (_alert_expiry != 0) _alert_expiry = 0;   // next user action clears any toast alert
     if (c == KEY_HOME && keyboardLeave(this)) {
       // left the keyboard (or asked)
     } else if (c == KEY_HOME) {
@@ -1260,7 +1420,7 @@ void UITask::loop() {
         }
         if (!handled && key == KEY_CANCEL) {
           if (_depth > 1) pop();
-          else if (_display != NULL && !in_rescue) {   // Back on standby = screen off
+          else if (_depth > 0 && _display != NULL && !in_rescue) {   // Back on standby = screen off (_depth == 0 is splash)
             _display->turnOff();
             _off_at = millis();
             if (_node_prefs->ui_lock % 2 == LOCK_AUTO) _locked = true;
@@ -1269,7 +1429,7 @@ void UITask::loop() {
         if (current() != s) break;   // a step opened or closed a screen: the rest is not for it
       }
     }
-    if (_display != NULL && _display->isOn()) _auto_off = millis() + autoOffMillis();
+    if (_display != NULL && _display->isOn()) { _auto_off = millis() + autoOffMillis(); _skip_auto_lock = false; }
     _next_refresh = 0;
   }
 
@@ -1277,9 +1437,9 @@ void UITask::loop() {
   if (buzzer.isPlaying()) buzzer.loop();
 #endif
 
-  trackReception();
+  if (trackReception() && current() == standby) _next_refresh = 0;   // the activity dot in the status row
   checkAckTimeouts();
-  rangePoll(this);
+  if (!_deep_sleep) rangePoll(this);
   tracePoll(this);
   if (_air_next == 0 || timeReached(_air_next)) {   // the airtime of the last hour, a sample a minute
     _air_next = millis() + 60000UL;
@@ -1287,7 +1447,7 @@ void UITask::loop() {
   }
 
   // the antenna question is still open (receive only): a short reminder now and then
-  if (_ask_antenna && timeReached(_ant_remind)) {
+  if (!_deep_sleep && _ask_antenna && timeReached(_ant_remind)) {
     _ant_remind = millis() + ANT_REMIND_MILLIS;
 #ifdef PIN_VIBRATION
     if (!_node_prefs->vibe_quiet) vibration.playPattern(HAPTIC_REMIND, sizeof(HAPTIC_REMIND) / sizeof(HAPTIC_REMIND[0]));
@@ -1314,7 +1474,8 @@ void UITask::loop() {
     if (timeReached(_auto_off) && !in_rescue) {
       _display->turnOff();
       _off_at = millis();
-      if (_node_prefs->ui_lock % 2 == LOCK_AUTO) _locked = true;
+      if (_node_prefs->ui_lock % 2 == LOCK_AUTO && !_skip_auto_lock) _locked = true;
+      _skip_auto_lock = false;
     }
   }
 

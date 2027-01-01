@@ -19,3 +19,6 @@ public:
     _fallback->tick();   // is typically VolatileRTCClock, which now needs tick()
   }
 };
+
+// true when a hardware clock was found on I2C (else the time is the MCU's, lost without power)
+bool autoRtcFound();

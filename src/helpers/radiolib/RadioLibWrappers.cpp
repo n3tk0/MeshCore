@@ -30,7 +30,20 @@ void setFlag(void) {
   state |= STATE_INT_READY;
 }
 
+#ifdef RADIO_IRQ_POLL
+// DIO1 is not on a pin of the processor (on the T-Display P4 it hangs on an I2C expander): instead of its interrupt the
+// flags of the chip are asked over SPI, each time somebody wants to know.
+void RadioLibWrapper::pollIrq() {
+  if ((state & STATE_INT_READY) || (state != STATE_RX && state != STATE_TX_WAIT)) return;
+  if (state == STATE_TX_WAIT ? _radio->checkIrq(RADIOLIB_IRQ_TX_DONE) == 1 || _radio->checkIrq(RADIOLIB_IRQ_TIMEOUT) == 1
+                             : _radio->checkIrq(RADIOLIB_IRQ_RX_DONE) == 1) setFlag();
+}
+#endif
+
 void RadioLibWrapper::begin() {
+#if !defined(STM32_PLATFORM)
+  if (_board->getStartupReason() != BD_STARTUP_RX_PACKET) checkBusyLine();   // else a packet waits in the chip
+#endif
   _radio->setPacketReceivedAction(setFlag);  // this is also SentComplete interrupt
   _preamble_sf = getSpreadingFactor();
   _radio->setPreambleLength(preambleLengthForSF(_preamble_sf)); // longer preamble for lower SF improves reliability
@@ -86,6 +99,10 @@ void RadioLibWrapper::doResetAGC() {
 }
 
 void RadioLibWrapper::resetAGC() {
+  if (_fsk) return;   // its warm sleep may lose the GFSK sync word, CRC and whitening registers; the stay is short
+#ifdef RADIO_IRQ_POLL
+  pollIrq();   // a packet that has just come in must not be lost to the reset
+#endif
   // make sure we're not mid-receive of packet!
   if ((state & STATE_INT_READY) != 0 || isReceivingPacket()) return;
 
@@ -113,6 +130,7 @@ void RadioLibWrapper::sleepRadio() {
 
 void RadioLibWrapper::wakeRadio() {
   _radio->standby();
+  if (busyLine() == 0) delay(5);   // awake only a while after this, and nothing says when
   if (_sleep_rx_boost) setRxBoostedGainMode(true);
   doResetAGC();         // SX126x: recalibrates (keeps the RX gain just put back)
   _rx_duty = false;
@@ -132,7 +150,32 @@ bool RadioLibWrapper::sampleIdleRSSI(float& rssi) {
   return true;
 }
 
+bool RadioLibWrapper::sampleFreqRSSI(float freq, float orig_freq, float bw, uint8_t sf, uint8_t cr, float& rssi) {
+  if (_rx_duty) return false;
+#ifdef RADIO_IRQ_POLL
+  pollIrq();   // a packet that has just come in must not be lost to the standby
+#endif
+  if (state != STATE_RX || isReceivingPacket()) return false;
+  _radio->standby();
+  state = STATE_IDLE;   // a failed startReceive() below leaves it so, and recvRaw() tries again
+  setParams(freq, bw, sf, cr);
+  bool ok = _radio->startReceive() == RADIOLIB_ERR_NONE;   // continuous: never rx power save on the scanned one
+  if (ok) {
+    state = STATE_RX;
+    delay(2);
+    rssi = getCurrentRSSI();
+  }
+  _radio->standby();
+  state = STATE_IDLE;
+  setParams(orig_freq, bw, sf, cr);
+  startRecv();   // back on the channel; rx power save again where it is on
+  return ok;   // false: no reading on that frequency
+}
+
 void RadioLibWrapper::loop() {
+#if SIDE_FSK
+  if (_fsk) fskWatchRx();
+#endif
   if (_rxps_rearm && state == STATE_RX && !isReceivingPacket()) {
     _rxps_rearm = false;
     tryStartRxDuty();   // stays in continuous receive if this fails
@@ -169,6 +212,7 @@ bool RadioLibWrapper::tryStartRxDuty() {
 #else
   if (_rxps_level == RXPS_LEVEL_OFF) return false;
   if (_rxps_suspend) return false;   // LoRa side-channel OTA: listen all the time
+  if (busyLine() == 0) return false;   // the BUSY line stopped working: it tells when the chip sleeps
   if (_fsk) return false;   // GFSK side channel (LoRa OTA): the duty timing is LoRa's, listen all the time
 
   RxDutyTiming t;
@@ -201,6 +245,8 @@ void RadioLibWrapper::suspendRxDuty(bool suspend) {
   if (_rx_duty) {   // re-arm: recvRaw() starts the other receive mode
     _rx_duty = false;
     if (state == STATE_RX) state = STATE_IDLE;
+  } else if (!suspend && state == STATE_RX) {
+    _rxps_rearm = true;   // continuous receive since the suspend: back to duty-cycled once nothing is coming in
   }
 #endif
 }
@@ -290,7 +336,7 @@ bool RadioLibWrapper::isReceiving() {
 void RadioLibWrapper::startRecv() {
   if (tryStartRxDuty()) return;
   #if defined(USE_LR2021)
-  _radio->standby(); // without this LR2021 can throw -706 when calling startReceive after hardware CAD when side detectors are enabled
+  if (chipIsLr2021()) _radio->standby(); // without this LR2021 can throw -706 when calling startReceive after hardware CAD when side detectors are enabled
   #endif
   int err = _radio->startReceive();
   if (err == RADIOLIB_ERR_NONE) {
@@ -306,6 +352,7 @@ bool RadioLibWrapper::isInRecvMode() const {
 
 int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
   int len = 0;
+  pollIrq();
   if (state & STATE_INT_READY) {
     len = _radio->getPacketLength();
     if (len > 0) {
@@ -324,19 +371,26 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
         MESH_DEBUG_PRINTLN("RadioLibWrapper: error: readData(%d)", err);
         len = 0;
         n_recv_errors++;
+#if SIDE_FSK
+        if (_fsk) _fs.rx_err++;
+#endif
       } else {
+#if SIDE_FSK
+        if (_fsk) { _fs.rx++; _fs.rssi = (int16_t)_radio->getRSSI(); }
+#endif
       //  Serial.print("  readData() -> "); Serial.println(len);
         n_recv++;
       }
     }
     #if defined(USE_LR2021)
-    // LR2021 stays in continuous Rx after readData, calling startReceive when not in standby throws -706 errors.
-    // A duty-cycled receive ends with the packet (the chip falls back to standby): re-arm it below.
-    state = _rx_duty ? STATE_IDLE : STATE_RX;
-    _radio->clearIrqFlags(RADIOLIB_LR2021_IRQ_RX_DONE);   // upstream PR #3512: never get stuck on a stale RX_DONE
-    #else
-    state = STATE_IDLE;   // need another startReceive()
+    if (chipIsLr2021()) {
+      // LR2021 stays in continuous Rx after readData, calling startReceive when not in standby throws -706 errors.
+      // A duty-cycled receive ends with the packet (the chip falls back to standby): re-arm it below.
+      state = _rx_duty ? STATE_IDLE : STATE_RX;
+      _radio->clearIrqFlags(RADIOLIB_LR2021_IRQ_RX_DONE);   // upstream PR #3512: never get stuck on a stale RX_DONE
+    } else
     #endif
+    state = STATE_IDLE;   // need another startReceive()
   }
 
   if (state != STATE_RX && !tryStartRxDuty()) {
@@ -344,6 +398,9 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
     if (err == RADIOLIB_ERR_NONE) {
       state = STATE_RX;
     } else {
+#if SIDE_FSK
+      if (_fsk) _fs.rx_fail++;
+#endif
       MESH_DEBUG_PRINTLN("RadioLibWrapper: error: startReceive(%d)", err);
     }
   }
@@ -360,11 +417,14 @@ bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
   _rx_duty = false;    // the transmit ends the receive; recvRaw() re-arms afterwards
   prepareTransmit();   // SPI work in standby, before an external PA/FEM is switched to TX
   _board->onBeforeTransmit();
+  // the state first: a TX_DONE that comes before startTransmit() returns (an interrupt that holds the CPU a few
+  // ms, a short GFSK packet) then still finds its flag; set after, it would wipe it and wait for the timeout
+  state = STATE_TX_WAIT;
   int err = _radio->startTransmit((uint8_t *) bytes, len);
-  if (err == RADIOLIB_ERR_NONE) {
-    state = STATE_TX_WAIT;
-    return true;
-  }
+#if SIDE_FSK
+  if (_fsk) { if (err == RADIOLIB_ERR_NONE) _fs.tx++; else _fs.tx_fail++; }
+#endif
+  if (err == RADIOLIB_ERR_NONE) return true;
   MESH_DEBUG_PRINTLN("RadioLibWrapper: error: startTransmit(%d)", err);
   idle();   // trigger another startRecv()
   _board->onAfterTransmit();
@@ -372,6 +432,7 @@ bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
 }
 
 bool RadioLibWrapper::isSendComplete() {
+  pollIrq();
   if (state & STATE_INT_READY) {
     state = STATE_IDLE;
     n_sent++;
@@ -381,6 +442,13 @@ bool RadioLibWrapper::isSendComplete() {
 }
 
 void RadioLibWrapper::onSendFinished() {
+#if SIDE_FSK
+  if (_fsk && state == STATE_TX_WAIT) {   // no TX_DONE in time
+    _fs.tx_fail++;
+    uint8_t st = 0;
+    if (chipState(_fs.irq, st, _fs.errs)) _fs.mode = (st >> 4) & 7;
+  }
+#endif
   _radio->finishTransmit();
   _board->onAfterTransmit();
   state = STATE_IDLE;
@@ -457,6 +525,12 @@ PacketMillis RadioLibWrapper::calcMaxPacketMillis(uint8_t sf, float bw, uint8_t 
 #if SIDE_FSK
 bool RadioLibWrapper::fskSetParams(float freq, float bw, uint8_t sf, uint8_t cr) {
   if (sf == 0) {
+    if (!_fsk || bw != _fsk_kbps) {   // not a renewed lease
+      _fs = FskStats();
+      _fs.kbps = bw;
+      _fs.since = millis();
+    }
+    _fsk_pre = _fsk_sync = false;
     _fsk = true;   // also when it fails half way: the way back to LoRa then sets the packet type again
     if (fskSupported() && enterFsk(freq, bw)) {
       _fsk_kbps = bw;
@@ -465,6 +539,7 @@ bool RadioLibWrapper::fskSetParams(float freq, float bw, uint8_t sf, uint8_t cr)
       return true;
     }
     MESH_DEBUG_PRINTLN("RadioLibWrapper: GFSK %.3f MHz %.1f kbps refused", freq, bw);
+    _fs.refused = true;
     if (_lora_sf != 0) {
       setParams(_lora_freq, _lora_bw, _lora_sf, _lora_cr);   // leaves GFSK (_fsk was set) and puts LoRa back
     } else {
@@ -475,6 +550,8 @@ bool RadioLibWrapper::fskSetParams(float freq, float bw, uint8_t sf, uint8_t cr)
   }
   _lora_freq = freq; _lora_bw = bw; _lora_sf = sf; _lora_cr = cr;
   if (_fsk) {
+    _fs.ms = millis() - _fs.since;
+    _fs.floor = _noise_floor;
     leaveFsk();
     _fsk = false;
     _fsk_kbps = 0;
@@ -482,4 +559,74 @@ bool RadioLibWrapper::fskSetParams(float freq, float bw, uint8_t sf, uint8_t cr)
   }
   return false;
 }
+
+// A preamble that is only noise (the 16-bit detector finds one now and then) can leave the SX126x receiver holding
+// its gain and bit timing, deaf to the real packet: no sync word soon after it, or no packet after the sync word,
+// and the receive starts afresh. Runs before the chips' own isReceiving(), which only clears the flags.
+void RadioLibWrapper::fskWatchRx() {
+  if (state != STATE_RX) { _fsk_pre = _fsk_sync = false; return; }
+  uint32_t now = millis();
+  if (_radio->checkIrq(RADIOLIB_IRQ_SYNC_WORD_VALID) == 1) {
+    if (!_fsk_sync) { _fsk_sync = true; _fsk_pre_at = now; _fs.sync++; }
+    if (now - _fsk_pre_at < sideFskPayloadMs(_fsk_kbps)) return;
+  } else if (_radio->checkIrq(RADIOLIB_IRQ_PREAMBLE_DETECTED) == 1) {
+    if (!_fsk_pre) { _fsk_pre = true; _fsk_pre_at = now; _fs.pre++; }
+    if (now - _fsk_pre_at < sideFskPreambleMs(_fsk_kbps)) return;
+  } else {
+    _fsk_pre = _fsk_sync = false;
+    return;
+  }
+  _fsk_pre = _fsk_sync = false;
+  pollIrq();                       // without the DIO1 interrupt nobody has asked yet
+  if (state != STATE_RX) return;   // the packet came just now
+  _radio->standby();
+  state = STATE_IDLE;              // recvRaw() starts the receive again, in this same loop
+}
+
+void RadioLibWrapper::formatFskStats(char* out, size_t size) const {
+  if (_fs.kbps == 0) { snprintf(out, size, "> not used since the start"); return; }
+  uint32_t ms = _fsk ? millis() - _fs.since : _fs.ms;
+  snprintf(out, size, "> %s%dk %us, tx %u/%u, rx %u/%u, pre %u, sync %u, rxfail %u, nf %d, rssi %d",
+           _fs.refused ? "REFUSED " : "", (int)_fs.kbps, (unsigned)(ms / 1000), _fs.tx, _fs.tx_fail, _fs.rx, _fs.rx_err,
+           _fs.pre, _fs.sync, _fs.rx_fail, _fsk ? _noise_floor : _fs.floor, _fs.rssi);
+  size_t n = strlen(out);
+  if (_fs.mode && n < size) snprintf(out + n, size - n, ", m%u i%x e%x", _fs.mode, _fs.irq, _fs.errs);
+}
+
+#if SIDE_FSK_TEST
+// Per try: "<name> <ms until the chip said it sends>/<ms until TX_DONE, - none in 250 ms> m<mode> i<irq> e<errors>",
+// the last three before the send is ended. Modes: 2 standby RC, 3 standby XOSC, 4 FS, 5 RX, 6 TX.
+void RadioLibWrapper::fskSelfTest(char* out, size_t size) {
+  static const struct { const char* name; float bw; uint8_t sf, cr; } TRIES[] = {
+    { "SF5", 250, 5, 5 }, { "50k", 50, 0, 0 }, { "10k", 10, 0, 0 }, { "100k", 100, 0, 0 } };
+  uint8_t pkt[32];
+  memset(pkt, 0xFF, sizeof(pkt));   // not a version any node takes
+  idle();
+  size_t n = snprintf(out, size, "> busy %uus;", (unsigned)busyTestUs());
+  for (auto& t : TRIES) {
+    if (n >= size) return;
+    setParams(869.525f, t.bw, t.sf, t.cr);
+    if (t.sf == 0 && !_fsk) { n += snprintf(out + n, size - n, " %s refused;", t.name); continue; }
+    uint32_t start = micros();
+    if (!startSendRaw(pkt, sizeof(pkt))) { n += snprintf(out + n, size - n, " %s no start;", t.name); continue; }
+    uint32_t sending = micros() - start, done = 0;
+    while (done < 250000) {
+      pollIrq();
+      if (state & STATE_INT_READY) break;
+      yield();
+      done = micros() - start;
+    }
+    bool ok = (state & STATE_INT_READY) != 0;
+    uint16_t irq = 0, errs = 0; uint8_t st = 0;
+    chipState(irq, st, errs);
+    if (ok) state = STATE_IDLE;
+    onSendFinished();
+    n += snprintf(out + n, size - n, " %s %u/", t.name, (unsigned)(sending / 1000));
+    if (n >= size) return;
+    if (ok) n += snprintf(out + n, size - n, "%u", (unsigned)(done / 1000)); else n += snprintf(out + n, size - n, "-");
+    if (n >= size) return;
+    n += snprintf(out + n, size - n, " m%u i%x e%x;", (st >> 4) & 7, irq, errs);
+  }
+}
+#endif
 #endif

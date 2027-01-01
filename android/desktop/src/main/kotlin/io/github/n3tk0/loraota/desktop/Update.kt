@@ -1,5 +1,7 @@
 package io.github.n3tk0.loraota.desktop
 
+import io.github.n3tk0.loraota.ota.Change
+import io.github.n3tk0.loraota.ota.WhatsNew
 import org.json.JSONArray
 import java.io.File
 import java.net.URI
@@ -19,7 +21,14 @@ data class AppRelease(
     val msiSize: Long,
     /** SHA-256 of the .msi as GitHub reports it (hex), when it does. */
     val msiSha256: String?,
-)
+    /** The final versions on the same page of releases and their texts, newest first. */
+    val history: List<Pair<String, String>> = emptyList(),
+) {
+    /** What is new after [running], the skipped versions too. */
+    fun changesSince(running: String): List<Change> = history
+        .filter { Update.compareVersions(it.first, running) > 0 && Update.compareVersions(it.first, version) <= 0 }
+        .flatMap { WhatsNew.fromReleaseText(it.second).orEmpty() }.distinct()
+}
 
 /** Looking for a newer version of the program on GitHub and downloading its installer. */
 object Update {
@@ -51,12 +60,15 @@ object Update {
     fun newest(json: String): AppRelease? {
         val list = JSONArray(json)
         var best: AppRelease? = null
+        val texts = ArrayList<Pair<String, String>>()
         for (i in 0 until list.length()) {
             val o = list.getJSONObject(i)
             val tag = o.optString("tag_name")
             if (!tag.startsWith(TAG_PREFIX) || o.optBoolean("draft") || o.optBoolean("prerelease")) continue
             val version = tag.removePrefix(TAG_PREFIX)
-            if (parseVersion(version) == null || (best != null && compareVersions(version, best.version) <= 0)) continue
+            if (parseVersion(version) == null) continue
+            texts.add(version to o.optString("body"))
+            if ((best != null && compareVersions(version, best.version) <= 0)) continue
             val assets = o.optJSONArray("assets") ?: JSONArray()
             val msi = (0 until assets.length()).map { assets.getJSONObject(it) }
                 .firstOrNull { it.optString("name").endsWith(".msi", ignoreCase = true) }
@@ -68,7 +80,7 @@ object Update {
                 msi?.optString("digest")?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:"),
             )
         }
-        return best
+        return best?.copy(history = texts.sortedWith { a, b -> compareVersions(b.first, a.first) })
     }
 
     private fun client() = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)

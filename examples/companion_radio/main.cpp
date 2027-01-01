@@ -7,16 +7,6 @@
 #include <ESPmDNS.h>
 #endif
 
-// Believe it or not, this std C function is busted on some platforms!
-static uint32_t _atoi(const char* sp) {
-  uint32_t n = 0;
-  while (*sp && *sp >= '0' && *sp <= '9') {
-    n *= 10;
-    n += (*sp++ - '0');
-  }
-  return n;
-}
-
 // interface manager
 #include <helpers/MultiSerialInterface.h>
 MultiSerialInterface interface_manager;
@@ -129,6 +119,42 @@ MyMesh the_mesh(radio_driver, fast_rng, rtc_clock, tables, store);
   #endif
 #endif
 
+#if defined(NRF52_PLATFORM) && defined(QSPIFLASH)
+// A damaged file system in the QSPI flash can hang the start before Bluetooth comes up (a Wio Tracker L1
+// after other firmware had used the flash; Erase Flash leaves the QSPI chip as it is). The watchdog restarts
+// it, and it hangs again. A flag in .noinit RAM (kept across a watchdog or soft reset, lost at power off)
+// marks the file steps of setup(); after QSPI_FS_RESCUE_HANGS resets in a row inside them the QSPI file
+// system is formatted: contacts, channels and stored adverts are lost, the identity and the settings
+// (internal flash) stay. Any reset inside the window counts, so three presses of RESET during a slow start
+// (the one-time 2 MB -> 1 MB move) do it too: on purpose, it is also a way to clear the flash by hand.
+  #ifndef QSPI_FS_RESCUE_HANGS
+    #define QSPI_FS_RESCUE_HANGS 3
+  #endif
+  #define QSPI_GUARD_MAGIC 0x51535047UL   // "GPSQ"
+struct QspiStartGuard {
+  uint32_t magic;
+  uint8_t busy;    // set from the QSPI start to the end of the_mesh.begin()
+  uint8_t hangs;   // resets inside that window in a row
+};
+static QspiStartGuard _qspi_guard __attribute__((section(".noinit")));
+
+// true: format the QSPI file system at this start
+static bool qspiGuardStart() {
+  bool wipe = false;
+  if (_qspi_guard.magic != QSPI_GUARD_MAGIC) {   // power-up: random RAM
+    _qspi_guard.magic = QSPI_GUARD_MAGIC;
+    _qspi_guard.hangs = 0;
+  } else if (_qspi_guard.busy) {
+    if (_qspi_guard.hangs < 0xFF) _qspi_guard.hangs++;
+    wipe = _qspi_guard.hangs >= QSPI_FS_RESCUE_HANGS;
+  }
+  if (wipe) _qspi_guard.hangs = 0;   // a new count after the format
+  _qspi_guard.busy = 1;
+  return wipe;
+}
+static void qspiGuardDone() { _qspi_guard.busy = 0; _qspi_guard.hangs = 0; }
+#endif
+
 #ifdef BLOB_GUARD_TEST
 const char* g_blob_guard_test = nullptr;   // DataStore.cpp: the test result
 #endif
@@ -160,7 +186,7 @@ void halt(const char* reason) {
 
 /* WIFI RECONNECT TRACKERS */
 #ifdef ENABLE_WIFI_INTERFACE
-  bool wifi_needs_reconnect = false;
+  volatile bool wifi_needs_reconnect = false;
   unsigned long last_wifi_reconnect_attempt = 0;
   char wifi_ssid[33] = WIFI_SSID;   // replaced by stored prefs at boot, if set
   char wifi_pwd[64] = WIFI_PWD;
@@ -173,7 +199,7 @@ static void loopDuringDisplayRefresh();
 #endif
 
 void setup() {
-  watchdogFeed();   // still running after a soft or watchdog reset; feeding a stopped one does nothing
+  watchdogFeed();   // still running after a soft reset (a watchdog, pin or power-on reset stops it); a stopped one is not fed
   Serial.begin(115200);
   board.begin();
 
@@ -199,21 +225,53 @@ void setup() {
 
   fast_rng.begin(radio_driver.getRngSeed());
 
+#if defined(NRF52_PLATFORM) && defined(QSPIFLASH)
+  // before the file steps: a hang there must restart the companion. A watchdog reset stops the watchdog, so
+  // without this the start after the first hang would wait forever (and the QSPI guard never count to 3).
+  // Every step is fed and short (a format writes two blocks; the QSPI move feeds as it goes). QSPI builds
+  // only: others keep starting it after setup (a board's own, e.g. Faketec 30 s; RAK4631 Ethernet's DHCP
+  // can wait 60 s in setup).
+  NrfWatchdog::start(COMPANION_WATCHDOG_SECS);
+#endif
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
-  InternalFS.begin();
+  if (!InternalFS.begin()) {
+    InternalFS.format();
+    if (!InternalFS.begin()) {
+      MESH_DEBUG_PRINTLN("InternalFS: failed to initialize");
+    }
+  }
   #if defined(QSPIFLASH)
-    if (!qspiFsBegin(watchdogFeed)) {
-      // debug output might not be available at this point, might be too early. maybe should fall back to InternalFS here?
-      MESH_DEBUG_PRINTLN("CustomLFS_QSPIFlash: failed to initialize");
+    bool qspi_ok;
+    if (qspiGuardStart()) {
+      MESH_DEBUG_PRINTLN("QSPI FS: the start hung %d times in a row: formatting it", QSPI_FS_RESCUE_HANGS);
+    #ifdef DISPLAY_CLASS
+      if (disp) {
+        disp->startFrame();
+        disp->setTextSize(1);
+        disp->drawTextCentered(disp->width() / 2, 12, "Storage reset:");
+        disp->drawTextCentered(disp->width() / 2, 28, "start kept hanging,");
+        disp->drawTextCentered(disp->width() / 2, 44, "contacts erased");
+        disp->endFrame();
+        for (int i = 0; i < 40; i++) { watchdogFeed(); delay(100); }   // 4 s, readable before the UI starts
+      }
+    #endif
+      qspi_ok = qspiFsWipe(watchdogFeed);
+    } else {
+      qspi_ok = qspiFsBegin(watchdogFeed);
+    }
+    if (!qspi_ok) {
+      MESH_DEBUG_PRINTLN("CustomLFS_QSPIFlash: failed to initialize, falling back to InternalFS");
+      store.disableSecondaryFS();
     } else {
       MESH_DEBUG_PRINTLN("CustomLFS_QSPIFlash: initialized successfully");
     }
-  #else
-  #if defined(EXTRAFS)
-      ExtraFS.begin();
+  #elif defined(EXTRAFS)
+    if (!ExtraFS.begin()) {
+      MESH_DEBUG_PRINTLN("CustomLFS ExtraFS: failed to initialize, falling back to InternalFS");
+      store.disableSecondaryFS();
+    }
   #endif
-  #endif
-  watchdogFeed();   // the watchdog keeps running through a reset: slow file steps get a full 60 s each
+  watchdogFeed();   // slow file steps get a full timeout each
   store.begin();
   #if defined(BLOB_GUARD_TEST) && defined(DISPLAY_CLASS)
   if (disp && g_blob_guard_test) {   // test build: the result on screen (Faketec has no USB data)
@@ -225,6 +283,9 @@ void setup() {
   #endif
   watchdogFeed();
   the_mesh.begin();
+  #if defined(QSPIFLASH)
+  qspiGuardDone();   // the file steps are through: Bluetooth starts next
+  #endif
   watchdogFeed();
 #elif defined(RP2040_PLATFORM)
   LittleFS.begin();
@@ -326,32 +387,34 @@ void setup() {
 #endif
 
 #ifdef HAS_ESP_MDNS
-  const char* nodeName = the_mesh.getNodeName();
+  if (wifi_enabled && wifi_ssid[0]) {
+    const char* nodeName = the_mesh.getNodeName();
 
-  // "meshcore_" prefix + sanitized node name, capped at 63 chars (max DNS label length)
-  char mdnsName[64];
-  const size_t prefixLen = snprintf(mdnsName, sizeof(mdnsName), "meshcore_");
-  size_t pos = prefixLen;
-  for (size_t i = 0; nodeName[i] != '\0' && pos < sizeof(mdnsName) - 1; ++i) {
-    const char c = nodeName[i];
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c == '-' || c == '_') {
-      mdnsName[pos++] = c;
+    // "meshcore_" prefix + sanitized node name, capped at 63 chars (max DNS label length)
+    char mdnsName[64];
+    const size_t prefixLen = snprintf(mdnsName, sizeof(mdnsName), "meshcore_");
+    size_t pos = prefixLen;
+    for (size_t i = 0; nodeName[i] != '\0' && pos < sizeof(mdnsName) - 1; ++i) {
+      const char c = nodeName[i];
+      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '-' || c == '_') {
+        mdnsName[pos++] = c;
+      }
     }
-  }
-  mdnsName[pos] = '\0';
+    mdnsName[pos] = '\0';
 
-  if (!MDNS.begin(mdnsName)) {
-    WIFI_DEBUG_PRINTLN("mDNS failed to start!");
-  } else {
-    MDNS.addService("meshcore", "tcp", TCP_PORT);
-    MDNS.addServiceTxt("meshcore", "tcp", "node-name", nodeName);
-    MDNS.addServiceTxt("meshcore", "tcp", "firmware-version", FIRMWARE_VERSION);
-    char protocol[12];
-    snprintf(protocol, sizeof(protocol), "%d", (int)FIRMWARE_VER_CODE);
-    MDNS.addServiceTxt("meshcore", "tcp", "protocol-version", (const char*)protocol);
-    MDNS.addServiceTxt("meshcore", "tcp", "build-date", __DATE__);
-    MDNS.addServiceTxt("meshcore", "tcp", "build-time", __TIME__);
+    if (!MDNS.begin(mdnsName)) {
+      WIFI_DEBUG_PRINTLN("mDNS failed to start!");
+    } else {
+      MDNS.addService("meshcore", "tcp", TCP_PORT);
+      MDNS.addServiceTxt("meshcore", "tcp", "node-name", nodeName);
+      MDNS.addServiceTxt("meshcore", "tcp", "firmware-version", FIRMWARE_VERSION);
+      char protocol[12];
+      snprintf(protocol, sizeof(protocol), "%d", (int)FIRMWARE_VER_CODE);
+      MDNS.addServiceTxt("meshcore", "tcp", "protocol-version", (const char*)protocol);
+      MDNS.addServiceTxt("meshcore", "tcp", "build-date", __DATE__);
+      MDNS.addServiceTxt("meshcore", "tcp", "build-time", __TIME__);
+    }
   }
 #endif
 
@@ -380,7 +443,7 @@ void setup() {
 
   board.onBootComplete();
 #if defined(NRF52_PLATFORM)
-  NrfWatchdog::start(COMPANION_WATCHDOG_SECS);   // after setup: a first-boot format may take a while
+  NrfWatchdog::start(COMPANION_WATCHDOG_SECS);   // after setup (QSPI builds: running since the file steps, no change)
 #endif
 }
 

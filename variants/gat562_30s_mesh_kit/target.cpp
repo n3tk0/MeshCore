@@ -26,7 +26,13 @@ WRAPPER_CLASS radio_driver(radio, board);
 VolatileRTCClock fallback_clock;
 AutoDiscoverRTCClock rtc_clock(fallback_clock);
 
-#if ENV_INCLUDE_GPS
+#if ENV_INCLUDE_GPS && defined(GPS_SERIAL_ONLY)
+  // the companion: only the board's own serial L76K, without the RAK12500 (I2C) driver
+  #include <helpers/sensors/MicroNMEALocationProvider.h>
+  NmeaGpsDriver gps_driver(Serial1);
+  MicroNMEALocationProvider location(gps_driver, &rtc_clock);
+  EnvironmentSensorManager sensors(location);
+#elif ENV_INCLUDE_GPS
   #include <helpers/sensors/RakLocationProvider.h>
   RakI2cGpsDriver gps_driver;
   RakLocationProvider location(gps_driver, &rtc_clock);

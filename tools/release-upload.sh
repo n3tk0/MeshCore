@@ -5,7 +5,8 @@
 # a failed upload is retried with a growing wait (rate limit: ~80 writes a minute, ~500 an hour), files already
 # there with the same SHA256 are skipped (not the same size: a rebuild can differ by a byte or keep its size, and
 # SHA256SUMS / ota-manifest.json must list exactly the files that are up), and only when every file is up does the release stop being a draft
-# (not marked Latest). Needs gh with GH_TOKEN (contents: write) and GH_REPO or a checkout.
+# (not marked Latest). ota-manifest.json and SHA256SUMS go up last, and a release that is already published gets its
+# new text only after them, so it never lists files that are not there. Needs gh with GH_TOKEN (contents: write) and GH_REPO or a checkout.
 set -euo pipefail
 TAG=$1 SHA=$2 TITLE=$3 BODY=$4 DIR=$5
 PAUSE=${RELEASE_UPLOAD_PAUSE:-1}   # seconds between uploads
@@ -26,7 +27,7 @@ nfiles=0
 for f in "$DIR"/*; do [ -f "$f" ] && nfiles=$((nfiles + 1)); done
 if [ "$nfiles" -eq 0 ]; then echo "::error::no files in $DIR"; exit 1; fi
 
-exists=0
+exists=0 is_draft=true
 if info=$(gh release view "$TAG" --json isDraft,targetCommitish --jq '"\(.isDraft)\t\(.targetCommitish)"' 2>/dev/null); then
   exists=1
   IFS=$'\t' read -r is_draft target <<< "$info"
@@ -39,7 +40,9 @@ if info=$(gh release view "$TAG" --json isDraft,targetCommitish --jq '"\(.isDraf
 fi
 if [ "$exists" -eq 1 ]; then
   echo "release $TAG exists: adding the missing files"
-  retry "notes of $TAG" gh release edit "$TAG" --title "$TITLE" --notes-file "$BODY"
+  if [ "$is_draft" = "true" ]; then
+    retry "notes of $TAG" gh release edit "$TAG" --title "$TITLE" --notes-file "$BODY"
+  fi
 else
   retry "draft $TAG" gh release create "$TAG" --draft --target "$SHA" --title "$TITLE" --notes-file "$BODY"
 fi
@@ -72,7 +75,11 @@ while :; do
 done
 
 total=0 sent=0
+files=()
 for f in "$DIR"/*; do
+  case "$(basename "$f")" in ota-manifest.json|SHA256SUMS) ;; *) files+=("$f") ;; esac
+done
+for f in "${files[@]}" "$DIR/ota-manifest.json" "$DIR/SHA256SUMS"; do
   [ -f "$f" ] || continue
   total=$((total + 1))
   name=$(basename "$f")
@@ -87,5 +94,8 @@ echo "$sent uploaded, $((total - sent)) already there, $total files"
 # every file up: publish (this creates the tag at $SHA)
 up=$(gh release view "$TAG" --json assets --jq '.assets | length')
 if [ "$up" -lt "$total" ]; then echo "::error::only $up of $total files on the release"; exit 1; fi
+if [ "$is_draft" != "true" ]; then
+  retry "notes of $TAG" gh release edit "$TAG" --title "$TITLE" --notes-file "$BODY"
+fi
 retry "publish $TAG" gh release edit "$TAG" --draft=false --latest=false
 gh release view "$TAG" --json url --jq .url

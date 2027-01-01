@@ -22,6 +22,7 @@ public:
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
     idle();   // the chip ends up in STANDBY (SX127x always, SX126x on image calibration): next recvRaw() restarts RX
     if (fskSetParams(freq, bw, sf, cr)) return;   // GFSK side channel (sf 0), or back from it to LoRa
+    sx126xBeforeFrequency((SX126x *)_radio, freq);
     ((CustomSX1262 *)_radio)->setFrequency(freq);
     ((CustomSX1262 *)_radio)->setSpreadingFactor(sf);
     ((CustomSX1262 *)_radio)->setBandwidth(bw);
@@ -55,6 +56,14 @@ public:
     return true;
   }
   bool leaveFsk() override { return sx126xLeaveFsk((SX126x *)_radio); }
+#if SIDE_FSK_TEST
+  uint32_t busyTestUs() override {
+    uint32_t us = sx126xBusyUs((SX126x *)_radio);
+    sx126xCalImageSettled((SX126x *)_radio, ((CustomSX1262 *)_radio)->freqMHz);
+    return us;
+  }
+#endif
+  bool chipState(uint16_t& irq, uint8_t& status, uint16_t& errs) override { return sx126xChipState((SX126x *)_radio, irq, status, errs); }
 #endif
 
   float packetScore(float snr, int packet_len) override {
@@ -87,7 +96,12 @@ public:
   void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); }
 
   // rx power save (receive duty cycle, `set radio.rxps`)
-  bool supportsRxPowerSave() const override { return true; }
+#if !defined(STM32_PLATFORM)
+  void checkBusyLine() override { sx126xCheckBusy((SX126x *)_radio); }
+  int busyLine() const override { return sx126xBusyDead() ? 0 : 1; }
+#endif
+  // without BUSY an SPI access cannot tell a sleeping chip from one that listens
+  bool supportsRxPowerSave() const override { return !sx126xBusyDead(); }
   bool rxDutyInputs(uint8_t& sf, float& bw_khz, uint32_t& transition_us) override {
     sf = ((CustomSX1262 *)_radio)->spreadingFactor;
     bw_khz = ((CustomSX1262 *)_radio)->bandwidthKhz;

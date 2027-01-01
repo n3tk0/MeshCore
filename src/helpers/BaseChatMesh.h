@@ -5,6 +5,14 @@
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/TxtDataHelpers.h>
 
+// receive packed (one byte Cyrillic) room posts and say so at login (helpers/TextPack.h); -D NO_TEXT_PACK: not
+#if !defined(NO_TEXT_PACK) && !defined(WITH_TEXT_PACK)
+  #define WITH_TEXT_PACK
+#endif
+#ifdef WITH_TEXT_PACK
+  #include <helpers/RoomMulti.h>
+#endif
+
 #define MAX_TEXT_LEN    (10*CIPHER_BLOCK_SIZE)  // must be LESS than (MAX_PACKET_PAYLOAD - 4 - CIPHER_MAC_SIZE - 1)
 
 #include "ContactInfo.h"
@@ -73,6 +81,12 @@ class BaseChatMesh : public mesh::Mesh {
   mesh::Packet* _pendingLoopback;
   uint8_t temp_buf[MAX_TRANS_UNIT];
   ConnectionInfo connections[MAX_CONNECTIONS];
+#ifdef WITH_TEXT_PACK
+  RoomPostSeen room_posts_seen;
+  uint8_t login_room[4] = {};       // the room logged in to last,
+  uint8_t logins_unanswered = 0;    // and how often without an answer
+  void roomAnswered(const ContactInfo& from) { if (memcmp(login_room, from.id.pub_key, 4) == 0) logins_unanswered = 0; }
+#endif
 
   mesh::Packet* composeMsgPacket(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, const char *text, uint32_t& expected_ack);
   void sendAckTo(const ContactInfo& dest, const uint8_t* ack_hash, uint8_t ack_len=4);
@@ -137,6 +151,15 @@ protected:
   void onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp, const uint8_t* app_data, size_t app_data_len) override;
   int searchPeersByHash(const uint8_t* hash) override;
   void getPeerSharedSecret(uint8_t* dest_secret, int peer_idx) override;
+  // a room post (text_type SIGNED_PLAIN, or PACKED once unpacked to `text`): shown, then ACKed over the received bytes
+  void onSignedText(ContactInfo& from, mesh::Packet* packet, const uint8_t* secret, const uint8_t* data,
+                    uint32_t sender_timestamp, const char* text);
+  // the ACK of a room post: over the first `len` bytes of what was received
+  void ackSignedText(ContactInfo& from, mesh::Packet* packet, const uint8_t* secret, const uint8_t* data, size_t len);
+#ifdef WITH_TEXT_PACK
+  // several room posts in one message (RoomMulti.h): one ACK, then each shown as a post of its own
+  void onSignedMulti(ContactInfo& from, mesh::Packet* packet, const uint8_t* secret, const uint8_t* data, size_t len);
+#endif
   void onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_idx, const uint8_t* secret, uint8_t* data, size_t len) override;
   bool onPeerPathRecv(mesh::Packet* packet, int sender_idx, const uint8_t* secret, uint8_t* path, uint8_t path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len) override;
   void onAckRecv(mesh::Packet* packet, uint32_t ack_crc) override;

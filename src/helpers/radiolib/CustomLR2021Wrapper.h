@@ -15,6 +15,9 @@
 class CustomLR2021Wrapper : public RadioLibWrapper {
 public:
   CustomLR2021Wrapper(CustomLR2021& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
+#if defined(USE_LR2021)
+  bool chipIsLr2021() const override { return true; }
+#endif
 
   bool paramsSupported(float freq, float bw, uint8_t sf, uint8_t cr) const override {
     if (sf == 0) return SIDE_FSK && sideFskParamsValid(freq, bw);   // GFSK, bw = kbps

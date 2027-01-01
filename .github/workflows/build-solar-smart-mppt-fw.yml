@@ -38,6 +38,9 @@ jobs:
     steps:
       - name: Clone Repo
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0       # tools/changelog.py compares CHANGELOG.md with the earlier releases (tags)
+          filter: blob:none
 
       - name: Install ARM GCC
         run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
@@ -94,10 +97,16 @@ jobs:
             solar-smart-mppt/firmware/build/mspm0-prog-update.bin
             solar-smart-mppt/firmware/build/smppt.elf
 
+      - name: Release Text
+        if: startsWith(github.ref, 'refs/tags/solar-smart-mppt-fw-v')
+        working-directory: ${{ github.workspace }}
+        run: python3 tools/changelog.py body --tag "$GITHUB_REF_NAME" --part mppt > /tmp/release.md
+
       - name: Release
         if: startsWith(github.ref, 'refs/tags/solar-smart-mppt-fw-v')
         uses: softprops/action-gh-release@v3
         with:
+          body_path: /tmp/release.md
           files: |
             solar-smart-mppt/firmware/build/smppt.hex
             solar-smart-mppt/firmware/build/smppt.bin

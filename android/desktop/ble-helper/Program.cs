@@ -133,6 +133,8 @@ static class Program
                 var c = link.Char(Str(r, "service"), Str(r, "char"));
                 var data = Convert.FromBase64String(Str(r, "data"));
                 var withResponse = r["response"]?.GetValue<bool>() ?? true;
+                // without response only where the device offers it (older ESP32 companions offer only a write with response)
+                if (!c.CharacteristicProperties.HasFlag(GattCharacteristicProperties.WriteWithoutResponse)) withResponse = true;
                 var opt = withResponse ? GattWriteOption.WriteWithResponse : GattWriteOption.WriteWithoutResponse;
                 var res = await c.WriteValueWithResultAsync(Buffer(data), opt);
                 if (res.Status != GattCommunicationStatus.Success) throw new Exception("write failed: " + Status(res.Status, res.ProtocolError));

@@ -1,0 +1,35 @@
+name: Changelog Check
+
+# Every PR adds its line to CHANGELOG.md (what changes for the user, Bulgarian and English); the releases and the app
+# show those lines (tools/changelog.py). Nothing for the user: "Changelog: няма" in the PR's description.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changelog-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changelog:
+    runs-on: ubuntu-latest
+    steps:
+      # the merge of the PR into main: its first parent is main
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+
+      - name: The PR's line in CHANGELOG.md
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 tools/changelog.py check --base HEAD^1 --pr "$PR"
+
+      - name: Tests of the tool
+        if: always()
+        run: python3 tools/test_changelog.py && python3 tools/test_release_add.py

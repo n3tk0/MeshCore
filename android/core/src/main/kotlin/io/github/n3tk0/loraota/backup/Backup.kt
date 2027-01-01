@@ -36,6 +36,11 @@ class Backup(
     val items: List<BackupItem>,
     val privateKey: ByteArray? = null,
     val file: String = "",   // its name on the phone, once kept
+    /**
+     * A repeater's `get cfghash` when everything it gives out was read whole (null: not known, or a part is missing): a
+     * later backup with the same hash is this one again, with no read (see [RepeaterBackup.cfgHash]).
+     */
+    val cfgHash: String? = null,
 ) {
     fun count(group: String) = items.count { it.group == group }
 
@@ -51,12 +56,13 @@ class Backup(
         .put("time", time)
         .put("auto", auto)
         .put("firmware", firmware)
+        .also { o -> cfgHash?.let { o.put("cfghash", it) } }
         .put("items", JSONArray().also { a ->
             for (i in items) a.put(JSONObject().put("g", i.group).put("id", i.id).put("label", i.label).put("v", i.value).also { o -> if (i.incomplete) o.put("inc", true) })
         })
 
     fun with(privateKey: ByteArray?, file: String = this.file) =
-        Backup(kind, deviceKey, deviceName, time, auto, firmware, items, privateKey, file)
+        Backup(kind, deviceKey, deviceName, time, auto, firmware, items, privateKey, file, cfgHash)
 
     companion object {
         const val FORMAT = 1
@@ -71,7 +77,7 @@ class Backup(
                 BackupItem(i.getString("g"), i.getString("id"), i.optString("label"), i.getString("v"), i.optBoolean("inc"))
             }
             return Backup(kind, o.getString("device"), o.optString("name"), o.getLong("time"), o.optBoolean("auto"),
-                o.optString("firmware"), items, null, file)
+                o.optString("firmware"), items, null, file, o.optString("cfghash").takeIf { it.isNotEmpty() })
         }
     }
 }

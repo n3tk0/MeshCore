@@ -4,6 +4,7 @@ package io.github.n3tk0.loraota
 fun bindTxt() {
     Txt.err_after_restart = R.string.err_after_restart
     Txt.err_air_too_small = R.string.err_air_too_small
+    Txt.err_backup_failed = R.string.err_backup_failed
     Txt.err_dropped = R.string.err_dropped
     Txt.err_end_lost = R.string.err_end_lost
     Txt.err_lost = R.string.err_lost

@@ -232,3 +232,104 @@ TEST(UIHelpers, SeparatorRowIsTheTopRowWhenTheGlyphsStartBelowIt) {
   EXPECT_EQ(0, ui::sepRow(0, 1));   // small: the 6x12 font leaves its row 0 to ` Ё Й
   EXPECT_EQ(-1, ui::sepRow(0, 0));  // tiny: glyphs reach row 0, so the last row of the line above
 }
+
+// ---- radio text
+
+TEST(UIHelpers, BandwidthDropsTrailingZeros) {
+  char b[12];
+  ui::formatBw(b, sizeof(b), 250.0f);  EXPECT_STREQ("250", b);
+  ui::formatBw(b, sizeof(b), 62.5f);   EXPECT_STREQ("62.5", b);
+  ui::formatBw(b, sizeof(b), 7.8f);    EXPECT_STREQ("7.8", b);
+  ui::formatBw(b, sizeof(b), 31.25f);  EXPECT_STREQ("31.25", b);
+  ui::formatBw(b, sizeof(b), 10.4f);   EXPECT_STREQ("10.4", b);
+}
+
+TEST(UIHelpers, HopsPrefixShowsDirectAndHopsButNotUnknown) {
+  char b[8];
+  ui::formatHops(b, sizeof(b), 0, 0xFF);    EXPECT_STREQ("(0)", b);
+  ui::formatHops(b, sizeof(b), 2, 0xFF);    EXPECT_STREQ("(2)", b);
+  ui::formatHops(b, sizeof(b), 0x43, 0xFF); EXPECT_STREQ("(3)", b);   // hash size bits above the count
+  ui::formatHops(b, sizeof(b), 0xFF, 0xFF); EXPECT_STREQ("", b);
+}
+
+TEST(UIHelpers, LoraAirtimeCalculatesReasonableMs) {
+  // EU/UK Narrow: SF8 BW62.5 CR8, 32 bytes payload, 16 preamble symbols
+  uint32_t narrow = ui::loraAirtimeMs(8, 62.5f, 8, 32, 16);
+  EXPECT_GT(narrow, 200u);
+  EXPECT_LT(narrow, 450u);
+  // Higher SF or narrower BW -> longer airtime
+  EXPECT_GT(ui::loraAirtimeMs(11, 62.5f, 5, 32, 16), narrow);
+  EXPECT_EQ(0u, ui::loraAirtimeMs(0, 62.5f, 5, 32, 16));
+}
+
+TEST(UIHelpers, PacketTypeNamesCoverKnownTypes) {
+  EXPECT_STREQ("ADV", ui::packetTypeName(4));
+  EXPECT_STREQ("TXT", ui::packetTypeName(2));
+  EXPECT_STREQ("ACK", ui::packetTypeName(3));
+  EXPECT_STREQ("TRC", ui::packetTypeName(9));
+}
+
+TEST(UIHelpers, MaidenheadLocatorMatchesSofia) {
+  char g[8];
+  ui::maidenhead(g, sizeof(g), 42.6977, 23.3219);
+  EXPECT_STREQ("KN12pq", g);
+}
+
+TEST(UIHelpers, GeoDistBearingComputesDistanceAndCompass) {
+  float dist = 0; int deg = 0;
+  // Sofia to Plovdiv (~132 km ESE)
+  ui::geoDistBearing(42.6977, 23.3219, 42.1354, 24.7453, dist, deg);
+  EXPECT_GT(dist, 125000.0f);
+  EXPECT_LT(dist, 140000.0f);
+  EXPECT_STREQ("SE", ui::compassDir(deg));
+  EXPECT_STREQ("N", ui::compassDir(0));
+  EXPECT_STREQ("N", ui::compassDir(355));
+  EXPECT_STREQ("E", ui::compassDir(90));
+  EXPECT_STREQ("W", ui::compassDir(270));
+}
+
+TEST(UIHelpers, ParseLppTelemetryDecodesBattTempHum) {
+  // ch1 voltage 3.92V (392 = 0x0188), ch1 temp 21.5C (215 = 0x00D7), ch1 hum 48% (96 = 0x60)
+  const uint8_t pkt[] = { 1, 116, 0x01, 0x88,  1, 103, 0x00, 0xD7,  1, 104, 0x60 };
+  uint16_t mv = 0; int16_t t10 = 0; uint8_t hum = 0;
+  bool hb = false, ht = false, hh = false;
+  EXPECT_TRUE(ui::parseLppTelemetry(pkt, sizeof(pkt), mv, t10, hum, hb, ht, hh));
+  EXPECT_TRUE(hb); EXPECT_EQ(3920u, mv);
+  EXPECT_TRUE(ht); EXPECT_EQ(215, t10);
+  EXPECT_TRUE(hh); EXPECT_EQ(48u, hum);
+}
+
+TEST(UIHelpers, ParseLppTelemetrySkipsOtherSensorTypes) {
+  // generic sensor (100, 4 B), altitude (121, 2 B), colour (135, 3 B), then the temperature still counts
+  const uint8_t pkt[] = { 2, 100, 0, 0, 0, 7,  2, 121, 0x01, 0x2C,  2, 135, 1, 2, 3,  3, 103, 0xFF, 0x9C };
+  uint16_t mv = 0; int16_t t10 = 0; uint8_t hum = 0;
+  bool hb = false, ht = false, hh = false;
+  EXPECT_TRUE(ui::parseLppTelemetry(pkt, sizeof(pkt), mv, t10, hum, hb, ht, hh));
+  EXPECT_FALSE(hb);
+  EXPECT_TRUE(ht); EXPECT_EQ(-100, t10);
+}
+
+TEST(UIHelpers, LoraAirtimeCountsTheLongerPreamble) {
+  // MeshCore sends 32 preamble symbols at SF<=8: 16 more symbols of 4.096 ms at SF8 / 62.5 kHz
+  uint32_t p16 = ui::loraAirtimeMs(8, 62.5f, 8, 32, 16), p32 = ui::loraAirtimeMs(8, 62.5f, 8, 32, 32);
+  EXPECT_NEAR(65.5, (double)(p32 - p16), 1.0);
+}
+
+TEST(UIHelpers, JoyRepeatStepAcceleratesOnLongHold) {
+  EXPECT_EQ(1, ui::joyRepeatStep(0));
+  EXPECT_EQ(1, ui::joyRepeatStep(11));
+  EXPECT_EQ(2, ui::joyRepeatStep(12));
+  EXPECT_EQ(2, ui::joyRepeatStep(23));
+  EXPECT_EQ(3, ui::joyRepeatStep(24));
+}
+
+TEST(UIHelpers, RemapDirIdxHandlesAxesAndFlip180) {
+  // 0=UP, 1=DOWN, 2=LEFT, 3=RIGHT
+  EXPECT_EQ(0u, ui::remapDirIdx(0, 0, false));
+  EXPECT_EQ(1u, ui::remapDirIdx(0, 0, true));   // flip 180: UP -> DOWN
+  EXPECT_EQ(3u, ui::remapDirIdx(2, 0, true));   // flip 180: LEFT -> RIGHT
+  EXPECT_EQ(1u, ui::remapDirIdx(0, 1, false));  // flip UD only
+  EXPECT_EQ(2u, ui::remapDirIdx(2, 1, false));  // LEFT unaffected by flip UD
+  EXPECT_EQ(2u, ui::remapDirIdx(0, 4, false));  // swap axes: UP -> LEFT
+  EXPECT_EQ(3u, ui::remapDirIdx(0, 4, true));   // swap + flip 180: UP -> LEFT -> RIGHT
+}

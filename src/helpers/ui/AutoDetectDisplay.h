@@ -20,6 +20,7 @@ public:
   void turnOff() override { _impl->turnOff(); }
   void setContrast(uint8_t level) override { _impl->setContrast(level); }
   void setDim(uint8_t level) override { _impl->setDim(level); }
+  void setFlipped(bool flip) override { _impl->setFlipped(flip); }
   void clear() override { _impl->clear(); }
   void startFrame(ColorVal bkg = UIColor::window_bkg) override { _impl->startFrame(bkg); }
   void setTextSize(int sz) override { _impl->setTextSize(sz); }

@@ -1,0 +1,104 @@
+name: Build L2 Pro firmware
+
+# Our own firmware for the Seeed Wio Tracker L2 Pro (l2pro-firmware/, see its README.md).
+# - pull request / push to main that touches it or the MeshCore code below it: tests in the simulator and a build,
+#   the files are on the workflow run (Artifacts)
+# - manual run on main with "release" ticked: also publishes a pre-release l2pro-v<version of ui/Version.h>, never marked Latest
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Publish a pre-release with the files'
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - 'l2pro-firmware/**'
+      - 'src/**'
+      - 'examples/companion_radio/*'
+      - 'platformio.ini'
+      - '.github/workflows/build-l2pro.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'l2pro-firmware/**'
+      - 'src/**'
+      - 'examples/companion_radio/*'
+      - 'platformio.ini'
+      - '.github/workflows/build-l2pro.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: l2pro-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -yq libssl-dev python3-pil
+      - name: Simulator
+        run: sh l2pro-firmware/sim/run.sh
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-build-environment
+      - name: Build
+        run: sh l2pro-firmware/build.sh
+      - name: Room in the devices with 3 MB for a program
+        run: |
+          n=$(stat -c %s l2pro-firmware/out/l2pro.bin)
+          echo "l2pro.bin: $n of 3145728 bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$n" -lt 3145728 ]
+      - uses: actions/upload-artifact@v7
+        with:
+          name: l2pro
+          path: l2pro-firmware/out/*.bin
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0       # tools/changelog.py compares CHANGELOG.md with the earlier releases (tags)
+          filter: blob:none
+      - uses: actions/download-artifact@v7
+        with:
+          name: l2pro
+          path: rel
+      - name: Version and checksums
+        id: v
+        run: |
+          v=$(sed -n 's/^#define L2PRO_VERSION "\(.*\)"/\1/p' l2pro-firmware/ui/Version.h)
+          [ -n "$v" ]
+          if git ls-remote --exit-code --tags origin "refs/tags/l2pro-v$v" > /dev/null; then echo "l2pro-v$v is published already"; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          (cd rel && sha256sum *.bin > SHA256SUMS)
+      - name: Release text
+        env:
+          TAG: l2pro-v${{ steps.v.outputs.version }}
+        run: |
+          python3 tools/changelog.py body --tag "$TAG" --part l2pro > /tmp/release.md
+          (echo; echo "---"; echo; cat docs/release-notes/l2pro.md) >> /tmp/release.md
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: l2pro-v${{ steps.v.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: L2 Pro ${{ steps.v.outputs.version }} (beta)
+          body_path: /tmp/release.md
+          prerelease: true
+          make_latest: 'false'
+          files: rel/*

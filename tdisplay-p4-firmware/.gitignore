@@ -1,0 +1,4 @@
+.build/
+out/
+map/work/
+*.l2m

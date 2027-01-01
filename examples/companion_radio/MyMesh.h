@@ -28,6 +28,7 @@
 #include <RTClib.h>
 #include <helpers/ArduinoHelpers.h>
 #include <helpers/BaseSerialInterface.h>
+#include <helpers/PhoneLocation.h>
 #include <helpers/IdentityStore.h>
 #include <helpers/SimpleMeshTables.h>
 #include <helpers/StaticPoolPacketManager.h>
@@ -137,14 +138,20 @@ public:
   int  getRecentlyHeard(AdvertPath dest[], int max_num);
 
   void enterCLIRescue() override;
-  void saveBeforePowerOff() override { flushPendingWrites(); saveOfflineQueue(); }
+  void saveBeforePowerOff() override {
+    flushPendingWrites();
+    saveOfflineQueue();
+#ifdef TELEMETRY_HISTORY
+    saveHistoryNow();
+#endif
+  }
   void savePrefs() override {
 #ifndef NO_DIAGNOSE
     diag.onPrefsSave();   // a `diagnose` test value must not be written
 #endif
     _prefs.node_lat = sensors.node_lat;
     _prefs.node_lon = sensors.node_lon;
-    _store->savePrefs(_prefs);
+    if (!_store->savePrefs(_prefs) && _listener) _listener->onStorageFull();
     _prefs.clearDirty();
   }
 
@@ -218,6 +225,10 @@ protected:
   }
 
 public:
+  // Phone location (our Android app writes it, see src/helpers/PhoneLocation.h): used as our position
+  // when we have no GPS fix of our own. true = there is one; age in seconds since the phone took it.
+  bool phoneFix(double& lat, double& lon, uint32_t& age_s) const;
+
 #ifdef WITH_PACKET_FILTER
   // The receive filter and block list (see docs/packet_filter.md). The UI edits it through these.
   CompanionFilter& filter() { return _cfilter; }
@@ -245,6 +256,23 @@ public:
   // transmit gate (e.g. until the user confirms an antenna is fitted); receiving is unaffected
   void resetContactPath(ContactInfo& contact);   // next message floods and learns a new path
   void setContactFav(ContactInfo& contact, bool fav);   // flags bit 0, as the app sets it; saved lazily
+  // a temporary radio (tempradio / LoRa OTA) or deep sleep: the UI must not retune the radio (band scan)
+  bool radioOnSideChannel() const;
+  void pushContactToApp(const ContactInfo& contact);   // the app gets the changed contact (flags)
+  void setContactTelemTrusted(ContactInfo& contact, bool trusted);   // flags bits 1..3 (base/loc/env telemetry)
+  void uiSetDefaultScope(const char* name);   // the region of what we send, without the '#'; "" = none
+  static void uiScopeKey(const char* name, uint8_t key[16]);
+  int uiSendRequest(const ContactInfo& contact, const uint8_t* data, uint8_t len, uint32_t& tag, uint32_t& est_timeout);   // the answer: onUnhandledResponse()
+  int uiSendLogin(const ContactInfo& contact, const char* password, uint32_t& est_timeout);
+  int uiSendStatusReq(const ContactInfo& contact, uint32_t& tag, uint32_t& est_timeout);
+  int uiSendTelemetryReq(const ContactInfo& contact, uint32_t& tag, uint32_t& est_timeout);
+  int uiSendCliCmd(const ContactInfo& contact, const char* cmd, uint32_t& est_timeout);
+  // straight to the contact, whatever path is kept for it; the answer comes to onUnhandledResponse()
+  int uiSendZeroHopRequest(const ContactInfo& contact, const uint8_t* data, uint8_t len, uint32_t& tag, uint32_t& est_timeout);
+  // a temporary radio of the UI's own, until uiMeshChannel(): it does not need the app, and meanwhile the app cannot send
+  bool uiSideChannel(float freq, float bw, uint8_t sf, uint8_t cr);
+  void uiMeshChannel();
+  bool uiPushToApp(const uint8_t* data, size_t len);   // PUSH_CODE_UI_FRAME; false = no app, or its queue is full
   void setTxPower(int8_t dbm);                    // applied at once and saved
   bool setRadioParams(float freq, float bw, uint8_t sf, uint8_t cr);   // checked, applied and saved
   bool setRepeat(bool on);                        // false: not allowed on this frequency
@@ -374,7 +402,7 @@ private:
   bool isValidClientRepeatFreq(uint32_t f) const;
 
   // helpers, short-cuts
-  void saveChannels() { _store->saveChannels(this); }
+  void saveChannels() { if (!_store->saveChannels(this) && _listener) _listener->onStorageFull(); }
   void saveContacts();
 
 #ifdef WITH_PACKET_FILTER
@@ -404,6 +432,19 @@ private:
   bool _iter_started;
   bool _cli_rescue;
   bool _clock_approx;
+#ifndef NO_PHONE_LOCATION
+  // phone location: the newest accepted fix (RAM) and what was last written to flash
+  bool _phone_valid;
+  int32_t _phone_lat, _phone_lon;
+  unsigned long _phone_at;            // millis() when the phone took it
+  uint8_t _phone_state;               // PHONE_LOC_*
+  uint8_t _phone_writes;              // writes handled, in the status for the app
+  unsigned long _phone_saved_at;
+  unsigned long _phone_status_at;
+  void phoneLocationLoop();
+  bool ownGpsFix() const;
+  void publishPhoneStatus();
+#endif
   uint32_t _clock_cand_ts;            // CLOCK_FROM_ADVERT: an advert's time waiting for a second one
   unsigned long _clock_cand_at;
   uint8_t _clock_cand_key[4];
@@ -423,7 +464,7 @@ private:
   int8_t _sig_out4, _sig_in4;
   bool _has_screen = false;
   bool _sig_known, _sig_waiting;
-  unsigned long _sig_at, _sig_sent_at, _sig_deadline;
+  unsigned long _sig_at, _sig_sent_at, _sig_deadline, _sig_retry_at;
   uint32_t _sig_tag;
   uint32_t _own_tags[4];   // tags of the last traces this node sent (UI, signal bars, app)
   uint8_t _own_tag_i;
@@ -439,6 +480,7 @@ private:
   Neighbour _nbr[NEIGHBOURS_MAX];
   void noteNeighbour(uint8_t hash, int8_t snr4);
   void logRx(mesh::Packet* packet, int len, float score) override;
+  void logTx(mesh::Packet* packet, int len) override;
 #ifdef BACK_ADVERT
   unsigned long _back_repeater_heard;   // millis a repeater next to us was last heard (advert or traffic), 0 = not yet
   unsigned long _back_advert_at;        // millis of the last "I'm back" advert, 0 = none yet
@@ -466,6 +508,7 @@ private:
   uint32_t sign_data_len;
   unsigned long dirty_contacts_expiry;
   unsigned long temp_radio_until;   // millis, 0 = normal radio settings (see 'tempradio')
+  bool _ui_side = false;            // uiSideChannel()
 #ifdef WITH_COMPANION_OTA
   unsigned long ota_commit_at;      // millis, 0 = none: boot the new image then (after the END reply went out)
   char ota_ident[61];
@@ -487,12 +530,17 @@ private:
     bool isChannelMsg() const;
   };
   int offline_queue_len;
+#ifdef OFFLINE_QUEUE_PSRAM
+  Frame* offline_queue = nullptr;    // taken in begin(): the external memory does not work before setup()
+#else
   Frame offline_queue[OFFLINE_QUEUE_SIZE];
+#endif
 
   struct AckTableEntry {
     unsigned long msg_sent;
     uint32_t ack;
-    ContactInfo* contact;
+    uint8_t pub_prefix[6];
+    bool has_contact;
   };
   #define EXPECTED_ACK_TABLE_SIZE 8
   AckTableEntry expected_ack_table[EXPECTED_ACK_TABLE_SIZE]; // circular table

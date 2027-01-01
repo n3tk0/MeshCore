@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -23,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.n3tk0.loraota.ui.WhatsNewList
 
 /** The gear at the bottom of the navigation rail and its dialog. */
 @Composable
@@ -69,39 +73,43 @@ internal fun UpdateBanner(m: DesktopModel, quit: () -> Unit) {
         else -> return
     }
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(when (s) {
-                    is UpdateState.Downloading -> tr("Свалям версия ${release.version}...", "Downloading version ${release.version}...")
-                    is UpdateState.Ready -> tr("Версия ${release.version} е свалена. Инсталирането затваря програмата.",
-                        "Version ${release.version} is downloaded. Installing closes the program.")
-                    is UpdateState.Failed -> tr("Ъпдейтът не успя: ", "The update failed: ") + s.why
-                    else -> tr("Нова версия ${release.version}", "New version ${release.version}")
-                })
-                if (s is UpdateState.Downloading && s.total > 0)
-                    LinearProgressIndicator({ s.done.toFloat() / s.total }, Modifier.fillMaxWidth())
-            }
-            when (s) {
-                is UpdateState.Available -> {
-                    Button({ u.download(release) }) {
-                        Text(if (release.msiUrl != null && InstallKind.isInstalled) tr("Свали", "Download")
-                            else tr("Отвори страницата", "Open the page"))
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+            val changes = remember(release) { Update.runningVersion?.let { release.changesSince(it) }.orEmpty() }
+            // a long list scrolls in here: it must not push the screen below out of the window
+            Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) { WhatsNewList(changes) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(when (s) {
+                        is UpdateState.Downloading -> tr("Свалям версия ${release.version}...", "Downloading version ${release.version}...")
+                        is UpdateState.Ready -> tr("Версия ${release.version} е свалена. Инсталирането затваря програмата.",
+                            "Version ${release.version} is downloaded. Installing closes the program.")
+                        is UpdateState.Failed -> tr("Ъпдейтът не успя: ", "The update failed: ") + s.why
+                        else -> tr("Нова версия ${release.version}", "New version ${release.version}")
+                    })
+                    if (s is UpdateState.Downloading && s.total > 0)
+                        LinearProgressIndicator({ s.done.toFloat() / s.total }, Modifier.fillMaxWidth())
+                }
+                when (s) {
+                    is UpdateState.Available -> {
+                        Button({ u.download(release) }) {
+                            Text(if (release.msiUrl != null && InstallKind.isInstalled) tr("Свали", "Download")
+                                else tr("Отвори страницата", "Open the page"))
+                        }
+                        TextButton({ u.skip(release) }) { Text(tr("Пропусни тази версия", "Skip this version")) }
+                        TextButton({ u.dismiss() }) { Text(tr("По-късно", "Later")) }
                     }
-                    TextButton({ u.skip(release) }) { Text(tr("Пропусни тази версия", "Skip this version")) }
-                    TextButton({ u.dismiss() }) { Text(tr("По-късно", "Later")) }
+                    is UpdateState.Downloading -> TextButton({ u.cancelDownload() }) { Text(tr("Отказ", "Cancel")) }
+                    is UpdateState.Ready -> {
+                        // not in the middle of an update of a device
+                        Button({ u.install(quit) }, enabled = !m.busy) { Text(tr("Инсталирай", "Install")) }
+                        TextButton({ u.dismiss() }) { Text(tr("По-късно", "Later")) }
+                    }
+                    else -> {
+                        TextButton({ u.openPage(release) }) { Text(tr("Отвори страницата", "Open the page")) }
+                        TextButton({ u.dismiss() }) { Text(tr("Затвори", "Close")) }
+                    }
                 }
-                is UpdateState.Downloading -> TextButton({ u.cancelDownload() }) { Text(tr("Отказ", "Cancel")) }
-                is UpdateState.Ready -> {
-                    // not in the middle of an update of a device
-                    Button({ u.install(quit) }, enabled = !m.busy) { Text(tr("Инсталирай", "Install")) }
-                    TextButton({ u.dismiss() }) { Text(tr("По-късно", "Later")) }
-                }
-                else -> {
-                    TextButton({ u.openPage(release) }) { Text(tr("Отвори страницата", "Open the page")) }
-                    TextButton({ u.dismiss() }) { Text(tr("Затвори", "Close")) }
-                }
-            }
+        }
         }
     }
 }

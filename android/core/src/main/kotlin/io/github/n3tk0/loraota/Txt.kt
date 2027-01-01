@@ -7,6 +7,7 @@ package io.github.n3tk0.loraota
 object Txt {
     @JvmField var err_after_restart = 0
     @JvmField var err_air_too_small = 0
+    @JvmField var err_backup_failed = 0
     @JvmField var err_dropped = 0
     @JvmField var err_end_lost = 0
     @JvmField var err_lost = 0

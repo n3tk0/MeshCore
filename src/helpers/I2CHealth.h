@@ -28,6 +28,7 @@ enum I2CDeviceState : uint8_t {
   I2C_DEV_OFF_BOOT_TIMEOUT,   // its probe or its init timed out
   I2C_DEV_OFF_INIT_FAILED,    // it answered, its driver did not start
   I2C_DEV_OFF_ERRORS,         // 3 failed reads in a row (tried again later)
+  I2C_DEV_OFF_MISSING,        // expected (the kept solar board's charger) but not found at boot: tried again
 };
 
 // The list `i2c` shows. With name NULL and I2C_DEV_OFF_BOOT_TIMEOUT (a probe that timed out,

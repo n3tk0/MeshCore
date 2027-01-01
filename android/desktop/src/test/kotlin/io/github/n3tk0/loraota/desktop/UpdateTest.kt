@@ -38,6 +38,15 @@ class UpdateTest {
     }
 
     @Test
+    fun changesOfSkippedVersionsAreTogether() {
+        fun release(v: String, change: String) = """{"tag_name":"windows-app-v$v","assets":[],""" +
+            """"body":"## Какво е ново\n\n- $change bg (#1)\n\n## What's new\n\n- $change en (#1)\n\nno signature"}"""
+        val r = Update.newest("[" + release("1.3.0", "c") + "," + release("1.1.0", "a") + "," + release("1.2.0", "b") + "]")!!
+        assertEquals(listOf("c en", "b en"), r.changesSince("1.1.0").map { it.en })
+        assertEquals(emptyList(), r.changesSince("1.3.0"))
+    }
+
+    @Test
     fun portableCopyIsNotTakenForInstalled() {
         val pf = listOf("C:\\Program Files")
         val user = "C:\\Users\\u\\AppData\\Local\\MeshCoreService"

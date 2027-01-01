@@ -64,15 +64,15 @@ fun SideChannelSuggestion(vm: SideChannelUi) {
     } else {
         val myRate = mine?.bytesPerSec ?: SideProfiles.bytesPerSec(current)
         val times = best.bytesPerSec / myRate.coerceAtLeast(1.0)
-        val text = if (myMargin < SideProfiles.MARGIN_DB)
+        val text = if (myMargin < SideProfiles.marginFor(current))
             str("side_too_weak", current.label(), myMargin.roundToInt(), best.profile.radio.label(), best.marginDb!!.roundToInt())
         else
             str("side_suggest", best.profile.radio.label(), best.marginDb!!.roundToInt(), "%.1f".format(times))
-        MessageCard(if (myMargin < SideProfiles.MARGIN_DB) MessageLevel.WARNING else MessageLevel.INFO, text,
+        MessageCard(if (myMargin < SideProfiles.marginFor(current)) MessageLevel.WARNING else MessageLevel.INFO, text,
             action = str("side_use"), actionEnabled = !vm.busy) { vm.applySideRadio(best.profile.radio) }
     }
     // a faster setting would fit, but one end lacks the firmware or radio for it
-    val blocked = options.filter { !it.available && (it.marginDb ?: Double.NEGATIVE_INFINITY) >= SideProfiles.MARGIN_DB }
+    val blocked = options.filter { !it.available && (it.marginDb ?: Double.NEGATIVE_INFINITY) >= it.need }
         .maxByOrNull { it.bytesPerSec }
     if (blocked != null && blocked.bytesPerSec > best.bytesPerSec) {
         Text(str("side_fast_needs_fw", blocked.profile.radio.label()), style = MaterialTheme.typography.bodySmall,
@@ -96,7 +96,7 @@ fun SideChannelChips(vm: SideChannelUi) {
                 label = {
                     Text(r.label() + " · " + str("side_rate", (o.bytesPerSec / 1024.0).let { "%.1f".format(it) }) + margin,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if ((o.marginDb ?: Double.POSITIVE_INFINITY) < SideProfiles.MARGIN_DB) MaterialTheme.colorScheme.error
+                        color = if ((o.marginDb ?: Double.POSITIVE_INFINITY) < o.need) MaterialTheme.colorScheme.error
                                 else MaterialTheme.colorScheme.onSurface)
                 },
             )

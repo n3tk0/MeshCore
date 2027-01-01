@@ -17,6 +17,11 @@ class SelfTest(val ok: Boolean, val problems: List<String>, val values: Map<Stri
     val mailbox: Int? get() = values["mail"]?.toIntOrNull()
     val i2c: String? get() = values["i2c"]
     val powerStep: String? get() = values["ps"]
+    /** The internal flash: "fs=17K", "fs=bad", "fs=ram" (dead: a copy in RAM), with ",fixed" (repaired at the start) and ",err" (a write failed). */
+    val fs: FsState? get() = values["fs"]?.let { v ->
+        val parts = v.split(',')
+        FsState(parts[0] == "bad", parts[0].removeSuffix("K").toIntOrNull(), "fixed" in parts, "err" in parts, parts[0] == "ram")
+    }
 
     companion object {
         const val COMMAND = "selftest"
@@ -42,8 +47,20 @@ class SelfTest(val ok: Boolean, val problems: List<String>, val values: Map<Stri
     }
 }
 
+class FsState(val damaged: Boolean, val freeKb: Int?, val fixed: Boolean, val writeFailed: Boolean, val inRam: Boolean = false)
+
 /** What the Health page warns about, beyond the repeater's own "WARN" list. */
-enum class HealthWarning { RADIO, I2C_OFF, I2C_STUCK, QSPI, BATTERY_STEP, NEW_FIRMWARE, I2C_NEW_OFF, FAST_DRAIN, FRESH_FIRMWARE }
+enum class HealthWarning { RADIO, I2C_OFF, I2C_STUCK, QSPI, BATTERY_STEP, NEW_FIRMWARE, I2C_NEW_OFF, FAST_DRAIN, FRESH_FIRMWARE,
+    /** fs=bad: the internal flash's file system is damaged, every save fails (`fs repair`) */
+    FS_DAMAGED,
+    /** fs=..,err or under 3 KB free: a page write failed since the start, or the flash is nearly full */
+    FS_TROUBLE,
+    /** fs=..,fixed: it was damaged and the start repaired it */
+    FS_FIXED,
+    /** fs=ram: the internal flash is dead, the repeater runs on a copy in RAM (lost at a restart) */
+    FS_RAM,
+    /** busy=bad: the radio's BUSY line does not work (a bad solder joint), the firmware waits by the clock */
+    BUSY_LINE }
 
 /** How a warning is shown: red (the repeater cannot do its job), amber (degraded, it retries), neutral. */
 enum class HealthSeverity { DANGER, WARN, INFO }
@@ -58,7 +75,9 @@ object HealthCheck {
             HealthWarning.RADIO, HealthWarning.I2C_STUCK, HealthWarning.BATTERY_STEP, HealthWarning.FAST_DRAIN ->
                 HealthProblem(it, HealthSeverity.DANGER)
             HealthWarning.I2C_OFF -> HealthProblem(it, HealthSeverity.WARN, isNew = HealthWarning.I2C_NEW_OFF in w)
-            HealthWarning.QSPI -> HealthProblem(it, HealthSeverity.WARN)
+            HealthWarning.QSPI, HealthWarning.FS_TROUBLE, HealthWarning.BUSY_LINE -> HealthProblem(it, HealthSeverity.WARN)
+            HealthWarning.FS_DAMAGED, HealthWarning.FS_RAM -> HealthProblem(it, HealthSeverity.DANGER)
+            HealthWarning.FS_FIXED -> HealthProblem(it, HealthSeverity.INFO)
             HealthWarning.NEW_FIRMWARE, HealthWarning.FRESH_FIRMWARE -> HealthProblem(it, HealthSeverity.INFO)
             HealthWarning.I2C_NEW_OFF -> null
         }
@@ -69,6 +88,7 @@ object HealthCheck {
     fun warnings(now: SelfTest, before: SelfTest?): List<HealthWarning> {
         val w = ArrayList<HealthWarning>()
         if (now.values["radio"] == "bad") w.add(HealthWarning.RADIO)
+        if (now.values["busy"] == "bad") w.add(HealthWarning.BUSY_LINE)
         val i2c = now.i2c ?: "ok"
         if (i2c == "stuck") w.add(HealthWarning.I2C_STUCK)
         else if (i2c.startsWith("off")) {
@@ -76,6 +96,12 @@ object HealthCheck {
             if (before != null && !(before.i2c ?: "ok").startsWith("off")) w.add(HealthWarning.I2C_NEW_OFF)
         }
         if (now.values["qspi"] == "bad") w.add(HealthWarning.QSPI)
+        now.fs?.let { fs ->
+            if (fs.inRam) w.add(HealthWarning.FS_RAM)
+            else if (fs.damaged) w.add(HealthWarning.FS_DAMAGED)
+            else if (fs.writeFailed || (fs.freeKb ?: 99) < 3) w.add(HealthWarning.FS_TROUBLE)
+            if (fs.fixed) w.add(HealthWarning.FS_FIXED)
+        }
         if ((now.powerStep ?: "normal") != "normal") w.add(HealthWarning.BATTERY_STEP)
         if (now.values["ota"]?.endsWith(",new") == true) w.add(HealthWarning.NEW_FIRMWARE)
         // confirmed in this boot, by the login or a console command just before the self test
@@ -116,9 +142,21 @@ object HealthCheck {
  */
 class HistorySeries(val ring: Int, val field: Int, val lastTime: Long, val intervalMinutes: Int, val values: List<Int?>,
                     /** Bit f: field f has values somewhere in this ring; null from a node that does not say. */
-                    val fields: Int? = null) {
+                    val fields: Int? = null,
+                    /** Phone time (seconds) when the series was read; 0 = not known. */
+                    val fetchedAt: Long = 0L) {
     /** The time of sample i, in seconds; null when the node had no clock. */
     fun timeOf(i: Int): Long? = if (lastTime == 0L) null else lastTime - (values.size - 1 - i).toLong() * intervalMinutes * 60
+
+    /** The node's clock was not set when it took these samples: times can only be guessed. */
+    val clockUnknown: Boolean get() = lastTime == 0L
+
+    /**
+     * The time of sample i: the node's own when it has one, else a guess from when the phone read it
+     * (the newest sample is at most one interval old; time the node was off is not counted). Null: neither.
+     */
+    fun estTimeOf(i: Int): Long? = timeOf(i)
+        ?: if (fetchedAt <= 0L) null else fetchedAt - (values.size - 1 - i).toLong() * intervalMinutes * 60
 
     companion object {
         const val REQ_TYPE = 0x41     // repeater request type (REQ_TYPE_GET_TELEMETRY_HISTORY)
@@ -176,27 +214,36 @@ class HistorySeries(val ring: Int, val field: Int, val lastTime: Long, val inter
         }
 
         /** All of one ring's values of one field, piece by piece; null when the node does not answer. */
-        suspend fun load(ring: Int, field: Int, fetch: suspend (start: Int, max: Int) -> ByteArray?): HistorySeries? {
+        suspend fun load(ring: Int, field: Int, now: Long = System.currentTimeMillis() / 1000L,
+                         fetch: suspend (start: Int, max: Int) -> ByteArray?): HistorySeries? {
             val out = ArrayList<Int?>()
             var start = 0
             var lastTime = 0L
             var interval = if (ring == RING_DAY) 10 else 60
             var fields: Int? = null
+            var total = 0
             while (true) {
                 // no answer (or a bad one) later on: what came so far is still worth a graph
                 val p = fetch(start, 64)?.let { parsePiece(it) }
-                    ?: return if (start == 0) null else HistorySeries(ring, field, lastTime, interval, out, fields)
-                if (start == 0) { lastTime = p.lastTime; interval = p.interval; fields = p.fields }
+                    ?: return if (start == 0) null else HistorySeries(ring, field, lastTime, interval, padded(out, total), fields, now)
+                if (start == 0) { lastTime = p.lastTime; interval = p.interval; fields = p.fields; total = p.total }
                 // the node has nothing for this field (it sends only the header): no more pieces
                 if (start == 0 && p.fields != null && p.fields != 0 && p.fields and (1 shl field) == 0) {
-                    return HistorySeries(ring, field, lastTime, interval, List(p.total) { null }, fields)
+                    return HistorySeries(ring, field, lastTime, interval, List(p.total) { null }, fields, now)
                 }
                 out.addAll(p.values)
                 start += p.values.size
                 if (p.values.isEmpty() || start >= p.total) break
             }
-            return HistorySeries(ring, field, lastTime, interval, out, fields)
+            return HistorySeries(ring, field, lastTime, interval, out, fields, now)
         }
+
+        /**
+         * The pieces that came, with the newest ones that did not as empty samples: last_time is the newest
+         * sample's, so the times stay right for what is there.
+         */
+        private fun padded(out: List<Int?>, total: Int): List<Int?> =
+            if (out.size >= total) out else out + List(total - out.size) { null }
 
         /** The value as shown: e.g. 0.1 degC -> degC, pressure from its 900 hPa offset. */
         fun display(field: Int, v: Int): Double = when (field) {

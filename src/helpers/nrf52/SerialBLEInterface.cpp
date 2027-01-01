@@ -37,32 +37,144 @@
 #define BLE_ADV_INTERVAL_MAX       244    // 152.5ms (units: 0.625ms)
 #define BLE_ADV_FAST_TIMEOUT       30     // seconds
 
+// The second link (see BLE_MAX_LINKS) gets this long after connecting, a passkey or its last location
+// write before it is dropped: the location app connects, writes and goes.
+#ifndef BLE_AUX_IDLE_MS
+#define BLE_AUX_IDLE_MS            20000
+#endif
+// advertising while one link is up (only to let the second in): slow, it costs current all the time
+#define BLE_ADV_INTERVAL_BUSY      1636   // 1022.5 ms
+
 // RX drain buffer size for overflow protection
 #define BLE_RX_DRAIN_BUF_SIZE      32
 
 static SerialBLEInterface* instance = nullptr;
 
+// ask the central for our connection interval (Apple ignores the PPCP characteristic)
+static void requestConnParams(uint16_t connection_handle) {
+  ble_gap_conn_params_t conn_params;
+  conn_params.min_conn_interval = BLE_MIN_CONN_INTERVAL;
+  conn_params.max_conn_interval = BLE_MAX_CONN_INTERVAL;
+  conn_params.slave_latency = BLE_SLAVE_LATENCY;
+  conn_params.conn_sup_timeout = BLE_CONN_SUP_TIMEOUT;
+  uint32_t err_code = sd_ble_gap_conn_param_update(connection_handle, &conn_params);
+  (void)err_code;
+  BLE_DEBUG_PRINTLN("Connection parameter update requested: err=%lu", (unsigned long)err_code);
+}
+
+static bool linkUp(uint16_t handle) {
+  if (handle == BLE_CONN_HANDLE_INVALID) return false;
+  BLEConnection* c = Bluefruit.Connection(handle);
+  return c != nullptr && c->connected();
+}
+
+// start advertising again when a link is still free: Bluefruit does that by itself only when no
+// link is left. With one link up it advertises slowly (it is only for the second central).
+void SerialBLEInterface::advertiseIfRoom() {
+#ifndef NO_PHONE_LOCATION
+  if (!_isEnabled || _max_links < 2) return;
+  uint8_t n = Bluefruit.Periph.connected();
+  if (n >= _max_links) return;
+  bool running = Bluefruit.Advertising.isRunning();
+  if (n == 0) {
+    Bluefruit.Advertising.setInterval(BLE_ADV_INTERVAL_MIN, BLE_ADV_INTERVAL_MAX);
+    if (running) { Bluefruit.Advertising.stop(); running = false; }   // it may have restarted at the slow rate
+  } else {
+    Bluefruit.Advertising.setInterval(BLE_ADV_INTERVAL_BUSY, BLE_ADV_INTERVAL_BUSY);
+  }
+  if (!running) Bluefruit.Advertising.start(0);
+#endif
+}
+
 void SerialBLEInterface::onConnect(uint16_t connection_handle) {
   BLE_DEBUG_PRINTLN("SerialBLEInterface: connected handle=0x%04X", connection_handle);
   if (instance) {
+#ifndef NO_PHONE_LOCATION
+    uint16_t cur = instance->_conn_handle;
+    if (cur != BLE_CONN_HANDLE_INVALID && cur != connection_handle && linkUp(cur)) {
+      // the first link is taken: this one is the second (location app), until it talks UART
+      uint16_t aux = instance->_aux_handle;
+      if (aux != BLE_CONN_HANDLE_INVALID && aux != connection_handle && linkUp(aux)) {
+        sd_ble_gap_disconnect(connection_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);   // no room
+        return;
+      }
+      taskENTER_CRITICAL();
+      instance->_aux_handle = connection_handle;
+      instance->_aux_active = millis();
+      instance->_aux_kick = false;
+      taskEXIT_CRITICAL();
+      instance->advertiseIfRoom();
+      return;
+    }
+#endif
     instance->_conn_handle = connection_handle;
     instance->_isDeviceConnected = false;
     instance->_conn_started = millis();
     instance->_got_frame = false;
     instance->_secure_kick = false;
     instance->requestFlush();
+    instance->advertiseIfRoom();
   }
+}
+
+// BLE callback task: the first link went away; a second link that is still up takes its place
+void SerialBLEInterface::promoteAux(uint16_t gone) {
+#ifndef NO_PHONE_LOCATION
+  uint16_t aux = _aux_handle;
+  if (aux == BLE_CONN_HANDLE_INVALID || aux == gone) return;
+  BLEConnection* c = Bluefruit.Connection(aux);
+  if (c == nullptr || !c->connected()) return;
+  bool sec = c->secured(), promoted = false;
+  unsigned long now = millis();
+  taskENTER_CRITICAL();
+  if (_conn_handle == BLE_CONN_HANDLE_INVALID && _aux_handle == aux) {
+    promoted = true;
+    _conn_handle = aux;
+    _aux_handle = BLE_CONN_HANDLE_INVALID;
+    _conn_started = now;
+    _secured_at = now;
+    _got_frame = false;
+    _secure_kick = false;
+    _isDeviceConnected = sec;
+  }
+  taskEXIT_CRITICAL();
+  if (!promoted) return;   // a new link took the place meanwhile
+  BLE_DEBUG_PRINTLN("SerialBLEInterface: second link 0x%04X is now the first (secured=%d)", aux, (int)sec);
+  if (sec) requestConnParams(aux);
+#endif
+}
+
+// loop(): the first link is gone and no event said so. False when the event came after all, and maybe a new link with
+// it: then nothing of that one is touched
+bool SerialBLEInterface::forgetLink(uint16_t handle) {
+  taskENTER_CRITICAL();
+  bool ours = _conn_handle == handle;
+  if (ours) {
+    _conn_handle = BLE_CONN_HANDLE_INVALID;
+    _isDeviceConnected = false;
+    _secure_kick = false;
+    requestFlush();   // here: a link that comes right after must not lose its first frames
+  }
+  taskEXIT_CRITICAL();
+  if (ours) promoteAux(handle);   // as the disconnect callback would have
+  return ours;
 }
 
 void SerialBLEInterface::onDisconnect(uint16_t connection_handle, uint8_t reason) {
   BLE_DEBUG_PRINTLN("SerialBLEInterface: disconnected handle=0x%04X reason=%u", connection_handle, reason);
   if (instance) {
+    if (instance->_aux_handle == connection_handle) {
+      instance->_aux_handle = BLE_CONN_HANDLE_INVALID;
+      instance->_aux_kick = false;
+    }
     if (instance->_conn_handle == connection_handle) {
       instance->_conn_handle = BLE_CONN_HANDLE_INVALID;
       instance->_isDeviceConnected = false;
       instance->_secure_kick = false;
       instance->requestFlush();
+      instance->promoteAux(connection_handle);
     }
+    instance->advertiseIfRoom();
   }
 }
 
@@ -80,25 +192,9 @@ void SerialBLEInterface::onSecured(uint16_t connection_handle) {
       instance->_got_frame = false;
       instance->_isDeviceConnected = true;
       
-      // Connection interval units: 1.25ms, supervision timeout units: 10ms
       // Apple: "The product will not read or use the parameters in the Peripheral Preferred Connection Parameters characteristic."
       // So we explicitly set it here to make Android & Apple match
-      ble_gap_conn_params_t conn_params;
-      conn_params.min_conn_interval = BLE_MIN_CONN_INTERVAL;
-      conn_params.max_conn_interval = BLE_MAX_CONN_INTERVAL;
-      conn_params.slave_latency = BLE_SLAVE_LATENCY;
-      conn_params.conn_sup_timeout = BLE_CONN_SUP_TIMEOUT;
-      
-      uint32_t err_code = sd_ble_gap_conn_param_update(connection_handle, &conn_params);
-      if (err_code == NRF_SUCCESS) {
-        BLE_DEBUG_PRINTLN("Connection parameter update requested: %u-%ums interval, latency=%u, %ums timeout",
-                         conn_params.min_conn_interval * 5 / 4,  // convert to ms (1.25ms units)
-                         conn_params.max_conn_interval * 5 / 4,
-                         conn_params.slave_latency,
-                         conn_params.conn_sup_timeout * 10);  // convert to ms (10ms units)
-      } else {
-        BLE_DEBUG_PRINTLN("Failed to request connection parameter update: %lu", err_code);
-      }
+      requestConnParams(connection_handle);
     } else {
       BLE_DEBUG_PRINTLN("onSecured: ignoring stale/duplicate callback");
     }
@@ -109,8 +205,9 @@ bool SerialBLEInterface::onPairingPasskey(uint16_t connection_handle, uint8_t co
   (void)passkey;
   BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing passkey request match=%d", match_request);
   if (instance) {
-    instance->_pairing_handle = connection_handle;   // give the user time to type the PIN
+    instance->setPairing(connection_handle, true);   // give the user time to type the PIN
     if (instance->_conn_handle == connection_handle) instance->_conn_started = millis();  // from now on
+    if (instance->_aux_handle == connection_handle) instance->_aux_active = millis();
   }
   return true;
 }
@@ -125,6 +222,8 @@ void SerialBLEInterface::onPairingComplete(uint16_t connection_handle, uint8_t a
         BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing failed, disconnecting");
         instance->disconnect();
       }
+    } else if (auth_status != BLE_GAP_SEC_STATUS_SUCCESS && instance->_aux_handle == connection_handle) {
+      sd_ble_gap_disconnect(connection_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
     } else {
       BLE_DEBUG_PRINTLN("onPairingComplete: ignoring stale callback");
     }
@@ -137,10 +236,10 @@ void SerialBLEInterface::onBLEEvent(ble_evt_t* evt) {
   // This runs synchronously in the BLE task, before the queued onConnect() callback, so it keys
   // on the handle and is not reset by onConnect().
   if (evt->header.evt_id == BLE_GAP_EVT_CONNECTED) {
-    instance->_pairing_handle = BLE_CONN_HANDLE_INVALID;
+    instance->setPairing(evt->evt.gap_evt.conn_handle, false);   // a new link starts afresh
   } else if (evt->header.evt_id == BLE_GAP_EVT_SEC_PARAMS_REQUEST || evt->header.evt_id == BLE_GAP_EVT_PASSKEY_DISPLAY) {
     // pairing has started: the PIN may still have to be typed on the phone
-    instance->_pairing_handle = evt->evt.gap_evt.conn_handle;
+    instance->setPairing(evt->evt.gap_evt.conn_handle, true);
   }
 
   if (evt->header.evt_id == BLE_GAP_EVT_CONN_PARAM_UPDATE_REQUEST) {
@@ -178,7 +277,18 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
   #endif
   
   Bluefruit.configPrphBandwidth(BANDWIDTH_MAX);
-  Bluefruit.begin();
+#ifdef NO_PHONE_LOCATION
+  _max_links = 1;   // the second link is only for the location app
+#else
+  _max_links = BLE_MAX_LINKS > 1 ? 2 : 1;
+#endif
+  if (!Bluefruit.begin(_max_links, 0) && _max_links > 1) {
+    // the SoftDevice RAM (fixed by the linker script) does not fit two links: the old single link
+    BLE_DEBUG_PRINTLN("SerialBLEInterface: 2 links do not fit, using 1");
+    sd_softdevice_disable();
+    _max_links = 1;
+    Bluefruit.begin(1, 0);
+  }
  
   char dev_name[32+16];
   if (strcmp(name, "@@MAC") == 0) {
@@ -226,6 +336,20 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
   bleuart.setPermission(SECMODE_ENC_WITH_MITM, SECMODE_ENC_WITH_MITM);
   bleuart.begin();
   bleuart.setRxCallback(onBleUartRX);
+
+  // phone location: a characteristic of its own, so our app can write it next to (or over the same
+  // link as) the messaging app without a frame in its UART stream
+#ifndef NO_PHONE_LOCATION
+  locsvc.setUuid(BLEUuid(PHONE_LOC_SERVICE_UUID));
+  locsvc.begin();
+  locchr.setUuid(BLEUuid(PHONE_LOC_CHAR_UUID));
+  locchr.setProperties(CHR_PROPS_READ | CHR_PROPS_WRITE);
+  locchr.setPermission(SECMODE_ENC_WITH_MITM, SECMODE_ENC_WITH_MITM);
+  locchr.setMaxLen(PHONE_LOC_WRITE_LEN + 1);
+  locchr.setWriteCallback(onLocWrite);
+  locchr.begin();
+  locchr.write(_loc_status, sizeof(_loc_status));
+#endif
 
 
 
@@ -298,6 +422,7 @@ void SerialBLEInterface::enable() {
   _last_health_check = millis();
 
   Bluefruit.Advertising.restartOnDisconnect(true);
+  Bluefruit.Advertising.setInterval(BLE_ADV_INTERVAL_MIN, BLE_ADV_INTERVAL_MAX);   // a disable() with a link up left the slow one
   Bluefruit.Advertising.start(0);
 }
 
@@ -314,6 +439,7 @@ void SerialBLEInterface::disable() {
   Bluefruit.Advertising.restartOnDisconnect(false);
   Bluefruit.Advertising.stop();
   disconnect();
+  if (_aux_handle != BLE_CONN_HANDLE_INVALID) sd_ble_gap_disconnect(_aux_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
   _last_health_check = 0;
 }
 
@@ -355,7 +481,8 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
       if (!throttle_active) {
         Frame frame_to_send = send_queue[0];
 
-        size_t written = bleuart.write(frame_to_send.buf, frame_to_send.len);
+        // to the first link by handle: bleuart.write(buf, len) goes to the last connected one
+        size_t written = bleuart.write(_conn_handle, frame_to_send.buf, frame_to_send.len);
         if (written == frame_to_send.len) {
           BLE_DEBUG_PRINTLN("writeBytes: sz=%u, hdr=%u", (unsigned)frame_to_send.len, (unsigned)frame_to_send.buf[0]);
           _last_retry_attempt = 0;
@@ -390,8 +517,9 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
     return len;
   }
   
+  checkStaleConnection(millis());   // its own millis() after reading the handle (see there)
+  checkAuxConnection();
   unsigned long now = millis();
-  checkStaleConnection(now);
 
   // Advertising watchdog: periodically check if advertising is running, restart if not
   // Only run when truly disconnected (no connection handle), not during connection establishment
@@ -404,41 +532,44 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
         Bluefruit.Advertising.start(0);
       }
     }
+  } else if (_isEnabled && _max_links > 1 && now - _last_health_check >= BLE_HEALTH_CHECK_INTERVAL) {
+    _last_health_check = now;
+    advertiseIfRoom();   // one link up: keep the slow advertising for the second
   }
   
   return 0;
 }
 
+// time since `at`; 0 when a BLE callback stamped `at` after `now` was read (it runs in another task)
+static unsigned long elapsed(unsigned long now, unsigned long at) {
+  return (long)(now - at) < 0 ? 0 : now - at;
+}
+
 // loop() context only
-void SerialBLEInterface::checkStaleConnection(unsigned long now) {
+void SerialBLEInterface::checkStaleConnection(unsigned long) {
   uint16_t handle = _conn_handle;
   if (handle == BLE_CONN_HANDLE_INVALID) return;
+  // the time only now: a connect callback that ran since (it sets _conn_started) must not look 49 days old
+  unsigned long now = millis();
 
   // the link is gone but the disconnect callback was missed: forget it, so the advertising
   // watchdog below runs again instead of waiting for a connection that does not exist
   BLEConnection* conn = Bluefruit.Connection(handle);
   if (conn == nullptr || !conn->connected()) {
-    if (now - _conn_started >= BLE_HEALTH_CHECK_INTERVAL) {
+    if (elapsed(now, _conn_started) >= BLE_HEALTH_CHECK_INTERVAL) {
       BLE_DEBUG_PRINTLN("SerialBLEInterface: handle=0x%04X no longer connected, clearing", handle);
-      taskENTER_CRITICAL();
-      if (_conn_handle == handle) {
-        _conn_handle = BLE_CONN_HANDLE_INVALID;
-        _isDeviceConnected = false;
-        _secure_kick = false;
-      }
-      taskEXIT_CRITICAL();
-      _last_health_check = 0;   // check advertising at once
+      if (forgetLink(handle)) _last_health_check = 0;   // check advertising at once
     }
     return;
   }
 
   bool stale;
-  unsigned long age = now - _conn_started;
+  unsigned long age = elapsed(now, _conn_started);
   if (_isDeviceConnected) {
     if (_got_frame) return;   // an app is talking to us, all good
-    stale = (now - _secured_at) >= BLE_IDLE_SECURED_TIMEOUT_MS;
+    stale = elapsed(now, _secured_at) >= BLE_IDLE_SECURED_TIMEOUT_MS;
   } else {
-    stale = age >= (_pairing_handle == handle ? BLE_PAIRING_TIMEOUT_MS : BLE_SECURE_TIMEOUT_MS);
+    stale = age >= (isPairing(handle) ? BLE_PAIRING_TIMEOUT_MS : BLE_SECURE_TIMEOUT_MS);
   }
   if (!_secure_kick && stale) {
     BLE_DEBUG_PRINTLN("SerialBLEInterface: handle=0x%04X idle (secured=%d) after %lu ms, disconnecting",
@@ -467,14 +598,7 @@ void SerialBLEInterface::checkStaleConnection(unsigned long now) {
   } else if (_secure_kick && age >= BLE_HEALTH_CHECK_INTERVAL) {
     // the disconnect did not complete (no event in 10 s): give up on this handle
     BLE_DEBUG_PRINTLN("SerialBLEInterface: handle=0x%04X disconnect did not complete, clearing", handle);
-    taskENTER_CRITICAL();
-    if (_conn_handle == handle) {
-      _conn_handle = BLE_CONN_HANDLE_INVALID;
-      _isDeviceConnected = false;
-      _secure_kick = false;
-    }
-    taskEXIT_CRITICAL();
-    _last_health_check = 0;
+    if (forgetLink(handle)) _last_health_check = 0;
   }
 }
 
@@ -483,6 +607,32 @@ void SerialBLEInterface::onBleUartRX(uint16_t conn_handle) {
     return;
   }
   
+#ifndef NO_PHONE_LOCATION
+  if (conn_handle != instance->_conn_handle && conn_handle == instance->_aux_handle && !instance->_got_frame) {
+    // the second link talks UART and the first never did (a phone's idle background reconnect, or
+    // our location app): the one that talks is the messaging app, so the two swap
+    BLEConnection* c = Bluefruit.Connection(conn_handle);
+    if (c != nullptr && c->connected() && c->secured()) {
+      unsigned long now = millis();
+      taskENTER_CRITICAL();
+      uint16_t old = instance->_conn_handle;
+      instance->_conn_handle = conn_handle;
+      instance->_aux_handle = linkUp(old) ? old : BLE_CONN_HANDLE_INVALID;
+      instance->_aux_active = now;
+      instance->_aux_kick = false;
+      instance->_conn_started = now;
+      instance->_secured_at = now;
+      instance->_isDeviceConnected = true;
+      instance->_secure_kick = false;
+      instance->_kick_failed = false;
+      taskEXIT_CRITICAL();
+      instance->requestFlush();   // replies queued for the old link; this frame comes after the mark
+      requestConnParams(conn_handle);
+      BLE_DEBUG_PRINTLN("SerialBLEInterface: link 0x%04X talks, swapped with 0x%04X", conn_handle, old);
+    }
+  }
+#endif
+
   if (instance->_conn_handle != conn_handle || !instance->isConnected()) {
     while (instance->bleuart.available() > 0) {
       instance->bleuart.read();
@@ -529,3 +679,101 @@ bool SerialBLEInterface::isConnected() const {
 bool SerialBLEInterface::isWriteBusy() const {
   return send_queue_len >= (FRAME_QUEUE_SIZE * 2 / 3);
 }
+
+// loop() context only: the second link may stay as long as it is busy with the location
+void SerialBLEInterface::checkAuxConnection() {
+#ifndef NO_PHONE_LOCATION
+  uint16_t h = _aux_handle;
+  if (h == BLE_CONN_HANDLE_INVALID) return;
+  unsigned long now = millis();
+  if (!linkUp(h)) {
+    if (elapsed(now, _aux_active) >= BLE_HEALTH_CHECK_INTERVAL) {   // missed disconnect event
+      taskENTER_CRITICAL();
+      if (_aux_handle == h) { _aux_handle = BLE_CONN_HANDLE_INVALID; _aux_kick = false; }
+      taskEXIT_CRITICAL();
+    }
+    return;
+  }
+  if (_aux_kick) {
+    if (now - _aux_kick_at >= BLE_HEALTH_CHECK_INTERVAL) {
+      taskENTER_CRITICAL();
+      if (_aux_handle == h) { _aux_handle = BLE_CONN_HANDLE_INVALID; _aux_kick = false; }
+      taskEXIT_CRITICAL();
+    } else if (now - _aux_retry_at >= 1000) {
+      _aux_retry_at = now;
+      sd_ble_gap_disconnect(h, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);   // refused or lost: again
+    }
+    return;
+  }
+  unsigned long lim = isPairing(h) ? BLE_PAIRING_TIMEOUT_MS : BLE_AUX_IDLE_MS;
+  if (elapsed(now, _aux_active) >= lim) {
+    BLE_DEBUG_PRINTLN("SerialBLEInterface: second link 0x%04X idle, disconnecting", h);
+    sd_ble_gap_disconnect(h, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
+    taskENTER_CRITICAL();
+    if (_aux_handle == h) {   // not replaced by a new link meanwhile: that one must not be thrown out
+      _aux_kick = true;
+      _aux_kick_at = _aux_retry_at = now;
+    }
+    taskEXIT_CRITICAL();
+  }
+#endif
+}
+
+// BLE callback task (any link; the characteristic itself needs an encrypted, MITM link)
+void SerialBLEInterface::onLocWrite(uint16_t conn_handle, BLECharacteristic* chr, uint8_t* data, uint16_t len) {
+#ifdef NO_PHONE_LOCATION
+  (void)conn_handle; (void)chr; (void)data; (void)len;
+#else
+  (void)chr;
+  if (!instance || data == nullptr || len == 0) return;
+  if (len > PHONE_LOC_WRITE_LEN) len = PHONE_LOC_WRITE_LEN;
+  instance->_loc_seq++;            // odd: being written
+  __DMB();
+  memcpy(instance->_loc_buf, data, len);
+  instance->_loc_len = len;
+  __DMB();
+  instance->_loc_seq++;            // even: complete
+  if (conn_handle == instance->_aux_handle) instance->_aux_active = millis();
+  // the SoftDevice keeps the written bytes as the value: a read before loop() handled it must still get
+  // the state (the app tells the two apart by the write count in [4])
+  instance->publishLocStatus();
+#endif
+}
+
+#ifndef NO_PHONE_LOCATION
+size_t SerialBLEInterface::takePhoneLocation(uint8_t dest[], size_t max) {
+  uint32_t s1 = _loc_seq;
+  if (s1 == _loc_taken || (s1 & 1)) return 0;
+  __DMB();
+  size_t n = _loc_len;
+  if (n > max) n = max;
+  memcpy(dest, _loc_buf, n);
+  __DMB();
+  if (_loc_seq != s1) return 0;    // written again meanwhile: next loop
+  _loc_taken = s1;
+  return n;
+}
+
+void SerialBLEInterface::setPhoneLocationStatus(const uint8_t src[], size_t len) {
+  if (len > sizeof(_loc_status)) len = sizeof(_loc_status);
+  taskENTER_CRITICAL();   // the BLE task copies it out in onLocWrite: never half old, half new
+  memcpy(_loc_status, src, len);
+  _loc_ver++;
+  taskEXIT_CRITICAL();
+  publishLocStatus();
+}
+
+// The BLE task (after a write) and loop() both put the state into the characteristic. The one that copied it before a
+// change and writes it after would leave the old one there: it looks again and repeats.
+void SerialBLEInterface::publishLocStatus() {
+  uint8_t st[PHONE_LOC_STATUS_LEN];
+  uint32_t ver;
+  do {
+    taskENTER_CRITICAL();
+    memcpy(st, _loc_status, sizeof(st));
+    ver = _loc_ver;
+    taskEXIT_CRITICAL();
+    locchr.write(st, sizeof(st));
+  } while (ver != _loc_ver);
+}
+#endif

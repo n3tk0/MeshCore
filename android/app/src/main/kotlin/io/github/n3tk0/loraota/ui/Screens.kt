@@ -59,6 +59,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
@@ -81,6 +82,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -331,7 +333,7 @@ fun AppScreen(
             text = {
                 // scrolls: the card, the warnings and the bootloader link do not fit a small screen or a big font
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FlashWhatCard(p.image)
+                    FlashWhatCard(p.image, vm.flashRunningLabel())
                     Text(stringResource(R.string.flash_confirm_text, p.image.label, p.device))
                     for (w in p.warnings) Text(w, color = MaterialTheme.colorScheme.error)
                     if (p.stockBootloader) {
@@ -407,6 +409,7 @@ fun AppScreen(
         }
     }
     vm.pathMapFor?.let { PathMapHost(vm, it) }
+    if (vm.mapArea.open) MapAreaScreen(vm.mapArea)
     }
 }
 
@@ -416,7 +419,7 @@ fun AppScreen(
  * easy to spot here, before anything is written.
  */
 @Composable
-private fun FlashWhatCard(img: FlashImage) {
+private fun FlashWhatCard(img: FlashImage, running: String?) {
     val lang = Lang.current(LocalContext.current)
     val f = img.release
     val board = f?.title?.takeIf { it.isNotBlank() }
@@ -444,6 +447,9 @@ private fun FlashWhatCard(img: FlashImage) {
             }
             f?.descriptionFor(lang)?.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            if (f != null) CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onPrimaryContainer) {
+                WhatsNewList(whatsNew(f, running), preview = 3)
             }
             Text(stringResource(R.string.flash_what_check), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer)
@@ -744,6 +750,7 @@ private fun RepeaterStep(vm: AppViewModel) {
         }
     }
     RepeaterUpdateCard(vm)
+    if (vm.l2pro) L2ProCard(vm)
     // the actions on the whole fleet: one row of chips that scrolls sideways
     Row(Modifier.fillMaxWidth().fadingHorizontalScroll(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AssistChip(onClick = { vm.openNearby() }, enabled = !vm.busy, label = { Text(stringResource(R.string.nearby_open)) })
@@ -880,6 +887,10 @@ private fun RepeaterRow(vm: AppViewModel, c: Contact, onClick: () -> Unit, onEdi
         },
         menu = { RepeaterRouteMenu(vm, c) },
         extra = {
+            vm.distanceFromMe(c)?.let { d ->
+                Text(stringResource(R.string.distance_from_me, formatKm(d.distanceKm), d.cardinal),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             val checked = listOfNotNull(rec?.time, vm.knownRepeaters.firstOrNull { it.key == hex(c.publicKey) }?.lastCheckedMs).maxOrNull()
             if (checked != null) {
                 Text(checkedText(checked), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -891,6 +902,10 @@ private fun RepeaterRow(vm: AppViewModel, c: Contact, onClick: () -> Unit, onEdi
         trailing = { if (hasPw) PasswordIcon(onEditPassword, !vm.busy) },
     )
 }
+
+/** Same units as the Nearby list: metres below 1 km, else km with one decimal. */
+internal fun formatKm(km: Double): String =
+    if (km < 1.0) "${(km * 1000).toInt()} m" else String.format(java.util.Locale.ROOT, "%.1f km", km)
 
 /** An update this repeater keeps (cut short earlier): from the app's own record, no radio traffic. */
 @Composable
@@ -1162,7 +1177,8 @@ private fun LoraTab(vm: AppViewModel) {
         if (vm.busy && !vm.otaChecked) return   // the check is on its way
         ReadyRow(false, stringResource(R.string.ready_supported), stringResource(R.string.recheck), !vm.busy) { vm.recheck() }
         if (vm.otaChecked) {
-            Hint(stringResource(R.string.no_ota_short), stringResource(R.string.no_ota))
+            if (vm.otaKnownOurs) Hint(stringResource(R.string.no_ota_ours_short), stringResource(R.string.no_ota_ours))
+            else Hint(stringResource(R.string.no_ota_short), stringResource(R.string.no_ota))
             OutlinedButton(onClick = { vm.showFlashTab() }, enabled = !vm.busy) {
                 Text(stringResource(R.string.tab_flash))
             }
@@ -1290,8 +1306,9 @@ private fun LoraTab(vm: AppViewModel) {
                 val sel = ordered.firstOrNull { it.sha256 == vm.newImage?.sha }
                 if (sel != null && sel !in top) top + sel else top
             }
+            val runs = vm.repeaterRunningLabel()
             for (f in visible) {
-                FirmwareRow(f, vm.newImage?.sha == f.sha256, !vm.busy, f.env.replace('_', ' '), f == best, showBoard = false) { vm.pickRelease(f) }
+                FirmwareRow(f, vm.newImage?.sha == f.sha256, !vm.busy, f.env.replace('_', ' '), f == best, showBoard = false, running = runs) { vm.pickRelease(f) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (ordered.size > 4) {
@@ -1344,6 +1361,18 @@ private fun LoraTab(vm: AppViewModel) {
         )
     }
 
+    vm.backupFailedAsk?.let { why ->
+        AlertDialog(
+            onDismissRequest = { },   // a choice: the update waits paused for it
+            title = { Text(stringResource(R.string.backup_failed_title)) },
+            text = { Text(stringResource(R.string.backup_failed_text, why)) },
+            confirmButton = { TextButton(onClick = { vm.backupFailedContinue() }) { Text(stringResource(R.string.backup_continue_without)) } },
+            dismissButton = { TextButton(onClick = { vm.backupFailedCancel() }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
+    val otherBoard = vm.otherBoardPicked()
+    if (otherBoard != null) WarningCard(stringResource(R.string.warn_other_board, otherBoard.first, otherBoard.second))
     if (vm.confirmUpdate) {
         val p = vm.patch
         AlertDialog(
@@ -1360,8 +1389,10 @@ private fun LoraTab(vm: AppViewModel) {
                     if (vm.rescueMissing) Text(stringResource(R.string.rescue_missing), color = MaterialTheme.colorScheme.error)
                     if (vm.inPlace()) InPlaceWarning(detail = false)
                     if (vm.nrfCopy()) CopyNote()
+                    otherBoard?.let { (runs, picked) -> WarningCard(stringResource(R.string.warn_other_board, runs, picked)) }
                     if (vm.ignoreAirLimit) Text(stringResource(R.string.ignore_air_limit_warning), color = MaterialTheme.colorScheme.error)
                     vm.updateBackupNote?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (vm.canBackupRepeater()) Text(stringResource(R.string.confirm_backup_note), style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = { TextButton(onClick = { vm.send() }) { Text(stringResource(R.string.start)) } },
@@ -1546,9 +1577,10 @@ private fun FlashContent(vm: AppViewModel) {
                 if (sel != null && sel !in top) top + sel else top
             }
             if (visible.isEmpty()) Text(stringResource(R.string.flash_none))
+            val runs = vm.flashRunningLabel()
             for (f in visible) {
                 FirmwareRow(f, vm.flashImage?.name == f.dfu && vm.flashImage?.env == f.env, !vm.busy,
-                    f.env.replace('_', ' ') + if (f.dfuIsZip) " · Bluetooth" else " · Wi-Fi") { vm.pickFlashRelease(f) }
+                    f.env.replace('_', ' ') + if (f.dfuIsZip) " · Bluetooth" else " · Wi-Fi", running = runs) { vm.pickFlashRelease(f) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (words.isEmpty() && shown.size > 5) {
@@ -1613,7 +1645,9 @@ internal fun ReleasesErrorCard(vm: AppViewModel, upstream: Boolean = false) {
 @Composable
 private fun FirmwareRow(f: FirmwareFile, selected: Boolean, enabled: Boolean, detail: String, recommended: Boolean = false,
                         /** false where every row is the same board (LoRa OTA update): version and date stay the main line */
-                        showBoard: Boolean = true, onPick: () -> Unit) {
+                        showBoard: Boolean = true,
+                        /** what the device runs, for people: "What's new" counts from it */
+                        running: String? = null, onPick: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier
         .fillMaxWidth()
         .clickable(enabled = enabled, onClick = onPick)) {
@@ -1644,6 +1678,8 @@ private fun FirmwareRow(f: FirmwareFile, selected: Boolean, enabled: Boolean, de
             if (description.isNotEmpty()) {
                 Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            // the chosen one shows its first changes at once: the last look before the update
+            WhatsNewList(whatsNew(f, running), preview = if (selected) 3 else 0)
         }
     }
 }
@@ -2150,12 +2186,13 @@ private fun PhaseView(vm: AppViewModel, phase: Phase) {
     }
     val stepIdx = when (phase) {
         Phase.START -> 0
-        Phase.SWITCH -> 1
-        Phase.SEND, Phase.WAIT_AIR -> 2
-        Phase.FINISH, Phase.RESTART -> 3
+        Phase.SWITCH, Phase.FALLBACK -> 1
+        Phase.BACKUP -> 2
+        Phase.SEND, Phase.WAIT_AIR -> 3
+        Phase.FINISH, Phase.RESTART -> 4
     }
-    val steps = listOf(R.string.step_start, R.string.step_switch, R.string.step_send, R.string.step_verify)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val steps = listOf(R.string.step_start, R.string.step_switch, R.string.step_backup, R.string.step_send, R.string.step_verify)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for ((i, labelRes) in steps.withIndex()) {
             val done = i < stepIdx
             val current = i == stepIdx
@@ -2169,8 +2206,8 @@ private fun PhaseView(vm: AppViewModel, phase: Phase) {
                 shape = MaterialTheme.shapes.small,
             ) {
                 Text(
-                    "${i + 1}. ${stringResource(labelRes)}",
-                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
+                    stringResource(labelRes),
+                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -2189,20 +2226,33 @@ private fun PhaseView(vm: AppViewModel, phase: Phase) {
     val text = when (phase) {
         Phase.START -> stringResource(R.string.phase_start)
         Phase.SWITCH -> stringResource(R.string.phase_switch)
+        Phase.BACKUP -> stringResource(R.string.phase_backup)
         Phase.SEND -> stringResource(R.string.phase_send, percent, vm.remainingMinutes())
         Phase.WAIT_AIR -> stringResource(R.string.phase_wait_air, minsLeft)
+        Phase.FALLBACK -> stringResource(R.string.phase_fallback)
         Phase.FINISH -> stringResource(R.string.phase_finish)
         Phase.RESTART -> stringResource(R.string.phase_restart)
     }
     Text(text, style = MaterialTheme.typography.titleMedium)
-    if (vm.total > 0 && phase != Phase.RESTART) {
+    if (phase == Phase.BACKUP) {
+        // the backup's own progress (its requests), not the packets'
+        val bp = vm.backupProgress
+        if (bp != null && bp.second > 0) {
+            LinearProgressIndicator(progress = { bp.first.toFloat() / bp.second }, modifier = Modifier.fillMaxWidth().height(8.dp))
+        } else {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(8.dp))
+        }
+        if (vm.working.isNotEmpty()) {
+            Text(vm.working, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    } else if (vm.total > 0 && phase != Phase.RESTART) {
         LinearProgressIndicator(progress = { vm.sent.toFloat() / vm.total }, modifier = Modifier.fillMaxWidth().height(8.dp))
         Text(stringResource(R.string.packets_progress, vm.sent, vm.total, percent),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (phase == Phase.WAIT_AIR && secsLeft > 0) {
+    if ((phase == Phase.WAIT_AIR || phase == Phase.FALLBACK) && secsLeft > 0) {
         Text(
-            stringResource(R.string.wait_air_countdown, secsLeft / 60, secsLeft % 60),
+            stringResource(if (phase == Phase.FALLBACK) R.string.fallback_countdown else R.string.wait_air_countdown, secsLeft / 60, secsLeft % 60),
             style = MaterialTheme.typography.titleSmall,
             fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.primary,

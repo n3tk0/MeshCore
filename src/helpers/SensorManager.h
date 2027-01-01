@@ -34,6 +34,7 @@ public:
   virtual BatteryGauge* getBatteryGauge() { return NULL; }
   // a charger chip on I2C (BQ25798 on xiao-solar-lite); NULL: none
   virtual BQ25798* getCharger() { return NULL; }
+  virtual bool takeChargerAttached() { return false; }
   // the panel voltage set-point control of a CN3791 MPPT charger (SOLAR_MPPT_PWM_PIN); NULL: none
   virtual SolarMppt* getSolarMppt() { return NULL; }
   // 1 / 0: a charger chip sees a panel or adapter (or not); -1: no such chip, ask the board

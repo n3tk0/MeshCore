@@ -103,21 +103,41 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Clone Repo
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0       # tools/changelog.py compares CHANGELOG.md with the earlier releases (tags)
+          filter: blob:none
+
       - name: Download
         uses: actions/download-artifact@v8
         with:
           name: MeshCoreService-${{ needs.build.outputs.version }}
           path: out
 
+      # the program shows the bullets under "Какво е ново" / "What's new" of every version it is behind (Update.kt)
+      - name: Release Text
+        run: |
+          python3 tools/changelog.py body --tag "$GITHUB_REF_NAME" --part windows > /tmp/release.md
+          cat >> /tmp/release.md <<'EOF'
+
+          **Инсталиране (Windows 10/11, 64 бита, с Bluetooth LE)**
+          - `.msi`: инсталатор за текущия потребител, без администратор.
+          - `-portable.zip`: разархивирай и пусни `MeshCoreService.exe`.
+
+          Файловете не са подписани: SmartScreen пита веднъж („Още информация“ > „Изпълни въпреки това“). Затвори връзката на companion-а с телефона, преди да го свържеш с лаптопа.
+
+          **Installing (Windows 10/11, 64-bit, with Bluetooth LE)**
+          - `.msi`: installer for the current user, no administrator.
+          - `-portable.zip`: unpack it and run `MeshCoreService.exe`.
+
+          The files are not signed: SmartScreen asks once ("More info" > "Run anyway"). Disconnect the companion from the phone before you connect it to the laptop.
+          EOF
+
       - name: Release
         uses: softprops/action-gh-release@v3
         with:
           files: out/*
+          name: "MeshCore Service for Windows v${{ needs.build.outputs.version }}"
           prerelease: ${{ contains(github.ref, '-rc') }}
-          body: |
-            MeshCore Сервиз за Windows 10/11: ъпдейт на repeater-и по LoRa през companion по Bluetooth и Bluetooth DFU.
-            - `.msi`: инсталатор за текущия потребител (без администратор).
-            - `-portable.zip`: разархивирайте и пуснете `MeshCoreService.exe`.
-            Без подпис: SmartScreen пита веднъж ("Още информация" > "Изпълни въпреки това").
-
-            MeshCore Service for Windows 10/11: repeater updates over LoRa through a companion over Bluetooth, and Bluetooth DFU.
+          body_path: /tmp/release.md

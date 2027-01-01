@@ -238,6 +238,15 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   void applyPowerStage(uint8_t old_stage);
   void handlePowerSaveCommand(char* args, char* reply);
   void handleBatteryCommand(char* args, char* reply);
+  void handleFsCommand(char* args, char* reply);
+  void fsRepair(bool confirmed, char* reply);
+  void safeCopyLoop();
+  static void safeCopyLoopSoon();   // prefs saved: the safe copy follows in ~20 s
+  static bool prefsFlushed();       // nRF52: every write so far really in the flash
+ public:
+  // before the identity is read: repairs a damaged file system, puts back lost settings from the safe copy
+  static void fsCheckAtBoot(FILESYSTEM* fs, uint16_t batt_mv);
+ private:
   void loadBatteryCapacity();
 #ifdef SOLAR_MPPT_PWM_PIN
   void loadMppt();
@@ -280,7 +289,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
     uint32_t uptimeS() override;
   };
   DiagHost diag_host{*this};
-  DiagnoseRunner diag{diag_host};
+  mutable DiagnoseRunner diag{diag_host};
 #endif
 #ifdef WITH_TELEMETRY_HISTORY
   TelemetryHistory history;
@@ -289,7 +298,8 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   uint32_t history_rx, history_tx, history_air;   // counters at the last sample
   void historyLoop();
   void loadHistory();
-  void saveHistory();
+  bool loadHistoryFile();
+  bool saveHistory();
 #endif
 #if defined(WITH_RS232_BRIDGE)
   RS232Bridge bridge;
@@ -302,7 +312,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks MYMESH_BLE_BASE {
   uint8_t handleAnonRegionsReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data);
   uint8_t handleAnonOwnerReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data);
   uint8_t handleAnonClockReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data);
-  int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
+  int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len, int max_reply);
   int handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t req_type, uint8_t *payload, size_t payload_len);
   mesh::Packet* createSelfAdvert();
 
@@ -390,14 +400,17 @@ public:
     return _prefs.advert_interval == 0 && _prefs.flood_advert_interval == 0;
   }
 
-  void savePrefs() override {
+  void savePrefs() override { savePrefsChecked(); }
+  bool savePrefsChecked() override {
 #ifndef NO_DIAGNOSE
     diag.onPrefsSave();   // a `diagnose` test value must not be written
 #endif
-    _cli.savePrefs(_fs);
+    bool ok = _cli.savePrefs(_fs) && prefsFlushed();   // a close() that hid a failed flash write is a failure
+    if (ok) safeCopyLoopSoon();
 #ifdef OTA_RESCUE
     syncRescueConfig();
 #endif
+    return ok;
   }
 
   void sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis, uint8_t path_hash_size);
@@ -434,6 +447,10 @@ public:
   void clearStats() override;
 
   void handleCommand(uint32_t sender_timestamp, char* command, char* reply);
+  uint32_t replyDelay(uint32_t normal_ms) const;   // shorter on temporary radio settings
+#ifdef WITH_LORA_OTA
+  void getAll(uint32_t sender_timestamp, int page, char* reply);   // `get all [page]`, `get cfghash`
+#endif
 #ifdef WITH_REPEATER_BLE
   void bleCli(char* command, char* reply) override;
   int bleRequest(const uint8_t* req, size_t len, uint8_t* out, size_t max) override;

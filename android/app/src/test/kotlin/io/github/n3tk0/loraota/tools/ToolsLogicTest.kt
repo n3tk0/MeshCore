@@ -160,6 +160,21 @@ class ToolsLogicTest {
     }
 
     @Test
+    fun telemetryCsvGuessesTimesWithoutANodeClock() {
+        val series = HistorySeries(HistorySeries.RING_DAY, HistorySeries.F_BATT_MV, 0L, 10, listOf(3950, 4010),
+            fetchedAt = 1_700_000_000L)
+        val lines = TelemetryCsv.export("Node", "Battery", "V", series).trim().lines()
+        assertTrue(lines[0].endsWith(", time=approximate (node clock not set)"))
+        assertEquals("0,2023-11-14T22:03:20Z,3.950,V", lines[2])
+        assertEquals("1,2023-11-14T22:13:20Z,4.010,V", lines[3])
+        // neither a node clock nor a read time: no timestamp, no note
+        val bare = TelemetryCsv.export("Node", "Battery", "V",
+            HistorySeries(HistorySeries.RING_DAY, HistorySeries.F_BATT_MV, 0L, 10, listOf(3950))).trim().lines()
+        assertEquals("# device=Node, metric=Battery, ring=24h", bare[0])
+        assertEquals("0,,3.950,V", bare[2])
+    }
+
+    @Test
     fun diagnosticReportRedactsSecretsInCliAndLogs() {
         val padding = (1..49).map { "[REPLY] ok-$it" }
         val report = DiagnosticReport.build(

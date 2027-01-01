@@ -143,8 +143,8 @@ internal fun RouteHost(vm: AppViewModel) {
     vm.routeFloodAsk?.let { ask ->
         AlertDialog(
             onDismissRequest = { vm.answerFlood(false) },
-            title = { Text(stringResource(R.string.route_flood_ask_title)) },
-            text = { Text(stringResource(R.string.route_flood_ask_text, ask.contact.name)) },
+            title = { Text(stringResource(if (ask.returnPath) R.string.route_return_ask_title else R.string.route_flood_ask_title)) },
+            text = { Text(stringResource(if (ask.returnPath) R.string.route_return_ask_text else R.string.route_flood_ask_text, ask.contact.name)) },
             confirmButton = { TextButton(onClick = { vm.answerFlood(true) }) { Text(stringResource(R.string.route_flood_ask_yes)) } },
             dismissButton = { TextButton(onClick = { vm.answerFlood(false) }) { Text(stringResource(R.string.route_flood_ask_no)) } },
         )

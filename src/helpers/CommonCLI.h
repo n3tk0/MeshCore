@@ -77,7 +77,7 @@ public:
   uint8_t path_hash_mode = 0;   // which path mode to use when sending
   uint8_t loop_detect = 0;
   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
-  uint8_t extra_sf[4];
+  uint8_t extra_sf[4] = {0};
   float tz_offset = 0;          // local time zone, hours (-12..+14, half hours allowed): the companion's tz.offset register
   uint8_t tz_dst = 0;           // 1 = EU summer time on top of tz_offset
   uint8_t rx_powersave = 0;     // radio receive duty cycle level (`set radio.rxps`): 0 = off, 1-3
@@ -315,6 +315,9 @@ public:
 class CommonCLICallbacks {
 public:
   virtual void savePrefs() = 0;
+  // the same, and whether the file was written: a CLI command whose save failed answers with an error
+  // (the change holds only until a restart). Firmware that does not override it always reports success.
+  virtual bool savePrefsChecked() { savePrefs(); return true; }
   virtual const char* getFirmwareVer() = 0;
   virtual const char* getBuildDate() = 0;
   virtual const char* getRole() = 0;
@@ -378,8 +381,10 @@ class CommonCLI {
   RegionMap* _region_map;
   ClientACL* _acl;
   char tmp[200];
+  bool _save_failed = false;   // a savePrefs() during the command being handled did not write the file
 
   mesh::RTCClock* getRTCClock() { return _rtc; }
+  void handleCommandInner(uint32_t sender_timestamp, char* command, char* reply);
   void savePrefs();
   void loadPrefsInt(FILESYSTEM* _fs, const char* filename);
   void sanitisePrefs();

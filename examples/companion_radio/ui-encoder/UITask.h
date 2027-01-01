@@ -87,6 +87,9 @@ class UITask : public AbstractUITask {
   bool _locked;              // key lock: turning does nothing, hold Back unlocks
   unsigned long _ant_remind; // next vibration while the antenna question waits
   unsigned long _refused_at = 0;   // last time an app's send woke the antenna question (at most every 30 s)
+  bool _refused_seen = false;
+  bool _deep_sleep = false;
+  bool _skip_auto_lock = false;
   uint32_t _hist_hash;       // message history as last written to flash
   unsigned long _hist_check; // next look for changes to write
 
@@ -118,6 +121,32 @@ class UITask : public AbstractUITask {
   unsigned long _air_next;
   void sampleAirtime();
 
+  // traffic log: ring buffer of the last packets seen on the air (RX and TX)
+public:
+  struct TrafficEntry {
+    uint32_t at_ms;
+    uint8_t  type;
+    uint8_t  hops;
+    uint8_t  tx;
+    int8_t   rssi;
+    int8_t   snr4;
+    uint8_t  len;
+  };
+  struct TelemEntry {
+    uint8_t  pub_prefix[6];
+    uint32_t at_ms;
+    uint16_t batt_mv;
+    int16_t  temp_c10;
+    uint8_t  hum_pct;
+    uint8_t  flags;   // bit 0: batt, bit 1: temp, bit 2: hum
+  };
+private:
+  enum { TRAFFIC_MAX = 20, TELEM_MAX = 8 };
+  TrafficEntry _trf[TRAFFIC_MAX];
+  uint8_t _trf_head, _trf_count;
+  TelemEntry _telem[TELEM_MAX];
+  uint8_t _telem_count;
+
   int32_t _raw_detents;      // encoder detents, net, for the hardware test
 
   // screen stack, [0] is always the standby screen (after the splash)
@@ -144,7 +173,10 @@ class UITask : public AbstractUITask {
   bool isMention(const char* text) const;
 
 public:
-  UITask(mesh::MainBoard* board, DisplayDriver* display = NULL) : AbstractUITask(board), _display(display), _sensors(NULL) {
+  bool displayOn() const { return _display != NULL && _display->isOn(); }   // Spectrum samples only while seen
+  UITask(mesh::MainBoard* board, DisplayDriver* display = NULL)
+      : AbstractUITask(board), _display(display), _sensors(NULL), _node_prefs(NULL), _splash(NULL) {
+    _alert[0] = 0;
     next_batt_chck = _next_refresh = 0;
     _auto_off = _off_at = 0;
     ui_started_at = 0;
@@ -174,6 +206,8 @@ public:
     _num_muted = 0;
     _air_head = _air_count = 0;
     _air_next = 0;
+    _trf_head = _trf_count = 0;
+    _telem_count = 0;
     _raw_detents = 0;
   }
   UITask(mesh::MainBoard* board, MultiSerialInterface* serial) : UITask(board, (DisplayDriver*)NULL) {
@@ -249,6 +283,14 @@ public:
   void testVibration();                  // the direct message pattern, also with vibration off
   uint32_t txAirtimeLastHour();           // milliseconds of transmitting in the last hour (or since start)
   uint32_t airtimeWindowSecs();           // ... the window it covers
+  void applyFlip() { if (_display && _node_prefs) _display->setFlipped(_node_prefs->ui_flip != 0); }
+  int trafficCount() const { return _trf_count; }
+  const TrafficEntry* trafficAt(int i) const {   // 0 = newest
+    if (i < 0 || i >= _trf_count) return NULL;
+    return &_trf[(_trf_head + TRAFFIC_MAX - i) % TRAFFIC_MAX];
+  }
+  const TelemEntry* telemFor(const uint8_t* pub_prefix) const;
+  void storeTelem(const uint8_t* pub_prefix, uint16_t batt_mv, int16_t temp_c10, uint8_t hum_pct, uint8_t flags);
 
   void msgRead(int msgcount);
   void newMsg(uint8_t path_len, const char* from_name, const char* text, int msgcount);
@@ -270,6 +312,9 @@ public:
   void onDeepSleep(bool sleeping) override;
   void onTransmitSet(bool on) override { answerAntenna(on); }
   void onTransmitRefused() override;
+  bool onUnhandledResponse(const ContactInfo &from, uint32_t tag, const uint8_t* data, uint8_t len) override;
+  void onPacketLogged(const mesh::Packet* pkt, bool tx, int8_t rssi, int8_t snr4) override;
+  void onStorageFull() override;
   bool isQuietNow() const;   // quiet hours, by the local clock (off without a clock)
 
   void shutdown(bool restart = false);

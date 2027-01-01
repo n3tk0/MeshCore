@@ -139,7 +139,9 @@ bool ConvActionsScreen::onEnter(int i) {
 }
 
 bool ConversationsScreen::onContext(int i) {
-  conv_actions->open(selectedSeq());
+  uint32_t seq = selectedSeq();
+  if (seq == 0) return true;
+  conv_actions->open(seq);
   _task->push(conv_actions);
   return true;
 }
@@ -181,8 +183,9 @@ class ThreadScreen : public UIScreen {
       UIMsgEntry* m = _task->historyAt(i);
       if (sameConversation(m, &_key)) _items[_n++] = m->seq;
     }
+    bool found = false;
     _sel = _n - 1;
-    for (int i = 0; i < _n; i++) if (_items[i] == _sel_seq) _sel = i;
+    for (int i = 0; i < _n; i++) if (_items[i] == _sel_seq) { _sel = i; found = true; break; }
     if (_sel >= 0) _sel_seq = _items[_sel];
     const UISize& z = UI_SIZES[level()];
     int cols = (ui_width - GUTTER - 4) / z.cw;
@@ -199,6 +202,7 @@ class ThreadScreen : public UIScreen {
       _msg_last[i] = _num_lines - 1;
     }
     clampFirst();
+    if (!found && _sel >= 0) reveal(true);
   }
   void clampFirst() {
     int max_first = _num_lines - rows();

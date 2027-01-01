@@ -46,6 +46,14 @@ protected:
   virtual bool radioIsInRx() { return false; }
   float packetScoreInt(float snr, int sf, int packet_len);
   virtual bool isReceivingPacket() =0;
+#if defined(USE_LR2021)   // only there: a vtable slot in every wrapper costs flash that the STM32 builds do not have
+  virtual bool chipIsLr2021() const { return false; }   // a firmware may carry the wrappers of more than one chip
+#endif
+#ifdef RADIO_IRQ_POLL
+  void pollIrq();
+#else
+  void pollIrq() { }
+#endif
   virtual bool lastRxHadCRC() { return true; }
   virtual void doResetAGC();
   // runs just before each transmit: chips that can lose their PA settings re-apply them here
@@ -82,6 +90,21 @@ protected:
     _rxps_next_cal = millis();   // duty-cycled receive: measure the floor again at once
 #endif
   }
+#if SIDE_FSK
+  // the last (or current) time on GFSK, for `get gfsk`: whether anything was sent and heard there
+  struct FskStats {
+    float kbps = 0;
+    uint32_t since = 0, ms = 0;
+    uint16_t tx = 0, tx_fail = 0, rx = 0, rx_err = 0, pre = 0, sync = 0, rx_fail = 0;
+    int16_t floor = 0, rssi = 0;
+    uint16_t irq = 0, errs = 0;   // the chip's state at the last send without TX_DONE
+    uint8_t mode = 0;
+    bool refused = false;
+  } _fs;
+  uint32_t _fsk_pre_at = 0;         // preamble (or sync word) seen, no packet yet
+  bool _fsk_pre = false, _fsk_sync = false;
+  void fskWatchRx();
+#endif
   // GFSK has no SNR in its packet status: RSSI over the noise floor (a guess before the floor is known)
   float fskSnr(float rssi) const { return rssi - (_noise_floor != 0 ? _noise_floor : -105); }
 
@@ -113,6 +136,17 @@ public:
   bool fskSupported() const { return false; }
 #endif
   bool isFsk() const { return _fsk; }
+#if SIDE_FSK
+  void formatFskStats(char* out, size_t size) const;
+#if SIDE_FSK_TEST
+  // `gfsk test`: one packet on LoRa SF5 / 250 kHz and on GFSK 50, 10 and 100 kbps, no other device needed. Blocks for
+  // up to ~1 s; leaves the radio on the last settings (the caller sets its own again)
+  void fskSelfTest(char* out, size_t size);
+  virtual uint32_t busyTestUs() { return 0; }   // how long BUSY is high for a calibration; 0: the line does not work
+#endif
+  // IRQ flags, status byte and device errors of the chip; false: not read on this chip
+  virtual bool chipState(uint16_t& irq, uint8_t& status, uint16_t& errs) { return false; }
+#endif
   // the LoRa bandwidths of the SX126x/SX127x families, in kHz
   static bool isStandardLoRaBandwidth(float bw) {
     static const float BWS[] = { 7.8f, 10.4f, 15.6f, 20.8f, 31.25f, 41.7f, 62.5f, 125.0f, 250.0f, 500.0f };
@@ -125,6 +159,8 @@ public:
   virtual float getCurrentRSSI() =0;
   // RSSI of an idle channel (diagnose): false while a packet is coming in or going out, or not in RX
   bool sampleIdleRSSI(float& rssi);
+  // Brief RSSI sample at another frequency (band scan), restoring orig_freq immediately; false if busy or in RX power save
+  bool sampleFreqRSSI(float freq, float orig_freq, float bw, uint8_t sf, uint8_t cr, float& rssi);
   virtual uint8_t getSpreadingFactor() const { return LORA_SF; }
   static uint16_t preambleLengthForSF(uint8_t sf) { return sf <= 8 ? 32 : 16; }
   void updatePreamble(uint8_t sf) { _preamble_sf = sf; _radio->setPreambleLength(preambleLengthForSF(sf)); }
@@ -145,6 +181,12 @@ public:
   uint32_t getPacketsSent() const { return n_sent; }
   void resetStats() { n_recv = n_sent = n_recv_errors = 0; }
   uint32_t getTxRepairs() const { return n_tx_repairs; }
+#if defined(STM32_PLATFORM)
+  int busyLine() const { return -1; }
+#else
+  virtual void checkBusyLine() { }                  // at the start (SX126x)
+  virtual int busyLine() const { return -1; }       // 1 works, 0 does not (see SX126xReset.h), -1 not checked on this radio
+#endif
   uint16_t getLastDeviceErrors() const { return _last_dev_errors; }
 
   virtual float getLastRSSI() const override;

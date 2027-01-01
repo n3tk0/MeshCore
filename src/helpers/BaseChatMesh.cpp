@@ -1,6 +1,15 @@
+// size before speed: the nRF52 framework builds with -Ofast, and the Wio Tracker L1 companion has next to
+// no flash left. Nothing here is a hot loop (the radio is far slower than this code).
+#if defined(NRF52_PLATFORM)   // the others build with -Os already (and the STM32 ones with LTO, which this upsets)
+  #pragma GCC optimize ("Os")
+#endif
+
 #include <helpers/BaseChatMesh.h>
 #include <Utils.h>
 #include <helpers/UTF8Helpers.h>
+#ifdef WITH_TEXT_PACK
+#include <helpers/TextPack.h>
+#endif
 
 #ifndef SERVER_RESPONSE_DELAY
   #define SERVER_RESPONSE_DELAY   300
@@ -252,6 +261,68 @@ void BaseChatMesh::getPeerSharedSecret(uint8_t* dest_secret, int peer_idx) {
   }
 }
 
+// Without TextPack each of these two has one caller: said to the compiler, whose LTO does not see it (the
+// STM32 LilyGo T3 companion with INA219 has not 20 bytes of flash to spare).
+#ifdef WITH_TEXT_PACK
+  #define SIGNED_TEXT_INLINE
+#else
+  #define SIGNED_TEXT_INLINE  __attribute__((always_inline)) inline
+#endif
+
+SIGNED_TEXT_INLINE void BaseChatMesh::ackSignedText(ContactInfo& from, mesh::Packet* packet, const uint8_t* secret, const uint8_t* data, size_t len) {
+  uint32_t ack_hash;    // calc truncated hash of the message timestamp + text + OUR pub_key, to prove to sender that we got it
+  mesh::Utils::sha256((uint8_t *) &ack_hash, 4, data, len, self_id.pub_key, PUB_KEY_SIZE);
+
+  if (packet->isRouteFlood()) {
+    // let this sender know path TO here, so they can use sendDirect(), and ALSO encode the ACK
+    mesh::Packet* path = createPathReturn(from.id, secret, packet->path, packet->path_len,
+                                            PAYLOAD_TYPE_ACK, (uint8_t *) &ack_hash, 4);
+    if (path) sendFloodScoped(from, path, TXT_ACK_DELAY);
+  } else {
+    sendAckTo(from, (uint8_t *) &ack_hash);
+  }
+}
+
+SIGNED_TEXT_INLINE void BaseChatMesh::onSignedText(ContactInfo& from, mesh::Packet* packet, const uint8_t* secret, const uint8_t* data,
+                                uint32_t sender_timestamp, const char* text) {
+  if (sender_timestamp > from.sync_since) {  // make sure 'sync_since' is up-to-date
+    from.sync_since = sender_timestamp;
+  }
+  from.lastmod = getRTCClock()->getCurrentTime(); // update last heard time
+#ifdef WITH_TEXT_PACK
+  // sent again because our ACK got lost: only ACK it
+  if (!room_posts_seen.has(from.id.pub_key, &data[5], sender_timestamp)) {
+    room_posts_seen.add(from.id.pub_key, &data[5], sender_timestamp);
+    onSignedMessageRecv(from, packet, sender_timestamp, &data[5], text);  // let UI know
+  }
+#else
+  onSignedMessageRecv(from, packet, sender_timestamp, &data[5], text);  // let UI know
+#endif
+  ackSignedText(from, packet, secret, data, 9 + strlen((const char *)&data[9]));
+}
+
+#ifdef WITH_TEXT_PACK
+void BaseChatMesh::onSignedMulti(ContactInfo& from, mesh::Packet* packet, const uint8_t* secret, const uint8_t* data, size_t len) {
+  RoomMultiReader reader;
+  if (!reader.open(data, len)) {
+    MESH_DEBUG_PRINTLN("onPeerDataRecv: invalid multi-post text!");
+    return;
+  }
+  uint32_t last_timestamp;
+  memcpy(&last_timestamp, data, 4);
+  if (last_timestamp > from.sync_since) from.sync_since = last_timestamp;
+  from.lastmod = getRTCClock()->getCurrentTime();
+  ackSignedText(from, packet, secret, data, reader.length());
+
+  RoomMultiPost post;
+  while (reader.next(post)) {
+    if (room_posts_seen.has(from.id.pub_key, post.author, post.timestamp)) continue;   // our ACK got lost
+    room_posts_seen.add(from.id.pub_key, post.author, post.timestamp);
+    onSignedMessageRecv(from, packet, post.timestamp, post.author, post.text);
+  }
+}
+#endif
+
 void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_idx, const uint8_t* secret, uint8_t* data, size_t len) {
   int i = matching_peer_indexes[sender_idx];
   if (i < 0 || i >= num_contacts) {
@@ -270,6 +341,24 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
     data[len] = 0; // need to make a C string again, with null terminator
 
     size_t text_ofs = (flags == TXT_TYPE_SIGNED_PLAIN) ? 9 : 5;   // signed text starts after 4-byte sender prefix
+#ifdef WITH_TEXT_PACK
+    if (flags == TXT_TYPE_SIGNED_PACKED) {   // not UTF-8 on the wire: checked once unpacked
+      char text[MAX_TEXT_LEN + 1];
+      int n = -1;
+      if (len > 9) {
+        size_t packed_len = strnlen((const char *) &data[9], len - 9), end = 9 + packed_len;
+        while (end < len && data[end] == 0) end++;   // after the text only the zero padding
+        if (end == len) n = textUnpack(&data[9], packed_len, text, sizeof(text));
+      }
+      if (n > 0 && mesh::isValidUtf8TextAndPadding((const uint8_t *) text, n)) {
+        onSignedText(from, packet, secret, data, sender_timestamp, text);
+      } else {
+        MESH_DEBUG_PRINTLN("onPeerDataRecv: invalid packed text!");
+      }
+    } else if (flags == TXT_TYPE_SIGNED_MULTI) {
+      onSignedMulti(from, packet, secret, data, len);
+    } else
+#endif
     if (len < text_ofs || !mesh::isValidUtf8TextAndPadding(&data[text_ofs], len - text_ofs)) {
       MESH_DEBUG_PRINTLN("onPeerDataRecv: invalid text payload!");
     } else if (flags == TXT_TYPE_PLAIN) {
@@ -325,23 +414,7 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
         }
       }
     } else if (flags == TXT_TYPE_SIGNED_PLAIN) {
-      if (sender_timestamp > from.sync_since) {  // make sure 'sync_since' is up-to-date
-        from.sync_since = sender_timestamp;
-      }
-      from.lastmod = getRTCClock()->getCurrentTime(); // update last heard time
-      onSignedMessageRecv(from, packet, sender_timestamp, &data[5], (const char *) &data[9]);  // let UI know
-
-      uint32_t ack_hash;    // calc truncated hash of the message timestamp + text + OUR pub_key, to prove to sender that we got it
-      mesh::Utils::sha256((uint8_t *) &ack_hash, 4, data, 9 + strlen((char *)&data[9]), self_id.pub_key, PUB_KEY_SIZE);
-
-      if (packet->isRouteFlood()) {
-        // let this sender know path TO here, so they can use sendDirect(), and ALSO encode the ACK
-        mesh::Packet* path = createPathReturn(from.id, secret, packet->path, packet->path_len,
-                                                PAYLOAD_TYPE_ACK, (uint8_t *) &ack_hash, 4);
-        if (path) sendFloodScoped(from, path, TXT_ACK_DELAY);
-      } else {
-        sendAckTo(from, (uint8_t *) &ack_hash);
-      }
+      onSignedText(from, packet, secret, data, sender_timestamp, (const char *) &data[9]);
     } else {
       MESH_DEBUG_PRINTLN("onPeerDataRecv: unsupported message type: %u", (uint32_t) flags);
     }
@@ -367,6 +440,9 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
       }
     }
   } else if (type == PAYLOAD_TYPE_RESPONSE && len > 0) {
+#ifdef WITH_TEXT_PACK
+    roomAnswered(from);
+#endif
     onContactResponse(from, data, len);
     if (packet->isRouteFlood() && from.out_path_len != OUT_PATH_UNKNOWN) {
       // we have direct path, but other node is still sending flood response, so maybe they didn't receive reciprocal path properly(?)
@@ -401,6 +477,9 @@ bool BaseChatMesh::onContactPathRecv(ContactInfo& from, uint8_t* in_path, uint8_
       txt_send_timeout = 0;   // matched one we're waiting for, cancel timeout timer
     }
   } else if (extra_type == PAYLOAD_TYPE_RESPONSE && extra_len > 0) {
+#ifdef WITH_TEXT_PACK
+    roomAnswered(from);
+#endif
     onContactResponse(from, extra, extra_len);
   }
   return true;  // send reciprocal path if necessary
@@ -653,7 +732,7 @@ int BaseChatMesh::sendLogin(const ContactInfo& recipient, const char* password, 
   mesh::Packet* pkt;
   {
     int tlen;
-    uint8_t temp[24];
+    uint8_t temp[32];
     uint32_t now = getRTCClock()->getCurrentTimeUnique();
     memcpy(temp, &now, 4);   // mostly an extra blob to help make packet_hash unique
     if (recipient.type == ADV_TYPE_ROOM) {
@@ -661,6 +740,23 @@ int BaseChatMesh::sendLogin(const ContactInfo& recipient, const char* password, 
       int len = strlen(password); if (len > 15) len = 15;  // max 15 chars currently
       memcpy(&temp[8], password, len);
       tlen = 8 + len;
+#ifdef WITH_TEXT_PACK
+      // asking for everything again (the contact was added anew): show it, even if just seen
+      if (recipient.sync_since == 0) room_posts_seen.forget(recipient.id.pub_key);
+      // a room server that is not strict C may take the marker for a part of the password: after two logins
+      // without an answer one goes without it
+      if (memcmp(login_room, recipient.id.pub_key, 4) != 0) {
+        memcpy(login_room, recipient.id.pub_key, 4);
+        logins_unanswered = 0;
+      }
+      if (logins_unanswered < 2) {
+        logins_unanswered++;
+        memcpy(&temp[tlen], TEXT_PACK_CAP, TEXT_PACK_CAP_LEN);
+        tlen += TEXT_PACK_CAP_LEN;
+      } else {
+        logins_unanswered = 0;
+      }
+#endif
     } else {
       int len = strlen(password); if (len > 15) len = 15;  // max 15 chars currently
       memcpy(&temp[4], password, len);

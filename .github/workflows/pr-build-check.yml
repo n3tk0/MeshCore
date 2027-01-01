@@ -29,6 +29,8 @@ jobs:
           - Heltec_v3_companion_radio_ble
           - Heltec_v3_repeater
           - Heltec_v3_room_server
+          # ESP32-C3 room server with the web page (docs/room_server_web.md)
+          - Xiao_C3_room_server_web
           # nRF52
           - RAK_4631_companion_radio_ble
           - RAK_4631_companion_radio_ethernet
@@ -39,6 +41,10 @@ jobs:
           # nRF52 with our UI (examples/companion_radio/ui-encoder); the UI simulator runs in Run Unit Tests
           - Faketec_v5_companion_radio_ble
           - WioTrackerL1_companion_radio_ble
+          # the fullest ones: the first to stop fitting in the flash
+          - WioTrackerL1-1W_companion_radio_ble
+          - GAT562_30S_Mesh_Kit_companion_radio_ble
+          - LilyGo_TLora_V2_1_1_6_companion_radio_ble
           # RP2040
           - PicoW_repeater
           # STM32

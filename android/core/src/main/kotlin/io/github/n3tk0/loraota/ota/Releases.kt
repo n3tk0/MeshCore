@@ -169,8 +169,10 @@ object Releases {
         var failed = 0
         var last = ""
         val tags = LinkedHashSet<String>()
+        val changes = ArrayList<JSONObject>()
         val files = parseReleases(repo, releases, { get(it) }, onFetchFailed = { e, _ -> failed++; last = describe(e) },
-            onFallback = { tags.add(it) })
+            onFallback = { tags.add(it) }, onChanges = { changes.add(it) })
+        WhatsNew.put(changes)
         return Listing(files, failed, last, tags, releases.length())
     }
 
@@ -210,8 +212,10 @@ object Releases {
 
     /** [list] and how many releases had to be shown from GitHub's file list because their manifest did not download. */
     fun listDetailed(repo: String = DEFAULT_REPO, cache: File? = null): Listing {
+        cache?.let { WhatsNew.load(it) }
         val fetched = page(repo, 1)
         if (cache == null) return fetched
+        WhatsNew.save(cache)
         // a release whose manifest failed is shown from its asset list (less than the manifest has): keep what
         // the cache knows of it, and do not clean up (the cached list may still be the fuller one)
         val l = if (fetched.manifestFailed > 0) withCachedFallbacks(fetched, cached(repo, cache)) else fetched
@@ -291,7 +295,8 @@ object Releases {
     fun parseReleases(repo: String, releases: JSONArray, fetch: (String) -> ByteArray,
                                wanted: (JSONArray) -> Boolean = { true },
                                onFetchFailed: (Throwable, Boolean) -> Unit = { _, _ -> },
-                               onFallback: (String) -> Unit = {}): List<FirmwareFile> {
+                               onFallback: (String) -> Unit = {},
+                               onChanges: (JSONObject) -> Unit = {}): List<FirmwareFile> {
         val out = ArrayList<FirmwareFile>()
         for (i in 0 until releases.length()) {
             val rel = releases.getJSONObject(i)
@@ -310,7 +315,7 @@ object Releases {
             if (!wanted(assets)) continue   // a search: this release cannot have the firmware
             val pre = rel.optBoolean("prerelease")
             val from = out.size
-            parseRelease(rel, assets, urls, manifest, fetch, onFetchFailed, onFallback, out)
+            parseRelease(rel, assets, urls, manifest, fetch, onFetchFailed, onFallback, onChanges, out)
             if (pre) for (k in from until out.size) out[k] = out[k].copy(prerelease = true)
         }
         return out
@@ -318,9 +323,13 @@ object Releases {
 
     private fun parseRelease(rel: JSONObject, assets: JSONArray, urls: Map<String, String>, manifest: String,
                              fetch: (String) -> ByteArray, onFetchFailed: (Throwable, Boolean) -> Unit,
-                             onFallback: (String) -> Unit, out: MutableList<FirmwareFile>) {
+                             onFallback: (String) -> Unit, onChanges: (JSONObject) -> Unit,
+                             out: MutableList<FirmwareFile>) {
         val published = rel.str("published_at").ifEmpty { rel.str("created_at") }
-        val fetched = runCatching { JSONObject(String(fetch(manifest))).getJSONArray("files") }
+        val fetched = runCatching {
+            val m = JSONObject(String(fetch(manifest)))
+            m.getJSONArray("files").also { m.optJSONObject("changes")?.let(onChanges) }
+        }
         val files = fetched.getOrNull()
         if (files == null) {
             // no manifest: the .bin files GitHub lists, checked by the digest it keeps for each
@@ -460,6 +469,7 @@ object Releases {
     @Synchronized
     fun clearCache(cache: File) {
         File(cache, "firmware").listFiles()?.forEach { it.delete() }
+        WhatsNew.clear(cache)
         cache.listFiles { f ->
             f.isFile && (f.name.startsWith("releases-") && f.name.endsWith(".json") || f.name == "builds.json")
         }?.forEach { it.delete() }
@@ -573,6 +583,7 @@ object Releases {
 
     /** The list as it was last fetched, for when there is no internet (empty if never fetched). */
     fun cached(repo: String, cache: File): List<FirmwareFile> = runCatching {
+        WhatsNew.load(cache)
         fromJson(JSONArray(String(listFile(cache, repo).readBytes())))
     }.getOrDefault(emptyList())
 

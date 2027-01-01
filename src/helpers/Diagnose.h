@@ -36,6 +36,9 @@ public:
   virtual bool transmitting() = 0;
   virtual uint16_t deviceErrors() = 0;
   virtual uint32_t txRepairs() = 0;                        // 0 when the radio has no such thing
+#if !defined(STM32_PLATFORM)                               // (there the radio is in the same chip)
+  virtual int busyLine() { return -1; }                    // the radio's BUSY line: 1 works, 0 does not, -1 not checked
+#endif
   virtual int txPowerDbm() = 0;
   virtual bool rxGainSupported() = 0;
   virtual bool rxGain() = 0;
@@ -100,6 +103,7 @@ public:
   uint8_t stepCount() const { return _full ? 8 : (_trace ? 7 : 6); }
   const char* stepName() const;
   uint16_t stepSecsLeft() const;
+  uint8_t progressPercent();            // 0..99 while running, 100 with a result (also one stored before a restart)
   // the result (the last stored one when no run is under way)
   bool hasResult();
   bool getKey(const char* key, char* out, int max);
@@ -150,6 +154,7 @@ private:
     int16_t nfa, sag, med;
     uint32_t txr;
     uint16_t de;
+    bool busy_bad;
     int nb;
   } _v;
 

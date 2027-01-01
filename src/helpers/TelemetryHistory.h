@@ -139,6 +139,7 @@ public:
     return ring ? &_week[idx] : &_day[idx];
   }
   bool takeDirty() { bool d = _dirty; _dirty = false; return d; }
+  void markDirty() { _dirty = true; }
 
   // Hours until the battery is empty, from how fast its percentage fell over the last few hours
   // (a least-squares line through the 10-minute samples). -1: not known (under 2 h of samples,

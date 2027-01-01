@@ -38,6 +38,10 @@ import io.github.n3tk0.loraota.ota.SideRadio
 import io.github.n3tk0.loraota.ota.SideSwitch
 import io.github.n3tk0.loraota.ota.StockRadioSwitch
 import io.github.n3tk0.loraota.ota.TempRadioSwitch
+import io.github.n3tk0.loraota.ota.RunningBoard
+import io.github.n3tk0.loraota.ota.BackupFailed
+import io.github.n3tk0.loraota.tools.RepeaterUpdates
+import io.github.n3tk0.loraota.backup.NoAnswer
 import io.github.n3tk0.loraota.ota.estimateMinutes
 import io.github.n3tk0.loraota.ota.hex
 import io.github.n3tk0.loraota.ota.OtaQueueState
@@ -266,6 +270,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     var companionVersion by mutableStateOf("")
     private var companionOta by mutableStateOf(false)
     private var companionFsk = false
+    private var companionData6 = false   // it takes CMD_SEND_OTA_DATA and has no airtime factor on the side channel
     private var leavingOnPurpose = false
     val repeaters = mutableStateListOf<Contact>()
     val lastCompanion: String? get() = settings.get("companion")
@@ -332,7 +337,9 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
             repeater = null
             g.onDisconnect = { scope.launch { lostCompanion() } }
             companionOta = runCatching { c.cli("tempradio off").trim() == "OK" }.getOrDefault(false)
-            companionFsk = companionOta && runCatching { c.cli("tempradio caps").trim().let { it.startsWith("OK") && it.contains("fsk") } }.getOrDefault(false)
+            val caps = (if (companionOta) runCatching { c.cli("tempradio caps").trim() }.getOrNull() else null)?.takeIf { it.startsWith("OK") }.orEmpty()
+            companionFsk = caps.contains("fsk")
+            companionData6 = "data6" in caps.split(' ')
             // a stock companion left on the side channel by an update cut short goes back to its own settings
             if (!companionOta) runCatching {
                 StockRadioSwitch.restoreSaved(address, savedRadios) { r, rep -> c.setRadio(r.freqKhz, r.bwHz, r.sf, r.cr, rep) }
@@ -432,7 +439,10 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         r.resetPath(c)
         if (!r.login(c, password)) throw Exception(Texts.app("msg_not_admin"))
         delay(4_000)   // the companion sends its route back to the repeater
-        val now = r.contact(c.publicKey) ?: c
+        // by flood, so the repeater learns its own path to us anew too; then a locked route goes back
+        val now = (r.contact(c.publicKey) ?: c).let { cur ->
+            savedRoute(c)?.takeIf { it.locked && ManualRoutes.differs(cur.frame, it) }?.let { applyRouteNow(cur, it) } ?: cur
+        }
         if (remember) passwords.put(hex(c.publicKey), password) else passwords.remove(hex(c.publicKey))
         repeater = now
         status = null
@@ -460,7 +470,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     private suspend fun checkOta(r: Contact) {
         working = Texts.app("working_ota")
         val i = try {
-            session(r).info(15_000, 1)
+            session(r).info(15_000, 2)   // one answer may get lost
         } catch (e: OtaFailed) {
             null
         }
@@ -500,11 +510,28 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     /** Releases for the board the repeater runs (same chip family when that is not known), newest first. */
     fun candidates(): List<FirmwareFile> {
         val old = oldImage
-        val env = old?.env
+        val env = runningEnv()
         val nrf = info?.platform == OtaProtocol.PLATFORM_NRF52
         return releases.filter {
             it.hasLoraOta && (if (env != null) it.env == env else it.env.contains("nrf52", true) == nrf) && it.sha256 != old?.sha
         }.sortedByDescending { it.publishedMillis }
+    }
+
+    /** The build env the repeater runs: of its image, else what it says itself (INFO); null when neither tells. */
+    fun runningEnv(): String? = oldImage?.env ?: info?.let { RunningBoard.ofIdent(it.ident, releases.map { f -> f.env }) }
+
+    /** The picked firmware is for another board than the one that runs: running to picked, for the warning. */
+    fun otherBoardPicked(): Pair<String, String>? {
+        val new = newImage ?: return null
+        val running = runningEnv() ?: return null
+        val picked = new.env ?: releases.firstOrNull { it.sha256 == new.sha }?.env
+            ?: RunningBoard.ofFileName(new.name, releases.map { it.env }) ?: return null
+        return if (picked.equals(running, ignoreCase = true)) null else running to picked
+    }
+
+    /** What the repeater runs, for "What's new"; null when it did not say. */
+    fun runningLabel(): String? = info?.let { i ->
+        RepeaterUpdates.fromIdent(i.ident, hex(i.imageSha), 0L)?.let { RepeaterUpdates.currentLabel(it, releases) }
     }
 
     fun recommended(): FirmwareFile? = Releases.recommended(candidates())
@@ -565,17 +592,43 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         }, savedRadios) { r, rep -> c.setRadio(r.freqKhz, r.bwHz, r.sf, r.cr, rep) }
     }
 
-    private fun session(r: Contact): OtaSession {
+    /** The piece size over LoRa and whether it goes with CMD_SEND_OTA_DATA (see [OtaSession.loraChunk]). */
+    private fun loraChunk(): Pair<Int, Boolean> = OtaSession.loraChunk(companionData6, companion?.mtu ?: 23)
+
+    private fun minutes(radio: SideRadio, bytes: Int): Double = estimateMinutes(radio,
+        budget.also { it.duty = if (ignoreAirLimit) 1.0 else 0.1 }, bytes, loraChunk().first, companionData6,
+        if (info?.sack == true) OtaSession.WINDOW_MAX_SACK else OtaSession.WINDOW)
+
+    /** What the companion and [r] counted on GFSK (`get gfsk`), into the log: tells which direction was lost. */
+    private suspend fun logFskReport(c: CompanionRadio, r: Contact) {
+        suspend fun line(who: String, ask: suspend () -> String?) {
+            val a = try { ask() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (a != null && a.startsWith("> ")) addLog("GFSK $who: ${a.drop(2)}")
+        }
+        if (!companionOta) return
+        line("companion") { c.cli("get gfsk") }
+        line("repeater") {
+            try {
+                RepeaterBackup.ask(c, r, "get gfsk")
+            } finally {
+                withContext(NonCancellable) { runCatching { c.captureCli(0) } }
+            }
+        }
+    }
+
+    private fun session(r: Contact, beforeData: (suspend (suspend () -> Unit, SideRadio) -> Unit)? = null): OtaSession {
         val c = companion ?: throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
         val picked = sideRadio
         val radio = if (picked.isFsk && !(companionOta && companionFsk)) SideProfiles.fallback(sideOptions) ?: picked else picked
         budget.duty = if (ignoreAirLimit) 1.0 else 0.1
         return OtaSession(c, r, radio, sideSwitch(), budget, { addLog(it) },
             { p, until -> phase = p; waitUntil = until }, { s, t -> sent = s; total = t },
-            fallback = if (radio.isFsk) SideProfiles.fallback(sideOptions) else null)
+            fallback = if (radio.isFsk) SideProfiles.fallback(sideOptions) else null,
+            chunkMax = loraChunk().first, shortData = loraChunk().second, fastGap = companionData6, beforeData = beforeData,
+            sackOn = info?.sack == true, fskReport = { logFskReport(c, r) })
     }
 
-    /** Delta, backup, then the confirmation with the estimate. */
+    /** The delta, then the confirmation with the estimate. The backup goes after it, on the side channel (see [send]). */
     fun prepareUpdate() = work {
         val r = repeater ?: return@work
         val old = oldImage ?: return@work
@@ -584,22 +637,68 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         if (!i.fits(new.data.size)) throw Exception(Texts.app("msg_too_big"))
         working = tr("Изчислявам делтата...", "Computing the delta...")
         val patch = withContext(Dispatchers.Default) { DeltaGenerator.create(old.data, new.data) }
-        val note = backupRepeater(r)
-        val radio = sideRadio
-        confirm = UpdatePlan(patch, estimateMinutes(radio, budget.also { it.duty = if (ignoreAirLimit) 1.0 else 0.1 }, patch.size),
-            i.inPlace(new.data.size), note)
+        // a stock companion does not hand console replies over: no backup, said before the start
+        val note = if (companionOta) null else Texts.app("warn_no_backup", Texts.app("backup_no_capture"))
+        confirm = UpdatePlan(patch, minutes(sideRadio, patch.size), i.inPlace(new.data.size), note)
+    }
+
+    /** The backup before the data could not be made: why, and the update that waits paused for the answer. */
+    var backupFailed by mutableStateOf<Pair<String, UpdatePlan>?>(null)
+        private set
+
+    fun backupFailedContinue() {
+        val plan = backupFailed?.second ?: return
+        backupFailed = null
+        send(plan, skipBackup = true)
+    }
+
+    /** The paused update is dropped on the repeater too (it waits on the normal channel). */
+    fun backupFailedCancel() {
+        backupFailed = null
+        val r = repeater ?: return
+        work { session(r).abortPaused() }
+    }
+
+    /** The backup step of an update on the side channel; any failure but a lost companion or Stop is a [BackupFailed]. */
+    private suspend fun backupOnSide(r: Contact, keepAlive: suspend () -> Unit, radio: SideRadio) {
+        val c = companion ?: return
+        // both ways on air, the repeater's 50 ms, Bluetooth
+        val replyMs = ((radio.airtime(60) + radio.airtime(170)) * 1000).toLong() + 2500
+        try {
+            makeRepeaterBackup(c, r, withOta = true, replyMs = replyMs, keepAlive = keepAlive)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: CompanionError) {
+            throw e
+        } catch (e: OtaFailed) {
+            throw e
+        } catch (e: BackupFailed) {
+            throw e
+        } catch (e: Exception) {
+            throw BackupFailed(e.message ?: e.toString())
+        }
     }
 
     fun send() {
         val plan = confirm ?: return
         confirm = null
+        send(plan, skipBackup = false)
+    }
+
+    private fun send(plan: UpdatePlan, skipBackup: Boolean) {
         work {
             val r = repeater ?: return@work
             val old = oldImage ?: return@work
             val new = newImage ?: return@work
             log.clear()
             val after = try {
-                PowerKeeper.awake { session(r).run(old.data, new.data, plan.patch, plan.inPlace) }
+                val backup: (suspend (suspend () -> Unit, SideRadio) -> Unit)? =
+                    if (skipBackup || !companionOta) null else { ka, radio -> backupOnSide(r, ka, radio) }
+                PowerKeeper.awake { session(r, backup).run(old.data, new.data, plan.patch, plan.inPlace) }
+            } catch (e: OtaFailed) {
+                if (!e.backupFailed) throw e
+                backupFailed = e.args.firstOrNull()?.toString().orEmpty() to plan   // a question, not an error
+                return@work
             } finally {
                 phase = null
             }
@@ -612,16 +711,38 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     }
 
     /** Reads the repeater's settings and keeps them (with the password logged in with). */
-    private suspend fun makeRepeaterBackup(c: CompanionRadio, r: Contact, withOta: Boolean): Backup {
+    private suspend fun makeRepeaterBackup(c: CompanionRadio, r: Contact, withOta: Boolean,
+                                           replyMs: Long = RepeaterBackup.REPLY_MS, keepAlive: (suspend () -> Unit)? = null): Backup {
         if (!RepeaterBackup.supported(c)) throw Exception(Texts.app("backup_no_capture"))
-        val items = RepeaterBackup.read(c, r, withOta = withOta, withFilter = true) { i, n ->
-            working = Texts.app("working_backup_repeater", i, n)
-        }.toMutableList()
+        // the same hash as a backup of this repeater: nothing changed since, its settings are taken with no read
+        working = Texts.app("working_backup_hash")
+        keepAlive?.invoke()
+        var hash = RepeaterBackup.cfgHash(c, r, replyMs)
+        val same = hash?.let { h ->
+            withContext(Dispatchers.IO) { backupFiles.list() }.firstOrNull {
+                it.kind == DeviceKind.REPEATER && it.deviceKey == hex(r.publicKey) && it.cfgHash == h && !it.hasIncomplete
+            }
+        }
+        val items = if (same != null) {
+            addLog("settings unchanged since the last backup (hash $hash)")
+            same.items.filter { it.id != RepeaterBackup.PASSWORD }.toMutableList()
+        } else {
+            val read = try {
+                RepeaterBackup.readFull(c, r, withOta = withOta, withFilter = true, replyMs = replyMs, keepAlive = keepAlive) { i, n ->
+                    working = Texts.app("working_backup_repeater", i, n)
+                }
+            } catch (e: NoAnswer) {
+                throw Exception(Texts.app("backup_no_answer"))
+            }
+            // the hash from before the read only when it is still the same after it
+            hash = read.hash?.takeIf { hash == null || it == hash }
+            read.items.toMutableList()
+        }
         passwords.get(hex(r.publicKey))?.let {
             items.add(BackupItem(BackupItem.GROUP_SETTING, RepeaterBackup.PASSWORD, RepeaterBackup.PASSWORD, it))
         }
         val fw = info?.ident?.replace('|', ' ').orEmpty()
-        val b = Backup(DeviceKind.REPEATER, hex(r.publicKey), r.name, System.currentTimeMillis(), true, fw, items)
+        val b = Backup(DeviceKind.REPEATER, hex(r.publicKey), r.name, System.currentTimeMillis(), true, fw, items, cfgHash = hash)
         withContext(Dispatchers.IO) { backupFiles.save(b) }
         return b
     }
@@ -890,6 +1011,40 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         if (busy && loadingHistoryKey == null) return
         if (key !in queuedHistoryKeys) queuedHistoryKeys.add(key)
         if (!busy) drainHistoryQueue()
+    }
+
+    /** The clock of the page's device (older samples have no real times until it is set). */
+    override fun syncHistoryClock() = work {
+        val c = companion ?: throw Exception(tr("Няма връзка с companion-а.", "Not connected to the companion."))
+        working = Texts.app("qa_clock_sync")
+        val now = System.currentTimeMillis() / 1000
+        if (healthKind == DeviceKind.COMPANION) {
+            try {
+                c.setDeviceTime(now)
+                message = Texts.app("history_clock_set")
+            } catch (e: CompanionError) {
+                // its own refusal: a time behind its clock (already set)
+                if (e.errCode == null || e is TxOffError) throw e
+                message = Texts.app("qa_clock_already_ahead")
+            }
+            return@work
+        }
+        val r = repeater ?: return@work
+        if (!RepeaterBackup.supported(c)) {
+            c.sendRemoteCli(r, "time $now")
+            message = Texts.app("qa_clock_sent") + " " + Texts.app("history_clock_set_unconfirmed")
+            return@work
+        }
+        val reply = try {
+            RepeaterBackup.ask(c, r, "time $now")?.trim()
+        } finally {
+            withContext(NonCancellable) { runCatching { c.captureCli(0) } }
+        } ?: throw Exception(Texts.app("health_no_answer"))
+        message = when {
+            reply.contains("cannot go backwards", ignoreCase = true) -> Texts.app("qa_clock_already_ahead")
+            reply.startsWith("OK", ignoreCase = true) -> Texts.app("history_clock_set")
+            else -> throw Exception(reply)
+        }
     }
 
     override fun setHistoryRing(ring: Int, openFields: Collection<Int>) {

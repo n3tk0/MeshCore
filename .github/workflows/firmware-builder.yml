@@ -9,6 +9,9 @@ on:
       release_title_prefix:
         required: true
         type: string
+      changelog_part:          # its [part] in CHANGELOG.md (tools/changelog.py)
+        required: true
+        type: string
 
 jobs:
 
@@ -71,6 +74,9 @@ jobs:
 
       - name: Clone Repo
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0       # tools/changelog.py compares CHANGELOG.md with the earlier releases (tags)
+          filter: blob:none
 
       - name: Setup Build Environment
         uses: ./.github/actions/setup-build-environment
@@ -81,10 +87,13 @@ jobs:
           merge-multiple: true
           path: out
 
+      - name: Release Text
+        run: python3 tools/changelog.py body --tag "$GITHUB_REF_NAME" --part ${{ inputs.changelog_part }} > /tmp/release.md
+
       - name: Create Release
         uses: softprops/action-gh-release@v3
         with:
           name: "${{ inputs.release_title_prefix }} ${{ env.GIT_TAG_VERSION }}"
-          body: ""
+          body_path: /tmp/release.md
           draft: true
           files: out/*

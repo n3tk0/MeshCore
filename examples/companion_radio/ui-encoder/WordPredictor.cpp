@@ -39,6 +39,7 @@ static int encodeWord(const char* s, uint8_t* out, int max_len, bool* all_upper)
 }
 
 static void decodeLetters(const uint8_t* src, int len, bool upper, char* dest, size_t dest_size) {
+  if (dest_size == 0) return;
   size_t j = 0;
   for (int i = 0; i < len; i++) {
     uint8_t b = src[i];

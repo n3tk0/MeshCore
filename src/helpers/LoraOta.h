@@ -37,7 +37,10 @@ extern "C" {
 //          delta made from nothing (old_sha = SHA-256 of no bytes); END writes it to its place, no reboot.
 //          the same BEGIN for a paused update goes on from where it stopped (STATUS says where)
 //   DATA   [seq u16][chunk bytes]                                    -> no reply
+//          a piece ahead of next_seq (up to OTA_SACK_SLOTS - 1 ahead) is kept and used once the ones before it came
 //   STATUS                                                           -> [state][next_seq u16][received u32][written u32]
+//                                                                       [sack u32] (OTA_FLAG_SACK)
+//          sack bit i: piece next_seq + 1 + i is kept already (the admin sends only the missing ones again)
 //   END    (all data sent)                                           -> boots into the new image when status is OK
 //          OTA_ERR_LOW_BATTERY: the battery is too low for the copy; the update is paused (BEGIN goes on)
 //   ABORT                                                            -> back to idle and the normal radio settings
@@ -91,6 +94,7 @@ static const uint8_t OTA_NOTHING_SHA[32] = {
 #define OTA_FLAG_RESCUE        0x08
 #define OTA_FLAG_RESCUE_OK     0x10
 #define OTA_FLAG_RESCUE_CAN    0x20
+#define OTA_FLAG_SACK          0x40   // keeps pieces that come out of order, STATUS says which (sack)
 
 #define OTA_FSK_MIN_BPS        4800
 #define OTA_FSK_MAX_BPS        250000   // SX126x: deviation (0.35 x rate) + rate/2 must stay <= 250 kHz
@@ -100,9 +104,14 @@ static const uint8_t OTA_NOTHING_SHA[32] = {
 #define OTA_PLATFORM_ESP32     2
 
 #define OTA_MIN_CHUNK          16
-#define OTA_MAX_CHUNK          240   // LoRa: the app sends 128; Bluetooth: up to 239 in a 244-byte piece
+#define OTA_MAX_CHUNK          240   // LoRa: the app sends 136 or 160; Bluetooth: up to 239 in a 244-byte piece
+#define OTA_SACK_SLOTS         32    // pieces kept out of order (malloc'ed on the first one, freed when the session stops)
+#define OTA_SACK_MAX_CHUNK     168   // the biggest piece LoRa carries; bigger ones (Bluetooth, in order anyway) are not kept
 #define OTA_DEFAULT_TIMEOUT    60    // seconds with nothing from the admin before the session is dropped
 #define OTA_MAX_TIMEOUT        600
+#define OTA_SIDE_FIRST_MS      55000 // after a BEGIN that moves to the side channel: nothing heard there in this long
+                                     // (the admin could not switch, or does not hear us, e.g. GFSK too weak): paused at once.
+                                     // Longer than an admin whose BEGIN reply got lost takes to come anyway (2 x 20 s + 3.5 s)
 #define OTA_PAUSE_KEEP_MS      (30 * 60 * 1000UL)   // a paused update can go on for this long
 
 class OtaTarget {
@@ -186,6 +195,10 @@ private:
   SHA256 _out_sha;                    // of the new image as the patch makes it (in place: the start is not kept)
   uint8_t* _head;                     // in place, at commit: the start of the new image made again
   uint32_t _head_pos;
+  uint8_t* _ooo;                      // OTA_SACK_SLOTS pieces that came ahead of _next_seq (NULL: none kept yet)
+  uint16_t _ooo_seq[OTA_SACK_SLOTS];  // which piece each slot holds
+  uint32_t _ooo_used;                 // bit per slot: holds a piece
+  bool _side_unheard;                 // moved to the side channel by a BEGIN, no request from the admin there yet
 
   static uint32_t getU32(const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return v; }
   static uint16_t getU16(const uint8_t* p) { uint16_t v; memcpy(&v, p, 2); return v; }
@@ -317,11 +330,39 @@ private:
   void restoreRadio() {
     if (_on_side) _action = ACT_RESTORE_RADIO;
     _on_side = false;
+    _side_unheard = false;
   }
 
   bool held() const { return isActive() || _state == OTA_STATE_PAUSED; }
 
+  void freeOoo() {
+    free(_ooo);
+    _ooo = NULL;
+    _ooo_used = 0;
+  }
+
+  // the size of piece seq (the last one may be short); 0 for one past the end
+  size_t pieceSize(uint16_t seq) const {
+    uint64_t off = (uint64_t)seq * _chunk;
+    if (off >= _patch_size) return 0;
+    uint32_t left = _patch_size - (uint32_t)off;
+    return left < _chunk ? left : _chunk;
+  }
+
+  // sack bit i: piece _next_seq + 1 + i is kept
+  uint32_t sackBits() const {
+    uint32_t bits = 0;
+    if (_ooo == NULL) return 0;
+    for (int i = 0; i < OTA_SACK_SLOTS - 1; i++) {
+      uint16_t seq = (uint16_t)(_next_seq + 1 + i);
+      int slot = seq % OTA_SACK_SLOTS;
+      if ((_ooo_used & (1UL << slot)) && _ooo_seq[slot] == seq) bits |= 1UL << i;
+    }
+    return bits;
+  }
+
   void fail(uint8_t err) {
+    freeOoo();
     if (_state == OTA_STATE_RECEIVING || _state == OTA_STATE_PAUSED) _t->abortNew();
     _t = _target;
     _state = OTA_STATE_FAILED;
@@ -342,6 +383,7 @@ private:
   }
 
   void startSide(bool on, const OtaRadioParams& side) {
+    _side_unheard = on;
     if (!on) return;
     _side = side;
     _on_side = true;
@@ -390,7 +432,8 @@ private:
         _state = OTA_STATE_IDLE;
       }
     }
-    if (patch_size == 0 || chunk < OTA_MIN_CHUNK || chunk > OTA_MAX_CHUNK || new_size == 0) {
+    if (patch_size == 0 || chunk < OTA_MIN_CHUNK || chunk > OTA_MAX_CHUNK || new_size == 0
+        || ((uint64_t)patch_size + chunk - 1) / chunk > 65535) {
       return reply(out, OTA_OP_BEGIN, OTA_ERR_BAD_ARG);
     }
     bool lora = bw_hz >= 7000 && bw_hz <= 500000 && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8;
@@ -404,6 +447,7 @@ private:
     side.sf = sf;
     side.cr = cr;
     if (freq_khz != 0 && _radio_check && !_radio_check(_radio_ctx, side)) return reply(out, OTA_OP_BEGIN, OTA_ERR_BAD_ARG);
+    freeOoo();   // pieces kept out of order belong to the session before (or to its piece size)
     if (resume) {
       setTimeout(timeout_s);
       _last_activity = now_ms;
@@ -454,28 +498,60 @@ private:
     return n;
   }
 
+  // piece _next_seq: into the patch. False when it is short or the patch / flash failed (then the session failed).
+  bool takePiece(const uint8_t* data, size_t n) {
+    uint32_t left = _patch_size - _received;
+    if (left == 0) return false;
+    size_t want = left < _chunk ? left : _chunk;
+    if (n < want) return false;
+    n = want;                       // the rest is zero padding from the encryption
+    if (_t->headSize() > 0 && !_t->writePatch(data, n)) {
+      fail(OTA_ERR_FLASH);
+      return false;
+    }
+    int res = detools_apply_patch_process(&_patch, data, n);
+    if (res < 0) {
+      fail(OTA_ERR_PATCH);
+      return false;
+    }
+    _received += n;
+    _next_seq++;
+    return true;
+  }
+
+  // a piece ahead of _next_seq: kept for later (none when there is no RAM for it: the admin sends it again)
+  void keepPiece(uint16_t seq, const uint8_t* data, size_t n) {
+    size_t want = pieceSize(seq);
+    if (want == 0 || n < want || _chunk > OTA_SACK_MAX_CHUNK) return;
+    if (_ooo == NULL) {
+      _ooo = (uint8_t*) malloc((size_t)OTA_SACK_SLOTS * _chunk);
+      if (_ooo == NULL) return;
+      _ooo_used = 0;
+    }
+    int slot = seq % OTA_SACK_SLOTS;
+    memcpy(&_ooo[slot * _chunk], data, want);
+    _ooo_seq[slot] = seq;
+    _ooo_used |= 1UL << slot;
+  }
+
   void handleData(const uint8_t* args, size_t len) {
     if (_state != OTA_STATE_RECEIVING || len < 2) return;
     uint16_t seq = getU16(args);
     const uint8_t* data = &args[2];
     size_t n = len - 2;
-    if (seq != _next_seq) return;   // out of order: the admin learns where to go on from STATUS
-    uint32_t left = _patch_size - _received;
-    if (left == 0) return;
-    size_t want = left < _chunk ? left : _chunk;
-    if (n < want) return;
-    n = want;                       // the rest is zero padding from the encryption
-    if (_t->headSize() > 0 && !_t->writePatch(data, n)) {
-      fail(OTA_ERR_FLASH);
+    uint16_t ahead = (uint16_t)(seq - _next_seq);
+    if (ahead != 0) {               // an old piece again (wraps to a big number) is dropped, one ahead is kept
+      if (ahead < OTA_SACK_SLOTS) keepPiece(seq, data, n);
       return;
     }
-    int res = detools_apply_patch_process(&_patch, data, n);
-    if (res < 0) {
-      fail(OTA_ERR_PATCH);
-      return;
+    if (!takePiece(data, n)) return;
+    // the pieces kept for after this one
+    while (_ooo != NULL && _state == OTA_STATE_RECEIVING) {
+      int slot = _next_seq % OTA_SACK_SLOTS;
+      if (!(_ooo_used & (1UL << slot)) || _ooo_seq[slot] != _next_seq) break;
+      _ooo_used &= ~(1UL << slot);
+      if (!takePiece(&_ooo[slot * _chunk], pieceSize(_next_seq))) break;
     }
-    _received += n;
-    _next_seq++;
   }
 
   int handleEnd(uint8_t* out, unsigned long now_ms) {
@@ -521,10 +597,13 @@ public:
                                _enabled(false), _fsk_ok(false), _paused_at(0),
                                _radio_check(NULL), _radio_ctx(NULL), _power_check(NULL), _power_ctx(NULL),
                                _sha_load(NULL), _sha_save(NULL), _sha_drop(NULL), _img_sha_kept(false), _sha_ctx(NULL),
-                               _head(NULL), _head_pos(0) {
+                               _head(NULL), _head_pos(0), _ooo(NULL), _ooo_used(0), _side_unheard(false) {
     memset(_owner, 0, sizeof(_owner));
     memset(&_side, 0, sizeof(_side));
   }
+  ~LoraOta() { freeOoo(); freeHead(); }
+  LoraOta(const LoraOta&) = delete;              // owns the pieces kept out of order
+  LoraOta& operator=(const LoraOta&) = delete;
 
   void setIdent(const char* ident) { _ident = ident; }
   // where an OTA_BEGIN_RESCUE image goes (the rescue firmware's place); NULL: not taken
@@ -547,9 +626,11 @@ public:
     _enabled = on;
     if (on || _state == OTA_STATE_IDLE || _state == OTA_STATE_FAILED) return;
     if (_state == OTA_STATE_RECEIVING || _state == OTA_STATE_PAUSED) _t->abortNew();
+    freeOoo();
     _t = _target;
     _action = ACT_RESTORE_RADIO;
     _on_side = false;
+    _side_unheard = false;
     _state = OTA_STATE_IDLE;
     memset(_owner, 0, sizeof(_owner));
   }
@@ -604,7 +685,10 @@ public:
   // what was received is kept for OTA_PAUSE_KEEP_MS, for the same BEGIN to go on with
   bool checkTimeout(unsigned long now_ms) {
     if (_state == OTA_STATE_RECEIVING) {
-      if ((unsigned long)(now_ms - _last_activity) < _timeout_ms) return false;
+      unsigned long idle = now_ms - _last_activity;
+      if (idle < _timeout_ms && !(_side_unheard && idle >= OTA_SIDE_FIRST_MS)) return false;
+      _side_unheard = false;
+      freeOoo();
       _state = OTA_STATE_PAUSED;
       _paused_at = now_ms;
       restoreRadio();
@@ -620,12 +704,20 @@ public:
   // req starts at the OTA_REQ_TYPE byte. Returns the reply length (written to out), 0 for none.
   int handleRequest(const uint8_t* sender_key, bool is_zero_hop, const uint8_t* req, size_t len, uint8_t* out,
                     unsigned long now_ms) {
+    int n = handleRequestOp(sender_key, is_zero_hop, req, len, out, now_ms);
+    if (_state != OTA_STATE_RECEIVING && _ooo != NULL) freeOoo();   // paused, ended, aborted: give the RAM back (END: the in-place commit needs it)
+    return n;
+  }
+
+private:
+  int handleRequestOp(const uint8_t* sender_key, bool is_zero_hop, const uint8_t* req, size_t len, uint8_t* out,
+                      unsigned long now_ms) {
     if (len < 2 || req[0] != OTA_REQ_TYPE) return 0;
     uint8_t op = req[1];
     const uint8_t* args = &req[2];
     size_t args_len = len - 2;
 
-    if (_target == NULL || _target->platform() == OTA_PLATFORM_NONE) return reply(out, op, OTA_ERR_UNSUPPORTED);
+    if (_target == NULL || _target->platform() == OTA_PLATFORM_NONE) return op == OTA_OP_DATA ? 0 : reply(out, op, OTA_ERR_UNSUPPORTED);
     if (!is_zero_hop) return op == OTA_OP_DATA ? 0 : reply(out, op, OTA_ERR_NOT_DIRECT);
 
     bool owner = memcmp(_owner, sender_key, sizeof(_owner)) == 0;
@@ -633,6 +725,9 @@ public:
       return op == OTA_OP_DATA ? 0 : reply(out, op, OTA_ERR_BUSY);
     }
     if (owner && isActive()) _last_activity = now_ms;
+    // heard on the side channel: what the session sends there (not an INFO or a BEGIN, which may still come on the
+    // normal channel in the 2.5 s before the switch)
+    if (owner && (op == OTA_OP_DATA || op == OTA_OP_STATUS || op == OTA_OP_END || op == OTA_OP_PAUSE)) _side_unheard = false;
     if (owner && _state == OTA_STATE_PAUSED) _paused_at = now_ms;
 
     switch (op) {
@@ -642,7 +737,7 @@ public:
       out[n++] = _target->platform();
       out[n++] = _state;
       out[n++] = (_enabled ? OTA_FLAG_ENABLED : 0) | (_target->isUnconfirmed() ? OTA_FLAG_UNCONFIRMED : 0)
-                 | (_fsk_ok ? OTA_FLAG_FSK : 0) | _info_flags;
+                 | (_fsk_ok ? OTA_FLAG_FSK : 0) | OTA_FLAG_SACK | _info_flags;
       putU32(&out[n], _img_size); n += 4;
       memcpy(&out[n], _img_sha, 32); n += 32;
       putU32(&out[n], _target->maxNewSize()); n += 4;
@@ -663,6 +758,7 @@ public:
       putU16(&out[n], _next_seq); n += 2;
       putU32(&out[n], _received); n += 4;
       putU32(&out[n], _written); n += 4;
+      putU32(&out[n], _state == OTA_STATE_RECEIVING ? sackBits() : 0); n += 4;
       return n;
     }
     case OTA_OP_END:
@@ -678,6 +774,7 @@ public:
       _t = _target;
       if (_state != OTA_STATE_IDLE) _action = ACT_RESTORE_RADIO;   // also cancels a reboot after END
       _on_side = false;
+      _side_unheard = false;
       _state = OTA_STATE_IDLE;
       _err = OTA_OK;
       memset(_owner, 0, sizeof(_owner));

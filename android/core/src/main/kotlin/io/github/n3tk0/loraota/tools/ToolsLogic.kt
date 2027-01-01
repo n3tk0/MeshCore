@@ -358,11 +358,12 @@ object TelemetryCsv {
         sb.append("# device=").append(sanitizeComment(deviceName))
             .append(", metric=").append(sanitizeComment(fieldName))
             .append(", ring=").append(if (series.ring == HistorySeries.RING_DAY) "24h" else "7d")
+            .append(if (series.clockUnknown && series.fetchedAt > 0L) ", time=approximate (node clock not set)" else "")
             .append('\n')
         sb.append("index,timestamp_utc,value,unit\n")
         for ((i, raw) in series.values.withIndex()) {
             if (raw == null) continue
-            val ts = series.timeOf(i)?.let { ISO_FMT.format(Instant.ofEpochSecond(it).atOffset(ZoneOffset.UTC)) } ?: ""
+            val ts = series.estTimeOf(i)?.let { ISO_FMT.format(Instant.ofEpochSecond(it).atOffset(ZoneOffset.UTC)) } ?: ""
             val value = formatDecimal(series.field, raw)
             sb.append(i).append(',')
                 .append(csvCell(ts)).append(',')

@@ -6,7 +6,7 @@ set -euo pipefail
 
 OTAFIX_REPO=https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX
 OTAFIX_COMMIT=3a75482e17680169edd86760d122a154b1620c4d   # OTAFIX 2.3 (+ 2 commits)
-OTA_VERSION=0.9.2-OTAFIX2.3-BP1.4-mcota4                          # shown in INFO_UF2.TXT
+OTA_VERSION=0.9.2-OTAFIX2.3-BP1.4-mcota5                          # shown in INFO_UF2.TXT
 
 here=$(cd "$(dirname "$0")" && pwd)
 work="$here/_work"
@@ -23,6 +23,7 @@ git submodule update --quiet --init --depth 1 lib/nrfx lib/tinyusb lib/uf2
 
 git apply --whitespace=nowarn "$here/otafix.patch"
 cp "$here/ota_stage.c" src/ota_stage.c
+cp "$here/oled.c" src/oled.c   # a few words on an I2C OLED (boards with OTA_OLED_SDA)
 cp "$here/../src/helpers/nrf52/OtaStage.h" src/ota_stage.h   # one copy, shared with the app
 
 BOARDS="$*"

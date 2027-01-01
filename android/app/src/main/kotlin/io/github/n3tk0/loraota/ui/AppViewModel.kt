@@ -26,6 +26,7 @@ import io.github.n3tk0.loraota.asKeyValue
 import io.github.n3tk0.loraota.bindTxt
 import io.github.n3tk0.loraota.OtaService
 import io.github.n3tk0.loraota.R
+import io.github.n3tk0.loraota.ota.BackupFailed
 import io.github.n3tk0.loraota.ota.AirtimeBudget
 import io.github.n3tk0.loraota.ota.LinkFollow
 import io.github.n3tk0.loraota.ota.LinkSample
@@ -82,6 +83,7 @@ import io.github.n3tk0.loraota.github.WorkflowInputs
 import io.github.n3tk0.loraota.ota.FirmwareFile
 import io.github.n3tk0.loraota.ota.OtaProtocol
 import io.github.n3tk0.loraota.ota.OtaSession
+import io.github.n3tk0.loraota.ota.RunningBoard
 import io.github.n3tk0.loraota.ota.Releases
 import io.github.n3tk0.loraota.ota.RepeaterStatus
 import io.github.n3tk0.loraota.ota.SideRadio
@@ -104,6 +106,7 @@ import io.github.n3tk0.loraota.tools.CliHelper
 import io.github.n3tk0.loraota.tools.ManualRoute
 import io.github.n3tk0.loraota.tools.RescueCheck
 import io.github.n3tk0.loraota.tools.ManualRoutes
+import io.github.n3tk0.loraota.tools.ReturnPath
 import io.github.n3tk0.loraota.ble.NoAnswerError
 import kotlinx.coroutines.CompletableDeferred
 import io.github.n3tk0.loraota.tools.DiagnosticReport
@@ -119,6 +122,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -127,6 +131,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.withLock
 
 enum class Step { COMPANION, REPEATER, UPDATE, FLASH, BACKUP, HEALTH, QUEUE, SETTINGS, CLI, SWEEP, NEARBY, OFFLINE, DFU }
 
@@ -139,8 +144,11 @@ enum class LinkState { NONE, MEASURING, OK, NO_REPLY, NOT_DIRECT, NO_BUDGET, FAI
 /** A traced route for the card: [names] are the nodes after us (the repeater last), [route] its links in the same order. */
 class LinkRouteView(val names: List<String>, val route: LinkTrace.Route)
 
-/** The login along a set route got no answer: the dialog waits for [answer] (true: try with flood). */
-class FloodAsk(val contact: Contact, val answer: CompletableDeferred<Boolean>)
+/**
+ * The login along a set route got no answer, or ([returnPath]) the repeater still answers along an old path with a hop:
+ * the dialog waits for [answer] (true: log in with flood).
+ */
+class FloodAsk(val contact: Contact, val answer: CompletableDeferred<Boolean>, val returnPath: Boolean = false)
 
 /** A trace along a route from the Route sheet: [names] are the nodes after us (the repeater last), [route] its links in the same order. */
 class RouteTraceView(val state: LinkState, val names: List<String>, val route: LinkTrace.Route?, val tracedHopsHex: String? = null)
@@ -205,6 +213,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     var message by mutableStateOf("")
     var messageIsError by mutableStateOf(false)
     var working by mutableStateOf("")   // what a long step does now, under the progress bar
+    var backupProgress by mutableStateOf<Pair<Int, Int>?>(null)   // the backup step of an update: requests done, of all
     val log = mutableStateListOf<String>()
 
     // companion
@@ -221,6 +230,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     var otaStatus by mutableStateOf<io.github.n3tk0.loraota.flash.OtaStatus?>(null)
     var companionOta by mutableStateOf(true)   // our companion firmware: it can go to the side channel
     var companionFsk by mutableStateOf(false)  // and its radio can run it in GFSK / SF5-6 (`tempradio caps`)
+    var companionData6 by mutableStateOf(false) // and it takes CMD_SEND_OTA_DATA (`tempradio caps` "data6"): 160 B pieces
     // stock companion firmware: the app moves it to the side channel with the standard radio command (no auto return)
     override var companionStockSide by mutableStateOf(false)
     /** The companion can take part in a LoRa update (ours with `tempradio`, or stock with [companionStockSide]). */
@@ -311,6 +321,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         tryBle(r, manual = true)
     }
     var otaChecked by mutableStateOf(false)   // the OTA check got to its end (an answer or none)
+    /** No OTA answer, but the phone has seen our firmware on it: the answer got lost, it is not a stock one. */
+    val otaKnownOurs get() = otaKnownOursKey != null && otaKnownOursKey == repeater?.let { hex(it.publicKey) }
+    private var otaKnownOursKey by mutableStateOf<String?>(null)   // the repeater it is about: never said of another one
     var otaTried by mutableStateOf(false)     // it was started once for this login (a failed one is not repeated by itself)
     /** The firmware label of this repeater's last backup: the Overview shows it until the OTA check says it live. */
     var backupFirmware by mutableStateOf<Pair<String, Long>?>(null)
@@ -654,7 +667,185 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     /** Guards against concurrent onDisconnect coroutines during job.join() / cancelAndJoin(). */
     private var handlingDisconnect = false
 
+    // ---- a Wio Tracker L2 Pro: it updates repeaters by itself, this phone prepares or downloads for it ----
+
+    /** A small map for it, over Wi-Fi. */
+    val mapArea by lazy {
+        MapAreaController(ctx, viewModelScope, { id, args -> str(id, *args) }) { on, text ->
+            areaText = if (on) text else null
+            if (phase == null && !busy && l2Job?.isActive != true) endService() else serviceLater = true   // whoever works now does it at the end
+        }
+    }
+    private var areaText: String? = null
+    private var serviceLater = false
+
+    /** The notification is not needed by the work that ends: the map area may still need it. */
+    private fun endService() {
+        serviceLater = false
+        val t = areaText
+        if (t != null) OtaService.start(ctx, str(R.string.area_title), t) else OtaService.stop(ctx)
+    }
+
+    /** The connected companion is an L2 Pro whose interface takes prepared updates. */
+    var l2pro by mutableStateOf(false)
+        private set
+
+    /** What is under way for it, for the card ("" = nothing), and its thousandths. */
+    var l2Note by mutableStateOf("")
+        private set
+    var l2Progress by mutableStateOf(0)
+        private set
+    var l2SheetOpen by mutableStateOf(false)
+
+    private var l2Wish: io.github.n3tk0.loraota.ota.L2Wish? = null
+    private var l2Job: Job? = null
+    private val l2Upload = kotlinx.coroutines.sync.Mutex()   // the device takes one file at a time
+    // a frame that went is waited for even when the work is stopped: its answer must not reach the next one
+    private val l2Link get() = io.github.n3tk0.loraota.ota.L2Link(companion.uiFrameMax) {
+        kotlin.coroutines.coroutineContext.ensureActive()
+        withContext(kotlinx.coroutines.NonCancellable) { companion.uiFrame(it) }
+    }
+
+    /** After every connection: is it one, and did it want something while the phone was away? */
+    private suspend fun checkL2() {
+        val l2 = l2Link
+        l2pro = try {
+            l2.known()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (l2pro) runCatching { l2.poll() }.onFailure { if (it is CancellationException) throw it }.getOrNull()?.let { serveL2(it) }
+    }
+
+    /** The device asks for a firmware (or, [w] null, does not want it any more). */
+    private fun serveL2(w: io.github.n3tk0.loraota.ota.L2Wish?) {
+        if (w != null && w.same(l2Wish) && l2Job?.isActive == true) return
+        l2Job?.cancel()
+        l2Wish = w
+        if (w == null) return
+        l2Job = viewModelScope.launch {
+            val L = io.github.n3tk0.loraota.ota.L2Link
+            val l2 = l2Link
+            // an update of this app's own has the notification already
+            val own = phase == null && !busy
+            if (own) OtaService.start(ctx, str(R.string.l2_notif), w.name)
+            l2Note = str(R.string.l2_serving, w.name)
+            l2Progress = 0
+            try {
+                kotlinx.coroutines.coroutineScope {
+                    // the device gives up when it hears nothing for a minute
+                    val alive = launch {
+                        while (true) {
+                            if (!l2.progress(l2Progress)) this@coroutineScope.coroutineContext[Job]?.cancel()
+                            delay(4_000)
+                        }
+                    }
+                    val why = try {
+                        answerL2(l2, w) { alive.cancelAndJoin() }
+                    } catch (e: java.io.IOException) {
+                        L.NO_INTERNET
+                    }
+                    alive.cancelAndJoin()
+                    if (why >= 0) l2.fail(why)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                runCatching { l2.fail(L.NO_OTHER) }
+            } finally {
+                if (l2Job === coroutineContext[Job]) {   // else a newer wish has them
+                    l2Note = ""
+                    if ((own || serviceLater) && phase == null && !busy) endService()
+                }
+            }
+        }
+    }
+
+    /** -1: it has what it wanted; else why not (L2Link.NO_...). [quiet] ends the reports before the file goes. */
+    private suspend fun answerL2(l2: io.github.n3tk0.loraota.ota.L2Link, w: io.github.n3tk0.loraota.ota.L2Wish, quiet: suspend () -> Unit): Int {
+        val L = io.github.n3tk0.loraota.ota.L2Link
+        if (releases.isEmpty() || Releases.isStale(releasesLoadedAt)) loadReleases().join()
+        val offline = releasesError != null
+        val running = allFirmware.firstOrNull { it.hasLoraOta && it.sha256.equals(w.sha, ignoreCase = true) }
+            ?: (if (offline) return L.NO_INTERNET else findOlderL2(w.sha)) ?: return L.NOT_OURS
+        if (w.list) {
+            val tags = io.github.n3tk0.loraota.ota.L2Choice.versions(running, releases).map { it.release }
+            quiet()
+            l2.versions(tags.take(40))
+            return -1
+        }
+        val target = io.github.n3tk0.loraota.ota.L2Choice.target(w, running, releases) ?: return if (offline) L.NO_INTERNET else L.NO_VERSION
+        if (target.sha256.equals(running.sha256, ignoreCase = true)) return L.NEWEST
+        val file = packageL2(w.key, w.name, running, target) { l2Progress = it }
+        l2Upload.withLock {
+            quiet()
+            l2.upload(file) { l2Progress = (it * 1000L / file.size).toInt() }
+        }
+        return -1
+    }
+
+    /** The file with this checksum in the releases that are not in the list any more. */
+    private suspend fun findOlderL2(sha: String): FirmwareFile? =
+        (withContext(Dispatchers.IO) { Releases.findOlder(repo, sha, ctx.filesDir) } as? Releases.SearchResult.Found)?.file?.also { addOlderFound(it) }
+
+    private suspend fun packageL2(key: ByteArray, name: String, running: FirmwareFile, target: FirmwareFile, at: (Int) -> Unit): ByteArray {
+        at(100)
+        val new = withContext(Dispatchers.IO) { Releases.download(target, ctx.filesDir) }
+        at(450)
+        val old = withContext(Dispatchers.IO) { Releases.download(running, ctx.filesDir) }
+        at(800)
+        val p = withContext(Dispatchers.Default) { DeltaGenerator.create(old, new) }
+        at(1000)
+        val c = io.github.n3tk0.loraota.ota.L2Choice
+        val platform = if (Releases.isEsp32Image(new)) OtaProtocol.PLATFORM_ESP32 else OtaProtocol.PLATFORM_NRF52
+        return io.github.n3tk0.loraota.ota.L2Package.build(key, name, platform, old, new, p, running.env, c.label(running), c.label(target),
+            System.currentTimeMillis() / 1000)
+    }
+
+    /** Prepared for later, with no internet there: the newest version for each of [updates], kept in the device. */
+    fun prepareL2(updates: List<io.github.n3tk0.loraota.tools.RepeaterUpdate>) = work {
+        l2SheetOpen = false
+        val l2 = l2Link
+        var done = 0
+        val left = ArrayList<String>()
+        OtaService.start(ctx, str(R.string.l2_notif), "")
+        try {
+            for (u in updates) {
+                working = str(R.string.l2_preparing, u.name)
+                try {
+                    val run = runningAll()[u.key]
+                    val running = run?.let { io.github.n3tk0.loraota.tools.RepeaterUpdates.fileOf(it, allFirmware) }
+                        ?: run?.sha?.ifEmpty { null }?.let { findOlderL2(it) }
+                    if (running == null) {
+                        left.add(str(R.string.l2_unknown, u.name))
+                        continue
+                    }
+                    val key = ByteArray(6) { u.key.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+                    val file = packageL2(key, u.name, running, u.target) { }
+                    working = str(R.string.l2_sending, u.name, (file.size + 1023) / 1024)
+                    l2Upload.withLock { l2.upload(file) }
+                    done++
+                } catch (e: java.io.IOException) {
+                    left.add(str(R.string.l2_failed, u.name, e.message ?: ""))
+                } catch (e: io.github.n3tk0.loraota.ota.L2Error) {
+                    left.add(str(R.string.l2_failed, u.name, str(if (e.status == io.github.n3tk0.loraota.ota.L2Link.SPACE) R.string.l2_no_space else R.string.l2_refused)))
+                }
+            }
+        } finally {
+            endService()
+        }
+        message = (listOfNotNull(if (done > 0) str(R.string.l2_done, done) else null) + left).joinToString("\n")
+        messageIsError = done == 0
+    }
+
     private fun clearDeviceSession() {
+        l2pro = false
+        l2SheetOpen = false
+        l2Job?.cancel()
+        l2Wish = null
+        l2Note = ""
         stopFollow()
         settingsCache.clear()
         resetLink()
@@ -665,6 +856,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         companionOta = false
         otaStatus = null
         companionFsk = false
+        companionData6 = false
         companionStockSide = false
         radioRestored = false
         canReadRepeater = null
@@ -764,9 +956,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         if (autoUpdateCheck && System.currentTimeMillis() - AppPrefs.lastUpdateCheck(app) > AppUpdater.AUTO_CHECK_INTERVAL_MS) {
             checkAppUpdate(manual = false)
         }
+        link.onUiPush = { f -> viewModelScope.launch { serveL2(io.github.n3tk0.loraota.ota.L2Wish.parse(f)) } }
         link.onDisconnect = {
             viewModelScope.launch {
                 stopFollow()
+                l2Job?.cancel()
                 fun isActiveConnection() = step != Step.COMPANION &&
                     !(step == Step.OFFLINE && offlineReturn == Step.COMPANION) &&
                     !(step == Step.SETTINGS && settingsReturn == Step.COMPANION)
@@ -902,6 +1096,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
                 messageIsError = true
             } finally {
                 busy = false
+                if (serviceLater && phase == null && l2Job?.isActive != true) endService()
                 working = ""
                 job = null
             }
@@ -1187,6 +1382,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             } finally {
                 clearDeviceSession()
                 busy = false
+                if (serviceLater && phase == null && l2Job?.isActive != true) endService()
                 disconnectingIntentionally = false
             }
             if (step == Step.COMPANION && !scanning && devices.isEmpty()) scan()
@@ -1407,7 +1603,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
                 repeaterSettings["lon"]?.replace(',', '.')?.toDoubleOrNull(),
             )?.let { return it }
         }
-        companion.selfCoords()?.let { return it }
+        myCoords()?.let { return it }
         for (c in repeaters) {
             c.coords?.let { return it }
         }
@@ -1697,7 +1893,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             candidates = routeCandidates(),
             companionDirectKeys = companionDirectRepeaterKeys(),
             observedNeighbors = fleetState.observedNeighbors,
-            companionCoords = companion.selfCoords(),
+            companionCoords = myCoords(),
         )
 
     fun suggestedRoutes(target: Contact): List<io.github.n3tk0.loraota.tools.SuggestedRoute> {
@@ -1707,7 +1903,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             candidates = routeCandidates(),
             companionDirectKeys = companionDirectRepeaterKeys(),
             observedNeighbors = fleetState.observedNeighbors,
-            companionCoords = companion.selfCoords(),
+            companionCoords = myCoords(),
             targetCoords = target.coords ?: lookupMapCoords(targetHex),
             hashBytes = routeHashSize,
         )
@@ -1721,7 +1917,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         get() = java.util.Objects.hash(
             fleetState.observedVersion, repeaters.size, nearbyRepeaters.size, knownRepeaters.size,
             fleetState.mapDirectory.updatedAtMs, fleetState.mapDirectory.size, fleetState.offlineBackups.size,
-            fleetState.knownDeviceNames.size, companion.selfCoords(),
+            fleetState.knownDeviceNames.size, myCoords(),
         )
 
     suspend fun suggestedRoutesAsync(target: Contact): List<io.github.n3tk0.loraota.tools.SuggestedRoute> =
@@ -1744,7 +1940,83 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
 
     fun directRepeaterKeys(): Set<String> = companionDirectRepeaterKeys()
 
-    fun companionCoords(): Pair<Double, Double>? = companion.selfCoords()
+    fun companionCoords(): Pair<Double, Double>? = myCoords()
+
+    /**
+     * Our own position for the map and the distances: the phone's (a fix up to 30 min old, also when the
+     * companion has none), else the companion's advertised one.
+     */
+    fun myCoords(): Pair<Double, Double>? = phoneCoords ?: companion.selfCoords()
+
+    /** The phone's place for the map and the distances; kept while we stand still, so that lists and maps are not rebuilt. */
+    private var phoneCoords by mutableStateOf<Pair<Double, Double>?>(null)
+    /** The last good phone fix ([android.os.SystemClock.elapsedRealtime] time) and its accuracy, for the Settings card. */
+    var phoneFixAt by mutableStateOf(0L)
+        private set
+    var phoneFixAccM by mutableStateOf(0)
+        private set
+    /** Accuracy of a fix that was too poor to use, while there is no good one. */
+    var phoneFixPoorM by mutableStateOf<Int?>(null)
+        private set
+    var phoneFixSearching by mutableStateOf(false)
+        private set
+    /** The place in use is the phone's; false: the companion's, or none. */
+    val myCoordsFromPhone: Boolean get() = phoneCoords != null
+
+    /** Asks the phone where it is (the activity calls this again and again while the app is on screen). */
+    suspend fun refreshPhoneFix() {
+        val gps = io.github.n3tk0.loraota.gps.PhoneGps
+        if (phoneFixSearching) return
+        if (!gps.hasPermission(ctx)) {
+            phoneCoords = null
+            phoneFixPoorM = null
+            return
+        }
+        dropOldPhoneFix()   // back after hours in the background: not the old place while the search runs
+        phoneFixSearching = true
+        try {
+            // what the phone already knows, at once; then a new fix (up to about 50 s indoors)
+            runCatching { gps.lastKnown(ctx, PHONE_FIX_MAX_AGE_MS) }.getOrNull()?.let { takePhoneFix(it) }
+            val l = try {
+                gps.current(ctx, 60_000L)
+            } catch (e: SecurityException) {
+                null
+            }
+            if (l != null) takePhoneFix(l)
+        } finally {
+            phoneFixSearching = false
+        }
+        dropOldPhoneFix()
+    }
+
+    private fun dropOldPhoneFix() {
+        if (phoneCoords != null && android.os.SystemClock.elapsedRealtime() - phoneFixAt > PHONE_FIX_MAX_AGE_MS) phoneCoords = null
+    }
+
+    private fun takePhoneFix(l: android.location.Location) {
+        val gps = io.github.n3tk0.loraota.gps.PhoneGps
+        if (!gps.usable(l)) {
+            phoneFixPoorM = if (l.hasAccuracy()) l.accuracy.toInt() else null
+            return
+        }
+        val at = android.os.SystemClock.elapsedRealtime() - gps.ageMs(l)
+        if (phoneCoords != null && at < phoneFixAt) return   // older than the one in use
+        phoneFixAt = at
+        phoneFixAccM = l.accuracy.toInt()
+        phoneFixPoorM = null
+        val old = phoneCoords
+        val movedKm = old?.let {
+            io.github.n3tk0.loraota.tools.MeshGeoTopology.distanceAndBearing(it.first, it.second, l.latitude, l.longitude)?.distanceKm
+        }
+        if (movedKm == null || movedKm >= 0.03) phoneCoords = l.latitude to l.longitude
+    }
+
+    /** Distance and direction from us (see [myCoords]) to a contact that advertises its position. */
+    fun distanceFromMe(c: Contact): io.github.n3tk0.loraota.tools.GeoDistanceBearing? {
+        val me = myCoords() ?: return null
+        val t = c.coords ?: return null
+        return io.github.n3tk0.loraota.tools.MeshGeoTopology.distanceAndBearing(me.first, me.second, t.first, t.second)
+    }
 
     fun buildNetworkMapData(
         focusTarget: Contact? = null,
@@ -1851,7 +2123,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             taken.add(k)
             direct.add(k to nameOf(k, null))
         }
-        val me = companion.selfCoords()
+        val me = myCoords()
         val out = ArrayList<io.github.n3tk0.loraota.tools.MapNode>()
         out += io.github.n3tk0.loraota.tools.ApproxPlacement.ring(center, nbrs, 1.2)
         out += if (me != null) io.github.n3tk0.loraota.tools.ApproxPlacement.ring(me, direct, 0.8)
@@ -1981,7 +2253,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         val key = hex(c.publicKey).lowercase(java.util.Locale.ROOT)
         return io.github.n3tk0.loraota.tools.RouteMapLogic.build(
             selfLabel = str(R.string.route_me),
-            selfCoords = companion.selfCoords(),
+            selfCoords = myCoords(),
             hops = hops,
             targetLabel = c.name.ifBlank { key.take(8).uppercase(java.util.Locale.ROOT) },
             targetCoords = pathTargetCoords(c, key),
@@ -2185,6 +2457,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         return now
     }
 
+    /**
+     * The repeater answers along its own path to us, and learns that one anew only from a flood login. After a login along
+     * a set (locked) path it may still hold an old one with a hop: then it refuses LoRa OTA however near it is, and its
+     * answers come slowly or not at all. One flood login, if the user agrees, and the set path is put back.
+     * The contact as it is then; null when it cannot be done or the user does not want it.
+     */
+    private suspend fun relearnReturnPath(r: Contact): Contact? {
+        val password = savedPassword(r) ?: return null
+        val saved = ReturnPath.activeRoute(r.frame, savedRoute(r))
+        if (!askFlood(r, returnPath = true)) return null
+        val learned = signInFlood(r, password) ?: r   // a failure or a Stop puts the path back
+        if (saved == null || !ManualRoutes.differs(learned.frame, saved)) return learned
+        return withContext(NonCancellable) { reapplyRoute(learned, saved) }
+    }
+
     /** Bluetooth update: the bootloader keeps reading Android's old cache; may the pairing go? */
     var removeBondAsk by mutableStateOf<CompletableDeferred<Boolean>?>(null)
 
@@ -2202,8 +2489,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         removeBondAsk?.complete(yes)
     }
 
-    private suspend fun askFlood(c: Contact): Boolean {
-        val ask = FloodAsk(c, CompletableDeferred())
+    private suspend fun askFlood(c: Contact, returnPath: Boolean = false): Boolean {
+        val ask = FloodAsk(c, CompletableDeferred(), returnPath)
         routeFloodAsk = ask
         try {
             return ask.answer.await()
@@ -2362,20 +2649,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         if (withOta) runOtaCheck(r)
     }
 
-    /**
-     * A stock MeshCore repeater does not answer the OTA request at all, so one short try, and 'Check again' on the
-     * screen. Also keeps what the app knows of a paused update in step with what the repeater says.
-     */
-    private suspend fun runOtaCheck(r: Contact) {
-        otaTried = true
-        otaChecked = false
-        working = str(R.string.working_ota)
-        val i = try {
-            session(r).info(OTA_CHECK_MS, 1)
+    /** INFO for [runOtaCheck]; null: no answer. A repeater next to us that says "not direct" may need its path to us renewed. */
+    private suspend fun otaInfo(r: Contact): OtaProtocol.Info? = ReturnPath.ask(
+        r,
+        floodLogin = ReturnPath.activeRoute(r.frame, savedRoute(r)) == null,
+        direct = { it.hops == 0 },
+        notDirect = { it is OtaFailed && it.res == R.string.st_not_direct },
+        wait = { delay(it) },
+        relearn = { c ->
+            relearnReturnPath(c)?.also { now ->
+                patchContact(now)   // the lists, the path sheet and the link card follow the path it has now
+                routeHops = now.hops
+                working = str(R.string.working_ota)
+            }
+        },
+    ) { c ->
+        try {
+            session(c).info(OTA_CHECK_MS, 2)
         } catch (e: OtaFailed) {
             if (e.res != R.string.err_no_answer) throw e
             null
         }
+    }
+
+    /**
+     * A stock MeshCore repeater does not answer the OTA request at all, so two short tries (one answer may get lost),
+     * and 'Check again' on the screen. Also keeps what the app knows of a paused update in step with what the repeater says.
+     */
+    private suspend fun runOtaCheck(r: Contact) {
+        otaTried = true
+        otaChecked = false
+        otaKnownOursKey = null
+        working = str(R.string.working_ota)
+        val i = otaInfo(r)
+        otaKnownOursKey = hex(r.publicKey).takeIf { i == null && runningAll()[it] != null }
         info = i
         if (i != null) rememberRunning(r, i) else pendingUpdate = null   // no OTA answer: nothing to pick
         // the rescue firmware runs: the update is the whole image, a delta from no bytes, for the board it names
@@ -2670,13 +2977,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
 
     /** Our companion firmware from 2026-12 says whether its radio can do GFSK; older firmware answers an error. */
     private suspend fun probeCompanionFsk() {
-        companionFsk = companionOta && try {
-            companion.cli("tempradio caps").trim().let { it.startsWith("OK") && it.contains("fsk") }
+        val caps = if (!companionOta) "" else try {
+            companion.cli("tempradio caps").trim()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            false
+            ""
         }
+        companionFsk = caps.startsWith("OK") && caps.contains("fsk")
+        companionData6 = caps.startsWith("OK") && caps.split(' ').contains("data6")
     }
 
     /**
@@ -2697,6 +3006,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         if (restored) message = str(R.string.stock_radio_restored)
         // still saved (the restore failed): no update until a connection puts them back
         companionStockSide = !companionOta && fresh && savedRadios.get(address) == null && companion.mainRadio() != null
+        checkL2()
     }
 
     /** How the companion gets to the side channel: `tempradio` on ours, the standard radio command on stock firmware. */
@@ -2715,7 +3025,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         }, savedRadios) { r, rep -> companion.setRadio(r.freqKhz, r.bwHz, r.sf, r.cr, rep) }
     }
 
-    private fun session(contact: Contact): OtaSession {
+    /** The piece size over LoRa and whether it goes with CMD_SEND_OTA_DATA (see [OtaSession.loraChunk]). */
+    private fun loraChunk(): Pair<Int, Boolean> = OtaSession.loraChunk(companionOta && companionData6, companion.mtu)
+
+    /** Our companion on the side channel: no airtime factor there (firmware from 2026-12-30 says "data6" too). */
+    private fun fastGap(): Boolean = companionOta && companionData6
+
+    private fun session(contact: Contact, beforeData: (suspend (suspend () -> Unit, SideRadio) -> Unit)? = null): OtaSession {
         val picked = sideRadio()
         // GFSK picked, but this companion cannot run it: the repeater would switch and wait in vain, so LoRa from the
         // start (a repeater without GFSK refuses the BEGIN and the session goes on with the fallback by itself)
@@ -2727,7 +3043,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             sent = s
             total = t
             notifyProgress()
-        }, companion.bleLink(contact), fallback = if (r.isFsk) SideProfiles.fallback(sideOptions()) else null)
+        }, companion.bleLink(contact), fallback = if (r.isFsk) SideProfiles.fallback(sideOptions()) else null,
+            chunkMax = loraChunk().first, shortData = loraChunk().second, fastGap = fastGap(), beforeData = beforeData,
+            sackOn = info?.sack == true, fskReport = { logFskReport(contact) })
+    }
+
+    /** What the companion and [r] counted on GFSK (`get gfsk`, firmware from 2026-12-31): tells which direction was lost. */
+    private suspend fun logFskReport(r: Contact) {
+        suspend fun line(who: String, ask: suspend () -> String?) {
+            val a = try { ask() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (a != null && a.startsWith("> ")) log.add("GFSK $who: ${a.drop(2)}")
+        }
+        if (!companionOta) return
+        line("companion") { companion.cli("get gfsk") }
+        line("repeater") {
+            if (!companion.captureCli(30)) return@line null
+            try {
+                companion.sendRemoteCli(r, "gf|get gfsk")
+                companion.awaitCliReply(r, "gf", 12_000)
+            } finally {
+                withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
+            }
+        }
     }
 
     private fun notifyTitle() = str(R.string.notif_title, repeater?.name ?: "")
@@ -2737,7 +3074,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         val text = when (phase) {
             Phase.START -> str(R.string.phase_start)
             Phase.SWITCH -> str(R.string.phase_switch)
+            Phase.BACKUP -> str(R.string.phase_backup)
             Phase.SEND -> str(R.string.phase_send, if (total > 0) sent * 100 / total else 0, remainingMinutes())
+            Phase.FALLBACK -> str(R.string.phase_fallback)
             Phase.WAIT_AIR -> str(R.string.phase_wait_air, ((waitUntil - System.currentTimeMillis()).coerceAtLeast(0) + 59_999) / 60_000)
             Phase.FINISH -> str(R.string.phase_finish)
             Phase.RESTART -> str(R.string.phase_restart)
@@ -2923,9 +3262,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     /** The one entry of [newCandidates] to suggest: the newest for the board (the choice stays the user's). */
     fun recommended(): FirmwareFile? = Releases.recommended(newCandidates())
 
+    /** The build env the repeater runs: of its image, else what the repeater itself says (INFO); null when neither tells. */
+    fun runningEnv(): String? = oldImage?.env ?: allFirmware.firstOrNull { it.sha256 == oldImage?.sha }?.env
+        ?: info?.let { RunningBoard.ofIdent(it.ident, allFirmware.map { f -> f.env }) }
+
+    /** The picked firmware is for another board than the one that runs: running to picked, for the warning; else null. */
+    fun otherBoardPicked(): Pair<String, String>? {
+        val new = newImage ?: return null
+        val running = runningEnv() ?: return null
+        val picked = new.env ?: allFirmware.firstOrNull { it.sha256 == new.sha }?.env
+            ?: RunningBoard.ofFileName(new.name, allFirmware.map { it.env }) ?: return null
+        return if (picked.equals(running, ignoreCase = true)) null else running to picked
+    }
+
     /** Releases for the same board as the one the repeater runs (all when that is not known). */
     fun newCandidates(): List<FirmwareFile> {
-        val env = oldImage?.env ?: allFirmware.firstOrNull { it.sha256 == oldImage?.sha }?.env
+        val env = runningEnv()
         val nrf = info?.platform == OtaProtocol.PLATFORM_NRF52
         return allFirmware.filter {
             // unknown board: at least the same chip family (the repeater also refuses an image for another chip)
@@ -3057,8 +3409,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             val leftBle = ((total - sent).coerceAtLeast(0) * io.github.n3tk0.loraota.ble.RepeaterBleLink.OTA_CHUNK).coerceAtMost(p.size)
             return kotlin.math.ceil((leftBle.toDouble() / OtaSession.BLE_BYTES_PER_SEC + 40) / 60.0).toInt()
         }
-        val left = ((total - sent).coerceAtLeast(0) * OtaSession.CHUNK).coerceAtMost(p.size)
-        return kotlin.math.ceil(estimateMinutes(sideRadio(), budget, left)).toInt()
+        val chunk = loraChunk().first
+        val left = ((total - sent).coerceAtLeast(0) * chunk).coerceAtMost(p.size)
+        return kotlin.math.ceil(estimateMinutes(sideRadio(), budget, left, chunk, fastGap(),
+            if (info?.sack == true) OtaSession.WINDOW_MAX_SACK else OtaSession.WINDOW_MAX_PLAIN)).toInt()
     }
 
     // ---- the rescue firmware (nRF52 repeaters without QSPI flash, our bootloader mcota3 or newer) ----
@@ -3108,9 +3462,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     }
 
     /** Sends the rescue firmware (to its own place, the repeater runs on); returns the repeater's INFO after. */
-    private suspend fun installRescue(r: Contact, plan: RescuePlan): OtaProtocol.Info {
+    private suspend fun installRescue(r: Contact, plan: RescuePlan,
+                                      beforeData: (suspend (suspend () -> Unit, SideRadio) -> Unit)? = null): OtaProtocol.Info {
         log.add("rescue firmware first: ${plan.file.rescue} (${plan.data.size} B, ${plan.patch.size} B on air)")
-        return session(r).run(ByteArray(0), plan.data, plan.patch, rescue = true)
+        return session(r, beforeData).run(ByteArray(0), plan.data, plan.patch, rescue = true)
     }
 
     /** What the rescue firmware "runs": no bytes, for the board its ident names (its env). */
@@ -3164,7 +3519,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     private fun transferMinutes(bytes: Int): Double {
         if (bleActive) return bytes.toDouble() / OtaSession.BLE_BYTES_PER_SEC / 60.0
         budget.duty = duty()
-        return estimateMinutes(sideRadio(), budget, bytes)
+        return estimateMinutes(sideRadio(), budget, bytes, loraChunk().first, fastGap(),
+            if (info?.sack == true) OtaSession.WINDOW_MAX_SACK else OtaSession.WINDOW)
     }
 
     /** Minutes for the rescue firmware on the side channel as set. */
@@ -3209,11 +3565,69 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             if (i.rescueOk && r != null) rescuePlan = rescueRefreshPlan(r, i, env, new.sha)
             else rescueMissing = i.rescueCan && !i.rescueOk && !i.rescue
         }
-        updateBackupNote = autoBackup(DeviceKind.REPEATER)
+        // the backup goes after 'Start', on the side channel (see send()): fast there, and the normal channel stays free.
+        // A stock companion does not hand console replies over: no backup, said in the 'are you sure'
+        updateBackupNote = if (companionOta) null else str(R.string.warn_no_backup, str(R.string.backup_no_capture))
         if (rescueIssue == null) confirmUpdate = true
     }
 
-    fun send() {
+    /** An update makes a backup of the repeater first (our companion hands console replies over). */
+    fun canBackupRepeater(): Boolean = canReadRepeater != false && companionOta
+
+    /** The backup before the data could not be made (why): the update is paused, 'go on without it' or 'cancel'. */
+    var backupFailedAsk by mutableStateOf<String?>(null)
+
+    fun backupFailedContinue() {
+        backupFailedAsk = null
+        send(skipBackup = true)
+    }
+
+    /** 'Cancel' after a failed backup: the paused update is dropped on the repeater (it waits on the normal channel). */
+    fun backupFailedCancel() {
+        backupFailedAsk = null
+        val r = repeater ?: return
+        if (!resumable) return   // over Bluetooth the backup goes first: nothing began on the repeater
+        work {
+            try {
+                session(r).abortPaused()
+            } finally {
+                resumable = false
+                clearPaused(r)
+            }
+        }
+    }
+
+    /**
+     * The backup step of an update, on the side channel ([keepAlive] keeps the repeater in the update): [makeBackup] with the
+     * waits of the side channel the session is on ([radio]: after a fall back from GFSK a slower one). Any failure but a lost companion or Stop is a [BackupFailed].
+     */
+    private suspend fun backupOnSide(keepAlive: suspend () -> Unit, radio: SideRadio) {
+        if (deviceKey(DeviceKind.REPEATER).isEmpty()) return
+        backupProgress = null
+        if (!companionOta || !RepeaterBackup.supported(companion)) {
+            log.add("no backup: the companion does not hand console replies over")
+            return
+        }
+        try {
+            // over Bluetooth (next to the phone) the normal waits; on the side channel short ones
+            makeBackup(DeviceKind.REPEATER, true, if (companion.bleLink(repeater ?: return) != null) RepeaterBackup.REPLY_MS else sideReplyMs(radio), keepAlive)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
+            throw e
+        } catch (e: OtaFailed) {
+            throw e
+        } catch (e: BackupFailed) {
+            throw e
+        } catch (e: Exception) {
+            throw BackupFailed(e.message ?: e.toString())
+        }
+    }
+
+    /** The wait for a console reply on the side channel: both ways on air, the repeater's 50 ms, Bluetooth. */
+    private fun sideReplyMs(r: SideRadio = sideRadio()): Long = ((r.airtime(60) + r.airtime(170)) * 1000).toLong() + 2500
+
+    fun send(skipBackup: Boolean = false) {
         confirmUpdate = false
         work {
             val r = repeater ?: return@work
@@ -3223,15 +3637,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             done = false
             log.clear()
             OtaService.start(ctx, notifyTitle(), str(R.string.phase_start))
-            settingsCache.invalidate(hex(r.publicKey))   // the settings may change with the firmware
+            // the backup once, in the first session (the rescue firmware's, when it goes first) on the side channel
+            var backupDone = skipBackup
+            val backup: (suspend (suspend () -> Unit, SideRadio) -> Unit) = { ka, radio -> backupOnSide(ka, radio); backupDone = true }
             val after = try {
                 rescuePlan?.let { plan ->
                     installingRescue = true
                     try {
-                        info = installRescue(r, plan)
+                        info = installRescue(r, plan, if (backupDone) null else backup)
                         rescuePlan = null
                     } catch (e: OtaFailed) {
-                        if (e.resumable) throw e   // it can go on where it stopped
+                        if (e.resumable || e.backupFailed) throw e   // it can go on where it stopped, or the backup question
                         rescuePlan = null
                         rescueIssue = RescueIssue(RescueStage.INSTALL, str(e.res, *e.args.toTypedArray()))
                         return@work
@@ -3247,10 +3663,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
                         installingRescue = false
                     }
                 }
-                session(r).run(old.data, new.data, p, inPlace())
+                // the settings may change with the firmware: what the backup read stays in the cache until here
+                settingsCache.invalidate(hex(r.publicKey))
+                session(r, if (backupDone) null else backup).run(old.data, new.data, p, inPlace())
             } catch (e: OtaFailed) {
                 resumable = e.resumable
                 if (e.resumable) markPaused(r) else clearPaused(r)
+                if (e.backupFailed) {   // asked as a question, not shown as an error
+                    backupFailedAsk = e.args.firstOrNull()?.toString().orEmpty()
+                    return@work
+                }
                 throw e
             } catch (e: kotlinx.coroutines.CancellationException) {
                 // a Stop drops the update on the repeater too (the session sends ABORT)
@@ -3259,7 +3681,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
                 throw e
             } finally {
                 phase = null
-                OtaService.stop(ctx)
+                endService()
+                settingsCache.invalidate(hex(r.publicKey))   // what the backup read was the old firmware's
             }
             resumable = false
             clearPaused(r)
@@ -3367,15 +3790,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
 
     /** How many firmware with LoRa OTA are for other boards than the one the repeater runs (hidden from the list); 0 if its board is unknown. */
     fun otherBoardCount(): Int {
-        val env = oldImage?.env ?: allFirmware.firstOrNull { it.sha256 == oldImage?.sha }?.env ?: return 0
+        val env = runningEnv() ?: return 0
         return allFirmware.count { it.hasLoraOta && it.env != env }
+    }
+
+    /** The release (else the version) the logged-in repeater runs, for "What's new"; null when it did not say. */
+    fun repeaterRunningLabel(): String? = info?.let { i ->
+        val u = io.github.n3tk0.loraota.tools.RepeaterUpdates
+        u.fromIdent(i.ident, hex(i.imageSha), 0L)?.let { u.currentLabel(it, releases) }
+    }
+
+    /** The same for the device the flash screen writes to; null for one found in DFU mode (it does not say). */
+    fun flashRunningLabel(): String? = when {
+        dfuTarget != null || isStandaloneFlash -> null
+        flashTarget == FlashTarget.COMPANION -> flashCompanionDevice?.address?.let { companionRunning(it) }?.takeIf { !it.stock }?.let { c ->
+            val u = io.github.n3tk0.loraota.tools.RepeaterUpdates
+            val env = u.companionEnv(c.model, c.env.ifEmpty { null }, releases) ?: c.env
+            u.currentLabel(c.copy(env = env).asRunning(), releases, needOta = false)
+        }
+        else -> repeaterRunningLabel()
     }
 
     /** Releases that fit: the right role, and for a repeater whose chip is known the right file type. */
     fun flashCandidates(): List<FirmwareFile> {
         dfuTarget?.let { return dfuCandidates(it) }
         val platform = info?.platform
-        val running = oldImage?.env
+        val running = runningEnv()
         val offlineFlash = flashTarget == FlashTarget.COMPANION && flashCompanionDevice == null
         val selectedEnv = flashImage?.env
         return (if (flashUpstream) upstream else allFirmware).filter {
@@ -3621,7 +4061,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             OtaProtocol.PLATFORM_ESP32 -> if (img.isZip) throw Exception(str(R.string.err_flash_need_bin))
         }
         if (env != null && BoardCheck.role(env) != Role.REPEATER) warnings.add(str(R.string.warn_not_repeater, env))
-        val running = oldImage?.env
+        val running = runningEnv()
         if (env != null && running != null && env != running) warnings.add(str(R.string.warn_not_running, running, env))
         if (img.isZip) {
             // the battery from a sensor when there is one (a stock board's own reading can be bogus), else the status;
@@ -4089,7 +4529,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             repeater = null
             info = null
             phase = null
-            OtaService.stop(ctx)
+            endService()
         }
         message = str(R.string.q_report, q.count(QueueResult.DONE), q.count(QueueResult.CURRENT),
             q.count(QueueResult.SKIPPED), q.count(QueueResult.FAILED))
@@ -4611,7 +5051,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         }
     }
 
-    private suspend fun makeBackup(kind: DeviceKind, auto: Boolean): Backup {
+    private suspend fun makeBackup(kind: DeviceKind, auto: Boolean, replyMs: Long = RepeaterBackup.REPLY_MS,
+                                   keepAlive: (suspend () -> Unit)? = null): Backup {
         val b = when (kind) {
             DeviceKind.COMPANION -> {
                 working = str(R.string.working_backup_companion)
@@ -4627,11 +5068,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
                     throw Exception(str(R.string.backup_no_capture))
                 }
                 canReadRepeater = true
-                val items = readRepeater(r)
+                val (items, hash) = readRepeaterOrSame(r, replyMs, keepAlive)
                 // no OTA INFO (stock firmware, or the profile batch, which skips it): ask `ver` for the label
                 val fw = info?.ident?.replace('|', ' ')
                     ?: try {
-                        RepeaterBackup.ask(companion, r, "ver")?.trim()?.lineSequence()?.firstOrNull()?.take(80)
+                        RepeaterBackup.ask(companion, r, "ver", replyMs)?.trim()?.lineSequence()?.firstOrNull()?.take(80)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
@@ -4639,7 +5080,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
                     } catch (e: Exception) {
                         null
                     }
-                Backup(kind, deviceKey(kind), r.name, System.currentTimeMillis(), auto, fw.orEmpty(), items)
+                Backup(kind, deviceKey(kind), r.name, System.currentTimeMillis(), auto, fw.orEmpty(), items, cfgHash = hash)
             }
         }
         val saved = withContext(Dispatchers.IO) { backupStore.save(b) }
@@ -4651,15 +5092,130 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
     }
 
     /** Its console settings, and the admin password the app logged in with (the repeater does not give it). */
-    private suspend fun readRepeater(r: Contact): List<BackupItem> {
+    private suspend fun readRepeater(r: Contact, replyMs: Long = RepeaterBackup.REPLY_MS,
+                                     keepAlive: (suspend () -> Unit)? = null,
+                                     progress: (Int, Int) -> Unit = { i, n ->
+                                         working = str(R.string.working_backup_repeater, i, n)
+                                         backupProgress = i to n
+                                     },
+    ): RepeaterBackup.Read {
         val withOta = wantOta()
-        val items = try {
-            RepeaterBackup.read(companion, r, withOta, withFilter = true) { i, n -> working = str(R.string.working_backup_repeater, i, n) }
+        val read = try {
+            RepeaterBackup.readFull(companion, r, withOta, withFilter = true, replyMs = replyMs, keepAlive = keepAlive, progress = progress)
         } catch (e: NoAnswer) {
             throw Exception(str(R.string.backup_no_answer))
         }
-        settingsCache.put(hex(r.publicKey), items, withOta, withFilter = true)
-        return withPassword(r, items)
+        settingsCache.put(hex(r.publicKey), read.items, withOta, withFilter = true, hash = read.hash)
+        return RepeaterBackup.Read(withPassword(r, read.items), read.hash)
+    }
+
+    /**
+     * The settings for a restore or the editor: `get cfghash` first (one request on the normal channel). The same hash as a
+     * read kept in memory or a backup: those values, with no read. Else a whole read, on the side channel when it can go
+     * there ([readOnSide]). The admin password the app has is added.
+     */
+    private suspend fun readRepeaterQuick(r: Contact, progress: ((Int, Int) -> Unit)? = null,
+                                          old: (suspend () -> List<BackupItem>)? = null): List<BackupItem> {
+        val key = hex(r.publicKey)
+        working = str(R.string.working_backup_hash)
+        val hash = if (companion.bleLink(r) != null) null else RepeaterBackup.cfgHash(companion, r)
+        if (hash != null) {
+            val wantOta = wantOta()
+            settingsCache.sameHash(key, hash)?.takeIf { it.withFilter && (it.withOta || !wantOta) }?.let {
+                log.add("settings unchanged since the last read (hash $hash)")
+                return withPassword(r, it.items)
+            }
+            lastHashedBackup(key)?.takeIf { it.cfgHash == hash }?.let { b ->
+                val items = b.items.filter { it.id != RepeaterBackup.PASSWORD }
+                log.add("settings unchanged since the backup of ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(b.time))}")
+                settingsCache.put(key, items, items.any { it.id == RepeaterBackup.OTA }, withFilter = true, hash = hash)
+                return withPassword(r, items)
+            }
+            return readOnSide(r) { ms -> readRepeater(r, ms, progress = progress ?: { i, n -> working = str(R.string.working_backup_repeater, i, n) }).items }
+        }
+        // firmware without the hash (or over Bluetooth): as before, [old] when the caller reads less than a backup
+        old?.let { return it() }
+        return readRepeater(r, progress = progress ?: { i, n -> working = str(R.string.working_backup_repeater, i, n) }).items
+    }
+
+    /**
+     * [block] with the repeater and the companion on the LoRa side channel for a moment: `tempradio` to the repeater (it
+     * goes there 2 s after its reply and comes back by itself after [SIDE_READ_MINS]), then the companion, the reads with
+     * the side channel's short waits, `tempradio off` to both. On the normal channel instead when it cannot go there:
+     * a stock companion, the repeater over Bluetooth or not direct, or it did not take the `tempradio`.
+     */
+    private suspend fun <T> readOnSide(r: Contact, block: suspend (replyMs: Long) -> T): T {
+        val pick = sideRadio()
+        // a read wants a sure link more than speed: GFSK (shorter reach) only for the update itself
+        val side = if (pick.isFsk) SideProfiles.fallback(sideOptions()) ?: SideRadio.DEFAULT else pick
+        if (!companionOta || companion.bleLink(r) != null || r.hops != 0) return block(RepeaterBackup.REPLY_MS)
+        working = str(R.string.working_side_switch)
+        val reply = try {
+            RepeaterBackup.ask(companion, r, "tempradio ${side.cliArgs()},$SIDE_READ_MINS")
+        } finally {
+            withContext(NonCancellable) { runCatching { companion.captureCli(0) } }
+        }
+        if (reply != null && !reply.trim().startsWith("OK")) {
+            log.add("the repeater did not go to the side channel (${reply.trim()}): reading on the normal channel")
+            return block(RepeaterBackup.REPLY_MS)
+        }
+        val sw = sideSwitch()
+        var onSide = false
+        try {
+            delay(SIDE_READ_SWITCH_MS)   // the repeater switches 2 s after its reply
+            onSide = true   // also when enter fails: its reply may be what got lost, and leave() undoes only what was set
+            sw.enter(side, SIDE_READ_MINS)
+            if (reply == null) {
+                // its OK may be what got lost: the repeater may be on the side channel already. One question there
+                // tells; else back to the normal channel (where it answers again at once or after SIDE_READ_MINS)
+                if (RepeaterBackup.cfgHash(companion, r, sideReplyMs(side)) == null &&
+                    RepeaterBackup.ask(companion, r, "ver", sideReplyMs(side)) == null) {
+                    log.add("the repeater did not answer the switch nor on the side channel: reading on the normal channel")
+                    onSide = false
+                    withContext(NonCancellable) { runCatching { companion.captureCli(0) }; runCatching { sw.leave() } }
+                    return block(RepeaterBackup.REPLY_MS)
+                }
+            }
+            log.add("reading on the side channel ${side.cliArgs()}")
+            return block(sideReplyMs(side))
+        } finally {
+            if (onSide) withContext(NonCancellable) {
+                // the repeater back now (else by itself after SIDE_READ_MINS), then the companion
+                runCatching { RepeaterBackup.ask(companion, r, "tempradio off", sideReplyMs(side)) }
+                runCatching { companion.captureCli(0) }
+                runCatching { sw.leave() }
+            }
+        }
+    }
+
+    /** The newest backup of repeater [key] (hex) that says its `get cfghash`. */
+    private suspend fun lastHashedBackup(key: String): Backup? = withContext(Dispatchers.IO) {
+        runCatching { backupStore.all() }.getOrDefault(emptyList())
+            .filter { it.kind == DeviceKind.REPEATER && it.deviceKey == key && it.cfgHash != null && !it.hasIncomplete }
+            .maxByOrNull { it.time }
+    }
+
+    /**
+     * The repeater's settings for a backup and their hash: first `get cfghash` (one request); when a backup of this
+     * repeater has the same hash, nothing changed since, and its items are taken (the admin password the app has now).
+     * Else a whole read. Firmware without the hash: a whole read, no hash.
+     */
+    private suspend fun readRepeaterOrSame(r: Contact, replyMs: Long, keepAlive: (suspend () -> Unit)?): Pair<List<BackupItem>, String?> {
+        val key = hex(r.publicKey)
+        working = str(R.string.working_backup_hash)
+        keepAlive?.invoke()
+        val hash = RepeaterBackup.cfgHash(companion, r, replyMs)
+        val same = hash?.let { h -> lastHashedBackup(key)?.takeIf { it.cfgHash == h } }
+        if (same != null) {
+            val items = same.items.filter { it.id != RepeaterBackup.PASSWORD }
+            val withOta = items.any { it.id == RepeaterBackup.OTA }
+            log.add("settings unchanged since the backup of ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(same.time))} (hash $hash)")
+            settingsCache.put(key, items, withOta, withFilter = true, hash = hash)
+            return withPassword(r, items) to hash
+        }
+        val read = readRepeater(r, replyMs, keepAlive)
+        // a hash read before the settings: the same as the pages' when nothing changed in between
+        return read.items to (read.hash?.takeIf { hash == null || it == hash })
     }
 
     /**
@@ -4735,7 +5291,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
                 if (c != null) {
                     restoreCachedMin = settingsCache.ageMinutes(c)
                     withPassword(r, c.items)
-                } else readRepeater(r)
+                } else readRepeaterQuick(r)
             }
         }
         // the identity only with its private key (a file imported without its password has none)
@@ -4982,7 +5538,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             return choices.firstOrNull { BoardCheck.fitsCompanion(it) && BoardCheck.matches(it, companionModel) == true } ?: ""
         }
         val sha = info?.imageSha?.let { hex(it) }
-        val env = oldImage?.env ?: allFirmware.firstOrNull { it.sha256 == sha || it.sha256 == oldImage?.sha }?.env
+        val env = oldImage?.env ?: allFirmware.firstOrNull { it.sha256 == sha }?.env ?: runningEnv()
         return env?.takeIf { it in choices } ?: ""
     }
 
@@ -5315,8 +5871,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         message = str(R.string.relogin_done)
     }
 
+    /**
+     * From the Health history: the clock of the page's device (a repeater over the air, the companion by its own
+     * command), then a word on when its history gets real times.
+     */
+    override fun syncHistoryClock() {
+        if (healthKind != DeviceKind.COMPANION) { syncRepeaterClock(forHistory = true); return }
+        work {
+            working = str(R.string.qa_clock_sync)
+            try {
+                companion.setDeviceTime(System.currentTimeMillis() / 1000L)
+                message = str(R.string.history_clock_set)
+            } catch (e: io.github.n3tk0.loraota.ble.CompanionError) {
+                // its own refusal: a time behind its clock (already set)
+                if (e.errCode == null || e is io.github.n3tk0.loraota.ble.TxOffError) throw e
+                message = str(R.string.qa_clock_already_ahead)
+            }
+        }
+    }
+
     /** Sets repeater UTC clock directly from the phone's epoch time (`time <epoch>`), independent of companion RTC drift. */
-    fun syncRepeaterClock() = work {
+    fun syncRepeaterClock(forHistory: Boolean = false) = work {
         val r = repeater ?: return@work
         if (canReadRepeater == null) {
             canReadRepeater = probeCanReadRepeater()
@@ -5326,7 +5901,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         if (canReadRepeater != true) {
             companion.sendRemoteCli(r, cmd)
             toolsState.lastClockReply = str(R.string.cli_sent_stock_companion)
-            message = str(R.string.qa_clock_sent)
+            // no reply to check: still say when the history gets its times
+            message = if (forHistory) str(R.string.qa_clock_sent) + " " + str(R.string.history_clock_set_unconfirmed) else str(R.string.qa_clock_sent)
             return@work
         }
         val reply = try {
@@ -5342,7 +5918,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             }
             reply.startsWith("OK", ignoreCase = true) -> {
                 toolsState.lastClockReply = reply
-                message = reply
+                message = if (forHistory) str(R.string.history_clock_set) else reply
             }
             else -> {
                 toolsState.lastClockReply = reply
@@ -6128,21 +6704,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         val c = if (force) null else settingsCache.fresh(hex(r.publicKey))
         if (c != null) {
             showSettings(c.items, settingsCache.ageMinutes(c))
-            message = str(R.string.rset_loaded, c.items.size)
+            message = str(R.string.rset_loaded, toolsState.settings.size)
             return@work
         }
         working = str(R.string.working_read_settings)
         val items = try {
-            RepeaterBackup.read(companion, r, withOta = false) { i, total ->
+            // with the filter and `ota` too (a backup's whole read): a hash check or the side channel makes it cheap
+            val progress: (Int, Int) -> Unit = { i, total ->
                 toolsState.settingsProgress = i to total
                 working = "${str(R.string.working_read_settings)} ($i/$total)"
             }
+            readRepeaterQuick(r, progress) {
+                // older firmware: only the settings, key by key (no filter, no `ota`), as the editor always read them
+                RepeaterBackup.read(companion, r, withOta = false, progress = progress)
+                    .also { settingsCache.put(hex(r.publicKey), it, withOta = false, withFilter = false) }
+            }.filter { it.id != RepeaterBackup.PASSWORD }
+        } catch (e: NoAnswer) {
+            throw Exception(str(R.string.backup_no_answer))
         } finally {
             toolsState.settingsProgress = null
         }
-        settingsCache.put(hex(r.publicKey), items, withOta = false, withFilter = false)
         showSettings(items, null)
-        message = str(R.string.rset_loaded, items.size)
+        message = str(R.string.rset_loaded, toolsState.settings.size)
     }
 
     fun updateRepeaterSettingDraft(key: String, value: String) {
@@ -6478,7 +7061,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             directory = fleetState.mapDirectory.entriesList,
             names = fleetState.knownDeviceNames.toMap() + repeaterNamePool(),
             exclude = nearbyRepeaters.toList().map { it.pubKeyHex },
-            self = companion.selfCoords(),
+            self = myCoords(),
             reference = referenceCoords(),
         )
     }
@@ -7213,7 +7796,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
             info = prevInfo
             otaChecked = prevOtaChecked
             routeHops = prevHops
-            OtaService.stop(ctx)
+            endService()
             if (prevRepeater != null && b0.entries.any { it.key == hex(prevRepeater.publicKey) && it.result == io.github.n3tk0.loraota.tools.BatchResult.APPLIED }) {
                 toolsState.settingsLoaded = false   // what the editor shows is no longer what the repeater has
                 settingsCachedMin = null
@@ -7786,6 +8369,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         private const val KEY_RELEASES_CHECKED = "releases_checked_at"
         /** A save that wrote at most this many settings reads them back (`get`) instead of dropping the repeater's cache. */
         const val READ_BACK_MAX = 5
+        const val SIDE_READ_MINS = 3            // a read on the side channel: the repeater comes back by itself after this
+        const val SIDE_READ_SWITCH_MS = 2500L   // the repeater switches 2 s after its `tempradio` reply
         /** `neighbors.names` pages are fetched until the firmware sends no more marker, but at most this many rows. */
         const val CLI_NAMES_MAX = 100
         /** Binary neighbour pages are read up to this many entries (firmware keeps 8..50). */
@@ -7794,6 +8379,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), QueueUi, CliUi, He
         const val FAR_SCAN_MAX = 8
         /** The path picker places at most this many neighbours of other repeaters on rings. */
         const val APPROX_EXTRA_MAX = 60
+        /** An older phone fix is not used for the map and the distances. */
+        private const val PHONE_FIX_MAX_AGE_MS = 30 * 60_000L
     }
 
     // ---- the repeater's battery chemistry, for the status card's bar (kept per repeater) ----

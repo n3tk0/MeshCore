@@ -127,6 +127,9 @@ static uint8_t s_board_active = SOLAR_BOARD_NONE;
 static bool    s_mppt_ok = !SOLAR_BOARD_AUTO;                 // the PWM on SOLAR_MPPT_PWM_PIN may be driven
 static bool    s_ina226_bat = INA226_BATTERY && !SOLAR_BOARD_AUTO;   // the primary INA226 is the battery
 static bool    s_board_known = false;                         // begin() has looked (SOLAR_BOARD_AUTO)
+#if ENV_INCLUDE_BQ25798
+static bool    s_bq_attached = false;   // found later than the boot (the kept board's charger): its settings are due
+#endif
 
 const char* solarBoardName(uint8_t b) {
   static const char* names[] = { "none", "bq25798", "cn3791", "mspm0" };
@@ -276,8 +279,9 @@ static bool ina226Read(INA226& dev, uint8_t idx, Ina226Sample& s) {
 #if ENV_INCLUDE_INA226 && defined(SOLAR_MPPT_PWM_PIN)
 #include <helpers/sensors/SolarMppt.h>
 static SolarMppt solar_mppt;
-static bool      mppt_pin_driven = false;
-static uint8_t   mppt_pin_value = 0;
+static void mpptApplyPin();
+static void mpptDisownPin();
+static void mpptReleasePin();
 #elif defined(SOLAR_MPPT_PWM_PIN)
 #error "SOLAR_MPPT_PWM_PIN needs ENV_INCLUDE_INA226 (the panel is measured by the INA226 on 0x45)"
 #endif
@@ -844,8 +848,8 @@ bool EnvironmentSensorManager::begin() {
   #endif
 
   #ifdef SOLAR_MPPT_PWM_PIN
-  // hi-Z: the CN3791's own divider set-point until the tracker takes over; on a BQ25798 board (same pin = ~CE,
-  // SOLAR_BOARD_AUTO) the jumper's pull holds it until the charger driver takes it
+  // untouched until the board is known (solarBoardLock() drives it low on the CN3791 one): on a BQ25798 board
+  // (same pin = ~CE, SOLAR_BOARD_AUTO) the jumper's pull holds it until the charger driver takes it
   pinMode(SOLAR_MPPT_PWM_PIN, INPUT);
   #endif
 
@@ -973,8 +977,18 @@ uint8_t EnvironmentSensorManager::solarBoardActive() const { return s_board_acti
 // BQ25798 board whose charger did not answer at this boot never gets PWM on its ~CE.
 void EnvironmentSensorManager::solarBoardLock(uint8_t stored) {
   #if SOLAR_BOARD_AUTO
+  #if ENV_INCLUDE_BQ25798
+  if (stored == SOLAR_BOARD_BQ25798 && !s_bq_found) watchMissingCharger();
+  #endif
   s_board_active = s_board_detected;
   s_mppt_ok = s_board_detected == SOLAR_BOARD_CN3791 && (stored == SOLAR_BOARD_NONE || stored == SOLAR_BOARD_CN3791);
+  #if ENV_INCLUDE_INA226 && defined(SOLAR_MPPT_PWM_PIN)
+  if (s_mppt_ok) mpptApplyPin();   // at once: from here D0 is low (or PWM), no longer floating
+  else if (stored == SOLAR_BOARD_CN3791 && s_board_detected == SOLAR_BOARD_NONE) mpptReleasePin();
+    // the kept CN3791 board, one INA226 missed at this boot: D0 low (4.82 V, a 5 V panel charges) rather than
+    // floating (a pull-up on D0 would hold the set-point at 6.63 V)
+  else mpptDisownPin();
+  #endif
   #else
   (void)stored;
   #endif
@@ -1069,7 +1083,15 @@ uint16_t EnvironmentSensorManager::getBatteryMilliVolts() {
 // off, every channel of it (an INA3221 has three). It is tried again later: see retryOffSensors()
 #define SENSOR_GOOD_RESET_MS  (24 * 60 * 60000UL)
 
-static uint32_t sensorRetryDelay(uint8_t retries) {
+#define CHARGER_RETRY_MS      60000UL   // a charger off for errors: tried every minute, always
+
+static uint32_t sensorRetryDelay(uint8_t retries, void (*query)(uint8_t, uint8_t, CayenneLPP&)) {
+  #if ENV_INCLUDE_BQ25798
+  // the BQ25798 runs on its own while nobody talks to it, but a weak panel's poor source leaves it in HIZ
+  // (no charging) until the driver clears EN_HIZ: hours without it can empty the battery
+  if (query == query_bq25798) return CHARGER_RETRY_MS;
+  #endif
+  (void)query;
   return retries == 0 ? 10 * 60000UL : retries == 1 ? 60 * 60000UL : 6 * 60 * 60000UL;
 }
 
@@ -1090,10 +1112,13 @@ void EnvironmentSensorManager::noteRead(void (*query)(uint8_t, uint8_t, CayenneL
     a.fails = failed ? a.fails + 1 : 0;
     if (a.fails >= 3) {
       a.off = true;
+      #if ENV_INCLUDE_BQ25798
+      if (a.query == query_bq25798) bq_charger.lostContact();
+      #endif
       // a day without an error since it came back: a new drop-out starts again from 10 minutes;
       // one that keeps coming and going stays on the long pause
       if (a.retries && (uint32_t)(millis() - a.retry_at) >= SENSOR_GOOD_RESET_MS) a.retries = 0;
-      a.retry_at = millis() + sensorRetryDelay(a.retries);
+      a.retry_at = millis() + sensorRetryDelay(a.retries, a.query);
       if (a.sub_channel == 0) i2cListDevice(a.address, a.name, I2C_DEV_OFF_ERRORS);
     }
   }
@@ -1111,7 +1136,7 @@ void EnvironmentSensorManager::retryOffSensors() {
     uint32_t errors = i2cErrorCount(*TELEM_WIRE);
     bool ok = i2cProbe(*TELEM_WIRE, a.address) == I2C_PROBE_ACK;
     if (i2cBusStuck(*TELEM_WIRE)) {   // bus recovery did not clear it: wait for the next slot
-      a.retry_at = millis() + sensorRetryDelay(a.retries);
+      a.retry_at = millis() + sensorRetryDelay(a.retries, a.query);
       return;
     }
     // set it up again: after a lost supply its registers are back to reset values (an INA219's
@@ -1132,11 +1157,18 @@ void EnvironmentSensorManager::retryOffSensors() {
         c.retry_at = millis();   // while it is on: since when (see noteRead)
       } else {
         c.retries = c.retries < 255 ? c.retries + 1 : c.retries;
-        c.retry_at = millis() + sensorRetryDelay(c.retries);
+        c.retry_at = millis() + sensorRetryDelay(c.retries, c.query);
       }
     }
     if (ok) {
       MESH_DEBUG_PRINTLN("I2C %02X %s answers again: back on", a.address, a.name);
+      #if ENV_INCLUDE_BQ25798
+      if (a.query == query_bq25798 && !s_bq_found) {   // missing at boot: the board is known from now on
+        s_bq_found = true;
+        s_board_detected = s_board_active = SOLAR_BOARD_BQ25798;
+        s_bq_attached = true;
+      }
+      #endif
       i2cListDevice(a.address, a.name, I2C_DEV_OK);
       #if ENV_INCLUDE_BME680_BSEC
       if (a.query == query_bme680_bsec) bsec_active = true;
@@ -1147,6 +1179,27 @@ void EnvironmentSensorManager::retryOffSensors() {
 }
 
 #if ENV_INCLUDE_BQ25798
+// The kept board is a BQ25798 one, but its charger did not answer at this boot (a stuck bus, a cold or wet
+// connector): listed as off, so retryOffSensors() tries it every minute instead of leaving the chip
+// unmanaged until a restart. Both channels (battery, panel), as init_bq25798() gives them.
+void EnvironmentSensorManager::watchMissingCharger() {
+  for (int i = 0; i < _active_sensor_count; i++) {
+    if (_active_sensors[i].query == query_bq25798) return;   // already there
+  }
+  if (_active_sensor_count + 2 > MAX_ACTIVE_SENSORS) return;
+  for (uint8_t sub = 0; sub < 2; sub++) {
+    _active_sensors[_active_sensor_count++] = { query_bq25798, init_bq25798, sub, BQ25798_ADDR, "BQ25798", 0, true, 0,
+                                                (uint32_t)(millis() + CHARGER_RETRY_MS) };
+  }
+  i2cListDevice(BQ25798_ADDR, "BQ25798", I2C_DEV_OFF_MISSING);
+}
+
+bool EnvironmentSensorManager::takeChargerAttached() {
+  bool a = s_bq_attached;
+  s_bq_attached = false;
+  return a;
+}
+
 bool EnvironmentSensorManager::bqActive() const {
   if (!s_bq_found) return false;
   for (int i = 0; i < _active_sensor_count; i++) {
@@ -1202,11 +1255,16 @@ BQ25798* EnvironmentSensorManager::getCharger() {
 #endif
 
 #if ENV_INCLUDE_BQ25798 || defined(SOLAR_MPPT_PWM_PIN)
+#define BQ_EXT_MIN_IBAT_MA  (-10)   // the node's own few mA from the battery still count as powered (ADC noise)
 int EnvironmentSensorManager::externalPower() {
   #if ENV_INCLUDE_BQ25798
   if (s_bq_found) {
     if (!bqActive()) return 0;   // turned off for I2C errors: not the board's USB detection (always on with SYS on 5V)
-    return bq_charger.vbusPresent() ? 1 : 0;
+    // a panel at dusk shows its open voltage (VBUS present) but gives nothing under load: only a qualified input
+    // (PG) that keeps the battery from discharging counts, else battsave would boot the node again and again
+    // charge done (CHG_STAT 7): full, the panel feeds SYS; an uncalibrated IBAT can read -15..-30 mA there
+    bool not_draining = bq_charger.chargeState() == 7 || bq_charger.batteryCurrentMa() >= BQ_EXT_MIN_IBAT_MA;
+    return bq_charger.vbusPresent() && bq_charger.powerGood() && not_draining ? 1 : 0;
   }
   #endif
   #if SOLAR_BOARD_AUTO
@@ -1222,6 +1280,7 @@ int EnvironmentSensorManager::externalPower() {
   // The XIAO's VBUS detection sees the battery on its 5V pin (through the ideal diode), day and night: not
   // usable. The panel feeds the charger when its last reading (0x45, every 10..60 s) is above the battery
   // (CN3791 leaves sleep at VCC - VBAT > ~0.32 V) and gives some power. No reading: on battery.
+  if (solar_mppt.scanning()) return 1;   // a scan starts in sun; its points above the open voltage read 0 W
   if (!solar_mppt.hasPanel()) return 0;
   float batt_v = 0;
   #if INA226_BATTERY
@@ -1393,44 +1452,84 @@ void EnvironmentSensorManager::stop_gps() {
 #ifdef SOLAR_MPPT_PWM_PIN
 SolarMppt* EnvironmentSensorManager::getSolarMppt() { return s_mppt_ok ? &solar_mppt : NULL; }
 
-// the pin back to hi-Z: PWM detached and its module stopped (it would keep the 16 MHz clock on)
-static void mpptReleasePin() {
-  analogWrite(SOLAR_MPPT_PWM_PIN, 0);
-  for (int i = 0; i < HWPWM_MODULE_NUM; i++) {
-    if (HwPWMx[i]->checkPin(SOLAR_MPPT_PWM_PIN)) {
-      HwPWMx[i]->removePin(SOLAR_MPPT_PWM_PIN);
-      // stop() first: releaseOwnership() refuses while the module is enabled (and removePin() leaves it on)
-      if (HwPWMx[i]->isOwner(0x676f6c41) && HwPWMx[i]->usedChannelCount() == 0) {   // analogWrite()'s token
-        HwPWMx[i]->stop();
-        HwPWMx[i]->releaseOwnership(0x676f6c41);
-      }
-    }
-  }
-  pinMode(SOLAR_MPPT_PWM_PIN, INPUT);   // no pull: the default set-point
-  mppt_pin_driven = false;
+// The PWM pin (Q8's gate on the CN3791 board) is in one of three states:
+//   not ours   untouched: an input without pull until the board is known (on a BQ25798 board the pin is ~CE)
+//   low        released: output low, no PWM module taken (never hi-Z here: a 10k pull-up on the radio board's
+//              D0 would open Q8 and give the highest set-point). Kept through System OFF (`poweroff`).
+//   PWM        ~1 kHz from a HwPWM module of its own (not analogWrite: 62.5 kHz is far too fast for the
+//              circuit, see SolarMppt.h). The GPIO stays output low underneath.
+#define MPPT_PWM_TOKEN 0x5450504DUL   // "MPPT"
+static bool         mppt_pin_owned = false;
+static HardwarePWM* mppt_pwm = NULL;
+static uint16_t     mppt_pwm_value = 0;
+
+static void mpptStopPwm() {
+  if (mppt_pwm == NULL) return;
+  mppt_pwm->removePin(SOLAR_MPPT_PWM_PIN);   // the pin falls back to the GPIO: low
+  mppt_pwm->stop();                          // the module and its clock request off
+  mppt_pwm->releaseOwnership(MPPT_PWM_TOKEN);
+  mppt_pwm = NULL;
 }
 
-// the pin follows what the tracker wants: PWM (62.5 kHz, 8 bit: the nRF52 core's analogWrite default) or hi-Z
-static void mpptApplyPin() {
-  if (solar_mppt.driven()) {
-    uint8_t v = solar_mppt.pwm8();
-    if (!mppt_pin_driven || v != mppt_pin_value) {
-      analogWrite(SOLAR_MPPT_PWM_PIN, v);
-      mppt_pin_driven = true;
-      mppt_pin_value = v;
-    }
-  } else if (mppt_pin_driven) {
-    mpptReleasePin();
-  }
+static void mpptReleasePin() {
+  mpptStopPwm();
+  digitalWrite(SOLAR_MPPT_PWM_PIN, LOW);   // the level first, then output
+  pinMode(SOLAR_MPPT_PWM_PIN, OUTPUT);
+  mppt_pin_owned = true;
 }
+
+// the pin is not the CN3791's (any more): let it go, if it was ever taken
+static void mpptDisownPin() {
+  if (!mppt_pin_owned) return;
+  mpptStopPwm();
+  pinMode(SOLAR_MPPT_PWM_PIN, INPUT);
+  mppt_pin_owned = false;
+}
+
+static bool mpptStartPwm() {
+  // from the top: analogWrite() takes modules from 0 up, tone() wants HwPWM2
+  #ifdef NRF_PWM3
+  static HardwarePWM* const modules[] = { &HwPWM3, &HwPWM1, &HwPWM0 };
+  #else
+  static HardwarePWM* const modules[] = { &HwPWM1, &HwPWM0 };
+  #endif
+  for (HardwarePWM* m : modules) {
+    if (!m->takeOwnership(MPPT_PWM_TOKEN)) continue;
+    m->setClockDiv(PWM_PRESCALER_PRESCALER_DIV_16);   // 1 MHz
+    m->setMaxValue(SOLAR_MPPT_PWM_TOP);               // 1 kHz
+    if (m->addPin(SOLAR_MPPT_PWM_PIN)) {
+      mppt_pwm = m;
+      return true;
+    }
+    m->releaseOwnership(MPPT_PWM_TOKEN);
+  }
+  return false;   // none free: the pin stays low (the default set-point), tried again at the next look
+}
+
+static void mpptApplyPin() {
+  if (!solar_mppt.driven()) {
+    if (!mppt_pin_owned || mppt_pwm != NULL) mpptReleasePin();
+    return;
+  }
+  if (!mppt_pin_owned) mpptReleasePin();
+  uint16_t v = solar_mppt.pwmCounts();
+  if (mppt_pwm == NULL) {
+    if (!mpptStartPwm()) return;
+  } else if (v == mppt_pwm_value) {
+    return;
+  }
+  mppt_pwm->writePin(SOLAR_MPPT_PWM_PIN, v);   // high for v / TOP of the period
+  mppt_pwm_value = v;
+}
+
 #endif
 
 // Panel tracker tick: a mode change from the CLI is applied at once, a measurement is due every 10 s (60 s
-// while the pin is released). It reads the panel INA226 (0x45) and never touches the radio.
+// while the pin is released, 2 s while scanning). It reads the panel INA226 (0x45) and never touches the radio.
 void EnvironmentSensorManager::mpptLoop() {
   #ifdef SOLAR_MPPT_PWM_PIN
   if (!s_mppt_ok) {   // not the CN3791 board, or /board disagrees: D0 is never driven
-    if (mppt_pin_driven) mpptReleasePin();
+    mpptDisownPin();
     return;
   }
   mpptApplyPin();

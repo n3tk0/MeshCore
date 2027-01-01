@@ -17,8 +17,8 @@ class SideProfilesTest {
         assertEquals("869.525,100,0,0", fsk100.cliArgs())
         assertEquals("GFSK 100 kbps", fsk100.label())
         assertEquals("LoRa SF7 / 125 kHz", SideRadio.DEFAULT.label())
-        // 150 B: 32 + 32 + 8 + 1200 + 16 bits at 100 kbit/s
-        assertEquals(0.01288, fsk100.airtime(150), 1e-6)
+        // 150 B: 64 + 32 + 8 + 1200 + 16 bits at 100 kbit/s
+        assertEquals(0.01320, fsk100.airtime(150), 1e-6)
         // the same packet on the default LoRa side channel takes ~20x longer
         assertTrue(SideRadio.DEFAULT.airtime(150) > 15 * fsk100.airtime(150))
     }
@@ -86,7 +86,10 @@ class SideProfilesTest {
     fun weakerLinksStepDown() {
         val profiles = SideProfiles.profiles(euMain, 869_470)
         fun pick(dbm: Double) = SideProfiles.recommend(SideProfiles.options(profiles, dbm, canFast = true))?.profile?.radio
-        assertEquals(SideRadio(869_525, 50_000, 0, 0), pick(-95.0))
+        // GFSK with 6 dB to spare (sensitivity ~-104.3 / ~-107.3 dBm), LoRa with 10
+        assertEquals(SideRadio(869_525, 100_000, 0, 0), pick(-98.0))
+        assertEquals(SideRadio(869_525, 50_000, 0, 0), pick(-99.0))
+        assertEquals(SideRadio(869_525, 50_000, 0, 0), pick(-101.0))
         assertEquals(SideRadio(869_525, 250_000, 5, 5), pick(-105.0))
         assertEquals(SideRadio(869_470, 125_000, 7, 5), pick(-113.0))
         assertEquals(SideRadio(869_470, 125_000, 9, 5), pick(-117.0))

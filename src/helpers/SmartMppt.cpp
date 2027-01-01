@@ -170,7 +170,10 @@ void smpptCommand(TwoWire& w, const char* args, char* reply, size_t max) {
     if (!parseReg(p, reg, sg)) { snprintf(reply, max, "Err - unknown name (see: smppt names)"); return; }
     char* end;
     long v = strtol(p, &end, 0);
-    if (end == p || v < -32768 || v > 65535) { snprintf(reply, max, "Err - value"); return; }
+    // in the register's own range: a signed one -32768..32767, an unsigned one 0..65535 (-1 was 65535 mAh)
+    if (end == p || (*end != '\0' && *end != ' ') || (sg ? (v < -32768 || v > 32767) : (v < 0 || v > 65535))) {
+      snprintf(reply, max, "Err - value"); return;
+    }
     uint16_t r;
     if (!writeReg(w, reg, (uint16_t)v) || !readReg(w, R_RESULT, r)) { snprintf(reply, max, "Err - no board on 0x42"); return; }
     snprintf(reply, max, r == 0 ? "OK (smppt save keeps it)" : "Err - %s", errText(r));
@@ -178,9 +181,11 @@ void smpptCommand(TwoWire& w, const char* args, char* reply, size_t max) {
   }
 
   if (memcmp(args, "bq ", 3) == 0) {
-    unsigned long reg = strtoul(args + 3, nullptr, 0);
+    char* end;
+    unsigned long reg = strtoul(args + 3, &end, 0);
     uint16_t v;
-    if (reg > 0x48 || !readReg(w, (uint8_t)(R_BQ_FIRST + reg), v)) { snprintf(reply, max, "Err"); return; }
+    if (end == args + 3 || (*end != '\0' && *end != ' ') || reg > 0x48 ||
+        !readReg(w, (uint8_t)(R_BQ_FIRST + reg), v)) { snprintf(reply, max, "Err"); return; }
     snprintf(reply, max, "> REG%02lX = 0x%02X", reg, v & 0xFF);
     return;
   }
@@ -200,6 +205,7 @@ void smpptCommand(TwoWire& w, const char* args, char* reply, size_t max) {
       if (cur == page) n += snprintf(reply + n, max - n, "%s%s", n > 0 ? " " : "", nm.name);
       else n += (int)need;   // count only, for the page break
     }
+    if (reply[0] == 0) snprintf(reply, max, "Err - page");
     return;
   }
 
@@ -220,7 +226,17 @@ bool smpptPowerState(TwoWire& w, uint16_t* vpack_mv, bool* sun) {
   uint16_t st, vp;
   if (!readReg(w, R_STATUS, st) || !readReg(w, R_VPACK, vp)) return false;
   if (vpack_mv) *vpack_mv = vp;
-  if (sun) *sun = (st & 0x0004) != 0;   // ST_SUN (smppt.h): VBUS present
+  if (sun) {
+    // ST_SUN (smppt.h) is only VBUS present: a panel at dusk shows its open voltage and gives nothing. As with a
+    // BQ25798 on the XIAO: power good, not in HIZ, and the battery not discharging (or full) count as powered.
+    bool on = (st & 0x0004) != 0;
+    uint16_t st2, ib;
+    if (on && readReg(w, R_STATUS2, st2) && readReg(w, R_IBAT, ib)) {
+      bool qualified = (st2 & (0x0004 | 0x0008)) == 0;              // ST2_HIZ, ST2_NO_PG
+      on = qualified && ((st & 0x0002) != 0 || (int16_t)ib >= -10);  // ST_FULL, or IBAT >= -10 mA
+    }
+    *sun = on;
+  }
   return true;
 }
 
@@ -305,7 +321,7 @@ void smpptCharger(TwoWire& w, const char* sub, const char* val, char* reply, siz
     setAndSave(w, R_NTC, (uint16_t)m, reply, max);
   } else if (strcmp(sub, "cutoff") == 0) {
     long mv = wholeNumber(val);
-    if (mv <= 0) { snprintf(reply, max, "Err - charger cutoff <mV> (the board always cuts off)"); return; }
+    if (mv <= 0 || mv > 65535) { snprintf(reply, max, "Err - charger cutoff <mV> (the board always cuts off)"); return; }
     setAndSave(w, R_OD_OFF, (uint16_t)mv, reply, max);   // discharge FET off under this
   } else if (strcmp(sub, "shipfet") == 0) {
     snprintf(reply, max, "Err - no ship FET setting on this board");

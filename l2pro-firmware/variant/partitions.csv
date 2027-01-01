@@ -1,0 +1,9 @@
+# 16 MB: two firmware slots (3 MB each until 0.21b; changes only by cable, with l2pro-merged.bin), SPIFFS for MeshCore (keys, contacts, settings), LittleFS for the message log
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x5000
+otadata,  data, ota,      0xe000,   0x2000
+app0,     app,  ota_0,    0x10000,  0x380000
+app1,     app,  ota_1,    0x390000, 0x380000
+spiffs,   data, spiffs,   0x710000, 0x200000
+msgs,     data, spiffs,   0x910000, 0x6E0000
+coredump, data, coredump, 0xFF0000, 0x10000

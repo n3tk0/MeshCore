@@ -44,6 +44,13 @@ class DfuDevice(val address: String, val name: String, val rssi: Int)
 
 open class FlashFailed(msg: String) : Exception(msg)
 
+/**
+ * The DFU library waits for some Bluetooth answers with no timeout (MTU, writes): when the phone never gives one,
+ * nothing moves and its own abort cannot end the wait. No retry then: that service still holds the link until
+ * Bluetooth goes off.
+ */
+class FlashStalled(msg: String) : FlashFailed(msg)
+
 @SuppressLint("MissingPermission")
 object BleDfu {
     /** Devices with a MeshCore DFU name (or the Adafruit bootloader's) seen within [ms], the strongest first. */
@@ -168,7 +175,7 @@ object BleDfu {
                 return
             } catch (e: FlashFailed) {
                 // a Stop, or Location permission / Location off: another try would only wait for the same
-                if (e.message == ABORTED || attempt == 3 || scanNeedsLocationPermission(ctx) || scanNeedsLocation(ctx)) throw e
+                if (e is FlashStalled || e.message == ABORTED || attempt == 3 || scanNeedsLocationPermission(ctx) || scanNeedsLocation(ctx)) throw e
                 last = e
                 if (e is GattFailed) lastAddress = e.address.ifEmpty { lastAddress }
                 // a bootloader that took the companion's bond comes up on the same address (Seeed X1 factory
@@ -197,6 +204,8 @@ object BleDfu {
     }
 
     private const val ABORTED = "aborted"
+    /** Longer than the bootloader scan (30 s) and its QSPI copy before it advertises (~15 s). */
+    private const val STALL_MS = 60_000L
 
     /**
      * Clears Android's GATT cache of [address] on a connection of our own: connect, hidden refresh(), disconnect,
@@ -271,11 +280,16 @@ object BleDfu {
         if (scanNeedsLocationPermission(ctx)) throw FlashFailed(Lang.wrap(ctx).getString(R.string.msg_no_location_permission))
         if (scanNeedsLocation(ctx)) throw FlashFailed(Lang.wrap(ctx).getString(R.string.msg_location_off))
         val done = CompletableDeferred<Unit>()
+        // the last sign of life from the library (a log line or progress), for the stall watch below
+        val lastActivity = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
         val listener = object : DfuProgressListenerAdapter() {
             override fun onProgressChanged(deviceAddress: String, percent: Int, speed: Float, avgSpeed: Float,
-                                           currentPart: Int, partsTotal: Int) { savingBackup(false); progress(percent) }
+                                           currentPart: Int, partsTotal: Int) {
+                lastActivity.set(System.currentTimeMillis())
+                savingBackup(false); progress(percent)
+            }
             // the app has jumped to the bootloader: it may copy the running app to QSPI before it advertises
-            override fun onDeviceDisconnecting(deviceAddress: String?) { savingBackup(true) }
+            override fun onDeviceDisconnecting(deviceAddress: String?) { lastActivity.set(System.currentTimeMillis()); savingBackup(true) }
             override fun onDfuProcessStarting(deviceAddress: String) { savingBackup(false) }
             override fun onDfuCompleted(deviceAddress: String) { savingBackup(false); done.complete(Unit) }
             override fun onDfuAborted(deviceAddress: String) { done.completeExceptionally(FlashFailed(ABORTED)) }
@@ -287,7 +301,7 @@ object BleDfu {
                 done.completeExceptionally(if (commError) GattFailed(msg, deviceAddress) else FlashFailed(msg))
             }
         }
-        val logs = DfuLogListener { _, _, message -> log(message) }
+        val logs = DfuLogListener { _, _, message -> lastActivity.set(System.currentTimeMillis()); log(message) }
         // no address filter: the bootloader may come back on another address
         DfuServiceListenerHelper.registerProgressListener(ctx, listener)
         DfuServiceListenerHelper.registerLogListener(ctx, logs)
@@ -301,6 +315,10 @@ object BleDfu {
                 // app's peer data. Scan for both, then the same address as before
                 .setForceScanningForNewAddressInLegacyDfu(true)
                 .setScanTimeout(30_000)   // the bootloader starts its SoftDevice first, and may copy the app to QSPI (~15 s)
+            // MTU request only below Android 14: the library waits for onMtuChanged without a timeout, and Android 14+
+            // phones (seen on a Xiaomi with a Wio Tracker L1 Pro bootloader) may never call it -> stuck at
+            // 'gatt.requestMtu(517)' 0 % for good. There 20-byte packets: slower, not stuck. Older phones keep 247
+            if (Build.VERSION.SDK_INT >= 34) starter.disableMtuRequest()
             if (bonded) starter.setKeepBond(true)   // the companion's PIN bond stays, also on the retry
             if (bonded && !retry) {
                 starter.setPacketsReceiptNotificationsEnabled(true)
@@ -315,9 +333,21 @@ object BleDfu {
             if (Build.VERSION.SDK_INT >= 26) DfuServiceInitiator.createDfuNotificationChannel(ctx)
             val controller = starter.start(ctx, DfuService::class.java)
             try {
+                // the stall watch: no log line or progress for STALL_MS -> stop the service and say so
+                while (!done.isCompleted) {
+                    kotlinx.coroutines.withTimeoutOrNull(2_000) { done.join() }
+                    if (!done.isCompleted && System.currentTimeMillis() - lastActivity.get() > STALL_MS) {
+                        log("[app] no answer for ${STALL_MS / 1000} s: stopped")
+                        controller.abort()
+                        ctx.stopService(android.content.Intent(ctx, DfuService::class.java))
+                        throw FlashStalled(Lang.wrap(ctx).getString(R.string.msg_dfu_stalled))
+                    }
+                }
                 done.await()
             } catch (e: CancellationException) {
+                // a Stop: the library's abort cannot end a wait for an answer that never comes, the service goes too
                 controller.abort()
+                ctx.stopService(android.content.Intent(ctx, DfuService::class.java))
                 throw e
             }
         } finally {

@@ -14,6 +14,12 @@ import kotlin.test.assertTrue
 
 class HealthTest {
     @Test
+    fun deadBusyLine() {
+        val t = SelfTest.parse("WARN busy radio=ok rx=1 tx=1 nf=-110 busy=bad i2c=ok ps=normal")!!
+        assertEquals(listOf(HealthWarning.BUSY_LINE), HealthCheck.warnings(t, null))
+    }
+
+    @Test
     fun parsesAGoodSelfTest() {
         val t = SelfTest.parse("ok radio=ok rx=120 tx=40 nf=-112 i2c=ok qspi=ok batt=3987mV/72% left=41h day=+420/-310 mail=3 ota=on ps=normal up=3d04h")!!
         assertTrue(t.ok)
@@ -102,6 +108,25 @@ class HealthTest {
     }
 
     @Test
+    fun internalFlashState() {
+        val bad = SelfTest.parse("WARN fs radio=ok rx=1 tx=1 nf=-110 i2c=ok qspi=ok fs=bad batt=3900mV ps=normal up=0d01h")!!
+        assertTrue(bad.fs!!.damaged)
+        assertEquals(listOf(HealthWarning.FS_DAMAGED), HealthCheck.warnings(bad, null))
+        val fixed = SelfTest.parse("ok radio=ok rx=1 tx=1 nf=-110 i2c=ok qspi=ok fs=16K,fixed batt=3900mV ps=normal up=0d01h")!!
+        assertEquals(16, fixed.fs!!.freeKb)
+        assertEquals(listOf(HealthWarning.FS_FIXED), HealthCheck.warnings(fixed, null))
+        val full = SelfTest.parse("WARN fs radio=ok rx=1 tx=1 nf=-110 i2c=ok fs=2K batt=3900mV ps=normal up=0d01h")!!
+        assertEquals(listOf(HealthWarning.FS_TROUBLE), HealthCheck.warnings(full, null))
+        val err = SelfTest.parse("WARN fs radio=ok rx=1 tx=1 nf=-110 i2c=ok fs=20K,err batt=3900mV ps=normal up=0d01h")!!
+        assertEquals(listOf(HealthWarning.FS_TROUBLE), HealthCheck.warnings(err, null))
+        val ram = SelfTest.parse("WARN fs radio=ok rx=1 tx=1 nf=-110 i2c=ok fs=ram ps=normal up=0d01h")!!
+        assertEquals(listOf(HealthWarning.FS_RAM), HealthCheck.warnings(ram, null))
+        val old = SelfTest.parse("ok radio=ok rx=1 tx=1 nf=-110 i2c=ok batt=3900mV ps=normal up=0d01h")!!
+        assertNull(old.fs)
+        assertEquals(HealthSeverity.DANGER, HealthCheck.problems(listOf(HealthWarning.FS_DAMAGED))[0].severity)
+    }
+
+    @Test
     fun olderRepeaterAnswerIsNotASelfTest() {
         assertNull(SelfTest.parse("Unknown command"))
         assertNull(SelfTest.parse(""))
@@ -150,10 +175,23 @@ class HealthTest {
         assertNull(HistorySeries.load(0, 0) { _, _ -> null })
         val s = HistorySeries.load(0, 0) { start, _ -> if (start == 0) piece(0, 100, 0, List(64) { 1 }) else null }
         assertNotNull(s)
-        assertEquals(64, s.values.size)
+        // the newest 36 did not come: empty, so the oldest keep their place on the time axis
+        assertEquals(100, s.values.size)
+        assertEquals(1, s.values[63])
+        assertNull(s.values[64])
+        assertEquals(1_760_000_000L - 99 * 600, s.timeOf(0))
         // a node without a clock: no times
         val noClock = HistorySeries.load(0, 0) { _, _ -> piece(0, 2, 0, listOf(1, 2), time = 0) }!!
         assertNull(noClock.timeOf(0))
+        assertTrue(noClock.clockUnknown)
+        // ...but a guess from when the phone read it: the newest is "now", one 10-minute step back each
+        val read = HistorySeries.load(0, 0, now = 1_800_000_000L) { _, _ -> piece(0, 2, 0, listOf(1, 2), time = 0) }!!
+        assertEquals(1_800_000_000L, read.estTimeOf(1))
+        assertEquals(1_800_000_000L - 600, read.estTimeOf(0))
+        // a node with a clock keeps its own times
+        val clocked = HistorySeries.load(0, 0, now = 1_800_000_000L) { _, _ -> piece(0, 2, 0, listOf(1, 2), time = 1_700_000_000) }!!
+        assertEquals(1_700_000_000L, clocked.estTimeOf(1))
+        assertEquals(false, clocked.clockUnknown)
     }
 
     @Test
