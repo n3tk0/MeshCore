@@ -78,6 +78,7 @@ static void pins(sdmmc_slot_config_t& slot, sdmmc_host_t& host) {
   sdmmc_slot_config_t s = SDMMC_SLOT_CONFIG_DEFAULT(); sdmmc_host_t h = SDMMC_HOST_DEFAULT(); slot = s; host = h;
   slot.clk = (gpio_num_t)PIN_SD_CLK; slot.cmd = (gpio_num_t)PIN_SD_CMD; slot.d0 = (gpio_num_t)PIN_SD_D0;
   slot.d1 = (gpio_num_t)PIN_SD_D1; slot.d2 = (gpio_num_t)PIN_SD_D2; slot.d3 = (gpio_num_t)PIN_SD_D3; slot.width = 4;
+  slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
   host.slot = SDMMC_HOST_SLOT_0; host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
   static sd_pwr_ctrl_handle_t ldo = nullptr;
   if (!ldo) { sd_pwr_ctrl_ldo_config_t l = {}; l.ldo_chan_id = 4; if (sd_pwr_ctrl_new_on_chip_ldo(&l, &ldo) != ESP_OK) ldo = nullptr; }

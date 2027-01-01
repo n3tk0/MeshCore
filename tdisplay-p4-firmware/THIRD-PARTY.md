@@ -12,6 +12,8 @@ Our own code in this folder is under GPL-3.0-only (`LICENSE`). These parts are n
 | Heights: SRTM (NASA, USGS) | `bulgaria.l2h`, `sim/data/` | public domain |
 | Start-up command values of the RM69A10 and HI8561 panels, © LILYGO (Xinyuan-LilyGO/cpp_bus_driver) | `variant/panels.h` only | AGPL-3.0, `variant/LICENSE-AGPL-3.0.txt` |
 
+The full restart in `variant/P4Board.cpp` and the order, pauses and voltage with which the screen starts follow [wadamesh](https://github.com/ALLFATHER-BV/wadamesh) (GPL-3.0), which runs on real boards.
+
 The word suggestions use the word lists of this repository, see its `README.md`.
 
 `variant/panels.h` stays under the GNU AGPL 3.0. GPL-3.0 section 13 allows linking it with the rest; its network clause hardly concerns a device without a server, but whoever changes that file keeps the AGPL for it.

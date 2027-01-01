@@ -136,7 +136,7 @@ void UITask::beginDevice() {
   gps_orbit = [](int& i, uint8_t* out) { return self->_orbits ? self->_orbits->next(i, self->now(), out) : 0; };
   bool known = crumb.magic == CRUMB;
   uint8_t why = 0;
-  switch (esp_reset_reason()) {
+  switch (P4Board::resetReason()) {
     case ESP_RST_PANIC: why = 1; break;
     case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: why = 2; break;
     case ESP_RST_BROWNOUT: why = 3; break;
@@ -334,7 +334,7 @@ void UITask::loopBluetooth(uint32_t ms) {
     _bt_wake = 0;
     if (w == 2) { _bt_down = false; if (!_app.set.bt_off) enableBluetooth(); }
     else {
-      Serial.printf("bluetooth: no memory, %u bytes\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+      Serial.printf("bluetooth: did not start, %u bytes of memory\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
       if (_bt_hand) { _app.say(ms, "Рестартирам, за да го включа"); restartSoon(); }
       _bt_again = (ms + 60000) | 1;
     }

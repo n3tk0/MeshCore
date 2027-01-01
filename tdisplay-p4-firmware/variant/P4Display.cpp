@@ -48,16 +48,21 @@ bool P4Display::sendInit(const uint8_t* t) {
 
 bool P4Display::begin() {
   if (!board.expanderOk()) return false;
+  // The order, the pauses and the 1.83 V are those with which wadamesh runs on real boards of both kinds (with 2.5 V, which
+  // LILYGO's driver asks for, their AMOLED stayed dark): first the DSI PHY's supply, then the reset, then the DSI link.
+  esp_ldo_channel_config_t ldo = {}; ldo.chan_id = 3; ldo.voltage_mv = 1830;
+  if (!phy_ldo) { esp_err_t e = esp_ldo_acquire_channel(&ldo, &phy_ldo); if (e != ESP_OK) { printf("screen: LDO3 %s\n", esp_err_to_name(e)); return false; } }
+  delay(100);
   // the panel and its touch out of reset; the touch chip that answers says which panel it is
-  board.expSet(XP_LCD_RST, false); board.expSet(XP_TP_RST, false); delay(10);
-  board.expSet(XP_LCD_RST, true); delay(30);
-  board.expSet(XP_TP_RST, true); delay(120);
+  board.expSet(XP_LCD_RST, true); board.expSet(XP_TP_RST, true); delay(200);
+  board.expSet(XP_LCD_RST, false); board.expSet(XP_TP_RST, false); delay(200);
+  board.expSet(XP_LCD_RST, true); board.expSet(XP_TP_RST, true); delay(200);
   board.expInput(XP_TP_INT);
   Wire.beginTransmission(GT9895_ADDR);
   _panel = Wire.endTransmission() == 0 ? AMOLED : TFT;
   const Timing& T = _panel == AMOLED ? AMOLED_T : TFT_T;
   _pw = T.w; _ph = T.h;
-  Serial.printf("screen: %s %dx%d\n", _panel == AMOLED ? "AMOLED RM69A10" : "TFT HI8561", _pw, _ph);
+  printf("screen: %s %dx%d\n", _panel == AMOLED ? "AMOLED RM69A10" : "TFT HI8561", _pw, _ph);
 
   const size_t bytes = (size_t)_pw * _ph * 2;
   _frame = (uint16_t*)heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_SPIRAM);
@@ -65,26 +70,26 @@ bool P4Display::begin() {
   _scratch = (uint16_t*)heap_caps_malloc(2 * bytes, MALLOC_CAP_SPIRAM);
   if (!_frame || !_shown) return false;   // _scratch may be missing: the screens then change without sliding
 
-  esp_ldo_channel_config_t ldo = {}; ldo.chan_id = 3; ldo.voltage_mv = 2500;     // the DSI PHY's supply, VDD_MIPI_DPHY
-  if (!phy_ldo && esp_ldo_acquire_channel(&ldo, &phy_ldo) != ESP_OK) return false;
   esp_lcd_dsi_bus_config_t bus = {}; bus.bus_id = 0; bus.num_data_lanes = 2; bus.phy_clk_src = MIPI_DSI_PHY_PLLREF_CLK_SRC_DEFAULT; bus.lane_bit_rate_mbps = 1000;
-  if (esp_lcd_new_dsi_bus(&bus, &dsi) != ESP_OK) return false;
+  if (esp_lcd_new_dsi_bus(&bus, &dsi) != ESP_OK) { printf("screen: no link\n"); return false; }
   esp_lcd_dbi_io_config_t ioc = {}; ioc.virtual_channel = 0; ioc.lcd_cmd_bits = 8; ioc.lcd_param_bits = 8;
-  if (esp_lcd_new_panel_io_dbi(dsi, &ioc, &io) != ESP_OK) return false;
+  if (esp_lcd_new_panel_io_dbi(dsi, &ioc, &io) != ESP_OK) { printf("screen: no commands\n"); return false; }
   esp_lcd_dpi_panel_config_t pc = {};
   pc.virtual_channel = 0; pc.dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT; pc.dpi_clock_freq_mhz = 60;
   pc.in_color_format = LCD_COLOR_FMT_RGB565; pc.out_color_format = LCD_COLOR_FMT_RGB565; pc.num_fbs = 1;
   pc.video_timing = { (uint32_t)T.w, (uint32_t)T.h, (uint32_t)T.hsync, (uint32_t)T.hbp, (uint32_t)T.hfp, (uint32_t)T.vsync, (uint32_t)T.vbp, (uint32_t)T.vfp };
-  if (esp_lcd_new_panel_dpi(dsi, &pc, &dpi) != ESP_OK) return false;
-  if (!sendInit(_panel == AMOLED ? RM69A10_INIT : HI8561_INIT)) return false;    // they end with sleep out and display on
+  if (esp_lcd_new_panel_dpi(dsi, &pc, &dpi) != ESP_OK) { printf("screen: no video\n"); return false; }
+  if (!sendInit(_panel == AMOLED ? RM69A10_INIT : HI8561_INIT)) { printf("screen: start-up commands not taken\n"); return false; }    // they end with sleep out and display on
   void* fb = nullptr;
-  if (esp_lcd_panel_init(dpi) != ESP_OK || esp_lcd_dpi_panel_get_frame_buffer(dpi, 1, &fb) != ESP_OK || !fb) return false;
+  if (esp_lcd_panel_init(dpi) != ESP_OK || esp_lcd_dpi_panel_get_frame_buffer(dpi, 1, &fb) != ESP_OK || !fb) { printf("screen: no picture memory\n"); return false; }
   _fb = (uint16_t*)fb;
   memset(_fb, 0, bytes); esp_cache_msync(_fb, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
   if (_panel == TFT) { ledcAttach(PT4103_PIN, 1000, 8); ledcWrite(PT4103_PIN, 0); }
   initTouch();
   _ready = _on = true;
   rotate(_rot);
+  backlight(160);                            // the first picture, before the settings are known
+  printf("screen: ok, touch %02x\n", _tp_addr);
   return true;
 }
 
@@ -147,7 +152,7 @@ void P4Display::turnOff() {
   _on = false; _off_at = millis();
 }
 
-// Before "off": the panel sleeps, then the DSI link and its PHY supply (LDO3, 2.5 V) go too. Only a restart brings them back.
+// Before "off": the panel sleeps, then the DSI link and its PHY supply (LDO3) go too. Only a restart brings them back.
 void P4Display::shutdown() {
   turnOff();
   if (dpi) { esp_lcd_panel_del(dpi); dpi = nullptr; }
@@ -221,7 +226,6 @@ bool P4Display::initTouch() {
       if (!_tp_addr) delay(4);
     }
   }
-  if (!_tp_addr) Serial.println("touch chip not found");
   return _tp_addr;
 }
 
