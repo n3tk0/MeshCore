@@ -18,8 +18,8 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 ---
 
-- [companion] #146 Нов firmware за варианта на Faketec с 5-посочен джойстик и часовник на платката: `Faketec_joystick`. Менютата са същите, а часът се пази и при изключено устройство.
-  EN: New firmware for the Faketec variant with a 5-way joystick and a clock chip on the board: `Faketec_joystick`. The menus are the same and the time is kept while the device is off.
+- [companion] #146 Нов firmware за варианта на Faketec с пет бутона на кръст и часовник на платката: `Faketec_buttons`. Менютата са същите, а часът се пази и при изключено устройство.
+  EN: New firmware for the Faketec variant with five buttons in a cross and a clock chip on the board: `Faketec_buttons`. The menus are the same and the time is kept while the device is off.
 - [repeater] [companion] [room] [app] #145 Радиото се проверява за прекъсната линия BUSY (лоша спойка). Ако не работи, фърмуерът изчаква по часовник: GFSK каналът работи и на такава платка, а companion-ът не остава глух след него. `diagnose`, `selftest` и приложението предупреждават. Новата команда `get gfsk` и логът на приложението показват какво е пратила и чула всяка страна по GFSK.
   EN: The radio is checked for a broken BUSY line (a bad solder joint). When it does not work, the firmware waits by the clock: the GFSK channel works on such a board too and the companion no longer stays deaf after it. `diagnose`, `selftest` and the app warn about it. The new `get gfsk` command and the app's log show what each end sent and heard over GFSK.
 - [companion] #145 ThinkNode M5 (Bluetooth): отпада позицията от телефона (има свой GPS), за да се събере новият firmware.

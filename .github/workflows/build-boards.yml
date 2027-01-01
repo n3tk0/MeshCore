@@ -148,8 +148,8 @@ on:
           - DFRobot_LoRaWAN_ESP32S3_companion_radio_ble
           - Ebyte_EoRa-S3_companion_radio_ble
           - Ebyte_EoRa-S3_companion_radio_usb
-          - Faketec_joystick_companion_radio_ble
-          - Faketec_joystick_companion_radio_usb
+          - Faketec_buttons_companion_radio_ble
+          - Faketec_buttons_companion_radio_usb
           - Faketec_v5_companion_radio_ble
           - Faketec_v5_companion_radio_usb
           - GAT562_30S_Mesh_Kit_companion_radio_ble

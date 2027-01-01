@@ -3,7 +3,7 @@
 #include <helpers/ui/RotaryInput.h>
 #include <helpers/ui/MomentaryButton.h>
 
-// 5-way joystick with one pin per direction (each switch to GND, internal pull-ups), on a board whose UI
+// 5-way joystick or a cross of five buttons with one pin per direction (each switch to GND, internal pull-ups), on a board whose UI
 // otherwise has an encoder: it always reports FiveWay, so the encoder UI takes the four directions, and the centre
 // push stays the encoder's button (Enter, and the power off / wake combo with Back).
 class PinJoystickInput : public RotaryInput {

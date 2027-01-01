@@ -82,8 +82,8 @@
 ////////////////////////////////////////////////////////////////////////////////
 // Rotary encoder (A/B to GND, push switch to GND, internal pull-ups)
 
-#ifdef FAKETEC_JOYSTICK
-// faketec-joystick board: a 5-way joystick, one pin per direction to GND; its push takes the encoder button's place
+#ifdef FAKETEC_BUTTONS
+// faketec-buttons board: a cross of five buttons, one pin each to GND (a 5-way joystick works too); OK takes the encoder button's place
 #define PIN_JOY_UP           (9)   // P1.06
 #define PIN_JOY_DOWN         (4)   // P0.22
 #define PIN_JOY_LEFT         (5)   // P0.24

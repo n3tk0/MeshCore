@@ -36,7 +36,7 @@ AutoDiscoverRTCClock rtc_clock(fallback_clock);
   #ifndef ENCODER_REVERSE
     #define ENCODER_REVERSE false
   #endif
-  #ifdef FAKETEC_JOYSTICK
+  #ifdef FAKETEC_BUTTONS
   static PinJoystickInput rotaryInputImpl(PIN_JOY_UP, PIN_JOY_DOWN, PIN_JOY_LEFT, PIN_JOY_RIGHT);
   #else
   static QuadratureRotaryInput rotaryInputImpl(PIN_ENCODER_A, PIN_ENCODER_B, ENCODER_STEPS_PER_DETENT, ENCODER_REVERSE);
