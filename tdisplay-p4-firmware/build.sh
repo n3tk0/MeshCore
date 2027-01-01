@@ -26,5 +26,7 @@ for ENV in $ENVS; do
   N=tdisplay-p4; case $ENV in *_r3_*) N=tdisplay-p4-r3;; esac        # ESP32-P4 revision 3 and later
   cp ".pio/build/$ENV/firmware.bin" "$HERE/out/$N.bin"                  # over an installed one, at 0x10000
   cp ".pio/build/$ENV/firmware-merged.bin" "$HERE/out/$N-merged.bin"    # the whole flash from 0x0, the first time
+  # the chip's ROM cannot start a bootloader marked QIO: the mode byte must say DIO (2)
+  [ "$(od -An -tu1 -j8194 -N1 "$HERE/out/$N-merged.bin" | tr -d ' ')" = 2 ] || { echo "$N-merged.bin: wrong flash mode in the bootloader header"; exit 1; }
 done
 ls -l "$HERE/out"
