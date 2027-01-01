@@ -70,7 +70,9 @@ bool P4Display::begin() {
   _scratch = (uint16_t*)heap_caps_malloc(2 * bytes, MALLOC_CAP_SPIRAM);
   if (!_frame || !_shown) return false;   // _scratch may be missing: the screens then change without sliding
 
-  esp_lcd_dsi_bus_config_t bus = {}; bus.bus_id = 0; bus.num_data_lanes = 2; bus.phy_clk_src = MIPI_DSI_PHY_PLLREF_CLK_SRC_DEFAULT; bus.lane_bit_rate_mbps = 1000;
+  // phy_clk_src stays 0: the library takes the clock its chip revision has. MIPI_DSI_PHY_PLLREF_CLK_SRC_DEFAULT is the crystal,
+  // which only revision 3 can use here: on the older ones the library calls abort(), and the device restarts in a circle.
+  esp_lcd_dsi_bus_config_t bus = {}; bus.bus_id = 0; bus.num_data_lanes = 2; bus.lane_bit_rate_mbps = 1000;
   if (esp_lcd_new_dsi_bus(&bus, &dsi) != ESP_OK) { printf("screen: no link\n"); return false; }
   esp_lcd_dbi_io_config_t ioc = {}; ioc.virtual_channel = 0; ioc.lcd_cmd_bits = 8; ioc.lcd_param_bits = 8;
   if (esp_lcd_new_panel_io_dbi(dsi, &ioc, &io) != ESP_OK) { printf("screen: no commands\n"); return false; }
