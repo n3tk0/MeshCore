@@ -149,6 +149,7 @@ static void radioReset() {
 
 void spareStart();   // UISpare.cpp
 bool radio_init() {
+  printf("storage and radio\n");
   spareStart();                        // before main.cpp starts the file system: it would format a damaged one and make a new key
   fallback_clock.begin();
   rtc_clock.begin(Wire);
@@ -157,7 +158,7 @@ bool radio_init() {
   if (sx1262.std_init(&spi)) {
     new (wrapper_mem) CustomSX1262Wrapper(sx1262, board);
     radio_chip = &sx1262;
-    Serial.println("radio: SX1262");
+    printf("radio: SX1262\n");
     return true;
   }
   radioReset();
@@ -165,7 +166,7 @@ bool radio_init() {
   if (lr2021.std_init(&spi)) {
     new (wrapper_mem) CustomLR2021Wrapper(lr2021, board);
     radio_chip = &lr2021; is_lr2021 = true;
-    Serial.println("radio: LR2021");
+    printf("radio: LR2021\n");
     return true;
   }
   new (wrapper_mem) CustomSX1262Wrapper(sx1262, board);   // something for the rest to hold on to; main.cpp shows the error

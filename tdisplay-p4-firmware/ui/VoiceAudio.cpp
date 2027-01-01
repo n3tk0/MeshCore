@@ -45,14 +45,12 @@ int VoiceAudio::rd(uint8_t a, uint8_t r) {
 
 void VoiceAudio::begin(P4Board* board) {
   _board = board;
-  _board->expSet(XP_AMP, true); delay(10);
   _es8311 = rd(ES8311, 0xFD) == 0x83 && rd(ES8311, 0xFE) == 0x11;
   _es7243 = false;                                                    // this board has only the ES8311, also for the microphone
   Serial.printf("audio: ES8311 %s, ES7243E %s\n", _es8311 ? "ok" : "not found", _es7243 ? "ok" : "not found");
   _ring = (Frame*)heap_caps_malloc(sizeof(Frame) * RING, MALLOC_CAP_SPIRAM);
   if (!_ring) _es8311 = _es7243 = false;
   sleepCodecs();
-  _board->expSet(XP_AMP, false);
 }
 
 // The register values come from Espressif's drivers (esp-bsp es8311, esp-adf es7243e; Apache 2.0): slave, I2S,
@@ -106,8 +104,7 @@ bool VoiceAudio::start(int mode, bool mic, int tune) {
   c.dma_buf_count = 8; c.dma_buf_len = 160;   // 80 ms: longer than any frame takes
   c.tx_desc_auto_clear = true;
   c.mclk_multiple = I2S_MCLK_MULTIPLE_256;
-  _board->expSet(XP_AMP, true); delay(5);
-  if (i2s_driver_install(PORT, &c, 0, nullptr) != ESP_OK) { _board->expSet(XP_AMP, false); return false; }
+  if (i2s_driver_install(PORT, &c, 0, nullptr) != ESP_OK) return false;
   i2s_pin_config_t p = {};
   p.mck_io_num = PIN_MCLK; p.bck_io_num = PIN_BCLK; p.ws_io_num = PIN_LRCK; p.data_out_num = PIN_TO_CODEC; p.data_in_num = PIN_FROM_MIC;
   bool ok = i2s_set_pin(PORT, &p) == ESP_OK;
@@ -123,8 +120,7 @@ void VoiceAudio::stop() {
   _quit = _stop_mic = true;
   while (_task_on) delay(2);
   _worst_us = worstFrameUs();
-  sleepCodecs();                         // while the codec still has its power, as begin() in reverse
-  _board->expSet(XP_AMP, false);
+  sleepCodecs();                         // its 5 V stays: P4Board::begin()
   i2s_driver_uninstall(PORT);
   _running = _self = _again = false; _mic_done = true; _sounding = false; _level = 0;
 }

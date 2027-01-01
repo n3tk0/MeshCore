@@ -96,14 +96,15 @@ int Tilt::read() {
   if (_chip == 1) { if (!rdn(_addr, 0x2D, b, 6)) return -1; x = (int16_t)(b[0] << 8 | b[1]); y = (int16_t)(b[2] << 8 | b[3]); z = (int16_t)(b[4] << 8 | b[5]); }
   else if (_chip == 2) { if (!rdn(_addr, 0x35, b, 6)) return -1; x = (int16_t)(b[1] << 8 | b[0]); y = (int16_t)(b[3] << 8 | b[2]); z = (int16_t)(b[5] << 8 | b[4]); }
   else return -1;
-  // 1 g = 16384 at +-2 g. Assumed: +y towards the top of the panel, +x towards its right side (check on the device:
-  // TILT_X/TILT_Y flip them). The side that points up wins when it clearly does, and the device is not lying flat.
+  // 1 g = 16384 at +-2 g. Measured by wadamesh on a real board: the chip's +x points to the top of the panel, its +y to the
+  // right (TILT_X/TILT_Y flip ours after the swap). The side that points up wins when it clearly does, and the device is not lying flat.
 #ifndef TILT_X
 #define TILT_X 1
 #endif
 #ifndef TILT_Y
 #define TILT_Y 1
 #endif
+  std::swap(x, y);
   x *= TILT_X; y *= TILT_Y;
   int ax = abs(x), ay = abs(y);
   if (abs(z) > 13000 || (ax < 9000 && ay < 9000)) return -1;           // flat on a table, or turning

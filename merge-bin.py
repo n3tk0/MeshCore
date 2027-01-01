@@ -17,6 +17,11 @@ def merge_bin_action(source, target, env):
         "$ESP32_APP_OFFSET",
         source[0].get_abspath(),
     ]
+    flash_mode = board_config.get("build.flash_mode", "dio")
+    if board_config.get("build.mcu", "esp32") == "esp32p4":
+        # the chip's ROM reads the bootloader with the mode written here, before anything has switched the flash to QIO;
+        # the second stage does that by itself (the same rule as in "pio run -t upload")
+        flash_mode = "${__get_board_flash_mode(__env__)}"
     merge_cmd = " ".join(
         [
             '"$PYTHONEXE"',
@@ -27,7 +32,7 @@ def merge_bin_action(source, target, env):
             "-o",
             merged_bin,
             "--flash_mode",
-            board_config.get("build.flash_mode", "dio"),
+            flash_mode,
             "--flash_freq",
             "${__get_board_f_flash(__env__)}",
             "--flash_size",

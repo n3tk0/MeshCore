@@ -53,20 +53,34 @@ void backupKey(const char* password, const uint8_t salt[16], uint32_t rounds, ui
 // ---------------------------------------------------------------- versions
 
 // In the image right after esp_app_desc_t, so it can be read from a file or from the other slot: 32 bytes of headers + 256.
+// The two builds (ESP32-P4 before revision 3, and from it on) carry different marks: PlatformIO leaves the revisions in the image
+// header open (0..65535), so the header alone does not tell them apart.
+#ifdef CONFIG_ESP32P4_SELECTS_REV_LESS_V3
+#define OUR_MARK "TDP4FW"
+#else
+#define OUR_MARK "TDP4R3"
+#endif
 struct AppMark { char mark[8]; uint32_t number; char version[24]; };
 static constexpr uint32_t MARK_AT = 288;
-extern "C" const AppMark l2pro_mark __attribute__((section(".rodata_custom_desc"), used)) = {"TDP4FW", L2PRO_NUMBER, L2PRO_VERSION ", " L2PRO_DATE};
+extern "C" const AppMark l2pro_mark __attribute__((section(".rodata_custom_desc"), used)) = {OUR_MARK, L2PRO_NUMBER, L2PRO_VERSION ", " L2PRO_DATE};
 
 // The new version is confirmed by loopDevice() and not by Arduino before setup(): when it cannot run, the bootloader starts the old one.
 extern "C" bool verifyRollbackLater() { return true; }
 
-// The two builds differ in the chip revisions written in the image header (min/max_chip_rev_full at 15 and 17)
-bool chipFits(const uint8_t* h) {
+// An image for an ESP32-P4, and for this revision if the header says one (min/max_chip_rev_full at 15 and 17)
+static bool chipFits(const uint8_t* h) {
   esp_chip_info_t c; esp_chip_info(&c);
   uint16_t lo = h[15] | h[16] << 8, hi = h[17] | h[18] << 8;
   return h[0] == 0xE9 && (h[12] | h[13] << 8) == 18 && c.revision >= lo && (!hi || hi == 0xFFFF || c.revision <= hi);   // 0 and FFFF: no upper limit (as the bootloader reads it)
 }
-static bool goodMark(const AppMark& m) { return !memcmp(m.mark, "TDP4FW\0", 8) && memchr(m.version, 0, sizeof(m.version)); }
+static bool goodMark(const AppMark& m) { return !memcmp(m.mark, OUR_MARK "\0", 8) && memchr(m.version, 0, sizeof(m.version)); }
+// the first piece of an image that comes over Wi-Fi
+bool imageFits(const uint8_t* d, size_t n) {
+  AppMark m;
+  if (n < MARK_AT + sizeof(m) || !chipFits(d)) return false;
+  memcpy(&m, d + MARK_AT, sizeof(m));
+  return goodMark(m);
+}
 bool onTrial() { esp_ota_img_states_t s; return esp_ota_get_state_partition(esp_ota_get_running_partition(), &s) == ESP_OK && s == ESP_OTA_IMG_PENDING_VERIFY; }
 static const char* cardMark(FILE* f, AppMark& m) {   // null = a version of ours
   uint8_t h[24];
@@ -122,7 +136,7 @@ void UITask::beginDevice() {
   gps_orbit = [](int& i, uint8_t* out) { return self->_orbits ? self->_orbits->next(i, self->now(), out) : 0; };
   bool known = crumb.magic == CRUMB;
   uint8_t why = 0;
-  switch (esp_reset_reason()) {
+  switch (P4Board::resetReason()) {
     case ESP_RST_PANIC: why = 1; break;
     case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: why = 2; break;
     case ESP_RST_BROWNOUT: why = 3; break;
@@ -320,7 +334,7 @@ void UITask::loopBluetooth(uint32_t ms) {
     _bt_wake = 0;
     if (w == 2) { _bt_down = false; if (!_app.set.bt_off) enableBluetooth(); }
     else {
-      Serial.printf("bluetooth: no memory, %u bytes\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+      Serial.printf("bluetooth: did not start, %u bytes of memory\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
       if (_bt_hand) { _app.say(ms, "Рестартирам, за да го включа"); restartSoon(); }
       _bt_again = (ms + 60000) | 1;
     }

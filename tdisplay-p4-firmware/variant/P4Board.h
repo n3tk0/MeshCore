@@ -6,6 +6,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <helpers/ESP32Board.h>
+#include <mutex>
+#include <esp_system.h>
 
 // bit n of the expander's 16 levels; the board names them IO0..IO7 and IO10..IO17
 enum ExpPin : uint8_t { XP_3V3_OFF = 0, XP_ANT_INTERNAL = 1, XP_LCD_RST = 2, XP_TP_RST = 3, XP_TP_INT = 4, XP_ETH_RST = 5, XP_AMP = 6, XP_IMU_INT = 7,
@@ -21,6 +23,7 @@ class P4Board : public ESP32Board {
   bool _exp_ok = false, _stale = false, _gauge = false;
   bool _wake = false; uint8_t _wake_n = 0;
   uint32_t _bus_at = 0;
+  std::recursive_mutex _exp;                 // the task that starts Bluetooth resets the C6 through the expander too
   bool expWrite16(uint8_t reg, uint16_t v);
   void expSync();                            // writes again what it did not take
   void busTrouble();                         // frees the I2C bus, at most every 3 s
@@ -33,6 +36,8 @@ public:
   void expInput(ExpPin p);
   bool expRead(uint16_t& levels);            // of all 16 pins; false = no answer
   uint16_t expRead() { uint16_t v; return expRead(v) ? v : 0xFFFF; }
+  void resetC6();                            // its enable pin is its reset
+  static esp_reset_reason_t resetReason();   // our own restarts (see fullRestart) are not watchdog ones
   bool wakePressed();                        // BOOT, the only button: the "Wake" button of the L2 Pro interface
   void antenna(bool external) { expSet(XP_ANT_INTERNAL, !external); }
   uint16_t getBattMilliVolts() override;     // from the BQ27220, 0 = none

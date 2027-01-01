@@ -20,7 +20,7 @@
 using namespace l2;
 extern "C" esp_err_t esp_crt_bundle_attach(void* conf);
 
-bool chipFits(const uint8_t* h);   // UIDevice.cpp: an image for this P4 and its chip revision
+bool imageFits(const uint8_t* d, size_t n);   // UIDevice.cpp: our image, for this P4 and its chip revision
 static constexpr const char* MAPS_URL = "https://github.com/n3tk0/MeshCore/releases/download/l2pro-maps/";
 static constexpr const char ROOT[] = "/sdcard/";
 static constexpr uint32_t IDLE_MS = 600000, HEAD_MS = 4000, BODY_MS = 10000, BLOCK = 8192, PIECE_MAX = 1 << 20;
@@ -331,7 +331,7 @@ bool Net::answer(WiFiClient& c) {
     n = std::min<uint32_t>(n, left);
     t = millis(); fill += n; left -= n;
     if (fill < (int)BLOCK && left) continue;
-    if (fw && !got && (fill < 24 || !chipFits(buf.p))) bad = "Не е версия за T-Display P4";
+    if (fw && !got && !imageFits(buf.p, fill)) bad = "Не е версия за T-Display P4";
     else if (fw ? esp_ota_write(_ota, buf.p, fill) != ESP_OK : !writeAll(f, buf.p, fill)) bad = NOT_WRITTEN;
     else { got += fill; fill = 0; std::lock_guard<std::mutex> l(_mx); _ws.part = (uint64_t)got * 1000 / q.size; }
   }

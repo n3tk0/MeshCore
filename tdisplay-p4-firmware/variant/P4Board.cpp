@@ -5,11 +5,60 @@
 #include <esp_heap_caps.h>
 #include <driver/gpio.h>
 #include <esp32-hal-hosted.h>
+#include <hal/wdt_hal.h>
 
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);   // the deepest calls here (a Garmin map, the card, a copy put back) come close to 8 KB
 
 static constexpr uint8_t EXP_ADDR = 0x20, GAUGE_ADDR = 0x55;
 static constexpr uint32_t BATT_EVERY_MS = 10000;
+
+// What the start does goes out with printf: to UART0 and to the USB-Serial-JTAG, whichever the cable reaches. Serial is UART0 only.
+
+// ---------------------------------------------------------------- a restart
+// esp_restart() leaves the MIPI-DSI part of the P4 as it was, and the screen stays dark until the power goes (seen by the
+// authors of wadamesh on this board, https://github.com/ALLFATHER-BV/wadamesh, GPL-3.0, as is the way round it): so a restart
+// is a reset of the whole chip by the RTC watchdog. It then looks like a hang, so the real reason is kept beside it. After a
+// crash the chip is only half reset too: begin() does the rest.
+static constexpr uint32_t RESTARTED = 0x50345200;      // the lowest byte: esp_reset_reason_t
+RTC_NOINIT_ATTR static uint32_t restart_mark;
+static esp_reset_reason_t reset_reason = ESP_RST_UNKNOWN;
+static void restartAll(esp_reset_reason_t why) {
+  restart_mark = RESTARTED | why;
+  wdt_hal_context_t w = RWDT_HAL_CONTEXT_DEFAULT();
+  wdt_hal_write_protect_disable(&w);
+  wdt_hal_config_stage(&w, WDT_STAGE0, 20000, WDT_STAGE_ACTION_RESET_SYSTEM);   // ticks of the slow clock: 0.1 to 0.6 s
+  wdt_hal_enable(&w);
+  wdt_hal_write_protect_enable(&w);
+  for (;;) ;
+}
+static void fullRestart() { restartAll(ESP_RST_SW); }
+esp_reset_reason_t P4Board::resetReason() { return reset_reason; }
+
+// ---------------------------------------------------------------- the ESP32-C6
+// ESP-Hosted restarts the P4 when the C6 does not answer. A C6 with other firmware (older boards came with ESP-AT) would
+// make that a circle of restarts. Here it costs one restart and then only Bluetooth and Wi-Fi: after a start that ended inside
+// hostedInit*(), by that restart or by our watchdog, the next one leaves the C6 alone. The one after it tries again.
+extern P4Board board;
+static constexpr uint32_t C6_MARK = 0x43365452;
+RTC_NOINIT_ATTR static uint32_t c6_mark, c6_tries;
+static bool c6_off = false;
+static bool startC6(bool (*real)()) {
+  if (hostedIsInitialized()) return real();
+  if (c6_off) return false;
+  c6_tries = 1;
+  board.resetC6();                       // ESP-Hosted wants a C6 that has just started; its own reset pin (GPIO54) goes nowhere here
+  printf("C6: starting\n");
+  bool ok = real();
+  c6_tries = 0;
+  if (!ok) c6_off = true;                // until the next start
+  printf("C6: %s\n", ok ? "ok" : "failed");
+  return ok;
+}
+extern "C" {
+bool __real_hostedInitBLE(); bool __real_hostedInitWiFi();
+bool __wrap_hostedInitBLE() { return startC6(__real_hostedInitBLE); }
+bool __wrap_hostedInitWiFi() { return startC6(__real_hostedInitWiFi); }
+}
 
 // A restart in the middle of a reading leaves a chip that still holds SDA low and waits for its clock: nobody could
 // speak on the bus until the battery is taken out. Nine clocks by hand let it finish.
@@ -50,6 +99,14 @@ bool P4Board::expWrite16(uint8_t reg, uint16_t v) {
 void P4Board::expSync() { if (_stale) _stale = !(expWrite16(2, _out) && expWrite16(6, _dir)); }
 
 void P4Board::begin() {
+  reset_reason = esp_reset_reason();
+  if ((restart_mark & ~0xFFu) == RESTARTED && reset_reason != ESP_RST_POWERON) reset_reason = (esp_reset_reason_t)(restart_mark & 0xFF);
+  else if (reset_reason == ESP_RST_SW || reset_reason == ESP_RST_PANIC || reset_reason == ESP_RST_INT_WDT || reset_reason == ESP_RST_TASK_WDT) restartAll(reset_reason);
+  restart_mark = 0;
+  esp_register_shutdown_handler(fullRestart);          // the first one registered runs last
+  if (c6_mark != C6_MARK) { c6_mark = C6_MARK; c6_tries = 0; }
+  if (c6_tries) { c6_off = true; c6_tries = 0; }
+  printf("\nT-Display P4: start, reset reason %d, chip revision %d%s\n", (int)resetReason(), (int)ESP.getChipRevision(), c6_off ? ", without the C6" : "");
   esp_task_wdt_config_t wdt = { .timeout_ms = 90000, .idle_core_mask = 0, .trigger_panic = true };
   esp_task_wdt_reconfigure(&wdt);   // a hang restarts the device; UITask::begin() makes it shorter. The start may format two file systems.
   enableLoopWDT();
@@ -74,9 +131,11 @@ void P4Board::begin() {
     if (i) { delay(50); _bus_at = 0; }
     _exp_ok = expWrite16(2, _out) && expWrite16(4, 0) && expWrite16(6, _dir);
   }
-  if (!_exp_ok) Serial.println("XL9535 not found");
-  // ESP-Hosted wants a C6 that starts again with the P4 (its own reset line, GPIO54 of the header, goes nowhere here)
-  delay(10);
+  printf("expander: %s\n", _exp_ok ? "ok" : "not found");
+  // The 5 V switch off and on, and it stays on: wadamesh found the AMOLED dark without it. LILYGO calls it the sound's.
+  delay(200);
+  expSet(XP_AMP, true);
+  delay(200);
   expSet(XP_C6_EN, true);
   hostedSetPins(18, 19, 14, 15, 16, 17, 54);
   uint16_t v;
@@ -84,7 +143,10 @@ void P4Board::begin() {
   batteryLoop(true);
 }
 
+void P4Board::resetC6() { expSet(XP_C6_EN, false); delay(50); expSet(XP_C6_EN, true); }
+
 void P4Board::expSet(ExpPin p, bool high) {
+  std::lock_guard<std::recursive_mutex> l(_exp);
   if (p == XP_SD_PWR) { p = XP_SD_OFF; high = !high; }
   uint16_t o = high ? _out | 1 << p : _out & ~(1 << p), d = _dir & ~(1 << p);
   if (_stale) { _out = o; _dir = d; expSync(); return; }
@@ -92,6 +154,7 @@ void P4Board::expSet(ExpPin p, bool high) {
   if (d != _dir) { _dir = d; _stale |= !expWrite16(6, d); }
 }
 void P4Board::expInput(ExpPin p) {
+  std::lock_guard<std::recursive_mutex> l(_exp);
   if (p == XP_SD_PWR) p = XP_SD_OFF;
   uint16_t d = _dir | 1 << p;
   if (_stale) { _dir = d; expSync(); }
@@ -99,6 +162,7 @@ void P4Board::expInput(ExpPin p) {
 }
 
 bool P4Board::expRead(uint16_t& v) {
+  std::lock_guard<std::recursive_mutex> l(_exp);
   for (int i = 0; i < 2; i++) {
     Wire.beginTransmission(EXP_ADDR);
     Wire.write((uint8_t)0);

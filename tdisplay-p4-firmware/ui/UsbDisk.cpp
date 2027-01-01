@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The microSD card as a disk of the computer at the other end of the cable. On the P4 the USB-C socket has one USB part
-// behind it (the fast one), which already carries the log. A disk cannot be added to it while it runs, so the device
-// starts again with the disk described from the first moment; a second restart gives the card back to the device.
+// behind it (the fast one). It is off in everyday use, and the device starts again to become a disk; a second restart gives the card back to the device.
 #include "UITask.h"
 #include <USB.h>
 #include <USBMSC.h>
@@ -18,7 +17,7 @@ static sdmmc_card_t disk;
 static std::atomic<bool> ejected{false}, ready{false};
 static USBMSC* msc = nullptr;
 
-// before USB starts (it starts before setup()): only then can the disk be part of what the computer is told
+// usbDiskStart() starts USB: not before setup(), where the supply of its PHY (on the expander) may still be off
 static struct UsbDiskEarly {
   UsbDiskEarly() {
     if (usb_asked != ASKED) return;
@@ -48,6 +47,7 @@ void UITask::usbDiskStart() {
   if (!msc) return;
   if (!_card.in() || !_card.lend(disk)) { _usb = 4; restartSoon(); return; }
   msc->begin(disk.csd.capacity, 512);
+  USB.begin();
   ready = true; msc->mediaPresent(true);
   _usb = 2; _usb_from = millis();
 }
