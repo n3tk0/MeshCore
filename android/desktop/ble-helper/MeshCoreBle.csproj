@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The Windows program's Bluetooth: a small console program on the Windows Bluetooth API (WinRT). The Kotlin
+    program starts it and talks to it with one JSON object per line on stdin/stdout (see Program.cs).
+    Build:  dotnet publish -c Release   (native AOT: one small exe without .NET; needs a Windows build machine,
+            the Actions workflow does it; on Linux `dotnet build` still checks the code and the AOT warnings)
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>MeshCoreBle</AssemblyName>
+    <RootNamespace>MeshCoreBle</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- native AOT: ~8 MB instead of ~40 MB for a self-contained .NET single file -->
+    <PublishAot>true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <StackTraceSupport>true</StackTraceSupport>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <!-- Windows SDK projections that support trimming / AOT (CsWinRT 2.1) -->
+    <WindowsSdkPackageVersion>10.0.22621.57</WindowsSdkPackageVersion>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+</Project>

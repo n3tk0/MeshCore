@@ -11,13 +11,21 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
   EN: Text in English.
 ```
 
-- **Етикети / Parts:** `[repeater]`, `[companion]`, `[room]`, `[app]`, `[bootloader]`, `[l2pro]`, `[tdisplay]`, `[mppt]`. Един PR може да има няколко реда. / One PR may have several lines.
+- **Етикети / Parts:** `[repeater]`, `[companion]`, `[room]`, `[app]`, `[bootloader]`, `[l2pro]`, `[tdisplay]`, `[windows]`, `[mppt]`. Един PR може да има няколко реда. / One PR may have several lines.
 - **#N** е номерът на PR-а / is the PR's number.
 - **Поправки:** описва се само сериозна поправка. За дребни бъгове и крайни случаи редът е само `Bugfixes`, на двата езика; няколко такива в едно издание излизат като един. / **Fixes:** only a serious one is described. For small bugs and edge cases the line is just `Bugfixes`, in both languages; several in one release show as one.
 - Няма нищо за потребителя? Напиши `Changelog: няма` в описанието на PR-а. / Nothing for the user? Write `Changelog: none` in the PR's description.
 
 ---
 
+- [windows] #112 Първо издание на програмата за Windows 10/11: обновява repeater-и по LoRa през companion, свързан с лаптопа по Bluetooth. Праща само разликата, пази настройките с backup и възстановяване и слага rescue firmware. Има и опашка за няколко repeater-а.
+  EN: First release of the program for Windows 10/11: it updates repeaters over LoRa through a companion connected to the laptop over Bluetooth. It sends only the difference, keeps the settings with backup and restore, and installs the rescue firmware. There is a queue for several repeaters too.
+- [windows] #112 Целият firmware на nRF52 платка до теб се записва по Bluetooth DFU или по USB (UF2).
+  EN: The whole firmware of an nRF52 board next to you is written over Bluetooth DFU or USB (UF2).
+- [windows] #112 CLI конзола, Health с диагностика и история, маршрути, филтър, mailbox и един профил с настройки за няколко repeater-а.
+  EN: CLI console, Health with diagnostics and history, routes, the filter, the mailbox, and one settings profile for several repeaters.
+- [windows] #112 Бързият ъпдейт от Android приложението: по-големи парчета, повторно пращане само на изгубените и backup на страничния канал. Показва „Какво е ново“ и предупреждава за друга платка или прекъсната линия BUSY.
+  EN: The faster update of the Android app: larger pieces, only the lost ones are sent again, and the backup goes over the side channel. It shows "What's new" and warns about another board or a broken BUSY line.
 - [app] #148 LoRa OTA вече тръгва и при рипитър до теб, който отговаря по стар път през друг възел (случва се при заключен път): приложението пита, влиза веднъж с flood и връща твоя път. При изгубен отговор пита втори път и не нарича нашия firmware стандартен.
   EN: LoRa OTA now also works with a repeater next to you that answers along an old path through another node (it happens with a locked path): the app asks, logs in once with flood and puts your path back. When an answer gets lost it asks a second time and does not call our firmware a stock one.
 - [repeater] [companion] [room] [app] #145 Радиото се проверява за прекъсната линия BUSY (лоша спойка). Ако не работи, фърмуерът изчаква по часовник: GFSK каналът работи и на такава платка, а companion-ът не остава глух след него. `diagnose`, `selftest` и приложението предупреждават. Новата команда `get gfsk` и логът на приложението показват какво е пратила и чула всяка страна по GFSK.

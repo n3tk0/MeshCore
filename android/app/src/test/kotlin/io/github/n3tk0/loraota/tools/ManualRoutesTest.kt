@@ -1,5 +1,6 @@
 package io.github.n3tk0.loraota.tools
 
+import io.github.n3tk0.loraota.asKeyValue
 import io.github.n3tk0.loraota.screens.MemoryPrefs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -85,15 +86,15 @@ class ManualRoutesTest {
     @Test
     fun storeKeepsRoutesAndLocks() {
         val prefs = MemoryPrefs()
-        val s = ManualRoutes.Store(prefs)
+        val s = ManualRoutes.Store(prefs.asKeyValue())
         assertNull(s.get("aa"))
         s.put("AA", ManualRoute(2, listOf(byteArrayOf(1, 2), byteArrayOf(3, 4)), locked = true))
         s.put("bb", ManualRoute(1, emptyList()))
-        val again = ManualRoutes.Store(prefs).get("aa")!!
+        val again = ManualRoutes.Store(prefs.asKeyValue()).get("aa")!!
         assertEquals(2, again.hashSize)
         assertEquals("0102,0304", again.hopsHex())
         assertTrue(again.locked)
-        assertTrue(ManualRoutes.Store(prefs).get("bb")!!.direct)
+        assertTrue(ManualRoutes.Store(prefs.asKeyValue()).get("bb")!!.direct)
         assertEquals(setOf("aa", "bb"), s.keys())
         assertEquals(setOf("aa"), s.lockedKeys())
         s.remove("aa")
@@ -109,7 +110,7 @@ class ManualRoutesTest {
             override fun getString(key: String?, defValue: String?): String? { reads++; return inner.getString(key, defValue) }
             override fun edit() = inner.edit()
         }
-        val s = ManualRoutes.Store(prefs)
+        val s = ManualRoutes.Store(prefs.asKeyValue())
         for (i in 0 until 50) s.put("k$i", ManualRoute(1, listOf(byteArrayOf(i.toByte()))))
         for (i in 0 until 50) assertEquals("%02x".format(i), s.get("k$i")!!.hopsHex())
         s.keys(); s.lockedKeys(); s.remove("k0")

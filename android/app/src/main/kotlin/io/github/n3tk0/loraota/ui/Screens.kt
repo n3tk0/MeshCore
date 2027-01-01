@@ -130,7 +130,6 @@ import io.github.n3tk0.loraota.ota.HealthSeverity
 import io.github.n3tk0.loraota.ota.OtaProtocol
 import io.github.n3tk0.loraota.ota.Phase
 import io.github.n3tk0.loraota.ota.SelfTest
-import io.github.n3tk0.loraota.ota.WhatsNew
 import io.github.n3tk0.loraota.ota.hex
 import io.github.n3tk0.loraota.tools.FleetFilter
 import io.github.n3tk0.loraota.tools.FleetFilterLogic
@@ -450,7 +449,7 @@ private fun FlashWhatCard(img: FlashImage, running: String?) {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
             }
             if (f != null) CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onPrimaryContainer) {
-                WhatsNewList(WhatsNew.of(f, running), preview = 3)
+                WhatsNewList(whatsNew(f, running), preview = 3)
             }
             Text(stringResource(R.string.flash_what_check), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer)
@@ -1680,7 +1679,7 @@ private fun FirmwareRow(f: FirmwareFile, selected: Boolean, enabled: Boolean, de
                 Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             // the chosen one shows its first changes at once: the last look before the update
-            WhatsNewList(WhatsNew.of(f, running), preview = if (selected) 3 else 0)
+            WhatsNewList(whatsNew(f, running), preview = if (selected) 3 else 0)
         }
     }
 }

@@ -34,7 +34,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.n3tk0.loraota.R
-import io.github.n3tk0.loraota.ota.WhatsNew
 import io.github.n3tk0.loraota.tools.RepeaterUpdate
 
 /**
@@ -70,7 +69,7 @@ fun RepeaterUpdateCard(vm: AppViewModel) {
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (one != null) WhatsNewList(WhatsNew.of(one.target, one.current))
+                    if (one != null) WhatsNewList(whatsNew(one.target, one.current))
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -123,7 +122,7 @@ private fun RepeaterUpdatesSheet(vm: AppViewModel, updates: List<RepeaterUpdate>
                         Text(stringResource(R.string.upd_update))
                     }
                 }
-                WhatsNewList(WhatsNew.of(u.target, u.current))
+                WhatsNewList(whatsNew(u.target, u.current))
             }
         }
     }
@@ -186,7 +185,7 @@ fun CompanionUpdateStrip(vm: AppViewModel, modifier: Modifier = Modifier) {
                 Icon(AppIcons.Schedule, stringResource(R.string.upd_snooze), tint = amber.onContainer, modifier = Modifier.size(20.dp))
             }
         }
-        WhatsNewList(WhatsNew.of(u.target, if (u.stock) null else u.current), Modifier.padding(horizontal = 10.dp))
+        WhatsNewList(whatsNew(u.target, if (u.stock) null else u.current), Modifier.padding(horizontal = 10.dp))
         }
     }
 }

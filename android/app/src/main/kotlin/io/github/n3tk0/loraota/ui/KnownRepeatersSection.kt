@@ -48,21 +48,6 @@ import java.util.Locale
 
 private const val COLLAPSED_ROWS = 3
 
-@Composable
-internal fun checkedText(ms: Long?): String {
-    if (ms == null) return stringResource(R.string.known_never_checked)
-    val age = (System.currentTimeMillis() - ms).coerceAtLeast(0L)
-    val mins = (age / 60_000L).toInt()
-    val hours = (age / 3_600_000L).toInt()
-    val days = (age / 86_400_000L).toInt()
-    val ago = when {
-        mins < 1 -> stringResource(R.string.ago_just_now)
-        mins < 60 -> stringResource(R.string.ago_mins, mins)
-        hours < 24 -> stringResource(R.string.ago_hours, hours)
-        else -> stringResource(R.string.ago_days, days)
-    }
-    return stringResource(R.string.known_checked, ago)
-}
 
 /**
  * "My repeaters" on the start screen (no companion connected): what the phone knows about each repeater

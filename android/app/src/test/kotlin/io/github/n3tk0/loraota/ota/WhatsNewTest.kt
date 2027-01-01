@@ -102,7 +102,7 @@ class WhatsNewTest {
     fun aNewListIsSeenByTheScreens() {
         var seen = 0
         val state = androidx.compose.runtime.snapshots.Snapshot.takeSnapshot { seen++ }
-        state.enter { en(fw("r3"), "r1") }
+        state.enter { io.github.n3tk0.loraota.ui.whatsNew(fw("r3"), "r1") }
         state.dispose()
         assertEquals(true, seen > 0)
     }

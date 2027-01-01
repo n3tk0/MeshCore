@@ -113,7 +113,9 @@ object FarRepeaters {
         for (a in accs) {
             if (a.coords != null) continue
             directory.firstOrNull { same(norm(it.pubKeyHex), a.key) }?.let { e ->
-                if (e.lat != null && e.lon != null) a.coords = e.lat to e.lon
+                val la = e.lat
+                val lo = e.lon
+                if (la != null && lo != null) a.coords = la to lo
                 if (a.name == null && e.name.isNotBlank()) a.name = e.name
             }
         }

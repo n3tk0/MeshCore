@@ -31,6 +31,7 @@ PARTS = {
     "bootloader": ["bootloader-v*"],
     "l2pro": ["l2pro-v*"],
     "tdisplay": ["tdisplay-p4-v*"],
+    "windows": ["windows-app-v*"],
     "mppt": ["solar-smart-mppt-fw-v*"],
 }
 MAX_RELEASES = 15   # how many releases back the json goes

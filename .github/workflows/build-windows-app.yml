@@ -1,0 +1,160 @@
+# The Windows program "MeshCore Сервиз" (android/desktop): repeater updates over the companion's Bluetooth.
+# - pull request / push to main touching it: tests + an installer as an artifact
+# - tag "windows-app-v1.2.3": also a GitHub release with the .msi and a portable .zip
+# - by hand (workflow_dispatch) with a version, e.g. 1.1.0: the same release, the tag is made here; without: artifact only
+# The installer is not code-signed: Windows SmartScreen asks once ("More info" > "Run anyway").
+name: Build Windows App
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия за GitHub Releases, напр. 1.1.0 (празно = само artifact)'
+        type: string
+        default: ''
+  pull_request:
+    paths:
+      - 'android/desktop/**'
+      - 'android/core/**'
+      - 'android/ui/**'
+      - 'android/delta/**'
+      - 'android/app/src/main/res/values*/strings.xml'
+      - '.github/workflows/build-windows-app.yml'
+  push:
+    branches: [main]
+    tags:
+      - 'windows-app-v*'
+    paths:
+      - 'android/desktop/**'
+      - 'android/core/**'
+      - 'android/ui/**'
+      - 'android/delta/**'
+      - 'android/app/src/main/res/values*/strings.xml'
+      - '.github/workflows/build-windows-app.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        working-directory: android
+        shell: bash
+    steps:
+      - name: Clone Repo
+        uses: actions/checkout@v6
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Version
+        id: version
+        env:
+          PICKED: ${{ inputs.version }}
+        run: |
+          if [ -n "$PICKED" ]; then
+            [[ "$PICKED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::The version must be like 1.1.0"; exit 1; }
+            if git ls-remote --exit-code --tags origin "refs/tags/windows-app-v$PICKED" > /dev/null; then
+              echo "::error::windows-app-v$PICKED is published already"; exit 1
+            fi
+            v="$PICKED"
+          elif [[ "$GITHUB_REF" == refs/tags/windows-app-v* ]]; then
+            v="${GITHUB_REF#refs/tags/windows-app-v}"
+          else
+            v="1.0.${GITHUB_RUN_NUMBER}"
+          fi
+          # MSI: MAJOR.MINOR.BUILD, numbers only
+          v="$(echo "$v" | sed -E 's/[^0-9.].*$//')"
+          echo "WINAPP_VERSION=$v" >> "$GITHUB_ENV"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "version $v"
+
+      - name: Bluetooth helper (C#, WinRT)
+        run: dotnet publish desktop/ble-helper -c Release -o desktop/build/helper
+
+      - name: Tests
+        run: ./gradlew --no-daemon :delta:test :core:test :desktop:test
+
+      - name: Installer and portable folder
+        run: ./gradlew --no-daemon :desktop:packageReleaseMsi :desktop:createReleaseDistributable
+
+      - name: Collect
+        run: |
+          mkdir -p out
+          cp desktop/build/compose/binaries/main-release/msi/*.msi "out/MeshCoreService-${WINAPP_VERSION}.msi"
+          find desktop/build/compose/binaries/main-release/app -name MeshCoreBle.exe | grep -q . \
+            || { echo "the Bluetooth helper is not in the app"; exit 1; }
+          (cd desktop/build/compose/binaries/main-release/app && 7z a -tzip "$GITHUB_WORKSPACE/android/out/MeshCoreService-${WINAPP_VERSION}-portable.zip" MeshCoreService > /dev/null)
+          ls -la out
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: MeshCoreService-${{ env.WINAPP_VERSION }}
+          path: android/out/*
+
+  # a separate job: only it may write to the repository (the release), and only for a tag or a picked version
+  release:
+    needs: build
+    if: ${{ startsWith(github.ref, 'refs/tags/windows-app-v') || inputs.version }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.version && format('windows-app-v{0}', inputs.version) || github.ref_name }}
+    steps:
+      - name: Clone Repo
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0       # tools/changelog.py compares CHANGELOG.md with the earlier releases (tags)
+          filter: blob:none
+
+      - name: Download
+        uses: actions/download-artifact@v8
+        with:
+          name: MeshCoreService-${{ needs.build.outputs.version }}
+          path: out
+
+      # the program shows the bullets under "Какво е ново" / "What's new" of every version it is behind (Update.kt)
+      - name: Release Text
+        run: |
+          python3 tools/changelog.py body --tag "$TAG" --part windows > /tmp/release.md
+          cat >> /tmp/release.md <<'EOF'
+
+          **Инсталиране (Windows 10/11, 64 бита, с Bluetooth LE)**
+          - `.msi`: инсталатор за текущия потребител, без администратор.
+          - `-portable.zip`: разархивирай и пусни `MeshCoreService.exe`.
+
+          Файловете не са подписани: SmartScreen пита веднъж („Още информация“ > „Изпълни въпреки това“). Затвори връзката на companion-а с телефона, преди да го свържеш с лаптопа.
+
+          **Installing (Windows 10/11, 64-bit, with Bluetooth LE)**
+          - `.msi`: installer for the current user, no administrator.
+          - `-portable.zip`: unpack it and run `MeshCoreService.exe`.
+
+          The files are not signed: SmartScreen asks once ("More info" > "Run anyway"). Disconnect the companion from the phone before you connect it to the laptop.
+          EOF
+
+      - name: Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          files: out/*
+          name: "MeshCore Service for Windows v${{ needs.build.outputs.version }}"
+          prerelease: ${{ contains(env.TAG, '-rc') }}
+          body_path: /tmp/release.md
