@@ -78,7 +78,7 @@
     <string name="st_unsupported">This repeater has no LoRa OTA.</string>
     <string name="st_flash">Flash write error on the repeater.</string>
     <string name="st_busy">Another admin is already updating the repeater.</string>
-    <string name="st_not_direct">The repeater does not hear you directly (there is a hop). Go next to it.</string>
+    <string name="st_not_direct">The repeater answers along a path with a hop. Go next to it, pick \"Reset path (flood)\" in its ⋮ menu and log in again.</string>
     <string name="st_bad_arg">The repeater does not take these side channel settings.</string>
     <string name="st_old_image">The repeater runs other firmware than the one the delta was made from.</string>
     <string name="st_bad_image">The new firmware is not for this board.</string>
@@ -150,6 +150,7 @@
     <string name="dur_hours">%1$dh %2$dmin</string>
     <string name="dur_mins">%1$d min</string>
     <string name="no_ota">Logged in, but this repeater does not answer LoRa OTA. Most likely it runs stock MeshCore firmware: to update it over LoRa, flash our repeater firmware once. If it already runs ours, the answer may have been lost: tap "Check again". The "Over Bluetooth / Wi-Fi" tab writes ours.</string>
+    <string name="no_ota_ours">Logged in, and this repeater last ran our firmware, so its OTA answer most likely got lost. Tap \"Check again\". If it keeps happening, pick \"Reset path (flood)\" in the repeater\'s ⋮ menu and log in again: it may still answer along an old path through another node.</string>
     <string name="recheck">Check again</string>
     <string name="flash_open">Flash firmware…</string>
     <string name="flash_title">Write firmware: %1$s</string>
@@ -230,6 +231,7 @@
         <item quantity="other">Next to you, no hop (now %d hops)</item>
     </plurals>
     <string name="no_ota_short">Logged in, but the repeater does not answer LoRa OTA: most likely stock firmware. Write ours in the "Over Bluetooth / Wi-Fi" tab.</string>
+    <string name="no_ota_ours_short">The repeater runs our firmware but did not answer about OTA: the answer probably got lost. Tap \"Check again\".</string>
     <!-- firmware from GitHub: releases, a new build, a file -->
     <string name="src_releases">Releases</string>
     <string name="src_build">New build</string>
@@ -1399,6 +1401,8 @@
     <string name="route_flood_ask_text">No answer from %1$s along the set path. Try with flood?</string>
     <string name="route_flood_ask_yes">Yes, flood</string>
     <string name="route_flood_ask_no">No</string>
+    <string name="route_return_ask_title">Old return path</string>
+    <string name="route_return_ask_text">%1$s hears you but answers along an old path through another node, so it refuses LoRa OTA. Log in once with flood so that it learns the new path? A path you have set is put back afterwards, locked too.</string>
     <string name="route_no_answer_stopped">No answer along the set path.</string>
     <string name="route_locked_no_answer">No answer along the locked path.</string>
     <string name="route_reset_locked_title">The path is locked</string>

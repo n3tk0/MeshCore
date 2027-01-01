@@ -78,7 +78,7 @@
     <string name="st_unsupported">Този рипитър няма OTA по LoRa.</string>
     <string name="st_flash">Грешка при запис във flash паметта на рипитъра.</string>
     <string name="st_busy">Рипитърът вече се обновява от друг admin.</string>
-    <string name="st_not_direct">Рипитърът не те чува директно (има скок). Застани до него.</string>
+    <string name="st_not_direct">Рипитърът отговаря с път, в който има скок. Застани до него, избери „Нулирай път (flood)“ от менюто ⋮ и влез пак.</string>
     <string name="st_bad_arg">Рипитърът не приема тези настройки на страничния канал.</string>
     <string name="st_old_image">Рипитърът работи с друг firmware, не с този, от който е направена delta-та.</string>
     <string name="st_bad_image">Новият firmware не е за тази платка.</string>
@@ -150,6 +150,7 @@
     <string name="dur_hours">%1$d ч %2$d мин</string>
     <string name="dur_mins">%1$d мин</string>
     <string name="no_ota">Входът е успешен, но този рипитър не отговаря на OTA по LoRa. Най-вероятно е със стандартния MeshCore firmware: за обновяване по LoRa първо му запиши нашия рипитър firmware веднъж (раздел „По Bluetooth / Wi-Fi“). Ако вече е с нашия, отговорът може да се е изгубил: натисни „Провери пак“.</string>
+    <string name="no_ota_ours">Входът е успешен, а последно този рипитър беше с нашия firmware, така че отговорът за OTA най-вероятно се е изгубил. Натисни „Провери пак“. Ако се повтаря, избери „Нулирай път (flood)“ от менюто ⋮ на рипитъра и влез пак: може още да отговаря по стар път през друг възел.</string>
     <string name="recheck">Провери пак</string>
     <string name="flash_open">Запиши firmware…</string>
     <string name="flash_title">Запиши firmware: %1$s</string>
@@ -230,6 +231,7 @@
         <item quantity="other">До теб, без скок (сега %d скока)</item>
     </plurals>
     <string name="no_ota_short">Входът е успешен, но рипитърът не отговаря на OTA по LoRa: вероятно е със стандартен firmware. Запиши нашия от раздел „По Bluetooth / Wi-Fi“.</string>
+    <string name="no_ota_ours_short">Рипитърът е с нашия firmware, но не отговори за OTA: отговорът вероятно се е изгубил. Натисни „Провери пак“.</string>
     <!-- firmware from GitHub: releases, a new build, a file -->
     <string name="src_releases">Издания</string>
     <string name="src_build">Нов build</string>
@@ -1399,6 +1401,8 @@
     <string name="route_flood_ask_text">Няма отговор от %1$s по зададения път. Опитай с flood?</string>
     <string name="route_flood_ask_yes">Да, flood</string>
     <string name="route_flood_ask_no">Не</string>
+    <string name="route_return_ask_title">Стар обратен път</string>
+    <string name="route_return_ask_text">%1$s те чува, но отговаря по стар път през друг възел и затова отказва LoRa OTA. Да вляза ли веднъж с flood, за да научи новия път? Зададеният от теб път, ако има такъв, се връща след това, също и заключен.</string>
     <string name="route_no_answer_stopped">Няма отговор по зададения път.</string>
     <string name="route_locked_no_answer">Няма отговор по заключения път.</string>
     <string name="route_reset_locked_title">Пътят е заключен</string>

@@ -1178,7 +1178,8 @@ private fun LoraTab(vm: AppViewModel) {
         if (vm.busy && !vm.otaChecked) return   // the check is on its way
         ReadyRow(false, stringResource(R.string.ready_supported), stringResource(R.string.recheck), !vm.busy) { vm.recheck() }
         if (vm.otaChecked) {
-            Hint(stringResource(R.string.no_ota_short), stringResource(R.string.no_ota))
+            if (vm.otaKnownOurs) Hint(stringResource(R.string.no_ota_ours_short), stringResource(R.string.no_ota_ours))
+            else Hint(stringResource(R.string.no_ota_short), stringResource(R.string.no_ota))
             OutlinedButton(onClick = { vm.showFlashTab() }, enabled = !vm.busy) {
                 Text(stringResource(R.string.tab_flash))
             }
