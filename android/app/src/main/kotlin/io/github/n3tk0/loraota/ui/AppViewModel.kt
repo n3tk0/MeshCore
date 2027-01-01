@@ -111,6 +111,7 @@ import io.github.n3tk0.loraota.tools.CliHelper
 import io.github.n3tk0.loraota.tools.ManualRoute
 import io.github.n3tk0.loraota.tools.RescueCheck
 import io.github.n3tk0.loraota.tools.ManualRoutes
+import io.github.n3tk0.loraota.tools.ReturnPath
 import io.github.n3tk0.loraota.ble.NoAnswerError
 import kotlinx.coroutines.CompletableDeferred
 import io.github.n3tk0.loraota.tools.DiagnosticReport
@@ -147,8 +148,11 @@ enum class LinkState { NONE, MEASURING, OK, NO_REPLY, NOT_DIRECT, NO_BUDGET, FAI
 /** A traced route for the card: [names] are the nodes after us (the repeater last), [route] its links in the same order. */
 class LinkRouteView(val names: List<String>, val route: LinkTrace.Route)
 
-/** The login along a set route got no answer: the dialog waits for [answer] (true: try with flood). */
-class FloodAsk(val contact: Contact, val answer: CompletableDeferred<Boolean>)
+/**
+ * The login along a set route got no answer, or ([returnPath]) the repeater still answers along an old path with a hop:
+ * the dialog waits for [answer] (true: log in with flood).
+ */
+class FloodAsk(val contact: Contact, val answer: CompletableDeferred<Boolean>, val returnPath: Boolean = false)
 
 /** A trace along a route from the Route sheet: [names] are the nodes after us (the repeater last), [route] its links in the same order. */
 class RouteTraceView(val state: LinkState, val names: List<String>, val route: LinkTrace.Route?, val tracedHopsHex: String? = null)
@@ -324,6 +328,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         tryBle(r, manual = true)
     }
     var otaChecked by mutableStateOf(false)   // the OTA check got to its end (an answer or none)
+    /** No OTA answer, but the phone has seen our firmware on it: the answer got lost, it is not a stock one. */
+    val otaKnownOurs get() = otaKnownOursKey != null && otaKnownOursKey == repeater?.let { hex(it.publicKey) }
+    private var otaKnownOursKey by mutableStateOf<String?>(null)   // the repeater it is about: never said of another one
     var otaTried by mutableStateOf(false)     // it was started once for this login (a failed one is not repeated by itself)
     /** The firmware label of this repeater's last backup: the Overview shows it until the OTA check says it live. */
     var backupFirmware by mutableStateOf<Pair<String, Long>?>(null)
@@ -2454,6 +2461,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return now
     }
 
+    /**
+     * The repeater answers along its own path to us, and learns that one anew only from a flood login. After a login along
+     * a set (locked) path it may still hold an old one with a hop: then it refuses LoRa OTA however near it is, and its
+     * answers come slowly or not at all. One flood login, if the user agrees, and the set path is put back.
+     * The contact as it is then; null when it cannot be done or the user does not want it.
+     */
+    private suspend fun relearnReturnPath(r: Contact): Contact? {
+        val password = savedPassword(r) ?: return null
+        val saved = ReturnPath.activeRoute(r.frame, savedRoute(r))
+        if (!askFlood(r, returnPath = true)) return null
+        val learned = signInFlood(r, password) ?: r   // a failure or a Stop puts the path back
+        if (saved == null || !ManualRoutes.differs(learned.frame, saved)) return learned
+        return withContext(NonCancellable) { reapplyRoute(learned, saved) }
+    }
+
     /** Bluetooth update: the bootloader keeps reading Android's old cache; may the pairing go? */
     var removeBondAsk by mutableStateOf<CompletableDeferred<Boolean>?>(null)
 
@@ -2471,8 +2493,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         removeBondAsk?.complete(yes)
     }
 
-    private suspend fun askFlood(c: Contact): Boolean {
-        val ask = FloodAsk(c, CompletableDeferred())
+    private suspend fun askFlood(c: Contact, returnPath: Boolean = false): Boolean {
+        val ask = FloodAsk(c, CompletableDeferred(), returnPath)
         routeFloodAsk = ask
         try {
             return ask.answer.await()
@@ -2631,20 +2653,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (withOta) runOtaCheck(r)
     }
 
-    /**
-     * A stock MeshCore repeater does not answer the OTA request at all, so one short try, and 'Check again' on the
-     * screen. Also keeps what the app knows of a paused update in step with what the repeater says.
-     */
-    private suspend fun runOtaCheck(r: Contact) {
-        otaTried = true
-        otaChecked = false
-        working = str(R.string.working_ota)
-        val i = try {
-            session(r).info(OTA_CHECK_MS, 1)
+    /** INFO for [runOtaCheck]; null: no answer. A repeater next to us that says "not direct" may need its path to us renewed. */
+    private suspend fun otaInfo(r: Contact): OtaProtocol.Info? = ReturnPath.ask(
+        r,
+        floodLogin = ReturnPath.activeRoute(r.frame, savedRoute(r)) == null,
+        direct = { it.hops == 0 },
+        notDirect = { it is OtaFailed && it.res == R.string.st_not_direct },
+        wait = { delay(it) },
+        relearn = { c ->
+            relearnReturnPath(c)?.also { now ->
+                patchContact(now)   // the lists, the path sheet and the link card follow the path it has now
+                routeHops = now.hops
+                working = str(R.string.working_ota)
+            }
+        },
+    ) { c ->
+        try {
+            session(c).info(OTA_CHECK_MS, 2)
         } catch (e: OtaFailed) {
             if (e.res != R.string.err_no_answer) throw e
             null
         }
+    }
+
+    /**
+     * A stock MeshCore repeater does not answer the OTA request at all, so two short tries (one answer may get lost),
+     * and 'Check again' on the screen. Also keeps what the app knows of a paused update in step with what the repeater says.
+     */
+    private suspend fun runOtaCheck(r: Contact) {
+        otaTried = true
+        otaChecked = false
+        otaKnownOursKey = null
+        working = str(R.string.working_ota)
+        val i = otaInfo(r)
+        otaKnownOursKey = hex(r.publicKey).takeIf { i == null && runningAll()[it] != null }
         info = i
         if (i != null) rememberRunning(r, i) else pendingUpdate = null   // no OTA answer: nothing to pick
         // the rescue firmware runs: the update is the whole image, a delta from no bytes, for the board it names
