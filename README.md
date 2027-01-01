@@ -106,6 +106,8 @@ A companion radio build for a Faketec v5 (rev A) board without the on-board BMS/
 - `-D DISABLE_RTC_AUTODISCOVERY`, `-D DISABLE_ENV_SENSORS`: skip the RTC probes and the sensor scan when none are fitted (a faster boot; a bad I2C bus no longer hangs it, see below).
 - `-D ALLOWED_REPEAT_FREQ_RANGE=...`: the frequencies where the repeater setting may be turned on (upstream allows 433.000, 869.495 and 918.000 MHz; this build adds 869.618).
 
+The board variant with five buttons in a cross (up P1.06, down P0.22, left P0.24, right P0.06, OK P0.20) and a PCF8563 clock has its own build, `Faketec_buttons_companion_radio_ble` (or `_usb`): same screens, Back + OK powers off and wakes. Not hardware-tested yet.
+
 Build with PlatformIO, e.g. `pio run -e Faketec_v5_companion_radio_ble` (or `_usb`), then flash the UF2 by double-tapping reset and copying it to the bootloader drive.
 
 ### SenseCAP MeshTracker X1 companion

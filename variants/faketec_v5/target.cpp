@@ -36,7 +36,11 @@ AutoDiscoverRTCClock rtc_clock(fallback_clock);
   #ifndef ENCODER_REVERSE
     #define ENCODER_REVERSE false
   #endif
+  #ifdef FAKETEC_BUTTONS
+  static PinJoystickInput rotaryInputImpl(PIN_JOY_UP, PIN_JOY_DOWN, PIN_JOY_LEFT, PIN_JOY_RIGHT);
+  #else
   static QuadratureRotaryInput rotaryInputImpl(PIN_ENCODER_A, PIN_ENCODER_B, ENCODER_STEPS_PER_DETENT, ENCODER_REVERSE);
+  #endif
   RotaryInput& rotary_input = rotaryInputImpl;
   #if defined(PIN_ENCODER_BTN)
     // no multi-click: every press is reported at once; contact bounce is filtered by setDebounce()

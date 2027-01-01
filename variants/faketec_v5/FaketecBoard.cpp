@@ -202,8 +202,11 @@ static void systemOffWithComboWake(unsigned long release_timeout) {
   #endif
 
   // no pull-ups and no input buffers on the encoder pins: nothing flows through a closed contact
+  // (the joystick's direction pins: PinJoystickInput::end(); after a rejected wake they are still in that state)
+  #ifdef PIN_ENCODER_A
   nrf_gpio_cfg_default(g_ADigitalPinMap[PIN_ENCODER_A]);
   nrf_gpio_cfg_default(g_ADigitalPinMap[PIN_ENCODER_B]);
+  #endif
   nrf_gpio_cfg_default(g_ADigitalPinMap[PIN_ENCODER_BTN]);
 
   // SW2 is the only wake pin. Since R7 holds it at 3.3V, NRF_GPIO_PIN_NOPULL has 0 uA leakage.
