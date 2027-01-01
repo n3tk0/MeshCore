@@ -111,6 +111,7 @@ import io.github.n3tk0.loraota.tools.CliHelper
 import io.github.n3tk0.loraota.tools.ManualRoute
 import io.github.n3tk0.loraota.tools.RescueCheck
 import io.github.n3tk0.loraota.tools.ManualRoutes
+import io.github.n3tk0.loraota.tools.ReturnPath
 import io.github.n3tk0.loraota.ble.NoAnswerError
 import kotlinx.coroutines.CompletableDeferred
 import io.github.n3tk0.loraota.tools.DiagnosticReport
@@ -328,7 +329,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     var otaChecked by mutableStateOf(false)   // the OTA check got to its end (an answer or none)
     /** No OTA answer, but the phone has seen our firmware on it: the answer got lost, it is not a stock one. */
-    var otaKnownOurs by mutableStateOf(false)
+    val otaKnownOurs get() = otaKnownOursKey != null && otaKnownOursKey == repeater?.let { hex(it.publicKey) }
+    private var otaKnownOursKey by mutableStateOf<String?>(null)   // the repeater it is about: never said of another one
     var otaTried by mutableStateOf(false)     // it was started once for this login (a failed one is not repeated by itself)
     /** The firmware label of this repeater's last backup: the Overview shows it until the OTA check says it live. */
     var backupFirmware by mutableStateOf<Pair<String, Long>?>(null)
@@ -2467,10 +2469,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun relearnReturnPath(r: Contact): Contact? {
         val password = savedPassword(r) ?: return null
-        val saved = savedRoute(r)
+        val saved = ReturnPath.activeRoute(r.frame, savedRoute(r))
         if (!askFlood(r, returnPath = true)) return null
         val learned = signInFlood(r, password) ?: r   // a failure or a Stop puts the path back
-        if (saved == null) return learned
+        if (saved == null || !ManualRoutes.differs(learned.frame, saved)) return learned
         return withContext(NonCancellable) { reapplyRoute(learned, saved) }
     }
 
@@ -2652,28 +2654,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** INFO for [runOtaCheck]; null: no answer. A repeater next to us that says "not direct" may need its path to us renewed. */
-    private suspend fun otaInfo(r: Contact): OtaProtocol.Info? {
-        suspend fun ask(c: Contact): OtaProtocol.Info? = try {
+    private suspend fun otaInfo(r: Contact): OtaProtocol.Info? = ReturnPath.ask(
+        r,
+        floodLogin = ReturnPath.activeRoute(r.frame, savedRoute(r)) == null,
+        direct = { it.hops == 0 },
+        notDirect = { it is OtaFailed && it.res == R.string.st_not_direct },
+        wait = { delay(it) },
+        relearn = { c ->
+            relearnReturnPath(c)?.also { now ->
+                patchContact(now)   // the lists, the path sheet and the link card follow the path it has now
+                routeHops = now.hops
+                working = str(R.string.working_ota)
+            }
+        },
+    ) { c ->
+        try {
             session(c).info(OTA_CHECK_MS, 2)
         } catch (e: OtaFailed) {
             if (e.res != R.string.err_no_answer) throw e
             null
-        }
-        try {
-            return ask(r)
-        } catch (e: OtaFailed) {
-            if (e.res != R.string.st_not_direct || r.hops != 0) throw e
-            val now = relearnReturnPath(r) ?: throw e
-            repeater = now
-            routeHops = now.hops
-            working = str(R.string.working_ota)
-            return try {
-                ask(now)
-            } catch (again: OtaFailed) {
-                if (again.res != R.string.st_not_direct || now.hops != 0) throw again
-                delay(5000)   // the companion's path got lost: it sends it again 3 s after an answer that came by flood
-                ask(now)
-            }
         }
     }
 
@@ -2684,9 +2683,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun runOtaCheck(r: Contact) {
         otaTried = true
         otaChecked = false
+        otaKnownOursKey = null
         working = str(R.string.working_ota)
         val i = otaInfo(r)
-        otaKnownOurs = i == null && runningAll()[hex(r.publicKey)] != null
+        otaKnownOursKey = hex(r.publicKey).takeIf { i == null && runningAll()[it] != null }
         info = i
         if (i != null) rememberRunning(r, i) else pendingUpdate = null   // no OTA answer: nothing to pick
         // the rescue firmware runs: the update is the whole image, a delta from no bytes, for the board it names

@@ -18,7 +18,7 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 ---
 
-- [app] #148 LoRa OTA вече тръгва и при репийтър до теб, който отговаря по стар път през друг възел (случва се при заключен път): приложението пита, влиза веднъж с flood и връща твоя път. При изгубен отговор пита втори път и не нарича нашия firmware стандартен.
+- [app] #148 LoRa OTA вече тръгва и при рипитър до теб, който отговаря по стар път през друг възел (случва се при заключен път): приложението пита, влиза веднъж с flood и връща твоя път. При изгубен отговор пита втори път и не нарича нашия firmware стандартен.
   EN: LoRa OTA now also works with a repeater next to you that answers along an old path through another node (it happens with a locked path): the app asks, logs in once with flood and puts your path back. When an answer gets lost it asks a second time and does not call our firmware a stock one.
 - [repeater] [companion] [room] [app] #145 Радиото се проверява за прекъсната линия BUSY (лоша спойка). Ако не работи, фърмуерът изчаква по часовник: GFSK каналът работи и на такава платка, а companion-ът не остава глух след него. `diagnose`, `selftest` и приложението предупреждават. Новата команда `get gfsk` и логът на приложението показват какво е пратила и чула всяка страна по GFSK.
   EN: The radio is checked for a broken BUSY line (a bad solder joint). When it does not work, the firmware waits by the clock: the GFSK channel works on such a board too and the companion no longer stays deaf after it. `diagnose`, `selftest` and the app warn about it. The new `get gfsk` command and the app's log show what each end sent and heard over GFSK.
