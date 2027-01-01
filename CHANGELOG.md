@@ -18,6 +18,8 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 ---
 
+- [tdisplay] #149 Поправен файлът за първо качване (`merged`): старият не тръгваше на устройството. Файл за другата ревизия на чипа вече се отказва.
+  EN: Fixed the file for the first installation (`merged`): the old one did not start on the device. A file for the other chip revision is now refused.
 - [repeater] [companion] [room] [app] #145 Радиото се проверява за прекъсната линия BUSY (лоша спойка). Ако не работи, фърмуерът изчаква по часовник: GFSK каналът работи и на такава платка, а companion-ът не остава глух след него. `diagnose`, `selftest` и приложението предупреждават. Новата команда `get gfsk` и логът на приложението показват какво е пратила и чула всяка страна по GFSK.
   EN: The radio is checked for a broken BUSY line (a bad solder joint). When it does not work, the firmware waits by the clock: the GFSK channel works on such a board too and the companion no longer stays deaf after it. `diagnose`, `selftest` and the app warn about it. The new `get gfsk` command and the app's log show what each end sent and heard over GFSK.
 - [companion] #145 ThinkNode M5 (Bluetooth): отпада позицията от телефона (има свой GPS), за да се събере новият firmware.
