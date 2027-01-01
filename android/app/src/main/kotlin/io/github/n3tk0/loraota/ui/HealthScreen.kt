@@ -255,6 +255,7 @@ private fun warningText(p: HealthProblem) = when (p.warning) {
     HealthWarning.I2C_OFF -> if (p.isNew) R.string.hw_i2c_off_new else R.string.hw_i2c_off
     HealthWarning.I2C_STUCK -> R.string.hw_i2c_stuck
     HealthWarning.QSPI -> R.string.hw_qspi
+    HealthWarning.BUSY_LINE -> R.string.hw_busy
     HealthWarning.BATTERY_STEP -> R.string.hw_battery_step
     HealthWarning.NEW_FIRMWARE -> R.string.hw_new_firmware
     HealthWarning.FRESH_FIRMWARE -> R.string.hw_fresh_firmware
@@ -268,7 +269,7 @@ private fun warningText(p: HealthProblem) = when (p.warning) {
 
 /** What the summary's title names: "Има проблем: I2C, батерия". */
 private fun shortName(w: HealthWarning) = when (w) {
-    HealthWarning.RADIO -> R.string.hs_radio
+    HealthWarning.RADIO, HealthWarning.BUSY_LINE -> R.string.hs_radio
     HealthWarning.I2C_OFF, HealthWarning.I2C_STUCK, HealthWarning.I2C_NEW_OFF -> R.string.hs_i2c
     HealthWarning.QSPI -> R.string.hs_qspi
     HealthWarning.BATTERY_STEP, HealthWarning.FAST_DRAIN -> R.string.hs_battery

@@ -10,18 +10,16 @@
 // change: TCXO, regulator, PA, RF switch and RX gain stay as the chip's begin() left them.
 //
 // Settings (both ends must match): Gaussian BT 0.5, deviation 0.35 x bit rate (modulation index 0.7), RX
-// bandwidth with room for the deviation and a 20 kHz crystal error, 32-bit preamble, sync word "MCOT",
+// bandwidth with room for the deviation and a 20 kHz crystal error, 64-bit preamble, sync word "MCOT",
 // variable length up to 255, CRC-16 CCITT, whitening. A MeshCore packet goes in one GFSK packet as it is.
 //
 // 100 kbps takes ~170 kHz, so it fits the 250 kHz of 869.40-869.65 MHz centred on 869.525.
 
 #include "SideFskConfig.h"
+#include "SX126xReset.h"
 
 #define SIDE_FSK_MIN_KBPS       4.8f
 #define SIDE_FSK_MAX_KBPS       250.0f   // SX126x needs deviation + bit rate / 2 <= 250 kHz: 0.85 x 250 = 212
-#define SIDE_FSK_PREAMBLE_BITS  32
-// 32-bit sync word "MCOT": with 16 bits a wide (234 kHz) receiver locks on noise too often
-#define SIDE_FSK_SYNC_LEN       4
 
 inline float sideFskDeviationKhz(float kbps) { return kbps * 0.35f; }
 
@@ -36,6 +34,14 @@ inline float sideFskRxBwKhz(float kbps) {
 
 inline bool sideFskParamsValid(float freq, float kbps) {
   return SIDE_FSK && freq >= 150.0f && freq <= 960.0f && kbps >= SIDE_FSK_MIN_KBPS - 0.01f && kbps <= SIDE_FSK_MAX_KBPS + 0.01f;
+}
+
+// Always by the clock, also with a good BUSY line: a switch is rare and a lost setting costs the whole stay.
+inline int16_t sx126xCalImageSettled(SX126x* r, float freq) {
+  r->mod->hal->delay(SX126X_CAL_SETTLE_MS);
+  int16_t st = r->calibrateImage(freq);
+  r->mod->hal->delay(SX126X_CAL_SETTLE_MS);
+  return st;
 }
 
 // From LoRa (or GFSK at other settings) to GFSK. The chip must be in standby. False: some setting failed
@@ -60,7 +66,8 @@ inline bool sx126xEnterFsk(SX126x* r, float freq, float kbps) {
   int16_t st = r->config(RADIOLIB_SX126X_PACKET_TYPE_GFSK);
   // config() calibrates all blocks, the image for 902-928 MHz; setFrequency() alone does it again only after a
   // jump of 20 MHz
-  if (st == RADIOLIB_ERR_NONE) st = r->calibrateImage(freq);
+  if (st == RADIOLIB_ERR_NONE) st = sx126xCalImageSettled(r, freq);
+  if (st == RADIOLIB_ERR_NONE) r->freqMHz = freq;   // calibrated for it: setFrequency() must not do it again, unwaited
   if (st == RADIOLIB_ERR_NONE) st = r->setFrequency(freq);
   if (st == RADIOLIB_ERR_NONE) st = r->setDataShaping(RADIOLIB_SHAPING_0_5);
   if (st == RADIOLIB_ERR_NONE) st = r->setBitRate(kbps);
@@ -69,7 +76,7 @@ inline bool sx126xEnterFsk(SX126x* r, float freq, float kbps) {
   uint8_t sync[SIDE_FSK_SYNC_LEN] = { 'M', 'C', 'O', 'T' };
   if (st == RADIOLIB_ERR_NONE) st = r->setSyncWord(sync, SIDE_FSK_SYNC_LEN);
   if (st == RADIOLIB_ERR_NONE) st = r->setPreambleLength(SIDE_FSK_PREAMBLE_BITS);
-  // RadioLib makes the preamble detector min(sync word, preamble) = 32 bits, the whole preamble: one bit lost
+  // RadioLib makes the preamble detector min(sync word, preamble) = 32 bits: a few bits lost
   // while the receiver settles and the packet is missed. 16 bits (as GDFU), sent with the packet params by the
   // setters below (RADIOLIB_GODMODE)
   r->preambleDetLength = RADIOLIB_SX126X_GFSK_PREAMBLE_DETECT_16;
@@ -91,7 +98,7 @@ inline bool sx126xLeaveFsk(SX126x* r) {
   uint8_t gain = 0;
   r->readRegister(RADIOLIB_SX126X_REG_RX_GAIN, &gain, 1);
   int16_t st = r->config(RADIOLIB_SX126X_PACKET_TYPE_LORA);
-  if (st == RADIOLIB_ERR_NONE) st = r->calibrateImage(r->freqMHz);   // as above: else the normal channel hears worse
+  if (st == RADIOLIB_ERR_NONE) st = sx126xCalImageSettled(r, r->freqMHz);   // as above: else the normal channel hears worse
   if (st == RADIOLIB_ERR_NONE) st = r->setSyncWord(RADIOLIB_SX126X_SYNC_WORD_PRIVATE);
   if (st == RADIOLIB_ERR_NONE) st = r->setCRC(1);
   if (st == RADIOLIB_ERR_NONE) st = r->explicitHeader();
@@ -100,11 +107,19 @@ inline bool sx126xLeaveFsk(SX126x* r) {
 #endif
 }
 
+// what the chip says after a send that did not end (`get gfsk`)
+inline bool sx126xChipState(SX126x* r, uint16_t& irq, uint8_t& status, uint16_t& errs) {
+  irq = r->getIrqFlags();
+  status = r->getStatus();
+  errs = r->getDeviceErrors();
+  return true;
+}
+
 // The longest a GFSK packet can be on air, for the "receiving" checks of the Custom* chips (preamble: preamble +
 // sync word bits, the time until SYNC_WORD_VALID can come, plus 5 ms; payload: a 255-byte packet).
 inline uint32_t sideFskPreambleMillis(float kbps) {
-  return (uint32_t)((SIDE_FSK_PREAMBLE_BITS + SIDE_FSK_SYNC_LEN * 8) / kbps) + 5;   // 4.8 kbps: 18 ms, 100: 5 ms
+  return sideFskPreambleMs(kbps);
 }
 inline uint32_t sideFskPayloadMillis(float kbps) {
-  return (uint32_t)((255 + 2 + 4 + 4 + 1) * 8 / kbps) + 10;   // payload + CRC + sync + preamble + length, in ms
+  return sideFskPayloadMs(kbps);
 }

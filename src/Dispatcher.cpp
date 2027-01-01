@@ -6,6 +6,8 @@
 
 #include <math.h>
 
+#define TX_DONE_SLACK_MS  50   // on top of 1.5 x the time on air, until a send without TX_DONE is given up
+
 namespace mesh {
 
 #define MAX_RX_DELAY_MILLIS        32000  // 32 seconds
@@ -333,7 +335,9 @@ void Dispatcher::checkSend() {
     } else {
       memcpy(&raw[len], outbound->payload, outbound->payload_len); len += outbound->payload_len;
 
-      uint32_t max_airtime = _radio->getEstAirtimeFor(len)*3/2;
+      // plus a fixed part: half of a 6 ms GFSK (or SF5) packet is 3 ms, less than the start of the oscillator, and
+      // a timeout cuts the packet off in the air
+      uint32_t max_airtime = _radio->getEstAirtimeFor(len)*3/2 + TX_DONE_SLACK_MS;
       outbound_start = _ms->getMillis();
       bool success = _radio->startSendRaw(raw, len);
       if (!success) {

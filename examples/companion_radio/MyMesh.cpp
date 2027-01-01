@@ -3044,6 +3044,25 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
                                               : (OTA_DATA_CMD ? "OK lora data6" : "OK lora"));
     return true;
   }
+#if SIDE_FSK && OTA_DATA_CMD
+  if (strcmp(command, "get gfsk") == 0) {   // the last time on the GFSK side channel: sent, heard, noise
+    radio_driver.formatFskStats(reply, 150);
+    return true;
+  }
+#if SIDE_FSK_TEST
+  if (strcmp(command, "gfsk test") == 0) {   // does the radio finish a GFSK packet: no repeater needed, normal settings after it
+    if (temp_radio_until || _ui_side || _deep_sleep) {
+      strcpy(reply, "Error, the radio is in use");
+    } else if (!_tx_allowed || isSending()) {
+      strcpy(reply, _tx_allowed ? "Error, sending, try again" : "Error, sending is off");
+    } else {
+      radio_driver.fskSelfTest(reply, 150);
+      radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+    }
+    return true;
+  }
+#endif
+#endif
   if (_ui_side && memcmp(command, "tempradio ", 10) == 0) {
     strcpy(reply, "Error, the radio is in use by the device");
     return true;

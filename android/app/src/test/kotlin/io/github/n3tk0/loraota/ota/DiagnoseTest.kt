@@ -185,6 +185,14 @@ class DiagnoseTest {
     }
 
     @Test
+    fun deadBusyLineIsHardware() {
+        val f = find("busy=0", "busy")!!
+        assertEquals(DiagGroup.HARDWARE, f.group); assertEquals(DiagSeverity.BAD, f.severity)
+        assertNull(find("busy=1", "busy"))
+        assertNull(find("txr=0", "busy"))
+    }
+
+    @Test
     fun txRepairsPointToSupply() {
         val f = find("txr=3", "txr")!!
         assertEquals(DiagGroup.POWER, f.group); assertEquals(listOf<Any>(3), f.args)

@@ -445,6 +445,7 @@
     <string name="hv_fs_fixed">repaired at start</string>
     <string name="hw_fs_ram">The internal flash does not work: the repeater runs with its key and settings from the QSPI copy, in RAM. Changes are kept only in that copy; the flash needs a visit.</string>
     <string name="hv_fs_ram">RAM only</string>
+    <string name="hw_busy">The radio\'s BUSY line does not work (usually a bad solder joint). The firmware waits by the clock.</string>
     <string name="hw_qspi">The QSPI flash does not answer.</string>
     <string name="hw_battery_step">The battery is low: the repeater saves power.</string>
     <string name="hw_new_firmware">The new firmware is not confirmed yet.</string>
@@ -1524,6 +1525,8 @@ Press \'Check again\' to see the effect.</string>
     <string name="diag_f_sag_x">The voltage dropped by %1$d mV while sending. Over 300 mV means a weak or worn battery, thin or loose wires, or a bad contact. Check the battery and the connections.</string>
     <string name="diag_f_brownout_t">It restarted because of low voltage</string>
     <string name="diag_f_brownout_x">The last start came after the voltage dropped. Most often it is the battery or the wires to it.</string>
+    <string name="diag_f_busy_t">The radio\'s BUSY line does not work</string>
+    <string name="diag_f_busy_x">The radio cannot tell the processor that it is busy. It is usually a bad solder joint: check the BUSY pin of the radio module and its pin on the processor. Until then the firmware waits by the clock, and receive power save is off.</string>
     <string name="diag_f_txr_t">The radio had to recover while sending</string>
     <string name="diag_f_txr_x">The radio chip got stuck and was revived %1$d times while sending. A weak power supply is a common cause. Check the battery, the charger and the wires.</string>
     <string name="diag_f_batt_t">The battery is low</string>

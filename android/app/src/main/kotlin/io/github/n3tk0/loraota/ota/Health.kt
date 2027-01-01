@@ -58,7 +58,9 @@ enum class HealthWarning { RADIO, I2C_OFF, I2C_STUCK, QSPI, BATTERY_STEP, NEW_FI
     /** fs=..,fixed: it was damaged and the start repaired it */
     FS_FIXED,
     /** fs=ram: the internal flash is dead, the repeater runs on a copy in RAM (lost at a restart) */
-    FS_RAM }
+    FS_RAM,
+    /** busy=bad: the radio's BUSY line does not work (a bad solder joint), the firmware waits by the clock */
+    BUSY_LINE }
 
 /** How a warning is shown: red (the repeater cannot do its job), amber (degraded, it retries), neutral. */
 enum class HealthSeverity { DANGER, WARN, INFO }
@@ -73,7 +75,7 @@ object HealthCheck {
             HealthWarning.RADIO, HealthWarning.I2C_STUCK, HealthWarning.BATTERY_STEP, HealthWarning.FAST_DRAIN ->
                 HealthProblem(it, HealthSeverity.DANGER)
             HealthWarning.I2C_OFF -> HealthProblem(it, HealthSeverity.WARN, isNew = HealthWarning.I2C_NEW_OFF in w)
-            HealthWarning.QSPI, HealthWarning.FS_TROUBLE -> HealthProblem(it, HealthSeverity.WARN)
+            HealthWarning.QSPI, HealthWarning.FS_TROUBLE, HealthWarning.BUSY_LINE -> HealthProblem(it, HealthSeverity.WARN)
             HealthWarning.FS_DAMAGED, HealthWarning.FS_RAM -> HealthProblem(it, HealthSeverity.DANGER)
             HealthWarning.FS_FIXED -> HealthProblem(it, HealthSeverity.INFO)
             HealthWarning.NEW_FIRMWARE, HealthWarning.FRESH_FIRMWARE -> HealthProblem(it, HealthSeverity.INFO)
@@ -86,6 +88,7 @@ object HealthCheck {
     fun warnings(now: SelfTest, before: SelfTest?): List<HealthWarning> {
         val w = ArrayList<HealthWarning>()
         if (now.values["radio"] == "bad") w.add(HealthWarning.RADIO)
+        if (now.values["busy"] == "bad") w.add(HealthWarning.BUSY_LINE)
         val i2c = now.i2c ?: "ok"
         if (i2c == "stuck") w.add(HealthWarning.I2C_STUCK)
         else if (i2c.startsWith("off")) {

@@ -166,6 +166,10 @@ void DiagnoseRunner::enter(Step s) {
     _v.de = _h.deviceErrors();
     _v.txr = _h.txRepairs();
     add("de=%x txr=%lu txp=%d", (unsigned)_v.de, (unsigned long)_v.txr, _h.txPowerDbm());
+#if !defined(STM32_PLATFORM)   // the radio is in the same chip there
+    _v.busy_bad = _h.busyLine() == 0;
+    if (_h.busyLine() >= 0) add("busy=%d", _h.busyLine());
+#endif
     if (_h.rxGainSupported()) add("rxg=%d", _h.rxGain() ? 1 : 0);
     add("agc=%u it=%d", (unsigned)_h.agcSecs(), _h.intThresh());
     enter(S_NOISE);
@@ -396,6 +400,9 @@ void DiagnoseRunner::finish() {
     if (_ab[k][0].ok && _ab[k][1].ok && _ab[k][0].val == 0 && on.rx >= off.rx + 10 && on.rx * 5 >= off.rx * 6) f |= 1 << (5 + k);
   }
   if (!_h.clockValid()) f |= 1 << 7;
+#if !defined(STM32_PLATFORM)
+  if (_v.busy_bad) f |= 1 << 11;
+#endif
   // the host's x= pieces: "i2c:ok", "qspi:bad", "ps:normal"
   int xl;
   const char* x = findKey("x", &xl);
@@ -411,13 +418,19 @@ void DiagnoseRunner::finish() {
       if (p && strncmp(p + strlen(probe[i]), good[i], strlen(good[i])) != 0) f |= 1 << (8 + i);
     }
   }
+#if defined(STM32_PLATFORM)
+  #define DIAG_FLAGS  11
   static const char names[] = "noise\0power\0tx\0txlink\0antenna\0agc\0rxgain\0clock\0i2c\0qspi\0batt";
+#else
+  #define DIAG_FLAGS  12
+  static const char names[] = "noise\0power\0tx\0txlink\0antenna\0agc\0rxgain\0clock\0i2c\0qspi\0batt\0busy";
+#endif
   char w[80];
   int wl = 0;
   w[0] = '-';
   w[1] = 0;
   const char* nm = names;
-  for (int i = 0; i < 11; i++, nm += strlen(nm) + 1) {
+  for (int i = 0; i < DIAG_FLAGS; i++, nm += strlen(nm) + 1) {
     if (f & (1 << i)) wl += snprintf(&w[wl], sizeof(w) - wl, wl ? ",%s" : "%s", nm);
   }
   add("w=%s", w);

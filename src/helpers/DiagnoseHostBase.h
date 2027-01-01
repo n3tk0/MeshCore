@@ -59,6 +59,9 @@ public:
   bool transmitting() override { return _disp->isSending(); }
   uint16_t deviceErrors() override { return radio_driver.getLastDeviceErrors(); }
   uint32_t txRepairs() override { return radio_driver.getTxRepairs(); }
+#if !defined(STM32_PLATFORM)
+  int busyLine() override { return radio_driver.busyLine(); }
+#endif
   int txPowerDbm() override { return *_txdbm; }
   bool rxGainSupported() override { return radio_driver.supportsRxBoostedGain(); }
   bool rxGain() override { return *_rxgain != 0; }
