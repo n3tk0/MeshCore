@@ -21,6 +21,11 @@ retry() {  # retry <what> <command...>
   done
 }
 
+delete_asset() {  # one that is gone already is fine: GitHub can answer with an error and have deleted it all the same
+  local out
+  out=$(gh api -X DELETE "repos/{owner}/{repo}/releases/assets/$1" 2>&1) || grep -q "HTTP 404" <<< "$out" || { echo "$out" >&2; return 1; }
+}
+
 case "${1:-}" in
 check)
   TAG=$2 VERSION=$3 TARGETS=$4 DIR=$5
@@ -58,7 +63,7 @@ finish)
   gone=0
   while IFS=$'\t' read -r id name; do
     [ -n "$name" ] && [ ! -e "$DIR/$name" ] || continue
-    retry "delete $name" gh api -X DELETE "repos/{owner}/{repo}/releases/assets/$id"
+    retry "delete $name" delete_asset "$id"
     gone=$((gone + 1))
     sleep "$PAUSE"
   done <<< "$list"
