@@ -34,6 +34,8 @@ jobs:
         target:
           - Faketec_v5_companion_radio_ble
           - Faketec_v5_companion_radio_usb
+          - Faketec_joystick_companion_radio_ble
+          - Faketec_joystick_companion_radio_usb
     steps:
       - name: Clone Repo
         uses: actions/checkout@v6

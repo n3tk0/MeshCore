@@ -12,7 +12,11 @@
   #include <UITask.h>
 #endif
 #if defined(UI_HAS_ROTARY_INPUT)
-  #include <helpers/ui/QuadratureRotaryInput.h>
+  #ifdef FAKETEC_JOYSTICK
+    #include <helpers/ui/PinJoystickInput.h>
+  #else
+    #include <helpers/ui/QuadratureRotaryInput.h>
+  #endif
   #include <helpers/ui/MomentaryButton.h>
 #endif
 

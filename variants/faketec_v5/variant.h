@@ -82,9 +82,18 @@
 ////////////////////////////////////////////////////////////////////////////////
 // Rotary encoder (A/B to GND, push switch to GND, internal pull-ups)
 
+#ifdef FAKETEC_JOYSTICK
+// faketec-joystick board: a 5-way joystick, one pin per direction to GND; its push takes the encoder button's place
+#define PIN_JOY_UP           (9)   // P1.06
+#define PIN_JOY_DOWN         (4)   // P0.22
+#define PIN_JOY_LEFT         (5)   // P0.24
+#define PIN_JOY_RIGHT        (1)   // P0.06
+#define PIN_ENCODER_BTN      (3)   // P0.20
+#else
 #define PIN_ENCODER_A        (18)  // P1.01
 #define PIN_ENCODER_B        (19)  // P1.02
 #define PIN_ENCODER_BTN      (23)  // P1.07
+#endif
 
 // Vibration motor: PIN_VIBRATION is set from platformio.ini (default 0 = P0.08 = T2G,
 // gate of the on-board T2 MOSFET footprint). Other Faketec MOSFET gates: T1G = P0.24
