@@ -583,3 +583,124 @@ TEST(BatteryGaugeEstimate, NoPointsOnLiFePO4) {
   EXPECT_GE(g.nightMilliAmps(), 0);   // the night current still counts
   gaugeChemistry() = 0;
 }
+
+TEST(BatteryGaugeEstimate, TxBurstAtTheFirstRestReadingDoesNotStayInTheNightCurrent) {
+  BatteryGauge g;
+  uint32_t t = 0;
+  g.update(t, 4090, 12, 1);
+  bool burst = false;
+  for (int i = 0; i < 360 * 26; i++) {
+    t += 10000;
+    bool first = !burst && g.nightMilliAmps() < 0 && t >= GAUGE_REST_RELAX_MS;   // the reading that starts the mean
+    if (first) burst = true;
+    g.update(t, 4090, first ? 120 : 12, 1);
+    if (first) { ASSERT_GT(g.nightMilliAmps(), 100); }
+  }
+  ASSERT_TRUE(burst);
+  EXPECT_NEAR(g.nightMilliAmps(), 12, 0.5);
+}
+
+// ---------------- BatteryTest (`battery test`) ----------------
+#include <helpers/BatteryTest.h>
+
+// a solar node with a power-path charger: in the sun the panel feeds the node, charging goes on only when it is let;
+// the current reading may be off ('dis_scale' on the night load)
+struct SimSolar {
+  SimCell c;
+  float night_ma, chg_ma, dis_scale;
+  int sun_h;
+  uint32_t t;
+  bool held_off_ok = true;   // never charged while the test holds it off
+  float min_soc = 1;
+  void day(BatteryTest& b) {
+    for (int s = 0; s < 8640; s++) {
+      int hour = s / 360;
+      bool sun = hour >= 9 && hour < 9 + sun_h, full = false;
+      float ma = night_ma;
+      if (sun) {
+        if (b.holdCharge()) ma = 0;
+        else if (c.soc >= 0.9999f) { ma = 0; full = true; }
+        else ma = -chg_ma;
+      }
+      if (b.holdCharge() && ma < 0) held_off_ok = false;
+      c.step(ma, 10000);
+      if (c.soc < min_soc) min_soc = c.soc;
+      t += 10000;
+      b.update(t, c.mv(ma), ma > 0 ? ma * dis_scale : ma, full);
+    }
+  }
+};
+
+static void runTest(float cap, float dis_scale, float* got, float* scale, int* days, float* min_soc) {
+  BatteryTest b;
+  SimSolar s = { { cap, 0.97f }, 7, 200, dis_scale, 7, 1000 };
+  ASSERT_TRUE(b.start());
+  int d = 0;
+  while (b.running() && d < 40) { s.day(b); d++; }
+  char buf[155];
+  b.format(buf, sizeof(buf), s.t);
+  ASSERT_EQ(b.result(), BatteryTest::OK) << buf;
+  EXPECT_LT(strlen(buf), 150u);
+  EXPECT_TRUE(s.held_off_ok);
+  *got = b.capacity(); *scale = b.scale(); *days = d; *min_soc = s.min_soc;
+}
+
+TEST(BatteryTest, TellsOneCellFromTwoAlsoWhenTheLoadReadsDouble) {
+  for (float cap : { 1500.0f, 3400.0f, 6800.0f }) {
+    for (float ds : { 1.0f, 1.8f }) {
+      float got = 0, scale = 0, soc = 0; int days = 0;
+      runTest(cap, ds, &got, &scale, &days, &soc);
+      printf("  %.0f mAh, load shown x%.1f: %.0f mAh, scale %.2f, %d days, down to %.0f %%\n", cap, ds, got, scale, days, soc * 100);
+      EXPECT_NEAR(got, cap, cap * 0.1);
+      EXPECT_NEAR(scale, 1 / ds, 0.08);
+      EXPECT_GT(soc, 0.7);
+    }
+  }
+}
+
+static void feedMs(BatteryTest& b, uint32_t& t, uint32_t ms, uint16_t mv, float ma, bool full = false) {
+  for (uint32_t i = 0; i < ms / 10000 && b.running(); i++) { t += 10000; b.update(t, mv, ma, full); }
+}
+
+TEST(BatteryTest, AlwaysLetsGoOfTheCharger) {
+  uint32_t t = 0xFFFFFFFFUL - 3600000UL;   // over the millis() wrap
+  { BatteryTest b; b.start();
+    feedMs(b, t, 60000, 4200, 0, true); EXPECT_TRUE(b.holdCharge());
+    feedMs(b, t, BTEST_DRAIN_MS + 3600000UL, 4140, 8);   // hardly any drop in 7 days
+    EXPECT_FALSE(b.holdCharge()); EXPECT_EQ(b.result(), BatteryTest::SMALL_DROP); }
+  { BatteryTest b; b.start();
+    feedMs(b, t, 60000, 4200, 0, true);
+    feedMs(b, t, 20000, 3500, 110); EXPECT_TRUE(b.holdCharge());   // TX bursts only
+    feedMs(b, t, 60000, 3650, 10);                                 // really low: at once
+    EXPECT_FALSE(b.holdCharge()); EXPECT_EQ(b.phase(), BatteryTest::REFILL); }
+  { BatteryTest b; b.start();
+    feedMs(b, t, 60000, 4200, 0, true); EXPECT_TRUE(b.holdCharge());
+    t += GAUGE_MAX_GAP_MS + 1; b.update(t, 4100, 10, false);
+    EXPECT_FALSE(b.holdCharge()); EXPECT_EQ(b.result(), BatteryTest::GAP); }
+  { BatteryTest b; b.start();   // polls go on, but no new reading comes
+    feedMs(b, t, 60000, 4200, 0, true); EXPECT_TRUE(b.holdCharge());
+    b.tick(t + 60000); EXPECT_TRUE(b.holdCharge());
+    t += GAUGE_MAX_GAP_MS + 1; b.tick(t); EXPECT_FALSE(b.holdCharge()); EXPECT_EQ(b.result(), BatteryTest::GAP); }
+  { BatteryTest b; b.start();
+    feedMs(b, t, 60000, 4200, 0, true); b.stop(); EXPECT_FALSE(b.holdCharge()); EXPECT_FALSE(b.running()); }
+  { BatteryTest b; b.start();
+    feedMs(b, t, 60000, 4200, 0, true);
+    gaugeChemistry() = 1; feedMs(b, t, 20000, 4100, 10); EXPECT_FALSE(b.holdCharge()); EXPECT_FALSE(b.start());
+    gaugeChemistry() = 0; }
+  { BatteryTest b; b.start();   // never full: charging is never held
+    feedMs(b, t, BTEST_REFILL_MS + 60000, 3900, 1); EXPECT_EQ(b.result(), BatteryTest::NOT_FULL); }
+}
+
+TEST(BatteryGaugeEstimate, MeasuredCapacityReplacesTheEstimate) {
+  BatteryGauge g;
+  uint32_t t = 0;
+  g.update(t, 4150, 0, 1);
+  g.setMeasured(3300);
+  EXPECT_TRUE(g.takeEstimateChanged());
+  EXPECT_EQ(g.estimate(), 3300);
+  EXPECT_EQ(g.percent(), 100);
+  g.holdEstimate(true);
+  for (int i = 0; i < 360 * 4; i++) { t += 10000; g.update(t, 4000, 12, 1); }
+  uint16_t mv; uint32_t age;
+  EXPECT_FALSE(g.anchor(&mv, &age));
+}

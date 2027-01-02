@@ -333,7 +333,7 @@ void BQ25798::enforce() {
   }
 
   // EN_CHG on, EN_ICO and EN_HIZ off (only one of ICO / VINDPM detection / MPPT may run)
-  uint8_t c0 = (c[BQ_REG_CTRL0] & ~0x34) | (coldStop() ? 0 : 0x20) | 0x02 | (hold_hiz ? 0x04 : 0);   // EN_TERM always (full = done); EN_CHG off only for a frozen cell
+  uint8_t c0 = (c[BQ_REG_CTRL0] & ~0x34) | (coldStop() || _test_hold ? 0 : 0x20) | 0x02 | (hold_hiz ? 0x04 : 0);   // EN_TERM always (full = done); EN_CHG off only for a frozen cell or `battery test`
   if (c0 != c[BQ_REG_CTRL0]) write8(BQ_REG_CTRL0, c0);
   _unl_now = unloaded && !(hiz && !hold_hiz);   // the converter restarts when EN_HIZ goes: not a no-load poll
 
@@ -674,6 +674,7 @@ int BQ25798::formatLine(char* buf, int len, uint8_t trim) const {
   else if (_r.valid && ntcOpen() && trim < 3) n = addf(buf, len, n, ", NTC open?");
   if (cold()) n = addf(buf, len, n, ", cold %umA", coldMa());
   else if (coldStop()) n = addf(buf, len, n, ", cold stop");
+  if (_test_hold) n = addf(buf, len, n, ", held: battery test");
   n = addf(buf, len, n, ", %s %u.%02uV %umA", _s.chem == BQ_CHEM_LIFEPO4 ? "lifepo4" : "liion",
            vregFor(_s.chem) / 1000, vregFor(_s.chem) % 1000 / 10, _s.ichg_ma);
   if (trim < 1) n = addf(buf, len, n, ", ntc %s, shipfet %s, cut %umV", _s.ntc ? "on" : "off", _s.shipfet ? "on" : "off", _s.cutoff_mv);

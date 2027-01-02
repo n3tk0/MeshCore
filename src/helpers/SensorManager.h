@@ -3,6 +3,7 @@
 #include <CayenneLPP.h>
 #include "sensors/LocationProvider.h"
 #include "BatteryGauge.h"
+#include "BatteryTest.h"
 
 class BQ25798;
 class SolarMppt;
@@ -32,6 +33,9 @@ public:
   virtual uint16_t getBatteryMilliVolts() { return 0; }
   // counts the battery's charge when a sensor measures its current (INA219); NULL: none does
   virtual BatteryGauge* getBatteryGauge() { return NULL; }
+#if GAUGE_ESTIMATE
+  virtual BatteryTest* getBatteryTest() { return NULL; }   // needs a charger the firmware can hold off (BQ25798)
+#endif
   // a charger chip on I2C (BQ25798 on xiao-solar-lite); NULL: none
   virtual BQ25798* getCharger() { return NULL; }
   virtual bool takeChargerAttached() { return false; }

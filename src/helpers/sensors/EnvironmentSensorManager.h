@@ -84,6 +84,9 @@ public:
   uint16_t getBatteryMilliVolts() override;
   void loop() override;
   BatteryGauge* getBatteryGauge() override;
+#if GAUGE_ESTIMATE
+  BatteryTest* getBatteryTest() override;
+#endif
   #ifdef SOLAR_MPPT_PWM_PIN
   SolarMppt* getSolarMppt() override;
   #endif

@@ -3714,6 +3714,8 @@ void MyMesh::loadBatteryCapacity() {
 #define BATT_ADD(...) do { if (n < BATT_REPLY_MAX) { int k = snprintf(reply + n, BATT_REPLY_MAX - n, __VA_ARGS__); if (k > 0) n += k; } } while (0)
 // battery estimate            the capacity estimate from rest points at night, its first point, night current
 // battery estimate reset      forget the estimate (other cells)
+// battery test start|stop      measure the capacity: charging held off until a 20 % drop, then full again (BatteryTest.h)
+// battery test                 how far it is / the last result
 void MyMesh::handleBatteryCommand(char* args, char* reply) {
   while (*args == ' ') args++;
   BatteryGauge* g = sensors.getBatteryGauge();
@@ -3753,6 +3755,29 @@ void MyMesh::handleBatteryCommand(char* args, char* reply) {
     return;
   }
 #endif
+#if GAUGE_ESTIMATE
+  if (memcmp(args, "test", 4) == 0 && (args[4] == 0 || args[4] == ' ')) {
+    const char* a = &args[4];
+    while (*a == ' ') a++;
+    BatteryTest* t = sensors.getBatteryTest();
+    if (t == NULL) {
+      strcpy(reply, "Err - needs a BQ25798 charger");
+    } else if (strcmp(a, "start") == 0) {
+      if (t->running()) strcpy(reply, "Err - already running");
+      else if (t->start()) strcpy(reply, "OK - waits for full, then charging is off until -20% (max 7 days) and comes back by itself");
+      else strcpy(reply, "Err - not with LiFePO4");
+    } else if (strcmp(a, "stop") == 0) {
+      bool was = t->running();
+      t->stop();   // charging is on again within 20 s
+      strcpy(reply, was ? "OK - stopped, charging as usual" : "OK - was not running");
+    } else if (*a) {
+      strcpy(reply, "Err - battery test [start|stop]");
+    } else {
+      t->format(reply, BATT_REPLY_MAX, millis());
+    }
+    return;
+  }
+#endif
   if (memcmp(args, "capacity", 8) == 0 && (args[8] == 0 || args[8] == ' ')) {
     unsigned int mah;
     if (g == NULL) {
@@ -3783,7 +3808,7 @@ void MyMesh::handleBatteryCommand(char* args, char* reply) {
       n += sprintf(reply + n, ", cap %u%s", g->capacity(), g->capacityLearnt() ? " learnt" : "");
 #if GAUGE_ESTIMATE
       if (g->estimateSamples() > 0) {
-        bool low = g->estimateSamples() >= 2 && g->estimate() * 10UL < g->capacity() * 7UL;   // under 70 %
+        bool low = (g->estimateSamples() >= 2 || g->estimateWeight() >= GAUGE_EST_W_MAX / 2) && g->estimate() * 10UL < g->capacity() * 7UL;   // under 70 %
         BATT_ADD(", est %u%s", g->estimate(), low ? " CHECK CELLS" : "");
       }
     } else if (g->estimateSamples() > 0) {
@@ -4421,6 +4446,8 @@ void MyMesh::formatSelfTest(char* reply) {
     float d = g->daysWithoutSun();
     int d10 = (int)(d * 10.0f + 0.5f);
     if (d >= 0) ST_ADD(" nosun=%d.%dd", d10 / 10, d10 % 10);
+    BatteryTest* bt = sensors.getBatteryTest();
+    if (bt && bt->running()) ST_ADD(" btest=%s", bt->phaseName());
 #endif
   }
 #ifdef WITH_MAILBOX

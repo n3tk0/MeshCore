@@ -123,7 +123,9 @@ class BatteryGauge {
   uint8_t  _est_n;         // samples taken (up to 255)
   uint8_t  _est_rejects;   // samples in a row left out as far off
   bool     _est_changed;
+  bool     _est_hold;      // `battery test` runs
   float    _night_ma;      // mean current out at rest
+  uint32_t _night_ms;      // rest behind that mean, up to GAUGE_NIGHT_TAU_MS
   bool     _have_night;
   int32_t  _last_sample;   // the last capacity sample (mAh), 0 none; -1 = one left out, -2 = left out for the temperature
   uint8_t  _rest_low;      // readings in a row under GAUGE_REST_MIN_OUT_MA
@@ -145,7 +147,7 @@ public:
 #if GAUGE_ESTIMATE
     _rest_ms = 0; _win_ms = 0; _win_sum = 0; _win_n = 0;
     _anc = false; _anc_pct = _anc_q = 0; _anc_age_ms = 0; _anc_mv = 0;
-    _night_ma = 0; _have_night = false;
+    _night_ma = 0; _night_ms = 0; _have_night = false; _est_hold = false;
     _est = 0; _est_w = 0; _est_n = 0; _est_rejects = 0; _last_sample = 0;
     _est_changed = false;
     _rest_low = 0; _temp_c = NAN; _anc_temp = NAN;
@@ -178,6 +180,14 @@ public:
     _est = 0; _est_w = 0; _est_n = 0; _est_rejects = 0; _last_sample = 0; _anc = false;
     _est_changed = true;
   }
+  // a measured capacity (`battery test`, the cell is full now): replaces the estimate, later samples refine it
+  void setMeasured(uint16_t mah) {
+    setEstimate(mah, GAUGE_EST_W_MAX / 2, 1);
+    _est_changed = true;
+    if (_capacity == 0) _charge = mah;
+  }
+  // no samples while `battery test` holds charging off: the mAh out alone are not to be trusted
+  void holdEstimate(bool on) { if (on) _anc = false; _est_hold = on; }
   // true once after the estimate changed (the caller saves it)
   bool takeEstimateChanged() { bool c = _est_changed; _est_changed = false; return c; }
   // the first point of the next pair: false = none yet
@@ -352,8 +362,12 @@ private:
     _rest_ms = addSat(_rest_ms, dt);
     if (_rest_ms < GAUGE_REST_RELAX_MS) { _win_ms = 0; _win_n = 0; _win_sum = 0; return; }
     // at rest: the night current (bursts included: they are part of what the node takes)
-    float k = (float)dt / GAUGE_NIGHT_TAU_MS;
-    _night_ma = _have_night ? _night_ma + (discharge_ma - _night_ma) * (k > 1 ? 1 : k) : discharge_ma;
+    // a plain mean over the first 24 h of rest, then a moving one: started from the first reading alone, a TX burst
+    // caught there (100 mA instead of 12) stayed in the mean for days
+    _night_ms = addSat(_night_ms, dt);
+    if (_night_ms > (uint32_t)GAUGE_NIGHT_TAU_MS) _night_ms = (uint32_t)GAUGE_NIGHT_TAU_MS;
+    float k = (float)dt / _night_ms;
+    _night_ma += (discharge_ma - _night_ma) * (k > 1 ? 1 : k);
     _have_night = true;
     if (gaugeChemistry() == 1) return;   // LiFePO4: the curve is too flat (10 mV per 10 %) for points
     if (discharge_ma <= GAUGE_REST_MAX_MA) { _win_sum += mv; _win_n++; }
@@ -366,6 +380,7 @@ private:
 
   void restPoint(float mv) {
     float pct = gaugeVoltagePercentF(mv);
+    if (_est_hold) return;
     if (pct >= 99.5f || pct <= 0.5f) return;   // the curve's flat ends (a cell resting at 4.17 V reads 100 %): no point
     if (_anc && _anc_age_ms <= GAUGE_EST_MAX_AGE_MS) {
       float dp = _anc_pct - pct, dq = _anc_q;

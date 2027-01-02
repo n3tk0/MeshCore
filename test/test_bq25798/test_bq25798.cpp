@@ -2820,3 +2820,24 @@ TEST(BQ25798, HybridWeakIsNotShownAtNightAndBlocksAScan) {
   bq.formatStatus(buf, sizeof(buf));
   EXPECT_EQ(strstr(buf, "weak"), nullptr) << buf;
 }
+
+TEST(BQ25798, BatteryTestHoldsChargingOffAndLetsItGo) {
+  FakeBQ f;
+  BQ25798 bq(f);
+  uint32_t t = 0;
+  bq.begin(t);
+  bq.apply(settings());
+  f.sun(true);
+  runFor(bq, t, 30000);
+  EXPECT_TRUE(f.r[0x0F] & 0x20);
+  bq.setTestHold(true);
+  runFor(bq, t, 20000);
+  EXPECT_FALSE(f.r[0x0F] & 0x20);
+  EXPECT_FALSE(f.r[0x0F] & 0x04);   // no HIZ: the panel goes on feeding the node
+  f.por(); f.sun(true);             // the chip starts afresh with EN_CHG on: off again
+  runFor(bq, t, 30000);
+  EXPECT_FALSE(f.r[0x0F] & 0x20);
+  bq.setTestHold(false);
+  runFor(bq, t, 20000);
+  EXPECT_TRUE(f.r[0x0F] & 0x20);
+}
