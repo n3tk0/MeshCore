@@ -124,6 +124,7 @@ class BatteryGauge {
   uint8_t  _est_rejects;   // samples in a row left out as far off
   bool     _est_changed;
   float    _night_ma;      // mean current out at rest
+  uint32_t _night_ms;      // rest behind that mean, up to GAUGE_NIGHT_TAU_MS
   bool     _have_night;
   int32_t  _last_sample;   // the last capacity sample (mAh), 0 none; -1 = one left out, -2 = left out for the temperature
   uint8_t  _rest_low;      // readings in a row under GAUGE_REST_MIN_OUT_MA
@@ -145,7 +146,7 @@ public:
 #if GAUGE_ESTIMATE
     _rest_ms = 0; _win_ms = 0; _win_sum = 0; _win_n = 0;
     _anc = false; _anc_pct = _anc_q = 0; _anc_age_ms = 0; _anc_mv = 0;
-    _night_ma = 0; _have_night = false;
+    _night_ma = 0; _night_ms = 0; _have_night = false;
     _est = 0; _est_w = 0; _est_n = 0; _est_rejects = 0; _last_sample = 0;
     _est_changed = false;
     _rest_low = 0; _temp_c = NAN; _anc_temp = NAN;
@@ -352,8 +353,12 @@ private:
     _rest_ms = addSat(_rest_ms, dt);
     if (_rest_ms < GAUGE_REST_RELAX_MS) { _win_ms = 0; _win_n = 0; _win_sum = 0; return; }
     // at rest: the night current (bursts included: they are part of what the node takes)
-    float k = (float)dt / GAUGE_NIGHT_TAU_MS;
-    _night_ma = _have_night ? _night_ma + (discharge_ma - _night_ma) * (k > 1 ? 1 : k) : discharge_ma;
+    // a plain mean over the first 24 h of rest, then a moving one: started from the first reading alone, a TX burst
+    // caught there (100 mA instead of 12) stayed in the mean for days
+    _night_ms = addSat(_night_ms, dt);
+    if (_night_ms > (uint32_t)GAUGE_NIGHT_TAU_MS) _night_ms = (uint32_t)GAUGE_NIGHT_TAU_MS;
+    float k = (float)dt / _night_ms;
+    _night_ma += (discharge_ma - _night_ma) * (k > 1 ? 1 : k);
     _have_night = true;
     if (gaugeChemistry() == 1) return;   // LiFePO4: the curve is too flat (10 mV per 10 %) for points
     if (discharge_ma <= GAUGE_REST_MAX_MA) { _win_sum += mv; _win_n++; }

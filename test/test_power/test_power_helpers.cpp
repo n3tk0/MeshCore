@@ -583,3 +583,19 @@ TEST(BatteryGaugeEstimate, NoPointsOnLiFePO4) {
   EXPECT_GE(g.nightMilliAmps(), 0);   // the night current still counts
   gaugeChemistry() = 0;
 }
+
+TEST(BatteryGaugeEstimate, TxBurstAtTheFirstRestReadingDoesNotStayInTheNightCurrent) {
+  BatteryGauge g;
+  uint32_t t = 0;
+  g.update(t, 4090, 12, 1);
+  bool burst = false;
+  for (int i = 0; i < 360 * 26; i++) {
+    t += 10000;
+    bool first = !burst && g.nightMilliAmps() < 0 && t >= GAUGE_REST_RELAX_MS;   // the reading that starts the mean
+    if (first) burst = true;
+    g.update(t, 4090, first ? 120 : 12, 1);
+    if (first) { ASSERT_GT(g.nightMilliAmps(), 100); }
+  }
+  ASSERT_TRUE(burst);
+  EXPECT_NEAR(g.nightMilliAmps(), 12, 0.5);
+}
