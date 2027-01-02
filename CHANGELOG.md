@@ -18,6 +18,8 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 ---
 
+- [repeater] #150 Нощният ток в `battery estimate` и дните без слънце вече са верни: едно предаване точно при първото измерване ги изкривяваше с дни.
+  EN: The night current in `battery estimate` and the days without sun are right now: one transmission during the first reading threw them off for days.
 - [windows] #112 Първо издание на програмата за Windows 10/11: обновява repeater-и по LoRa през companion, свързан с лаптопа по Bluetooth. Праща само разликата, пази настройките с backup и възстановяване и слага rescue firmware. Има и опашка за няколко repeater-а.
   EN: First release of the program for Windows 10/11: it updates repeaters over LoRa through a companion connected to the laptop over Bluetooth. It sends only the difference, keeps the settings with backup and restore, and installs the rescue firmware. There is a queue for several repeaters too.
 - [windows] #112 Целият firmware на nRF52 платка до теб се записва по Bluetooth DFU или по USB (UF2).
