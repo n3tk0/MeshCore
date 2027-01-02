@@ -18,7 +18,7 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 ---
 
-- [tdisplay] #149 Поправен файлът за първо качване (`merged`): старият не тръгваше на устройството. Чип с ревизия под 3 вече не се рестартира безкрайно при включването на екрана. Екранът се включва както в wadamesh, а ESP32-C6, който не отговаря, вече не спира старта. Файл за другата ревизия на чипа се отказва.
+- [tdisplay] #149 Поправен файлът за първо качване (`merged`): старият не тръгваше на устройството. Чип с ревизия под 3 вече не се рестартира безкрайно при включването на екрана. По-малко мигане и без синьо-зелен екран след събуждане. Екранът се включва както в wadamesh, а ESP32-C6, който не отговаря, вече не спира старта. Файл за другата ревизия на чипа се отказва.
   EN: Fixed the file for the first installation (`merged`): the old one did not start on the device. The screen starts the way wadamesh does it, and an ESP32-C6 that does not answer no longer stops the start. A file for the other chip revision is refused.
 - [repeater] [companion] [room] [app] #145 Радиото се проверява за прекъсната линия BUSY (лоша спойка). Ако не работи, фърмуерът изчаква по часовник: GFSK каналът работи и на такава платка, а companion-ът не остава глух след него. `diagnose`, `selftest` и приложението предупреждават. Новата команда `get gfsk` и логът на приложението показват какво е пратила и чула всяка страна по GFSK.
   EN: The radio is checked for a broken BUSY line (a bad solder joint). When it does not work, the firmware waits by the clock: the GFSK channel works on such a board too and the companion no longer stays deaf after it. `diagnose`, `selftest` and the app warn about it. The new `get gfsk` command and the app's log show what each end sent and heard over GFSK.

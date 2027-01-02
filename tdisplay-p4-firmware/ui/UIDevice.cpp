@@ -357,7 +357,7 @@ void UITask::loopBluetooth(uint32_t ms) {
 void UITask::rest(uint32_t ms) {
   bool work = _app.mapBusy() || !_app.nextFrameIn() || _job >= 0 || _restart_at || _audio.busy() || _net.busy() || _bt_wake || _usb;
   bool host = usbHost(ms), quiet = gpsQuiet(ms);    // each time: they remember what they saw
-  speed(work || _off_pending || (_screen_on && ms - _fast_at < 500) ? FAST_MHZ : SLOW_MHZ);     // a picture that stands still needs no speed
+  speed(work || _off_pending || _screen_on ? FAST_MHZ : SLOW_MHZ);     // not while there is a picture: the clock of the PSRAM's bus changes with it, and the panel is fed from there all the time
   if (work || the_mesh.hasPendingWork() || the_mesh.radioOnSideChannel()) { delay(1); return; }   // the idle task must run too: the watchdog looks at it
   if (_screen_on || _off_pending) { delay(2); return; }
   bool wait = _user_down || _user_raw || _wake_down || _call_in || _rep_wait != RW_NONE || _listening || _tel_tag || updating() || _net.on();

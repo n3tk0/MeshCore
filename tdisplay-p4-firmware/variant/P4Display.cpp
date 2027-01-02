@@ -9,6 +9,8 @@
 #include <esp_lcd_mipi_dsi.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_io.h>
+#include <hal/axi_icm_ll.h>
+#include <freertos/semphr.h>
 #include "panels.h"
 
 // colours of the plain MeshCore screens (only "Loading..." is drawn with them here); LGFXDisplay.cpp has them on the L2 Pro
@@ -30,6 +32,27 @@ constexpr Timing AMOLED_T = {568, 1232, 50, 150, 50, 40, 120, 80};
 constexpr Timing TFT_T = {540, 1168, 28, 26, 20, 2, 22, 200};
 constexpr uint8_t GT9895_ADDR = 0x5D, HI8561_TP_ADDR = 0x68;
 constexpr int PT4103_PIN = 51;               // TFT backlight enable, PWM up to 1 kHz (its soft start)
+
+// The DSI driver starts every frame anew in an interrupt, on the core that made the link. When that comes late the panel gets
+// nothing and turns blue for a moment, or stays so. The interface, the files and the card work on core 1 and keep interrupts off
+// for longer pieces there: so the link is made on core 0.
+template <class F> bool onCore0(F f) {
+  struct Job { F& f; SemaphoreHandle_t done; bool ok; } j{f, xSemaphoreCreateBinary(), false};
+  if (!j.done) return false;
+  auto run = [](void* a) { Job* j = (Job*)a; j->ok = j->f(); xSemaphoreGive(j->done); vTaskDelete(nullptr); };
+  if (xTaskCreatePinnedToCore(run, "dsi", 6144, &j, 5, nullptr, 0) == pdPASS) xSemaphoreTake(j.done, portMAX_DELAY);
+  vSemaphoreDelete(j.done);
+  return j.ok;
+}
+// What the cache holds of the picture goes out to the PSRAM in pieces: one call keeps the interrupts off until it is done.
+void writeOut(uint16_t* p, size_t bytes) {
+  constexpr size_t STEP = 16 * 1024;
+  for (uint8_t* b = (uint8_t*)p; bytes;) {
+    size_t n = std::min(bytes, STEP);
+    esp_cache_msync(b, n, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    b += n; bytes -= n;
+  }
+}
 }  // namespace
 
 bool P4Display::cmd(uint8_t c, const uint8_t* d, int n) { return io && esp_lcd_panel_io_tx_param(io, c, d, n) == ESP_OK; }
@@ -44,6 +67,39 @@ bool P4Display::sendInit(const uint8_t* t) {
     if (!cmd(c, n ? t : nullptr, n)) return false;
     t += n;
   }
+}
+
+// The DSI link and the picture's memory; the panel is out of reset. On core 0, see onCore0().
+bool P4Display::link() {
+  const Timing& T = _panel == AMOLED ? AMOLED_T : TFT_T;
+  const size_t bytes = (size_t)_pw * _ph * 2;
+  // phy_clk_src stays 0: the library takes the clock its chip revision has. MIPI_DSI_PHY_PLLREF_CLK_SRC_DEFAULT is the crystal,
+  // which only revision 3 can use here: on the older ones the library calls abort(), and the device restarts in a circle.
+  esp_lcd_dsi_bus_config_t bus = {}; bus.bus_id = 0; bus.num_data_lanes = 2; bus.lane_bit_rate_mbps = 1000;
+  if (esp_lcd_new_dsi_bus(&bus, &dsi) != ESP_OK) { printf("screen: no link\n"); return false; }
+  esp_lcd_dbi_io_config_t ioc = {}; ioc.virtual_channel = 0; ioc.lcd_cmd_bits = 8; ioc.lcd_param_bits = 8;
+  if (esp_lcd_new_panel_io_dbi(dsi, &ioc, &io) != ESP_OK) { printf("screen: no commands\n"); return false; }
+  esp_lcd_dpi_panel_config_t pc = {};
+  pc.virtual_channel = 0; pc.dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT; pc.dpi_clock_freq_mhz = 60;
+  pc.in_color_format = LCD_COLOR_FMT_RGB565; pc.out_color_format = LCD_COLOR_FMT_RGB565; pc.num_fbs = 1;
+  pc.video_timing = { (uint32_t)T.w, (uint32_t)T.h, (uint32_t)T.hsync, (uint32_t)T.hbp, (uint32_t)T.hfp, (uint32_t)T.vsync, (uint32_t)T.vbp, (uint32_t)T.vfp };
+  if (esp_lcd_new_panel_dpi(dsi, &pc, &dpi) != ESP_OK) { printf("screen: no video\n"); return false; }
+  if (!sendInit(_panel == AMOLED ? RM69A10_INIT : HI8561_INIT)) { printf("screen: start-up commands not taken\n"); return false; }    // they end with sleep out and display on
+  void* fb = nullptr;
+  if (esp_lcd_panel_init(dpi) != ESP_OK || esp_lcd_dpi_panel_get_frame_buffer(dpi, 1, &fb) != ESP_OK || !fb) { printf("screen: no picture memory\n"); return false; }
+  _fb = (uint16_t*)fb;
+  memset(_fb, 0, bytes); writeOut(_fb, bytes);
+  // the DMA that feeds the panel goes before the processor at the PSRAM
+  axi_icm_ll_set_dw_gdma_qos_arbiter_prio(0, 15, 15);      // port 0: to the DSI
+  axi_icm_ll_set_dw_gdma_qos_arbiter_prio(1, 15, 15);      // port 1: from the PSRAM
+  _level = 0;                                // as the start-up commands leave it
+  return true;
+}
+void P4Display::unlink() {
+  _fb = nullptr;
+  if (dpi) { esp_lcd_panel_del(dpi); dpi = nullptr; }
+  if (io) { esp_lcd_panel_io_del(io); io = nullptr; }
+  if (dsi) { esp_lcd_del_dsi_bus(dsi); dsi = nullptr; }
 }
 
 bool P4Display::begin() {
@@ -70,22 +126,7 @@ bool P4Display::begin() {
   _scratch = (uint16_t*)heap_caps_malloc(2 * bytes, MALLOC_CAP_SPIRAM);
   if (!_frame || !_shown) return false;   // _scratch may be missing: the screens then change without sliding
 
-  // phy_clk_src stays 0: the library takes the clock its chip revision has. MIPI_DSI_PHY_PLLREF_CLK_SRC_DEFAULT is the crystal,
-  // which only revision 3 can use here: on the older ones the library calls abort(), and the device restarts in a circle.
-  esp_lcd_dsi_bus_config_t bus = {}; bus.bus_id = 0; bus.num_data_lanes = 2; bus.lane_bit_rate_mbps = 1000;
-  if (esp_lcd_new_dsi_bus(&bus, &dsi) != ESP_OK) { printf("screen: no link\n"); return false; }
-  esp_lcd_dbi_io_config_t ioc = {}; ioc.virtual_channel = 0; ioc.lcd_cmd_bits = 8; ioc.lcd_param_bits = 8;
-  if (esp_lcd_new_panel_io_dbi(dsi, &ioc, &io) != ESP_OK) { printf("screen: no commands\n"); return false; }
-  esp_lcd_dpi_panel_config_t pc = {};
-  pc.virtual_channel = 0; pc.dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT; pc.dpi_clock_freq_mhz = 60;
-  pc.in_color_format = LCD_COLOR_FMT_RGB565; pc.out_color_format = LCD_COLOR_FMT_RGB565; pc.num_fbs = 1;
-  pc.video_timing = { (uint32_t)T.w, (uint32_t)T.h, (uint32_t)T.hsync, (uint32_t)T.hbp, (uint32_t)T.hfp, (uint32_t)T.vsync, (uint32_t)T.vbp, (uint32_t)T.vfp };
-  if (esp_lcd_new_panel_dpi(dsi, &pc, &dpi) != ESP_OK) { printf("screen: no video\n"); return false; }
-  if (!sendInit(_panel == AMOLED ? RM69A10_INIT : HI8561_INIT)) { printf("screen: start-up commands not taken\n"); return false; }    // they end with sleep out and display on
-  void* fb = nullptr;
-  if (esp_lcd_panel_init(dpi) != ESP_OK || esp_lcd_dpi_panel_get_frame_buffer(dpi, 1, &fb) != ESP_OK || !fb) { printf("screen: no picture memory\n"); return false; }
-  _fb = (uint16_t*)fb;
-  memset(_fb, 0, bytes); esp_cache_msync(_fb, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+  if (!onCore0([this] { return link(); })) { onCore0([this] { unlink(); return true; }); return false; }
   if (_panel == TFT) { ledcAttach(PT4103_PIN, 1000, 8); ledcWrite(PT4103_PIN, 0); }
   initTouch();
   _ready = _on = true;
@@ -128,38 +169,45 @@ void P4Display::push() {
   _all = false;
   if (hi < 0) return;
   // the DSI controller reads the frame from the PSRAM, past the cache: write it out
-  if (_rot & 1) { const int a = _rot == 3 ? lo : _ph - hi, b = _rot == 3 ? hi : _ph - lo; esp_cache_msync(_fb + a * _pw, (size_t)(b - a) * _pw * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED); }
-  else esp_cache_msync(_fb, (size_t)_pw * _ph * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+  if (_rot & 1) { const int a = _rot == 3 ? lo : _ph - hi, b = _rot == 3 ? hi : _ph - lo; writeOut(_fb + a * _pw, (size_t)(b - a) * _pw * 2); }
+  else writeOut(_fb, (size_t)_pw * _ph * 2);
 }
 
 bool P4Display::backlight(uint8_t pwm) {
-  if (!_ready) return true;
+  if (!_ready || !io) return true;
   if (_panel == AMOLED) { if (!cmd(0x51, &pwm, 1)) return false; }      // write display brightness
   else ledcWrite(PT4103_PIN, pwm);
   _level = pwm;
   return true;
 }
 
+// The link goes with the picture: a light sleep stops its clocks in the middle of a frame, and it does not come back from that.
+// So every wake makes it anew, in some 200 ms.
 void P4Display::turnOn() {
   if (!_ready || _on) return;
   if (uint32_t s = millis() - _off_at; s < 120) delay(120 - s);   // the panel wants its time after SLPIN
-  cmd(0x11); delay(120); cmd(0x29);            // sleep out, display on
+  for (int i = 0; ; i++) {
+    if (_panel == AMOLED || i) { board.expSet(XP_LCD_RST, false); delay(10); board.expSet(XP_LCD_RST, true); delay(i ? 200 : 30); }
+    if (onCore0([this] { return link(); })) break;
+    onCore0([this] { unlink(); return true; });
+    printf("screen: did not wake\n");
+    if (i == 2) esp_restart();
+  }
   _on = true; _all = true;
   _tp_woke = millis() | 1;
 }
 void P4Display::turnOff() {
   if (!_ready || !_on) return;
   backlight(0);
-  cmd(0x28); cmd(0x10);                        // display off, sleep in: the DSI link stays, the panel draws next to nothing
+  cmd(0x28); cmd(0x10);                        // display off, sleep in
+  delay(20);                                   // a frame for the panel to take it
   _on = false; _off_at = millis();
+  onCore0([this] { unlink(); return true; });
 }
 
 // Before "off": the panel sleeps, then the DSI link and its PHY supply (LDO3) go too. Only a restart brings them back.
 void P4Display::shutdown() {
   turnOff();
-  if (dpi) { esp_lcd_panel_del(dpi); dpi = nullptr; }
-  if (io) { esp_lcd_panel_io_del(io); io = nullptr; }
-  if (dsi) { esp_lcd_del_dsi_bus(dsi); dsi = nullptr; }
   if (phy_ldo) { esp_ldo_release_channel(phy_ldo); phy_ldo = nullptr; }
   _ready = false;
 }

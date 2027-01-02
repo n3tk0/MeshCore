@@ -24,6 +24,7 @@ private:
 
   bool cmd(uint8_t c, const uint8_t* d = nullptr, int n = 0);
   bool sendInit(const uint8_t* t);
+  bool link(); void unlink();                 // the DSI link, made anew at every wake
   bool initTouch();
   int rawTouch(int& x, int& y);               // in the panel's pixels, upright; 1 down, 0 up, -1 nothing new
   void copyOut(int y0, int rows);             // rows of the canvas into the panel's frame, turned
