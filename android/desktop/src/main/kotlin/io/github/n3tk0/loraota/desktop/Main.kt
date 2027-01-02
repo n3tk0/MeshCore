@@ -628,7 +628,7 @@ private fun FirmwareCard(m: DesktopModel) {
 }
 
 @Composable
-private fun ReleaseRow(f: FirmwareFile, selected: Boolean, recommended: Boolean, enabled: Boolean, running: String?, onPick: () -> Unit) {
+internal fun ReleaseRow(f: FirmwareFile, selected: Boolean, recommended: Boolean, enabled: Boolean, running: String?, onPick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onPick), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected, onPick, enabled = enabled)
         Column(Modifier.weight(1f)) {

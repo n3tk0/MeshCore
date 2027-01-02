@@ -1821,8 +1821,20 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     var dfuPrn by mutableStateOf(settings.get("dfu.prn")?.toIntOrNull() ?: LegacyDfu.PRN)
     /** The companion itself is the target (it disconnects; its pairing is removed for the bootloader). */
     var dfuCompanion by mutableStateOf(false)
-    /** The other way to flash on the DFU screen (Uf2Flash.kt). */
+    /** How the DFU screen writes; kept for the next start. */
+    var dfuWay by mutableStateOf(DfuWay.entries.firstOrNull { it.name == settings.get("dfu.way") } ?: DfuWay.BLUETOOTH)
+        private set
+    /** The .uf2 copy (Uf2Flash.kt) and the DFU over the USB serial port (UsbDfuFlash.kt). */
     val uf2 = Uf2State()
+    val usbDfu = UsbDfuState()
+
+    fun pickWay(w: DfuWay) {
+        if (w == dfuWay) return
+        dfuWay = w
+        dfuSent = 0
+        dfuTotal = 0
+        settings.put("dfu.way", w.name)
+    }
 
     fun openDfu() {
         if (screen != Screen.DFU && !busy) {
@@ -1846,7 +1858,9 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         settings.put("dfu.prn", dfuPrn.toString())
     }
 
-    fun scanDfu() = work {
+    fun scanDfu() = work { findDfuDevices() }
+
+    internal suspend fun findDfuDevices() {
         dfuDevices.clear()
         working = tr("Търся устройства в DFU режим (8 s)...", "Looking for devices in DFU mode (8 s)...")
         val seen = LinkedHashMap<String, BleAdvert>()
@@ -1873,7 +1887,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
         backupRepeater(r)?.let { addLog(it) }
         dfuDevices.clear()
         screen = Screen.DFU
-        uf2.selected = false
+        dfuWay = DfuWay.BLUETOOTH
         dfuCompanion = false
         for (attempt in 1..2) {
             working = Texts.app("working_start_ota")
@@ -1893,7 +1907,7 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
     fun chooseCompanionForDfu() {
         val addr = companionAddress.ifEmpty { lastCompanion ?: return }
         dfuCompanion = true
-        uf2.selected = false
+        dfuWay = DfuWay.BLUETOOTH
         dfuTarget = BleAdvert(addr, companionName.ifEmpty { addr }, 0)
         screen = Screen.DFU
         if (releases.isEmpty()) loadReleases()
@@ -2379,11 +2393,11 @@ class DesktopModel(private val scope: CoroutineScope) : QueueUi, CliUi, HealthUi
             screen == Screen.REPEATER && (lower.endsWith(".bin") || lower.endsWith(".uf2") || lower.endsWith(".zip")) -> {
                 pickFile(f, isOld = oldImage == null)
             }
-            screen == Screen.DFU && uf2.selected && (lower.endsWith(".bin") || lower.endsWith(".uf2") || lower.endsWith(".zip")) ->
+            screen == Screen.DFU && dfuWay == DfuWay.UF2 && (lower.endsWith(".bin") || lower.endsWith(".uf2") || lower.endsWith(".zip")) ->
                 pickUf2File(f)
             lower.endsWith(".zip") || lower.endsWith(".uf2") -> {
                 openDfu()
-                uf2.selected = false
+                if (dfuWay == DfuWay.UF2) dfuWay = DfuWay.BLUETOOTH
                 pickDfuFile(f)
             }
             else -> error = tr("Неподдържан файл: ${f.name}", "Unsupported file: ${f.name}")

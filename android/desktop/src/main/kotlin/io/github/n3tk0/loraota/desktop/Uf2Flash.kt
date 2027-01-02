@@ -12,7 +12,6 @@ class Uf2Image(val name: String, val data: ByteArray)
 
 /** The DFU screen's "USB (UF2)" choice. */
 class Uf2State {
-    var selected by mutableStateOf(false)
     var drive by mutableStateOf<Uf2Drive?>(null)
     var image by mutableStateOf<Uf2Image?>(null)
     var sent by mutableStateOf(0)

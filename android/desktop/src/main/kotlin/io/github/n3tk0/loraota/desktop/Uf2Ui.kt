@@ -36,15 +36,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-/** The DFU screen: over Bluetooth, or by copying a .uf2 to the board's USB drive. */
+/** The DFU screen: over Bluetooth, over the USB serial port, or by copying a .uf2 to the board's USB drive. */
 @Composable
 internal fun DfuScreen(m: DesktopModel) {
     Column(Modifier.fillMaxSize()) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!m.uf2.selected, { m.uf2.selected = false }, enabled = !m.busy, label = { Text("Bluetooth") })
-            FilterChip(m.uf2.selected, { m.uf2.selected = true }, enabled = !m.busy, label = { Text("USB (UF2)") })
+            for ((way, name) in listOf(DfuWay.BLUETOOTH to "Bluetooth DFU", DfuWay.USB to "USB DFU", DfuWay.UF2 to tr("USB диск (UF2)", "USB drive (UF2)")))
+                FilterChip(m.dfuWay == way, { m.pickWay(way) }, enabled = !m.busy, label = { Text(name) })
         }
-        if (m.uf2.selected) Uf2Screen(m) else BleDfuScreen(m)
+        when (m.dfuWay) {
+            DfuWay.BLUETOOTH -> BleDfuScreen(m)
+            DfuWay.USB -> UsbDfuScreen(m)
+            DfuWay.UF2 -> Uf2Screen(m)
+        }
     }
 }
 
