@@ -18,6 +18,8 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 ---
 
+- [repeater] #150 `battery test start` измерва истинския капацитет на батерията: спира зареждането до спад от 20 % (най-много 7 дни), после се зарежда и смята сам. За платки с BQ25798.
+  EN: `battery test start` measures the real battery capacity: charging is held off until a 20 % drop (7 days at most), then it charges and works it out by itself. For BQ25798 boards.
 - [repeater] #150 Нощният ток в `battery estimate` и дните без слънце вече са верни: едно предаване точно при първото измерване ги изкривяваше с дни.
   EN: The night current in `battery estimate` and the days without sun are right now: one transmission during the first reading threw them off for days.
 - [windows] #112 Първо издание на програмата за Windows 10/11: обновява repeater-и по LoRa през companion, свързан с лаптопа по Bluetooth. Праща само разликата, пази настройките с backup и възстановяване и слага rescue firmware. Има и опашка за няколко repeater-а.

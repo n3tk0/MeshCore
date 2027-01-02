@@ -123,6 +123,7 @@ class BatteryGauge {
   uint8_t  _est_n;         // samples taken (up to 255)
   uint8_t  _est_rejects;   // samples in a row left out as far off
   bool     _est_changed;
+  bool     _est_hold;      // `battery test` runs
   float    _night_ma;      // mean current out at rest
   uint32_t _night_ms;      // rest behind that mean, up to GAUGE_NIGHT_TAU_MS
   bool     _have_night;
@@ -146,7 +147,7 @@ public:
 #if GAUGE_ESTIMATE
     _rest_ms = 0; _win_ms = 0; _win_sum = 0; _win_n = 0;
     _anc = false; _anc_pct = _anc_q = 0; _anc_age_ms = 0; _anc_mv = 0;
-    _night_ma = 0; _night_ms = 0; _have_night = false;
+    _night_ma = 0; _night_ms = 0; _have_night = false; _est_hold = false;
     _est = 0; _est_w = 0; _est_n = 0; _est_rejects = 0; _last_sample = 0;
     _est_changed = false;
     _rest_low = 0; _temp_c = NAN; _anc_temp = NAN;
@@ -179,6 +180,14 @@ public:
     _est = 0; _est_w = 0; _est_n = 0; _est_rejects = 0; _last_sample = 0; _anc = false;
     _est_changed = true;
   }
+  // a measured capacity (`battery test`, the cell is full now): replaces the estimate, later samples refine it
+  void setMeasured(uint16_t mah) {
+    setEstimate(mah, GAUGE_EST_W_MAX / 2, 1);
+    _est_changed = true;
+    if (_capacity == 0) _charge = mah;
+  }
+  // no samples while `battery test` holds charging off: the mAh out alone are not to be trusted
+  void holdEstimate(bool on) { if (on) _anc = false; _est_hold = on; }
   // true once after the estimate changed (the caller saves it)
   bool takeEstimateChanged() { bool c = _est_changed; _est_changed = false; return c; }
   // the first point of the next pair: false = none yet
@@ -371,6 +380,7 @@ private:
 
   void restPoint(float mv) {
     float pct = gaugeVoltagePercentF(mv);
+    if (_est_hold) return;
     if (pct >= 99.5f || pct <= 0.5f) return;   // the curve's flat ends (a cell resting at 4.17 V reads 100 %): no point
     if (_anc && _anc_age_ms <= GAUGE_EST_MAX_AGE_MS) {
       float dp = _anc_pct - pct, dq = _anc_q;

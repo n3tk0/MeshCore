@@ -254,6 +254,7 @@ class BQ25798 {
   uint16_t _auto_vin_count;
   // hybrid (BQ_WEAK_*): fixed VINDPM 4.4 V while the sun is weak, MPPT when it is strong
   bool     _hybrid, _weak, _weak_timing;
+  bool     _test_hold = false; // EN_CHG off for `battery test`
   bool     _cold, _cold_stop;  // cold cell: TS_IGNORE + low ICHG / EN_CHG off (see BQ_COLD_*)
   uint32_t _cold_hold_at, _cold_probe_until;
   bool     _cold_holding, _cold_probe;   // cold kept without a reading / the probe with TS_IGNORE off
@@ -368,6 +369,9 @@ public:
   uint16_t coldMa() const { return _s.cold_10ma == BQ_COLD_OFF ? 0 : _s.cold_10ma ? _s.cold_10ma * 10 : BQ_COLD_MA_DEFAULT; }
   bool cold() const { return _cold && !_cold_stop; }
   bool coldStop() const { return _cold && _cold_stop; }
+  // `battery test`: EN_CHG off, the panel still feeds the node. RAM only; written at the next poll
+  void setTestHold(bool on) { if (on != _test_hold) { _test_hold = on; _next_poll = _now; } }
+  bool testHold() const { return _test_hold; }
   uint16_t weakFalls() const { return _weak_falls; }
   uint8_t vocPct() const { return _s.voc_pct; }
   bool mpptAuto() const { return _s.mppt_auto; }

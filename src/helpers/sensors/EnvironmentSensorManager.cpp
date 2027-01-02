@@ -193,6 +193,9 @@ public:
 };
 static WireBQ25798Bus bq_bus;
 static BQ25798 bq_charger(bq_bus);
+#if GAUGE_ESTIMATE
+static BatteryTest bq_test;    // `battery test`
+#endif
 static BatteryGauge bq_gauge;   // fed from the charger's ADC every 10 s
 #endif
 
@@ -1215,6 +1218,10 @@ void EnvironmentSensorManager::bqLoop() {
   bq_charger.loop(millis());
   noteRead(query_bq25798, errors);   // 3 polls in a row with I2C errors: off, tried again later
   bq_gauge.setChargerFull(true);   // full = the chip's "done" (ITERM), not 4.15 V with less than C/20 going in
+#if GAUGE_ESTIMATE
+  bq_test.tick(millis());
+  bq_charger.setTestHold(bq_test.holdCharge());   // also lets go after `battery test stop` or when the readings stop
+#endif
   if (bq_charger.adcCount() == adcs) return;   // the "done" flag is sticky: taken after the reading below
   // an INA219 in the battery line measures the current better than the charger's ADC (which then
   // learns from it, see IbatCal.h); without one the corrected ADC counts. `charger ina sun`: the INA219
@@ -1243,6 +1250,12 @@ void EnvironmentSensorManager::bqLoop() {
   bq_gauge.update(millis(), r.vbat_mv, -bq_charger.batteryCurrentMa(), gaugeDay());   // the gauge counts + = out of the battery
   // after update(): a reading after a long gap would drop the full mark again, and the last 10 s are counted first
   if (bq_charger.takeFull()) bq_gauge.markFull();
+#if GAUGE_ESTIMATE
+  bq_test.update(millis(), r.vbat_mv, -bq_charger.batteryCurrentMa(), bq_charger.chargeState() == 7);
+  if (bq_test.takeResult()) bq_gauge.setMeasured(bq_test.capacity());
+  bq_charger.setTestHold(bq_test.holdCharge());
+  bq_gauge.holdEstimate(bq_test.running());
+#endif
 }
 
 BQ25798* EnvironmentSensorManager::getCharger() {
@@ -1298,6 +1311,15 @@ uint32_t EnvironmentSensorManager::gaugeDay() const {
   uint32_t t = day_clock ? day_clock() : 0;
   return t >= 1735689600UL ? t / 86400 : GAUGE_NO_CLOCK_DAY + millis() / 86400000UL;
 }
+
+#if GAUGE_ESTIMATE
+BatteryTest* EnvironmentSensorManager::getBatteryTest() {
+  #if ENV_INCLUDE_BQ25798
+  if (s_bq_found) return &bq_test;
+  #endif
+  return NULL;
+}
+#endif
 
 BatteryGauge* EnvironmentSensorManager::getBatteryGauge() {
   #if ENV_INCLUDE_BQ25798
