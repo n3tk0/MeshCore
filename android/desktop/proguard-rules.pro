@@ -14,6 +14,9 @@
 -keep class io.github.n3tk0.loraota.desktop.PowerKeeper** { *; }
 -dontwarn com.sun.jna.**
 
+# the COM port functions of kernel32
+-keep class io.github.n3tk0.loraota.desktop.WinSerial** { *; }
+
 # msi.dll (is this the installed or the portable copy?)
 -keep class io.github.n3tk0.loraota.desktop.InstallKind** { *; }
 

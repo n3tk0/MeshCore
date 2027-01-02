@@ -18,6 +18,8 @@ What is new in this fork. Every PR adds its line here, newest first. A release t
 
 ---
 
+- [windows] #151 Нов начин за запис: USB DFU. Програмата сама пуска режима на свързаната с кабел nRF52 платка и записва .zip или .uf2, без RESET. По кабела може да пусне и Bluetooth DFU на repeater.
+  EN: A new way to flash: USB DFU. The program starts the mode on the nRF52 board on the cable by itself and writes a .zip or .uf2, with no RESET. Over the cable it can also start Bluetooth DFU on a repeater.
 - [windows] #112 Първо издание на програмата за Windows 10/11: обновява repeater-и по LoRa през companion, свързан с лаптопа по Bluetooth. Праща само разликата, пази настройките с backup и възстановяване и слага rescue firmware. Има и опашка за няколко repeater-а.
   EN: First release of the program for Windows 10/11: it updates repeaters over LoRa through a companion connected to the laptop over Bluetooth. It sends only the difference, keeps the settings with backup and restore, and installs the rescue firmware. There is a queue for several repeaters too.
 - [windows] #112 Целият firmware на nRF52 платка до теб се записва по Bluetooth DFU или по USB (UF2).
